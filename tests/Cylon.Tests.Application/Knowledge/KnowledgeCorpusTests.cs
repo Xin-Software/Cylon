@@ -890,6 +890,44 @@ public sealed class KnowledgeCorpusTests
                 item.FromReference == "concept:linker"
                 && item.ToReference == "concept:nested/origin");
 
+            var mismatchedHistory = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:linker",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedHistory.IsFailure);
+            var mismatchedDirection = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Outgoing,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedDirection.IsFailure);
+            var mismatchedRelation = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    Relation: "unrelated",
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedRelation.IsFailure);
+            var mismatchedPageSize = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 2,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedPageSize.IsFailure);
+
             using var connection = new SqliteConnection($"Data Source={database.Path}");
             connection.Open();
             using var historyCommand = connection.CreateCommand();

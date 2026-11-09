@@ -529,7 +529,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         var offset = 0;
         if (query.ContinuationToken is not null)
         {
-            if (!TryDecodeSearchContinuation(
+            if (!TryDecodeFingerprintContinuation(
                     query.ContinuationToken,
                     out var tokenSnapshot,
                     out offset,
@@ -660,7 +660,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during search enumeration.")
                     .ToFailureResult<KnowledgeSearchResponse>());
         var next = offset + results.Length < count
-                ? EncodeSearchContinuation(snapshot, offset + results.Length, fingerprint)
+                ? EncodeFingerprintContinuation(snapshot, offset + results.Length, fingerprint)
                 : null;
         var response = new KnowledgeSearchResponse(
                 results, offset / query.PageSize + 1, query.PageSize, count, totalPages, snapshot, diagnostics, next);
@@ -830,7 +830,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeSearchResponse>();
         var totalPages = count == 0 ? 0 : (count + query.PageSize - 1) / query.PageSize;
         var next = offset + results.Length < count
-            ? EncodeSearchContinuation(snapshot, offset + results.Length, fingerprint)
+            ? EncodeFingerprintContinuation(snapshot, offset + results.Length, fingerprint)
             : null;
         return new KnowledgeSearchResponse(
             results, offset / query.PageSize + 1, query.PageSize, count, totalPages, snapshot, diagnostics, next).ToResult();
@@ -922,13 +922,19 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeRelationshipHistoryPage>());
 
         var snapshot = Snapshot();
+        var fingerprint = RelationshipHistoryFingerprint(query);
         var offset = 0;
         if (query.ContinuationToken is not null)
         {
-            if (!TryDecodeContinuation(query.ContinuationToken, out var tokenSnapshot, out offset))
+            if (!TryDecodeFingerprintContinuation(
+                    query.ContinuationToken,
+                    out var tokenSnapshot,
+                    out offset,
+                    out var tokenFingerprint))
                 return Task.FromResult(Error.Validation("The knowledge relationship history continuation token is invalid.")
                     .ToFailureResult<KnowledgeRelationshipHistoryPage>());
-            if (tokenSnapshot != snapshot)
+            if (tokenSnapshot != snapshot
+                || !string.Equals(tokenFingerprint, fingerprint, StringComparison.Ordinal))
                 return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during relationship history enumeration.")
                     .ToFailureResult<KnowledgeRelationshipHistoryPage>());
         }
@@ -988,7 +994,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
             items.ToArray(),
             snapshot,
             !hasMore,
-            hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null).ToResult());
+            hasMore ? EncodeFingerprintContinuation(snapshot, offset + items.Count, fingerprint) : null).ToResult());
     }
 
     public Task<Result<KnowledgeSourceImpactResponse>> GetSourceImpactAsync(
@@ -2223,7 +2229,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
     private static string EncodeDocumentContinuation(Guid documentId, int revision, int nextLine) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{documentId:N}:{revision}:{nextLine}"));
 
-    private static string EncodeSearchContinuation(long snapshot, int offset, string fingerprint) =>
+    private static string EncodeFingerprintContinuation(long snapshot, int offset, string fingerprint) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}:{fingerprint}"));
 
     private static string SearchFingerprint(SearchKnowledgeQuery query, string model)
@@ -2241,7 +2247,19 @@ internal sealed class SqliteKnowledgeCorpusStore(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 
-    private static bool TryDecodeSearchContinuation(
+    private static string RelationshipHistoryFingerprint(GetKnowledgeRelationshipHistoryQuery query)
+    {
+        var input = JsonSerializer.Serialize(new
+        {
+            query.Reference,
+            query.Direction,
+            query.Relation,
+            query.PageSize
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+    }
+
+    private static bool TryDecodeFingerprintContinuation(
         string token,
         out long snapshot,
         out int offset,
