@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cylon.Domain;
 using Cylon.Domain.Plans;
 using Cylon.Domain.WorkActors;
@@ -82,6 +83,28 @@ public class WorkItemPlanTests
         var dependent = NewItem(4, PlanId(1), [ItemId(3)]);
         Assert.True(WorkItemHierarchySnapshot.Create(
             [dependency, dependent], [ItemId(3), ItemId(4)]).IsFailure);
+    }
+
+    [Fact]
+    public void CreationAndDependencyMutation_RejectCrossPlanTargetsAtomically()
+    {
+        var target = NewItem(1, PlanId(1));
+        var graph = new WorkItemDependencyGraph([target]);
+        var creation = WorkItemMutations.Create(null, "New", "Description", WorkItemKind.General,
+            [target.Id], [], graph, Context, PlanId(2));
+        Assert.True(creation.IsFailure);
+        Assert.Null(creation.Value.Item1);
+        Assert.Null(creation.Value.Item2);
+
+        var dependent = NewItem(2, PlanId(1));
+        var otherPlanTarget = NewItem(3, PlanId(2));
+        var dependencyGraph = new WorkItemDependencyGraph([dependent, otherPlanTarget]);
+        var before = JsonSerializer.Serialize(dependent);
+        var mutation = dependent.SetDependencies([otherPlanTarget.Id], dependencyGraph, Context);
+        Assert.True(mutation.IsFailure);
+        Assert.Null(mutation.Value.Item1);
+        Assert.Null(mutation.Value.Item2);
+        Assert.Equal(before, JsonSerializer.Serialize(dependent));
     }
 
     private static WorkItem NewItem(

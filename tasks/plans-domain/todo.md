@@ -84,11 +84,11 @@ Dependencies: Task 5.
 
 Likely files: dependency graph, hierarchy graph, creation and dependency mutation entry points, and graph tests.
 
-- [ ] Require equal plan IDs on every validated dependency edge, including transitive edges.
-- [ ] Accept cross-tree same-plan edges and existing null-plan edges.
-- [ ] Preserve cycle, missing-target, and completion-deadlock checks without partial mutations.
+- [x] Require equal plan IDs on every validated dependency edge, including transitive edges.
+- [x] Accept cross-tree same-plan edges and existing null-plan edges.
+- [x] Preserve cycle, missing-target, and completion-deadlock checks without partial mutations.
 
-Verification: Run focused graph, hierarchy, and dependency mutation tests.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 6 passed.
 
 ## Task 6b: Preserving plan identity during decomposition
 
