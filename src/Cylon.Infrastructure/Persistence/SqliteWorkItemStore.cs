@@ -3,6 +3,8 @@ using System.Text.Json;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Application.WorkItems;
+using Cylon.Infrastructure.Persistence.Models;
+using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -12,6 +14,7 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
     : IStore<WorkItem, WorkItemId>, IWorkItemHierarchyStore
 {
     private readonly ConditionalWeakTable<WorkItem, LoadProvenance> _loadedItems = new();
+    private SqlitePersistenceContext Context => transaction.Context;
 
     public Result<Unit> Add(WorkItem item) => AddRange([item]);
 
@@ -35,16 +38,18 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
             var copy = WorkItemSnapshot.Copy(item);
             if (copy.IsFailure)
                 return copy.Error.ToFailureResult<Unit>();
-
-            using var command = transaction.Command("INSERT INTO work_items (id, version, payload) VALUES ($id, $version, $payload)");
-            command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-            command.Parameters.AddWithValue("$version", item.Version);
-            command.Parameters.AddWithValue("$payload", Serialize(copy.Value!));
-            command.ExecuteNonQuery();
+            Context.WorkItems.Add(new WorkItemModel
+            {
+                Id = item.Id.Value.ToString(),
+                Version = item.Version,
+                Payload = Serialize(copy.Value!)
+            });
         }
+        Context.SaveChanges();
         foreach (var item in items)
             WriteDependencies(item);
-        return Result<Unit>.Success(Unit.Value);
+        Context.SaveChanges();
+        return Result<Unit>.Success();
     }
 
     public Task<Result<WorkItemHierarchySnapshot>> LoadAsync(CancellationToken cancellationToken = default)
@@ -60,10 +65,11 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
     public Task<Result<WorkItem>> LoadAsync(WorkItemId id, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var item = GetCurrent(id);
-        if (item is null)
+        var model = Context.WorkItems.AsNoTracking().SingleOrDefault(item => item.Id == id.Value.ToString());
+        if (model is null)
             return Task.FromResult(Error.NotFound(nameof(WorkItem), id.ToString()).ToFailureResult<WorkItem>());
-        _loadedItems.Add(item, new LoadProvenance(item));
+        var item = ReadItem(model);
+        _loadedItems.Add(item, new LoadProvenance(item, model.Payload));
         return Task.FromResult(item.ToResult());
     }
 
@@ -75,11 +81,14 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         if (!_loadedItems.TryGetValue(item, out var provenance))
             return Task.FromResult(Error.Validation("Only a work item loaded from this store can be saved.").ToFailureResult<Unit>());
 
-        var current = GetCurrent(item.Id);
-        if (current is null)
+        var currentModel = Context.WorkItems.AsNoTracking()
+            .SingleOrDefault(model => model.Id == item.Id.Value.ToString());
+        if (currentModel is null)
             return Task.FromResult(Error.NotFound(nameof(WorkItem), item.Id.ToString()).ToFailureResult<Unit>());
+        ReadItem(currentModel);
         var expected = transaction.TryGetSavedItem(provenance, out var saved) ? saved! : provenance.Snapshot;
-        if (!HasSameState(current, expected))
+        var expectedPayload = transaction.SavedSnapshot(provenance, provenance.Payload);
+        if (currentModel.Version != expected.Version || currentModel.Payload != expectedPayload)
             return Task.FromResult(new ConcurrencyError("The work item changed after it was loaded.")
                 .ToFailureResult<Unit>());
         if (HasSameState(item, expected))
@@ -93,34 +102,29 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         var copy = WorkItemSnapshot.Copy(item);
         if (copy.IsFailure)
             return Task.FromResult(copy.Error.ToFailureResult<Unit>());
-
-        using var command = transaction.Command("""
-            UPDATE work_items SET version = $version, payload = $payload
-            WHERE id = $id AND version = $expectedVersion AND payload = $expectedPayload
-            """);
-        command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-        command.Parameters.AddWithValue("$version", item.Version);
-        command.Parameters.AddWithValue("$payload", Serialize(copy.Value!));
-        command.Parameters.AddWithValue("$expectedVersion", current.Version);
-        command.Parameters.AddWithValue("$expectedPayload", Serialize(current));
-        if (command.ExecuteNonQuery() != 1)
+        var payload = Serialize(copy.Value!);
+        var updated = Context.WorkItems.Where(model => model.Id == item.Id.Value.ToString()
+                && model.Version == expected.Version && model.Payload == expectedPayload)
+            .ExecuteUpdate(setters => setters
+                .SetProperty(model => model.Version, item.Version)
+                .SetProperty(model => model.Payload, payload));
+        if (updated != 1)
             return Task.FromResult(new ConcurrencyError("The work item changed after it was loaded.")
                 .ToFailureResult<Unit>());
 
-        using var delete = transaction.Command("DELETE FROM work_item_dependencies WHERE work_item_id = $id");
-        delete.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-        delete.ExecuteNonQuery();
+        Context.WorkItemDependencies.Where(dependency => dependency.WorkItemId == item.Id.Value.ToString())
+            .ExecuteDelete();
         WriteDependencies(item);
+        Context.SaveChanges();
         transaction.SetSavedItem(provenance, copy.Value!);
+        transaction.SetSavedSnapshot(provenance, payload);
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
 
     private WorkItem? GetCurrent(WorkItemId id)
     {
-        using var command = transaction.Command("SELECT id, version, payload FROM work_items WHERE id = $id");
-        command.Parameters.AddWithValue("$id", id.Value.ToString());
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? ReadItem(reader) : null;
+        var model = Context.WorkItems.AsNoTracking().SingleOrDefault(item => item.Id == id.Value.ToString());
+        return model is null ? null : ReadItem(model);
     }
 
     private Result<Unit> ValidateDependencyGraph(WorkItem item)
@@ -130,36 +134,23 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         return hierarchy.IsFailure ? hierarchy.Error.ToFailureResult<Unit>() : Result<Unit>.Success();
     }
 
-    private WorkItem[] ReadAll()
-    {
-        using var command = transaction.Command("SELECT id, version, payload FROM work_items");
-        using var reader = command.ExecuteReader();
-        var items = new List<WorkItem>();
-        while (reader.Read())
-        {
-            items.Add(ReadItem(reader));
-        }
-        return items.ToArray();
-    }
+    private WorkItem[] ReadAll() =>
+        Context.WorkItems.AsNoTracking().ToArray().Select(ReadItem).ToArray();
 
-    private static WorkItem ReadItem(Microsoft.Data.Sqlite.SqliteDataReader reader)
+    private static WorkItem ReadItem(WorkItemModel model)
     {
-        var item = Deserialize(reader.GetString(2));
-        if (item.Id.Value.ToString() != reader.GetString(0) || item.Version != reader.GetInt32(1))
+        var item = Deserialize(model.Payload);
+        if (item.Id.Value.ToString() != model.Id || item.Version != model.Version)
             throw new InvalidOperationException("The stored work item identity or version is invalid.");
         return item;
     }
 
-    private void WriteDependencies(WorkItem item)
-    {
-        foreach (var dependency in item.Dependencies)
+    private void WriteDependencies(WorkItem item) =>
+        Context.WorkItemDependencies.AddRange(item.Dependencies.Select(dependency => new WorkItemDependencyModel
         {
-            using var command = transaction.Command("INSERT INTO work_item_dependencies (work_item_id, dependency_id) VALUES ($id, $dependency)");
-            command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-            command.Parameters.AddWithValue("$dependency", dependency.Value.ToString());
-            command.ExecuteNonQuery();
-        }
-    }
+            WorkItemId = item.Id.Value.ToString(),
+            DependencyId = dependency.Value.ToString()
+        }));
 
     private static string Serialize(WorkItem item) => JsonSerializer.Serialize(new StoredWorkItem(
         item.Id, item.ParentId, item.Title, item.Description, item.Version, item.Status, item.Kind,
@@ -185,16 +176,16 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         && first.CreatedAt == second.CreatedAt && first.UpdatedAt == second.UpdatedAt
         && first.CurrentExecutionId == second.CurrentExecutionId && first.AttemptCount == second.AttemptCount;
 
-    private sealed class LoadProvenance(WorkItem snapshot)
+    private sealed class LoadProvenance(WorkItem snapshot, string payload)
     {
         public int Version { get; } = snapshot.Version;
         public WorkItem Snapshot { get; } = WorkItemSnapshot.Copy(snapshot).Value!;
+        public string Payload { get; } = payload;
     }
 
     private sealed record StoredWorkItem(
         WorkItemId Id, WorkItemId? ParentId, string Title, string Description, int Version,
         WorkItemStatus Status, WorkItemKind Kind, WorkItemId[] Dependencies,
         VerificationCriterion[] VerificationCriteria, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt,
-        // Old v1 payloads omit metadata; WorkItem.New validates these defaults against each status.
         WorkExecutionId? CurrentExecutionId = null, int AttemptCount = 0);
 }

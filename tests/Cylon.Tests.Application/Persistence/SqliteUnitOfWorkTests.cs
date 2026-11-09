@@ -361,12 +361,15 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         Assert.Equal([entry], await reopenedScope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
     }
 
-    [Fact]
-    public async Task Database_LoadsLegacyV1PayloadWithValidExecutionMetadataDefaults()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Database_LegacyV1Payload_SavesWithoutFalseConcurrencyAndPreservesNoOp(bool rollback)
     {
         using var provider = CreateProvider();
         var item = NewWorkItem();
         await AddAsync(provider, item);
+        string legacyPayload;
 
         using (var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False"))
         {
@@ -377,11 +380,12 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
             var payload = JsonNode.Parse((string)select.ExecuteScalar()!)!.AsObject();
             payload.Remove(nameof(WorkItem.CurrentExecutionId));
             payload.Remove(nameof(WorkItem.AttemptCount));
+            legacyPayload = payload.ToJsonString();
 
             using var update = connection.CreateCommand();
             update.CommandText = "UPDATE work_items SET payload = $payload WHERE id = $id";
             update.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-            update.Parameters.AddWithValue("$payload", payload.ToJsonString());
+            update.Parameters.AddWithValue("$payload", legacyPayload);
             update.ExecuteNonQuery();
         }
 
@@ -392,6 +396,52 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         Assert.True(loaded.IsSuccess);
         Assert.Null(loaded.Value!.CurrentExecutionId);
         Assert.Equal(0, loaded.Value.AttemptCount);
+        var unchanged = await SaveAsync(scope.ServiceProvider, loaded.Value);
+        Assert.True(unchanged.IsSuccess, unchanged.Error?.Message);
+        Assert.Equal(legacyPayload, ReadPayload());
+
+        Assert.True(loaded.Value.SetTitle("Changed legacy title", Context()).IsSuccess);
+        var store = scope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        if (rollback)
+        {
+            var failed = await unitOfWork.ExecuteAsync(async token =>
+            {
+                var saved = await store.SaveAsync(loaded.Value, token);
+                Assert.True(saved.IsSuccess, saved.Error?.Message);
+                return Error.Validation("Rollback legacy save.").ToFailureResult<Unit>();
+            });
+            Assert.True(failed.IsFailure);
+            Assert.Equal(legacyPayload, ReadPayload());
+        }
+
+        var changed = await unitOfWork.ExecuteAsync(async token =>
+        {
+            var saved = await store.SaveAsync(loaded.Value, token);
+            Assert.True(saved.IsSuccess, saved.Error?.Message);
+            return await store.SaveAsync(loaded.Value, token);
+        });
+        Assert.True(changed.IsSuccess, changed.Error?.Message);
+
+        using var reopened = CreateProvider();
+        using var reopenedScope = reopened.CreateScope();
+        var persisted = await reopenedScope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>()
+            .LoadAsync(item.Id);
+        Assert.True(persisted.IsSuccess);
+        Assert.Equal("Changed legacy title", persisted.Value!.Title);
+        Assert.Equal(2, persisted.Value.Version);
+        Assert.Null(persisted.Value.CurrentExecutionId);
+        Assert.Equal(0, persisted.Value.AttemptCount);
+
+        string ReadPayload()
+        {
+            using var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT payload FROM work_items WHERE id = $id";
+            command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
+            return (string)command.ExecuteScalar()!;
+        }
     }
 
     [Fact]

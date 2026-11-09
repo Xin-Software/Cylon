@@ -3,11 +3,14 @@ using Cylon.Domain;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkItems;
 using Cylon.Infrastructure;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Contracts;
 using Xin.Libs.Framework.Middleware;
 using Xin.Libs.Results;
+using System.Collections.Concurrent;
+using System.Data.Common;
 
 namespace Cylon.Tests.Application.WorkItems;
 
@@ -161,6 +164,35 @@ public sealed class WorkItemQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task ListWorkItemsQuery_ExecutesFiltersOrderingAndPagingInSqlite()
+    {
+        using var commandLog = new SqliteCommandLog();
+        using var provider = CreateProvider(commandLog);
+        await SeedAsync(provider,
+            NewItem(Id(51), new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.FromHours(2))),
+            NewItem(Id(52), new DateTimeOffset(2026, 11, 8, 10, 30, 0, TimeSpan.Zero)),
+            NewItem(Id(53), new DateTimeOffset(2026, 11, 8, 11, 0, 0, TimeSpan.FromHours(2)),
+                WorkItemKind.Discovery));
+        using var scope = provider.CreateScope();
+
+        var result = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+            .GetAsync<ListWorkItemsQuery, PagedResponse<WorkItemReadModel>>(
+                new(Page: 1, PageSize: 1, Kind: WorkItemKind.General));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, result.Value!.TotalCount);
+        Assert.Equal(Id(52), Assert.Single(result.Value.Items).Id);
+        var queries = commandLog.Commands.Where(command => command.Contains("work_items", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(queries, command => command.Contains("json_extract", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(queries, command =>
+            command.Contains("json_extract", StringComparison.OrdinalIgnoreCase)
+            && command.Contains("julianday", StringComparison.OrdinalIgnoreCase)
+            && command.Contains("COLLATE BINARY", StringComparison.OrdinalIgnoreCase)
+            && command.Contains("LIMIT", StringComparison.OrdinalIgnoreCase)
+            && command.Contains("OFFSET", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ListWorkItemsQuery_WithInvalidCriteria_ReturnsValidationError()
     {
         using var provider = CreateProvider();
@@ -185,7 +217,7 @@ public sealed class WorkItemQueryTests : IDisposable
         }
     }
 
-    private ServiceProvider CreateProvider()
+    private ServiceProvider CreateProvider(IInterceptor? interceptor = null)
     {
         var services = new ServiceCollection();
         services.AddApplicationFrameworkServices();
@@ -193,6 +225,8 @@ public sealed class WorkItemQueryTests : IDisposable
         services.AddScoped(typeof(ICommandMiddleware<,>), typeof(DispatchEventsMiddleware<,>));
         services.AddCommandHandlersFromAssembly(typeof(MarkWorkItemReadyHandler).Assembly);
         services.AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly);
+        if (interceptor is not null)
+            services.AddSingleton(interceptor);
         services.AddSqlitePersistence(_database.Path);
         return services.BuildServiceProvider();
     }
@@ -256,4 +290,31 @@ public sealed class WorkItemQueryTests : IDisposable
         ).Value!;
 
     private static Guid Id(int value) => Guid.Parse($"00000000-0000-0000-0000-{value:D12}");
+
+    private sealed class SqliteCommandLog : DbCommandInterceptor, IDisposable
+    {
+        private readonly ConcurrentQueue<string> _commands = new();
+
+        public IReadOnlyCollection<string> Commands => _commands.ToArray();
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            _commands.Enqueue(command.CommandText);
+            return result;
+        }
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result)
+        {
+            _commands.Enqueue(command.CommandText);
+            return result;
+        }
+
+        public void Dispose() { }
+    }
 }
