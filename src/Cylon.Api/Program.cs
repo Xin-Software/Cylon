@@ -63,7 +63,9 @@ try
     app.MapPlansEndpoints();
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound());
-    app.MapFallbackToFile("index.html");
+    app.MapFallbackToFile("/", "index.html");
+    app.MapFallbackToFile("/work-items", "index.html");
+    app.MapFallbackToFile("/plans", "index.html");
 
     if (addressFile is null)
     {
