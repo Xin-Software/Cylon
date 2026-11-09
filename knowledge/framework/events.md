@@ -1,0 +1,80 @@
+---
+type: Architecture Pattern
+title: Events
+description: Domain events, the scoped event sink, typed event handlers, and the iterative dispatch loop.
+tags: [framework, events, domain-events]
+generated: { by: copilot-sdk/assistant, at: 2026-11-08T23:00:49Z }
+sources:
+  - id: event
+    resource: ../../libs/Xin.Libs.Framework/Event.cs
+    title: Event.cs
+  - id: work-event
+    resource: ../../src/Cylon.Domain/WorkDomainEvent.cs
+    title: WorkDomainEvent.cs
+  - id: sink
+    resource: ../../libs/Xin.Libs.Framework/IEventSink.cs
+    title: IEventSink.cs
+  - id: handler
+    resource: ../../libs/Xin.Libs.Framework/IEventHandler.cs
+    title: IEventHandler.cs
+  - id: dispatch
+    resource: ../../libs/Xin.Libs.Framework/Middleware/DispatchEventsMiddleware.cs
+    title: DispatchEventsMiddleware.cs
+  - id: di
+    resource: ../../libs/Xin.Libs.Framework/ServiceCollectionExtensions.cs
+    title: ServiceCollectionExtensions.cs
+---
+
+# Event
+
+`Event` is an abstract record.[^event]
+It has one property, `OccurredAtUtc`. The default value is `DateTimeOffset.UtcNow` at construction.
+`WorkDomainEvent` derives from `Event` and sets `OccurredAtUtc` from the supplied mutation context.
+See [work item events](/domain/work-item-mutations.md).
+
+# Event sink
+
+`IEventSink` is a scoped buffer for events.[^sink]
+
+| Member         | Behavior                                         |
+|----------------|--------------------------------------------------|
+| `Add(event)`   | Appends one event.                               |
+| `AddRange(events)` | Appends many events.                         |
+| `Drain()`      | Returns all events as an `ImmutableArray` and empties the buffer. |
+| `Clear()`      | Empties the buffer.                              |
+
+Domain mutations return events. Application code must add these events to the sink.
+No code does this yet.
+
+# Event handlers
+
+* `IEventHandler` is the non-generic interface that the dispatcher calls.[^handler]
+* `IEventHandler<TEvent>` is the interface that you implement.
+* A default interface method casts the `Event` to `TEvent`.
+* A wrong event type returns a failed result. It does not throw.
+* `EventHandlerExtensions` is an empty static class.
+
+# Dispatch
+
+`DispatchEventsMiddleware` dispatches events after the command handler succeeds.[^dispatch]
+
+1. Drain the sink. Stop with success when the sink is empty.
+2. For each event, resolve handlers for the event type and for each base type up to `Event`.
+3. Call each handler once. The middleware removes duplicate handler types.
+4. Stop at the first handler failure and return it as the command failure.
+5. Repeat from step 1. Handlers can add new events to the sink.
+6. Throw `InvalidOperationException` after 25 iterations. This guards against infinite event loops.
+
+Handlers run in sequence, inside the [unit of work](/framework/unit-of-work.md).
+
+# Registration
+
+`AddEventHandlersFromAssembly` registers each handler as a keyed scoped `IEventHandler`.[^di]
+The key is the `TEvent` type.
+A handler for a base event type also receives derived events.
+
+[^event]: Event.cs
+[^sink]: IEventSink.cs
+[^handler]: IEventHandler.cs
+[^dispatch]: DispatchEventsMiddleware.cs
+[^di]: ServiceCollectionExtensions.cs

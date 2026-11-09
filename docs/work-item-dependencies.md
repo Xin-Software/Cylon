@@ -1,0 +1,57 @@
+# Work item dependencies
+
+Dependencies identify prerequisites. `ParentId` identifies containment.
+Dependency validation does not follow or constrain containment links.
+Items can reference other branches and trees.
+
+## Mutation contracts
+
+`VerificationCriterion` replaces `VerificationCriteria`.
+Each criterion requires a nonempty `VerificationCriterionId`.
+Criterion IDs must be unique within the work item.
+
+`Create` and `SetDependencies` require a `WorkItemDependencyGraph` immediately before their `MutationContext` argument.
+Construct the graph with `new WorkItemDependencyGraph(workItems)`.
+The constructor copies the supplied items' dependency arrays.
+The supplied items must have distinct IDs.
+Pass `new WorkItemDependencyGraph([])` when the proposed dependency list is empty.
+There is no optional graph argument or permissive null fallback.
+`WorkItemDependencyGraph.Validate(targetId, proposedDependencies)` also exposes the reachable graph check.
+The aggregate separately enforces nonempty, unique IDs and rejects direct self-dependencies.
+
+The application must supply every dependency target reachable through the proposed links.
+Each supplied item must contain its complete stored dependency list.
+This includes targets in other trees.
+The domain cannot detect omitted edges when a supplied item's dependency list is incorrect.
+Missing reachable targets produce validation errors.
+
+Validation replaces the target item's old edges with the proposed edges.
+It checks every reachable node, not only paths returning to the target.
+Cycle errors include the cycle's work item IDs.
+Diamonds are valid because completed nodes can have multiple incoming links.
+Unreachable cyclic or incomplete components do not prevent the change.
+The application does not need to supply the target item; the mutation already has its proposed state.
+
+Dependency IDs must be nonempty and unique.
+An item cannot depend on itself.
+`Done` and `Cancelled` items reject every edit, including no-ops.
+Other dependency no-ops still require a valid reachable graph.
+Failed mutations change no state and return no item or events.
+Public aggregate collection properties return copies, so callers cannot bypass validation by changing an array.
+
+`WorkItem.New` rehydrates stored state and checks local invariants.
+It does not validate the graph because loading one item does not supply other items.
+Do not use rehydration to create new items or persist unvalidated dependency changes.
+
+## Concurrent graph integrity
+
+The domain validates a snapshot. It cannot ensure serializable graph updates.
+Two writers can independently validate `A -> B` and `B -> A`, then jointly create a cycle.
+Optimistic version checks on separate target items do not prevent this write skew.
+
+The application and storage layer must protect graph reads, target existence, validation, and writes as one operation.
+Use effective serializable transactions or equivalent graph-wide coordination.
+The protection must also cover target deletion and concurrent dependency changes.
+Retry conflicts by loading a fresh graph and validating again.
+Persist aggregate changes and their audit events together.
+These domain APIs do not implement or guarantee that transaction protection.

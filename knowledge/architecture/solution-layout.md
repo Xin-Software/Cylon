@@ -1,0 +1,68 @@
+---
+type: Solution Structure
+title: Solution layout
+description: Projects, layers, and project references in Cylon.slnx.
+resource: ../../Cylon.slnx
+tags: [architecture, projects, layering]
+generated: { by: copilot-sdk/assistant, at: 2026-11-08T23:00:49Z }
+verified: { by: process:dotnet-test, at: 2026-11-08T23:00:49Z }
+sources:
+  - id: slnx
+    resource: ../../Cylon.slnx
+    title: Solution file
+  - id: domain-csproj
+    resource: ../../src/Cylon.Domain/Cylon.Domain.csproj
+    title: Cylon.Domain project file
+  - id: framework-csproj
+    resource: ../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj
+    title: Xin.Libs.Framework project file
+  - id: infrastructure-csproj
+    resource: ../../src/Cylon.Infrastructure/Cylon.Infrastructure.csproj
+    title: Cylon.Infrastructure project file
+---
+
+# Projects
+
+The solution uses the `.slnx` format.[^slnx]
+All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
+
+| Project                        | Folder   | State        | Purpose                                                   |
+|--------------------------------|----------|--------------|-----------------------------------------------------------|
+| `Xin.Libs.Results`             | `libs/`  | Implemented  | [Result, Error, Decision, and Unit types](/results/index.md). |
+| `Xin.Libs.Framework`           | `libs/`  | Implemented  | [CQRS buses, middleware, events, unit of work](/framework/index.md). |
+| `Cylon.Domain`                 | `src/`   | Partial      | [Domain aggregates](/domain/index.md).                    |
+| `Cylon.Application`            | `src/`   | Implemented  | Work item command handlers and audit contracts.          |
+| `Cylon.Application.Contracts`  | `src/`   | Placeholder  | Only a template `Class1`. Intended for DTOs and commands. |
+| `Cylon.Infrastructure`         | `src/`   | Implemented  | File-backed SQLite work item and audit persistence.        |
+| `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
+| `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
+
+The intended purpose of the placeholder projects is an inference from their names.
+
+# Project references
+
+```
+Cylon.Tests.Application ──► Cylon.Application ──► Cylon.Domain ──► Xin.Libs.Framework ──► Xin.Libs.Results
+          ├─────────────────────────────────────► Cylon.Domain
+          └─────────────────────────────────────► Cylon.Infrastructure ──► Cylon.Application
+                                                           ├──────────────► Cylon.Domain
+                                                           └──────────────► Xin.Libs.Framework
+Cylon.Tests.Domain ───────────────────────────────────────► Cylon.Domain
+```
+
+* `Cylon.Domain` references both libraries and the `FluentValidation` package.[^domain-csproj]
+* `Xin.Libs.Framework` references `Xin.Libs.Results`.[^framework-csproj]
+* `Xin.Libs.Framework` also references `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Logging.Abstractions` version 10.0.14.
+* `Cylon.Application` references `Cylon.Domain` and `Xin.Libs.Framework`.
+* `Cylon.Infrastructure` references `Cylon.Application`, `Cylon.Domain`, and `Xin.Libs.Framework`.
+* `Cylon.Tests.Application` references the application, domain, and infrastructure projects.
+* The application tests reference `Microsoft.Extensions.DependencyInjection` to run the real framework command bus and middleware.
+
+# Global usings
+
+`Cylon.Domain/GlobalUsings.cs` imports `Xin.Libs.Framework` and `Xin.Libs.Results` globally.
+Domain files do not need to import these namespaces.
+
+[^slnx]: Solution file
+[^domain-csproj]: Cylon.Domain project file
+[^framework-csproj]: Xin.Libs.Framework project file

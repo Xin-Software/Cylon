@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cylon.Application/Cylon.Application.csproj" />
+    <ProjectReference Include="../Cylon.Domain/Cylon.Domain.csproj" />
+    <ProjectReference Include="../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj" />
+  </ItemGroup>
+
+</Project>

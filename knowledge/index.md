@@ -1,0 +1,16 @@
+---
+okf_version: "0.2"
+---
+
+# Cylon knowledge bundle
+
+* [Cylon overview](overview.md) - Purpose, state, and layout of the Cylon repository.
+
+# Sections
+
+* [Architecture](architecture/) - Solution layout, project references, and package management.
+* [Results library](results/) - The Xin.Libs.Results types for explicit success and failure values.
+* [Application framework](framework/) - The Xin.Libs.Framework CQRS buses, middleware, events, and unit of work.
+* [Domain](domain/) - The Cylon.Domain aggregates: work items, work actors, and work executions.
+* [Conventions](conventions/) - Coding, documentation, and testing conventions for this repository.
+* [Playbooks](playbooks/) - Step-by-step procedures for common tasks.
