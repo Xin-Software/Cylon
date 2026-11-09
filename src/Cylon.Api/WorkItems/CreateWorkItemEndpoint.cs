@@ -17,6 +17,7 @@ internal static class CreateWorkItemEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
+            .DescribeClientHeader()
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
                 operation.Responses ??= [];

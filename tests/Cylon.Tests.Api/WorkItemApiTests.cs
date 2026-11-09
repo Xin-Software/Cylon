@@ -390,6 +390,18 @@ public sealed class WorkItemApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         var routes = document.RootElement.GetProperty("paths");
+        var create = routes.GetProperty(Root).GetProperty("post");
+        var createParameters = create.GetProperty("parameters").EnumerateArray().ToArray();
+        var createClient = Assert.Single(createParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "X-Cylon-Client"
+            && parameter.GetProperty("in").GetString() == "header"
+            && parameter.GetProperty("required").GetBoolean());
+        Assert.Equal(
+            new[] { "browser", "agent" },
+            createClient.GetProperty("schema").GetProperty("enum").EnumerateArray()
+                .Select(value => value.GetString()).ToArray());
+        Assert.DoesNotContain(createParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "If-Match");
         var ready = routes.GetProperty($"{Root}/{{id}}/ready").GetProperty("post");
         var parameters = ready.GetProperty("parameters").EnumerateArray().ToArray();
         var ifMatch = Assert.Single(parameters, parameter =>
@@ -418,7 +430,11 @@ public sealed class WorkItemApiTests
             .GetProperty("parameters").EnumerateArray().ToArray();
         var pageSize = Assert.Single(listParameters, parameter =>
             parameter.GetProperty("name").GetString() == "pageSize");
+        Assert.Equal(1, pageSize.GetProperty("schema").GetProperty("minimum").GetInt32());
         Assert.Equal(100, pageSize.GetProperty("schema").GetProperty("maximum").GetInt32());
+        var page = Assert.Single(listParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "page");
+        Assert.Equal(1, page.GetProperty("schema").GetProperty("minimum").GetInt32());
         var status = Assert.Single(listParameters, parameter =>
             parameter.GetProperty("name").GetString() == "status");
         Assert.Contains(

@@ -26,7 +26,12 @@ internal static class ListWorkItemsEndpoint
                     Name = "page",
                     In = Microsoft.OpenApi.ParameterLocation.Query,
                     Required = false,
-                    Schema = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.Integer, Default = JsonNode.Parse("1") }
+                    Schema = new Microsoft.OpenApi.OpenApiSchema
+                    {
+                        Type = Microsoft.OpenApi.JsonSchemaType.Integer,
+                        Default = JsonNode.Parse("1"),
+                        Minimum = "1"
+                    }
                 });
                 operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
                 {
@@ -37,6 +42,7 @@ internal static class ListWorkItemsEndpoint
                     {
                         Type = Microsoft.OpenApi.JsonSchemaType.Integer,
                         Default = JsonNode.Parse("25"),
+                        Minimum = "1",
                         Maximum = "100"
                     }
                 });
