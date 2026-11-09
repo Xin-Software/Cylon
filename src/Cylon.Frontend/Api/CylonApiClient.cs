@@ -27,6 +27,22 @@ public sealed class CylonApiClient(HttpClient httpClient)
             $"api/work-items?{string.Join("&", query)}", cancellationToken);
     }
 
+    public async Task<ApiPage<WorkItemReadModel>> ListAllWorkItemsAsync(
+        WorkItemStatus? status,
+        WorkItemKind? kind,
+        CancellationToken cancellationToken = default)
+    {
+        var firstPage = await ListWorkItemsAsync(status, kind, 1, cancellationToken);
+        var items = new List<WorkItemReadModel>(firstPage.Items);
+        for (var page = 2; page <= firstPage.TotalPages; page++)
+        {
+            var nextPage = await ListWorkItemsAsync(status, kind, page, cancellationToken);
+            items.AddRange(nextPage.Items);
+        }
+
+        return firstPage with { Items = items };
+    }
+
     public Task<ApiPage<PlanReadModel>> ListPlansAsync(
         PlanStatus? status,
         int page,

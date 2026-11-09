@@ -1,0 +1,153 @@
+@using Cylon.Application.Contracts.WorkItems
+
+<MudPaper Outlined="true"
+          Elevation="0"
+          Class="status-accent"
+          Style="@($"--status-accent:{AccentColor(Status)}")">
+    <MudStack Spacing="1" Class="pa-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+            <MudText Typo="Typo.h6" Class="page-heading">@StatusLabel(Status)</MudText>
+            <MudChip T="string" Size="Size.Small" Color="@StatusColor(Status)" Variant="Variant.Outlined">
+                @Items.Count
+            </MudChip>
+        </MudStack>
+
+        @if (Items.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">No work items in this status.</MudText>
+        }
+        else
+        {
+            <MudStack Spacing="1">
+                @foreach (var item in Items)
+                {
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+                        <MudButton FullWidth="true"
+                                   Variant="Variant.Text"
+                                   Color="Color.Inherit"
+                                   OnClick="@(() => SelectAsync(item))"
+                                   aria-expanded="@IsSelected(item)"
+                                   aria-label="@($"Show details for {item.Title}")">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="w-100">
+                                <MudStack AlignItems="AlignItems.Start" Spacing="0">
+                                    <MudText Typo="Typo.subtitle1">@item.Title</MudText>
+                                    <MudText Typo="Typo.caption" Class="technical-value">@item.Id</MudText>
+                                </MudStack>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
+                                    @KindLabel(item.Kind)
+                                </MudChip>
+                            </MudStack>
+                        </MudButton>
+
+                        @if (IsSelected(item))
+                        {
+                            <MudDivider Class="my-3" />
+                            <MudGrid Spacing="2">
+                                <MudItem xs="12" md="7">
+                                    <MudText Typo="Typo.overline">DESCRIPTION</MudText>
+                                    <MudText Typo="Typo.body2">@EmptyAsDash(item.Description)</MudText>
+                                </MudItem>
+                                <MudItem xs="12" md="5">
+                                    <MudText Typo="Typo.overline">RECORD</MudText>
+                                    <MudText Typo="Typo.body2">Version <span class="technical-value">@item.Version</span></MudText>
+                                    <MudText Typo="Typo.body2">Attempts <span class="technical-value">@item.AttemptCount</span></MudText>
+                                    <MudText Typo="Typo.body2">
+                                        Parent <span class="technical-value">@((item.ParentId?.ToString("D")) ?? "None")</span>
+                                    </MudText>
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudText Typo="Typo.overline">DEPENDENCIES</MudText>
+                                    @if (item.Dependencies.Length == 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                                    }
+                                    else
+                                    {
+                                        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1">
+                                            @foreach (var dependency in item.Dependencies)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Class="technical-value">@dependency</MudChip>
+                                            }
+                                        </MudStack>
+                                    }
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudText Typo="Typo.overline">VERIFICATION CRITERIA</MudText>
+                                    @if (item.VerificationCriteria.Length == 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                                    }
+                                    else
+                                    {
+                                        <MudList T="string" Dense="true">
+                                            @foreach (var criterion in item.VerificationCriteria)
+                                            {
+                                                <MudListItem T="string">
+                                                    <MudText Typo="Typo.body2">@criterion.Description</MudText>
+                                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                        @criterion.VerificationMethod
+                                                        @if (!string.IsNullOrWhiteSpace(criterion.VerificationHint))
+                                                        {
+                                                            <span> · @criterion.VerificationHint</span>
+                                                        }
+                                                    </MudText>
+                                                </MudListItem>
+                                            }
+                                        </MudList>
+                                    }
+                                </MudItem>
+                            </MudGrid>
+                        }
+                    </MudPaper>
+                }
+            </MudStack>
+        }
+    </MudStack>
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkItemStatus Status { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
+
+    [Parameter]
+    public Guid? SelectedItemId { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnItemSelected { get; set; }
+
+    private bool IsSelected(WorkItemReadModel item) => SelectedItemId == item.Id;
+
+    private Task SelectAsync(WorkItemReadModel item) => OnItemSelected.InvokeAsync(item);
+
+    private static string EmptyAsDash(string value) =>
+        string.IsNullOrWhiteSpace(value) ? "No description." : value;
+
+    private static string StatusLabel(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "In progress",
+        WorkItemStatus.AwaitingReview => "Awaiting review",
+        _ => status.ToString()
+    };
+
+    private static string KindLabel(WorkItemKind kind) => kind.ToString();
+
+    private static Color StatusColor(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => Color.Primary,
+        WorkItemStatus.Blocked or WorkItemStatus.Rejected => Color.Warning,
+        WorkItemStatus.Done => Color.Success,
+        WorkItemStatus.Cancelled => Color.Default,
+        _ => Color.Info
+    };
+
+    private static string AccentColor(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "#C93238",
+        WorkItemStatus.Blocked or WorkItemStatus.Rejected => "#D49B52",
+        WorkItemStatus.Done => "#438B75",
+        _ => "#648DA8"
+    };
+}

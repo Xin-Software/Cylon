@@ -1,0 +1,171 @@
+@page "/"
+@page "/work-items"
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.WorkItems
+@inject CylonApiClient Api
+
+<PageTitle>Work Items | Cylon</PageTitle>
+
+<MudStack Spacing="3">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+        <MudText Typo="Typo.h4" Class="page-heading">WORK ITEMS</MudText>
+        @if (!_loading && _error is null)
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                @_totalCount MATCHING · @(_unfilteredTotalCount ?? _totalCount) TOTAL
+            </MudText>
+        }
+    </MudStack>
+
+    <MudGrid Spacing="2">
+        <MudItem xs="12" sm="6" md="4">
+            <MudSelect T="WorkItemStatus?"
+                       Label="Status filter"
+                       Variant="Variant.Outlined"
+                       Dense="true"
+                       Value="@_statusFilter"
+                       ValueChanged="ChangeStatusAsync">
+                <MudSelectItem T="WorkItemStatus?" Value="@((WorkItemStatus?)null)">All statuses</MudSelectItem>
+                @foreach (var status in Statuses)
+                {
+                    <MudSelectItem T="WorkItemStatus?" Value="@((WorkItemStatus?)status)">@StatusLabel(status)</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="4">
+            <MudSelect T="WorkItemKind?"
+                       Label="Kind filter"
+                       Variant="Variant.Outlined"
+                       Dense="true"
+                       Value="@_kindFilter"
+                       ValueChanged="ChangeKindAsync">
+                <MudSelectItem T="WorkItemKind?" Value="@((WorkItemKind?)null)">All kinds</MudSelectItem>
+                @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                {
+                    <MudSelectItem T="WorkItemKind?" Value="@((WorkItemKind?)kind)">@kind</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+    </MudGrid>
+
+    @if (_loading)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" aria-busy="true">
+            Loading work items.
+            <MudProgressLinear Indeterminate="true" Color="Color.Info" />
+        </MudAlert>
+    }
+    else if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_error
+            <MudButton Color="Color.Inherit" OnClick="LoadAsync">Retry</MudButton>
+        </MudAlert>
+    }
+    else if (_totalCount == 0)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+            No work items match the selected filters.
+        </MudAlert>
+    }
+
+    @if (!_loading && _error is null)
+    {
+        <MudStack Spacing="3">
+            @foreach (var status in Statuses)
+            {
+                <WorkItemStatusSection Status="status"
+                                       Items="@ItemsFor(status)"
+                                       SelectedItemId="@_selectedItemId"
+                                       OnItemSelected="ToggleDetails" />
+            }
+        </MudStack>
+    }
+</MudStack>
+
+@code {
+    private static readonly WorkItemStatus[] Statuses =
+    [
+        WorkItemStatus.Backlog,
+        WorkItemStatus.Ready,
+        WorkItemStatus.InProgress,
+        WorkItemStatus.Blocked,
+        WorkItemStatus.AwaitingReview,
+        WorkItemStatus.Rejected,
+        WorkItemStatus.Done,
+        WorkItemStatus.Cancelled
+    ];
+
+    private IReadOnlyList<WorkItemReadModel> _items = [];
+    private WorkItemStatus? _statusFilter;
+    private WorkItemKind? _kindFilter;
+    private Guid? _selectedItemId;
+    private int _totalCount;
+    private int? _unfilteredTotalCount;
+    private bool _loading = true;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var result = await Api.ListAllWorkItemsAsync(_statusFilter, _kindFilter);
+            _items = result.Items;
+            _totalCount = result.TotalCount;
+            _unfilteredTotalCount = result.UnfilteredTotalCount;
+            if (_selectedItemId is not null && !_items.Any(item => item.Id == _selectedItemId))
+                _selectedItemId = null;
+        }
+        catch (CylonApiException exception)
+        {
+            _error = FormatError(exception);
+        }
+        catch (HttpRequestException)
+        {
+            _error = "The API could not be reached. Check the local server and retry.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ChangeStatusAsync(WorkItemStatus? status)
+    {
+        _statusFilter = status;
+        _selectedItemId = null;
+        await LoadAsync();
+    }
+
+    private async Task ChangeKindAsync(WorkItemKind? kind)
+    {
+        _kindFilter = kind;
+        _selectedItemId = null;
+        await LoadAsync();
+    }
+
+    private void ToggleDetails(WorkItemReadModel item) =>
+        _selectedItemId = _selectedItemId == item.Id ? null : item.Id;
+
+    private IReadOnlyList<WorkItemReadModel> ItemsFor(WorkItemStatus status) =>
+        _items.Where(item => item.Status == status).ToArray();
+
+    private static string StatusLabel(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "In progress",
+        WorkItemStatus.AwaitingReview => "Awaiting review",
+        _ => status.ToString()
+    };
+
+    private static string FormatError(CylonApiException exception)
+    {
+        var details = exception.Detail is null ? "" : $" {exception.Detail}";
+        var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
+        return $"{exception.Message} [{exception.Code}].{details}{trace}";
+    }
+}

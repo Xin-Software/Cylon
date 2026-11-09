@@ -59,6 +59,39 @@ public sealed class CylonApiClientTests
     }
 
     [Fact]
+    public async Task ListAllWorkItems_FetchesEveryApiPage()
+    {
+        var requests = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            requests.Add(request.RequestUri!.PathAndQuery);
+            var itemId = requests.Count == 1
+                ? "11111111-1111-4111-8111-111111111111"
+                : "22222222-2222-4222-8222-222222222222";
+            return JsonResponse($$"""
+                {
+                  "page":{{requests.Count}},"pageSize":100,"totalCount":2,"unfilteredTotalCount":2,"totalPages":2,
+                  "items":[{
+                    "id":"{{itemId}}","parentId":null,"title":"Item {{requests.Count}}","description":"",
+                    "version":1,"status":"backlog","kind":"general","dependencies":[],
+                    "verificationCriteria":[],"createdAt":"2026-11-09T00:00:00Z",
+                    "updatedAt":null,"currentExecutionId":null,"attemptCount":0
+                  }]
+                }
+                """);
+        });
+        var client = new CylonApiClient(http);
+
+        var result = await client.ListAllWorkItemsAsync(null, null);
+
+        Assert.Equal(2, result.TotalCount);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal(
+            ["/api/work-items?page=1&pageSize=100", "/api/work-items?page=2&pageSize=100"],
+            requests);
+    }
+
+    [Fact]
     public async Task FailedMutation_ThrowsAnApiExceptionWithProblemDetails()
     {
         using var http = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
