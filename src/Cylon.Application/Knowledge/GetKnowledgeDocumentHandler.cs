@@ -15,5 +15,6 @@ public sealed class GetKnowledgeDocumentHandler(IKnowledgeCorpusStore corpusStor
             query.Revision,
             query.FirstLine,
             query.LastLine,
+            query.ContinuationToken,
             cancellationToken);
 }

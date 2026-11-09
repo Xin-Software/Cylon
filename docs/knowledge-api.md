@@ -16,6 +16,8 @@ The `X-Cylon-Client` header selects a configured audit actor, but it does not au
 The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
 It returns an `ETag` that contains the selected revision.
 The response marks whether the returned Markdown is complete.
+Range responses include a continuation token bound to the document ID and revision.
+Pass `continuationToken` to read the next range from the same revision.
 
 ## Search and relationships
 

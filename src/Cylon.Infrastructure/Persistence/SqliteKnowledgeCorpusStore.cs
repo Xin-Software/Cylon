@@ -373,6 +373,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         int? revision = null,
         int? firstLine = null,
         int? lastLine = null,
+        string? continuationToken = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -388,6 +389,27 @@ internal sealed class SqliteKnowledgeCorpusStore(
         var current = ReadDocument(reference);
         if (current is null)
             return Task.FromResult(Error.NotFound("Knowledge document", reference)
+                .ToFailureResult<KnowledgeDocumentReadModel>());
+
+        if (continuationToken is not null)
+        {
+            if (firstLine.HasValue
+                || !TryDecodeDocumentContinuation(
+                    continuationToken,
+                    out var tokenDocumentId,
+                    out var tokenRevision,
+                    out var tokenFirstLine))
+                return Task.FromResult(Error.Validation("The knowledge range continuation token is invalid.")
+                    .ToFailureResult<KnowledgeDocumentReadModel>());
+            if (tokenDocumentId != current.Id
+                || (revision.HasValue && revision.Value != tokenRevision))
+                return Task.FromResult(new ConcurrencyError("The knowledge range continuation does not match this document revision.")
+                    .ToFailureResult<KnowledgeDocumentReadModel>());
+            revision = tokenRevision;
+            firstLine = tokenFirstLine;
+        }
+        if (firstLine.HasValue && lastLine.HasValue && lastLine.Value < firstLine.Value)
+            return Task.FromResult(Error.Validation("Knowledge line ranges must be positive and ordered.")
                 .ToFailureResult<KnowledgeDocumentReadModel>());
 
         var snapshot = revision.HasValue
@@ -424,7 +446,9 @@ internal sealed class SqliteKnowledgeCorpusStore(
             complete,
             first,
             last,
-            complete || last >= allLines.Length ? null : (last + 1).ToString(CultureInfo.InvariantCulture),
+            complete || last >= allLines.Length
+                ? null
+                : EncodeDocumentContinuation(snapshot.Id, snapshot.Revision, last + 1),
             snapshot.IndexingState);
         return Task.FromResult(document.ToResult());
     }
@@ -2003,6 +2027,9 @@ internal sealed class SqliteKnowledgeCorpusStore(
     private static string EncodeContinuation(long snapshot, int offset) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}"));
 
+    private static string EncodeDocumentContinuation(Guid documentId, int revision, int nextLine) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"{documentId:N}:{revision}:{nextLine}"));
+
     private static string EncodeSearchContinuation(long snapshot, int offset, string fingerprint) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}:{fingerprint}"));
 
@@ -2062,6 +2089,32 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out offset)
                 && snapshot >= 0
                 && offset >= 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryDecodeDocumentContinuation(
+        string token,
+        out Guid documentId,
+        out int revision,
+        out int nextLine)
+    {
+        documentId = Guid.Empty;
+        revision = 0;
+        nextLine = 0;
+        try
+        {
+            var parts = Encoding.UTF8.GetString(Convert.FromBase64String(token)).Split(':');
+            return parts.Length == 3
+                && Guid.TryParseExact(parts[0], "N", out documentId)
+                && documentId != Guid.Empty
+                && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out revision)
+                && revision > 0
+                && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out nextLine)
+                && nextLine > 0;
         }
         catch (FormatException)
         {

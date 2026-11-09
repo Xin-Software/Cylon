@@ -76,6 +76,7 @@ public interface IKnowledgeCorpusStore
         int? revision = null,
         int? firstLine = null,
         int? lastLine = null,
+        string? continuationToken = null,
         CancellationToken cancellationToken = default);
 
     Task<Result<KnowledgeDocumentPage>> ListAsync(

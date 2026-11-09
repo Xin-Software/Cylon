@@ -162,9 +162,10 @@ internal static class KnowledgeEndpointRegistration
             || string.IsNullOrWhiteSpace(reference)
             || !TryNullableInteger(context, "revision", out var revision)
             || !TryNullableInteger(context, "firstLine", out var firstLine)
-            || !TryNullableInteger(context, "lastLine", out var lastLine))
+            || !TryNullableInteger(context, "lastLine", out var lastLine)
+            || !TryQuery(context, "continuationToken", out var continuation))
             return KnowledgeApiProblems.FromError(context, Error.Validation("Knowledge read query parameters are invalid."));
-        var query = new GetKnowledgeDocumentQuery(reference, revision, firstLine, lastLine);
+        var query = new GetKnowledgeDocumentQuery(reference, revision, firstLine, lastLine, continuation);
         var result = await context.RequestServices.GetRequiredService<IQueryBus>()
             .GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(query, context.RequestAborted);
         if (!result.IsSuccess)

@@ -29,6 +29,19 @@ public sealed class KnowledgeApiTests
         Assert.Equal("concept:domain/work-item-versioning",
             document.RootElement.GetProperty("reference").GetString());
 
+        using var range = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Adomain%2Fwork-item-versioning&firstLine=1&lastLine=2");
+        Assert.Equal(HttpStatusCode.OK, range.StatusCode);
+        using var rangeJson = await JsonDocument.ParseAsync(await range.Content.ReadAsStreamAsync());
+        var rangeContinuation = rangeJson.RootElement.GetProperty("continuationToken").GetString();
+        Assert.NotNull(rangeContinuation);
+        using var nextRange = await client.GetAsync(
+            $"/api/knowledge/documents/by-reference?reference=concept%3Adomain%2Fwork-item-versioning&continuationToken={Uri.EscapeDataString(rangeContinuation!)}");
+        Assert.Equal(HttpStatusCode.OK, nextRange.StatusCode);
+        using var nextRangeJson = await JsonDocument.ParseAsync(await nextRange.Content.ReadAsStreamAsync());
+        Assert.Equal(3, nextRangeJson.RootElement.GetProperty("firstLine").GetInt32());
+        Assert.Equal(1, nextRangeJson.RootElement.GetProperty("revision").GetInt32());
+
         using var firstPage = await client.GetAsync("/api/knowledge/documents?pageSize=1");
         using var firstJson = await JsonDocument.ParseAsync(await firstPage.Content.ReadAsStreamAsync());
         var continuation = firstJson.RootElement.GetProperty("continuationToken").GetString();

@@ -48,7 +48,7 @@ The projections do not change ownership of those repository files.
 The importer validates frontmatter with YamlDotNet.
 Central package versions live in `src/Directory.Packages.props`.
 
-The API supports snapshot-bound browsing and search, complete reads, revision reads, literal search, and FTS5 keyword search.
+The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
 Relationship reads preserve evidence references and revisions.
 Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.

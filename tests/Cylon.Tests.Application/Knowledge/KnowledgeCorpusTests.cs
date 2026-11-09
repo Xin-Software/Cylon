@@ -115,6 +115,76 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task DocumentRangeContinuation_UsesTheOriginalRevisionAfterAnUpdate()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var now = DateTimeOffset.UtcNow;
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/range-continuation",
+                "# Original\nold-2\nold-3\nold-4\nold-5",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(Guid.NewGuid(), now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        var firstPage = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                FirstLine: 1,
+                LastLine: 2));
+        Assert.True(firstPage.IsSuccess, firstPage.Error?.ToString());
+        Assert.Equal(1, firstPage.Value!.Revision);
+        Assert.Equal("# Original\nold-2", firstPage.Value.Markdown);
+        Assert.NotNull(firstPage.Value.ContinuationToken);
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value!.Id,
+                1,
+                "# Updated\nnew-2\nnew-3\nnew-4\nnew-5",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+        var secondPage = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(secondPage.IsSuccess, secondPage.Error?.ToString());
+        Assert.Equal(1, secondPage.Value!.Revision);
+        Assert.Equal(3, secondPage.Value.FirstLine);
+        Assert.Equal("old-3\nold-4\nold-5", secondPage.Value.Markdown);
+
+        var mismatchedRevision = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                Revision: 2,
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(mismatchedRevision.IsFailure);
+
+        var malformedToken = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                ContinuationToken: "not-a-token"));
+        Assert.True(malformedToken.IsFailure);
+
+        var invalidRange = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                LastLine: 2,
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(invalidRange.IsFailure);
+    }
+
+    [Fact]
     public async Task ConceptWrite_RollsBackDocumentHistoryAuditAndIndexingTogether()
     {
         using var database = new SqliteTestDatabase();

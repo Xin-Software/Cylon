@@ -11,7 +11,8 @@ public sealed record GetKnowledgeDocumentQuery(
     string Reference,
     int? Revision = null,
     int? FirstLine = null,
-    int? LastLine = null) : IQuery<KnowledgeDocumentReadModel>;
+    int? LastLine = null,
+    string? ContinuationToken = null) : IQuery<KnowledgeDocumentReadModel>;
 
 public sealed record ListKnowledgeDocumentsQuery(
     string? PathPrefix = null,
