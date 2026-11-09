@@ -62,6 +62,7 @@ See [cli-todo.md](cli-todo.md) for verified acceptance criteria.
 ### Approved Task 3 behavior
 
 - `status` reports whether the repository is initialized, whether its API is running, and the address when healthy.
+- `status` and `stop` report an error when the repository is not initialized.
 - An initialized repository with no running API is a successful status result.
 - A live process that fails health or ownership checks produces an error. The command keeps uncertain state.
 - `stop` succeeds when no API is running.

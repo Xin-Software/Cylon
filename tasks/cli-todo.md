@@ -53,6 +53,7 @@ Verify the work item API through the reported address.
 
 **Acceptance criteria:**
 - [ ] `status` reports initialization and API state. It reports the address only for a live process with matching start time and token-verified health.
+- [ ] `status` and `stop` report an error when the repository is not initialized.
 - [ ] `status` succeeds when the repository is initialized but the API is stopped. It reports an error and preserves state when a live process is unresponsive or ownership is uncertain.
 - [ ] `stop` succeeds when the API is already stopped. It preserves the database.
 - [ ] `stop` verifies process identity and token health before requesting graceful shutdown. It never force-kills.
