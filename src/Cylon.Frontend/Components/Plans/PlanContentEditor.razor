@@ -1,0 +1,65 @@
+<MudGrid Spacing="2">
+    <MudItem xs="12">
+        <MudTextField T="string"
+                      Label="Title"
+                      Variant="Variant.Outlined"
+                      Value="@TitleDraft"
+                      ValueChanged="TitleDraftChanged"
+                      Disabled="@(!CanEdit)" />
+        <MudButton Class="mt-2"
+                   Color="Color.Primary"
+                   Variant="Variant.Outlined"
+                   Disabled="@(!CanEdit || Busy || !TitleDirty)"
+                   OnClick="SaveTitle">
+            Save title
+        </MudButton>
+    </MudItem>
+    <MudItem xs="12">
+        <MudTextField T="string"
+                      Label="Plan body"
+                      Variant="Variant.Outlined"
+                      Lines="8"
+                      Value="@BodyDraft"
+                      ValueChanged="BodyDraftChanged"
+                      Disabled="@(!CanEdit)" />
+        <MudButton Class="mt-2"
+                   Color="Color.Primary"
+                   Variant="Variant.Outlined"
+                   Disabled="@(!CanEdit || Busy || !BodyDirty)"
+                   OnClick="SaveBody">
+            Save body
+        </MudButton>
+    </MudItem>
+</MudGrid>
+
+@code {
+    [Parameter]
+    public string TitleDraft { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<string> TitleDraftChanged { get; set; }
+
+    [Parameter]
+    public string BodyDraft { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<string> BodyDraftChanged { get; set; }
+
+    [Parameter]
+    public bool CanEdit { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public bool TitleDirty { get; set; }
+
+    [Parameter]
+    public bool BodyDirty { get; set; }
+
+    [Parameter]
+    public EventCallback SaveTitle { get; set; }
+
+    [Parameter]
+    public EventCallback SaveBody { get; set; }
+}

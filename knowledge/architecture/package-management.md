@@ -35,9 +35,9 @@ Library projects set explicit `Version` attributes on each package reference.[^f
 | Package                                            | Version | Used now |
 |----------------------------------------------------|---------|----------|
 | `FluentValidation`                                 | 12.2.0  | Yes, by `Cylon.Domain` |
-| `Microsoft.AspNetCore.Components.WebAssembly`      | 10.0.14 | No       |
-| `Microsoft.AspNetCore.Components.WebAssembly.Server` | 10.0.14 | No     |
-| `MudBlazor`                                        | 9.12.0  | No       |
+| `Microsoft.AspNetCore.Components.WebAssembly`      | 10.0.14 | Yes      |
+| `Microsoft.AspNetCore.Components.WebAssembly.Server` | 10.0.14 | Yes      |
+| `MudBlazor`                                        | 9.12.0  | Yes      |
 | `Microsoft.AspNetCore.OpenApi`                     | 10.0.14 | Yes      |
 | `Scalar.AspNetCore`                                | 2.18.7  | No       |
 | `Microsoft.EntityFrameworkCore`                    | 10.0.14 | Yes      |
@@ -68,7 +68,6 @@ The test project uses `WebApplicationFactory` with xUnit.
 The following unused packages still suggest possible future work.
 This is an inference, not a documented decision.
 
-* Blazor WebAssembly with MudBlazor components.
 * Scalar API reference UI.
 * Aspire orchestration, Playwright browser tests, and SQL Server Testcontainers.
 

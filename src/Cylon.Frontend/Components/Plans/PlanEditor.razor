@@ -1,0 +1,366 @@
+@using System.Net
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<MudStack Spacing="3">
+    <MudButton Variant="Variant.Text"
+               Color="Color.Inherit"
+               StartIcon="@Icons.Material.Outlined.ArrowBack"
+               Disabled="@_saving"
+               OnClick="Back">
+        Back to plans
+    </MudButton>
+
+    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+        <MudStack Spacing="2">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                <MudText Typo="Typo.h4" Class="page-heading">@_plan.Title</MudText>
+                <MudChip T="string" Size="Size.Small" Color="@StatusColor(_plan.Status)" Variant="Variant.Outlined">
+                    @StatusLabel(_plan.Status)
+                </MudChip>
+            </MudStack>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    REVISION <span class="technical-value">@_plan.Revision</span>
+                </MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    VERSION <span class="technical-value">@_plan.Version</span>
+                </MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    CHECKLIST <span class="technical-value">@CheckedCount / @_plan.Checklist.Length</span>
+                </MudText>
+            </MudStack>
+            @if (_plan.Checklist.Length > 0)
+            {
+                <MudProgressLinear Value="@Progress" Color="Color.Success" aria-label="Checklist progress" />
+            }
+        </MudStack>
+    </MudPaper>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_error
+            @if (_conflict || _refreshRequired)
+            {
+                <MudButton Color="Color.Inherit" Disabled="@_saving" OnClick="ReloadAsync">
+                    Reload latest plan
+                </MudButton>
+            }
+        </MudAlert>
+    }
+    @if (_success is not null)
+    {
+        <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" role="status">@_success</MudAlert>
+    }
+
+    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="page-heading">PLAN CONTENT</MudText>
+        @if (IsTerminal)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Closed and abandoned plans are read-only.
+            </MudText>
+        }
+        <PlanContentEditor TitleDraft="@_titleDraft"
+                           TitleDraftChanged="SetTitleDraft"
+                           BodyDraft="@_bodyDraft"
+                           BodyDraftChanged="SetBodyDraft"
+                           CanEdit="@CanEdit"
+                           Busy="@_saving"
+                           TitleDirty="@(_titleDraft != _plan.Title)"
+                           BodyDirty="@(_bodyDraft != _plan.Body)"
+                           SaveTitle="SaveTitleAsync"
+                           SaveBody="SaveBodyAsync" />
+    </MudPaper>
+
+    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="page-heading">CHECKLIST</MudText>
+        <PlanChecklistEditor Plan="@_plan"
+                             Drafts="@_checklistDrafts"
+                             NewItemDraft="@_newChecklistDraft"
+                             NewItemDraftChanged="SetNewChecklistDraft"
+                             CanEdit="@CanEdit"
+                             Busy="@_saving"
+                             Add="AddChecklistItemAsync"
+                             DraftChanged="SetChecklistDraft"
+                             SaveText="SaveChecklistItemAsync"
+                             Remove="RemoveChecklistItemAsync"
+                             SetChecked="SetPlanChecklistItemCheckedAsync"
+                             Move="MoveChecklistItemAsync" />
+    </MudPaper>
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public Versioned<PlanReadModel> InitialPlan { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<PlanReadModel> OnPlanUpdated { get; set; }
+
+    [Parameter]
+    public EventCallback Back { get; set; }
+
+    private PlanReadModel _plan = default!;
+    private string _etag = "";
+    private string _titleDraft = "";
+    private string _bodyDraft = "";
+    private string _newChecklistDraft = "";
+    private readonly Dictionary<Guid, string> _checklistDrafts = [];
+    private bool _saving;
+    private bool _conflict;
+    private bool _refreshRequired;
+    private string? _error;
+    private string? _success;
+
+    protected override void OnInitialized() => SetPlan(InitialPlan, true);
+
+    private bool IsTerminal => _plan.Status is PlanStatus.Closed or PlanStatus.Abandoned;
+    private bool CanEdit => !IsTerminal && !_refreshRequired;
+    private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
+    private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
+
+    private Task SetTitleDraft(string value)
+    {
+        _titleDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetBodyDraft(string value)
+    {
+        _bodyDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetNewChecklistDraft(string value)
+    {
+        _newChecklistDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetChecklistDraft(ChecklistItemTextChange change)
+    {
+        _checklistDrafts[change.ItemId] = change.Text;
+        return Task.CompletedTask;
+    }
+
+    private Task SaveTitleAsync()
+    {
+        var title = _titleDraft;
+        return RunMutationAsync(
+            () => Api.SetPlanTitleAsync(_plan.Id, title, _plan.Revision, _etag),
+            savedTitle: true);
+    }
+
+    private Task SaveBodyAsync()
+    {
+        var body = _bodyDraft;
+        return RunMutationAsync(
+            () => Api.SetPlanBodyAsync(_plan.Id, body, _plan.Revision, _etag),
+            savedBody: true);
+    }
+
+    private Task AddChecklistItemAsync(string text)
+    {
+        var submittedText = text;
+        return RunMutationAsync(
+            () => Api.AddPlanChecklistItemAsync(_plan.Id, submittedText, _plan.Revision, _etag),
+            savedNewChecklistText: true);
+    }
+
+    private Task SaveChecklistItemAsync(ChecklistItemTextChange change) =>
+        RunMutationAsync(
+            () => Api.EditPlanChecklistItemAsync(
+                _plan.Id, change.ItemId, change.Text, _plan.Revision, _etag),
+            savedChecklistItemId: change.ItemId);
+
+    private Task RemoveChecklistItemAsync(Guid itemId) =>
+        RunMutationAsync(
+            () => Api.RemovePlanChecklistItemAsync(_plan.Id, itemId, _plan.Revision, _etag),
+            removedChecklistItemId: itemId);
+
+    private Task SetPlanChecklistItemCheckedAsync(ChecklistItemStateChange change) =>
+        RunMutationAsync(
+            () => Api.SetPlanChecklistItemCheckedAsync(
+                _plan.Id, change.ItemId, change.IsChecked, _plan.Revision, _etag));
+
+    private async Task MoveChecklistItemAsync(ChecklistItemMove move)
+    {
+        var items = _plan.Checklist.ToList();
+        var index = items.FindIndex(item => item.Id == move.ItemId);
+        var destination = index + move.Direction;
+        if (index < 0 || destination < 0 || destination >= items.Count)
+            return;
+
+        (items[index], items[destination]) = (items[destination], items[index]);
+        await RunMutationAsync(
+            () => Api.ReorderPlanChecklistAsync(
+                _plan.Id, items.Select(item => item.Id).ToArray(), _plan.Revision, _etag));
+    }
+
+    private async Task RunMutationAsync(
+        Func<Task> mutation,
+        bool savedTitle = false,
+        bool savedBody = false,
+        bool savedNewChecklistText = false,
+        Guid? savedChecklistItemId = null,
+        Guid? removedChecklistItemId = null)
+    {
+        var previousPlan = _plan;
+        var titleBefore = _titleDraft;
+        var bodyBefore = _bodyDraft;
+        var newChecklistBefore = _newChecklistDraft;
+        var checklistBefore = new Dictionary<Guid, string>(_checklistDrafts);
+        _saving = true;
+        _error = null;
+        _conflict = false;
+        _success = null;
+
+        try
+        {
+            await mutation();
+        }
+        catch (CylonApiException exception)
+        {
+            ShowMutationError(exception);
+            _saving = false;
+            return;
+        }
+        catch (HttpRequestException)
+        {
+            _error = "The API could not be reached. Your unsaved input remains unchanged.";
+            _saving = false;
+            return;
+        }
+
+        try
+        {
+            var latest = await Api.GetPlanAsync(previousPlan.Id);
+            _plan = latest.Value;
+            _etag = latest.ETag;
+            var titleWasDirty = titleBefore != previousPlan.Title;
+            var bodyWasDirty = bodyBefore != previousPlan.Body;
+            if (_titleDraft == titleBefore && (!titleWasDirty || savedTitle))
+                _titleDraft = _plan.Title;
+            if (_bodyDraft == bodyBefore && (!bodyWasDirty || savedBody))
+                _bodyDraft = _plan.Body;
+            ReconcileChecklistDrafts(previousPlan, checklistBefore, savedChecklistItemId);
+            if (savedNewChecklistText && _newChecklistDraft == newChecklistBefore)
+                _newChecklistDraft = "";
+            if (removedChecklistItemId is not null)
+                _checklistDrafts.Remove(removedChecklistItemId.Value);
+
+            _success = "Changes saved. The latest plan version is loaded.";
+            await OnPlanUpdated.InvokeAsync(_plan);
+        }
+        catch (CylonApiException exception)
+        {
+            _refreshRequired = true;
+            _error = $"The change succeeded, but the latest plan could not be loaded. Reload before editing again. {FormatError(exception)}";
+        }
+        catch (HttpRequestException)
+        {
+            _refreshRequired = true;
+            _error = "The change succeeded, but the latest plan could not be loaded. Reload before editing again.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void ReconcileChecklistDrafts(
+        PlanReadModel previousPlan,
+        IReadOnlyDictionary<Guid, string> checklistBefore,
+        Guid? savedChecklistItemId)
+    {
+        var latestIds = _plan.Checklist.Select(item => item.Id).ToHashSet();
+        foreach (var removedId in _checklistDrafts.Keys.Where(id => !latestIds.Contains(id)).ToArray())
+            _checklistDrafts.Remove(removedId);
+
+        var previousItems = previousPlan.Checklist.ToDictionary(item => item.Id, item => item.Text);
+        foreach (var item in _plan.Checklist)
+        {
+            if (!_checklistDrafts.TryGetValue(item.Id, out var currentDraft))
+            {
+                _checklistDrafts[item.Id] = item.Text;
+                continue;
+            }
+
+            var original = previousItems.GetValueOrDefault(item.Id);
+            var draftBefore = checklistBefore.GetValueOrDefault(item.Id);
+            var wasDirty = draftBefore is not null && draftBefore != original;
+            var wasEditedHere = savedChecklistItemId == item.Id;
+            if (currentDraft == draftBefore && (!wasDirty || wasEditedHere))
+                _checklistDrafts[item.Id] = item.Text;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _saving = true;
+        _error = null;
+        try
+        {
+            SetPlan(await Api.GetPlanAsync(_plan.Id), true);
+            _refreshRequired = false;
+            _conflict = false;
+            _success = "The latest plan version is loaded. Unsaved fields were replaced.";
+            await OnPlanUpdated.InvokeAsync(_plan);
+        }
+        catch (CylonApiException exception)
+        {
+            _error = FormatError(exception);
+        }
+        catch (HttpRequestException)
+        {
+            _error = "The API could not be reached. Your current input remains unchanged.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void SetPlan(Versioned<PlanReadModel> plan, bool resetDrafts)
+    {
+        _plan = plan.Value;
+        _etag = plan.ETag;
+        if (!resetDrafts)
+            return;
+
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _newChecklistDraft = "";
+        _checklistDrafts.Clear();
+        foreach (var item in _plan.Checklist)
+            _checklistDrafts[item.Id] = item.Text;
+    }
+
+    private void ShowMutationError(CylonApiException exception)
+    {
+        _conflict = exception.StatusCode == HttpStatusCode.PreconditionFailed
+            || exception.Code == "stale_version";
+        _error = _conflict
+            ? $"Conflict: the plan changed on the server. No local input was overwritten. {FormatError(exception)}"
+            : $"{FormatError(exception)} Your unsaved input remains unchanged.";
+    }
+
+    private static string FormatError(CylonApiException exception)
+    {
+        var detail = exception.Detail is null ? "" : $" {exception.Detail}";
+        var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
+        return $"{exception.Message} [{exception.Code}].{detail}{trace}";
+    }
+
+    private static string StatusLabel(PlanStatus status) => status.ToString();
+
+    private static Color StatusColor(PlanStatus status) => status switch
+    {
+        PlanStatus.Agreed => Color.Success,
+        PlanStatus.Closed => Color.Info,
+        PlanStatus.Abandoned => Color.Warning,
+        _ => Color.Primary
+    };
+}

@@ -92,6 +92,79 @@ public sealed class CylonApiClientTests
     }
 
     [Fact]
+    public async Task ListPlans_UsesSelectedStatusAndExplicitPage()
+    {
+        CapturedRequest? captured = null;
+        using var http = CreateHttpClient(request =>
+        {
+            captured = Capture(request);
+            return JsonResponse("""
+                {
+                  "page":2,"pageSize":25,"totalCount":26,"totalPages":2,
+                  "items":[{
+                    "id":"11111111-1111-4111-8111-111111111111","title":"Plan","body":"",
+                    "checklist":[],"status":"agreed","version":8,"revision":4,
+                    "agreedRevision":4,"agreedBy":null,"agreedAt":null,
+                    "createdAt":"2026-11-09T00:00:00Z","updatedAt":null
+                  }]
+                }
+                """);
+        });
+        var client = new CylonApiClient(http);
+
+        var page = await client.ListPlansAsync(PlanStatus.Agreed, 2);
+
+        Assert.Equal("/api/plans?page=2&pageSize=25&status=agreed", captured!.Path);
+        Assert.Equal(2, page.Page);
+        Assert.Equal(2, page.TotalPages);
+        Assert.Equal(PlanStatus.Agreed, Assert.Single(page.Items).Status);
+    }
+
+    [Fact]
+    public async Task ChecklistMutations_SendExpectedRevisionAndQuotedEtag()
+    {
+        var requests = new List<CapturedRequest>();
+        using var http = CreateHttpClient(request =>
+        {
+            requests.Add(Capture(request));
+            return JsonResponse("""{"id":"11111111-1111-4111-8111-111111111111"}""");
+        });
+        var client = new CylonApiClient(http);
+        var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var itemId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var actions = new Func<Task>[]
+        {
+            () => client.SetPlanBodyAsync(planId, "Body", 4, "\"8\""),
+            () => client.AddPlanChecklistItemAsync(planId, "New item", 4, "\"8\""),
+            () => client.EditPlanChecklistItemAsync(planId, itemId, "Edited item", 4, "\"8\""),
+            () => client.RemovePlanChecklistItemAsync(planId, itemId, 4, "\"8\""),
+            () => client.ReorderPlanChecklistAsync(planId, [itemId], 4, "\"8\""),
+            () => client.SetPlanChecklistItemCheckedAsync(planId, itemId, true, 4, "\"8\"")
+        };
+
+        foreach (var action in actions)
+            await action();
+
+        Assert.Equal(6, requests.Count);
+        Assert.All(requests, request =>
+        {
+            Assert.Equal("browser", request.Headers["X-Cylon-Client"]);
+            Assert.Equal("\"8\"", request.Headers["If-Match"]);
+            Assert.Contains("\"expectedRevision\":4", request.Body, StringComparison.Ordinal);
+        });
+        Assert.Equal(
+            [
+                "/api/plans/11111111-1111-4111-8111-111111111111/body",
+                "/api/plans/11111111-1111-4111-8111-111111111111/checklist",
+                "/api/plans/11111111-1111-4111-8111-111111111111/checklist/22222222-2222-4222-8222-222222222222",
+                "/api/plans/11111111-1111-4111-8111-111111111111/checklist/22222222-2222-4222-8222-222222222222",
+                "/api/plans/11111111-1111-4111-8111-111111111111/checklist/order",
+                "/api/plans/11111111-1111-4111-8111-111111111111/checklist/22222222-2222-4222-8222-222222222222/checked"
+            ],
+            requests.Select(request => request.Path));
+    }
+
+    [Fact]
     public async Task FailedMutation_ThrowsAnApiExceptionWithProblemDetails()
     {
         using var http = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.PreconditionFailed)

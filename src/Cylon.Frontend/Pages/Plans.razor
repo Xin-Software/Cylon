@@ -1,0 +1,271 @@
+@page "/plans"
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Plans
+@inject CylonApiClient Api
+
+<PageTitle>Plans | Cylon</PageTitle>
+
+@if (_selectedPlan is not null)
+{
+    <PlanEditor @key="_selectedPlan.Value.Id"
+                InitialPlan="@_selectedPlan"
+                OnPlanUpdated="UpdatePlan"
+                Back="BackToList" />
+}
+else if (_selectedId is not null)
+{
+    <MudStack Spacing="3">
+        <MudButton Variant="Variant.Text" Color="Color.Inherit" StartIcon="@Icons.Material.Outlined.ArrowBack" OnClick="BackToList">
+            Back to plans
+        </MudButton>
+        @if (_detailLoading)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" aria-busy="true">
+                Loading plan details.
+                <MudProgressLinear Indeterminate="true" Color="Color.Info" />
+            </MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+                @_detailError
+                <MudButton Color="Color.Inherit" OnClick="@(() => SelectPlanAsync(_selectedId.Value))">
+                    Retry
+                </MudButton>
+            </MudAlert>
+        }
+    </MudStack>
+}
+else
+{
+    <MudStack Spacing="3">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+            <MudText Typo="Typo.h4" Class="page-heading">PLANS</MudText>
+            @if (!_loading && _listError is null)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@_totalCount PLANS</MudText>
+            }
+        </MudStack>
+
+        <MudSelect T="PlanStatus?"
+                   Label="Plan status filter"
+                   Variant="Variant.Outlined"
+                   Dense="true"
+                   Value="@_statusFilter"
+                   ValueChanged="ChangeStatusAsync">
+            <MudSelectItem T="PlanStatus?" Value="@((PlanStatus?)null)">All plans</MudSelectItem>
+            @foreach (var status in Enum.GetValues<PlanStatus>())
+            {
+                <MudSelectItem T="PlanStatus?" Value="@((PlanStatus?)status)">@status</MudSelectItem>
+            }
+        </MudSelect>
+
+        @if (_loading)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" aria-busy="true">
+                Loading plans.
+                <MudProgressLinear Indeterminate="true" Color="Color.Info" />
+            </MudAlert>
+        }
+        else if (_listError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+                @_listError
+                <MudButton Color="Color.Inherit" OnClick="LoadPageAsync">Retry</MudButton>
+            </MudAlert>
+        }
+        else if (_plans.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                No plans match the selected status.
+            </MudAlert>
+        }
+        else
+        {
+            <MudStack Spacing="1">
+                @foreach (var plan in _plans)
+                {
+                    var completedCount = plan.Checklist.Count(item => item.IsChecked);
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3 corner-cut">
+                        <MudButton FullWidth="true"
+                                   Variant="Variant.Text"
+                                   Color="Color.Inherit"
+                                   OnClick="@(() => SelectPlanAsync(plan.Id))"
+                                   aria-label="@($"Open plan {plan.Title}")">
+                            <MudGrid Spacing="2" Class="w-100">
+                                <MudItem xs="12" md="6">
+                                    <MudStack AlignItems="AlignItems.Start" Spacing="0">
+                                        <MudText Typo="Typo.subtitle1">@plan.Title</MudText>
+                                        <MudText Typo="Typo.caption" Class="technical-value">@plan.Id</MudText>
+                                    </MudStack>
+                                </MudItem>
+                                <MudItem xs="6" md="2">
+                                    <MudChip T="string" Size="Size.Small" Color="@StatusColor(plan.Status)" Variant="Variant.Outlined">
+                                        @plan.Status
+                                    </MudChip>
+                                </MudItem>
+                                <MudItem xs="6" md="2">
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">REVISION</MudText>
+                                    <MudText Typo="Typo.body2" Class="technical-value">@plan.Revision</MudText>
+                                </MudItem>
+                                <MudItem xs="12" md="2">
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">CHECKLIST</MudText>
+                                    <MudText Typo="Typo.body2" Class="technical-value">
+                                        @completedCount / @plan.Checklist.Length
+                                    </MudText>
+                                </MudItem>
+                            </MudGrid>
+                        </MudButton>
+                    </MudPaper>
+                }
+            </MudStack>
+        }
+
+        @if (!_loading && _listError is null)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">PAGE @_page OF @_totalPages</MudText>
+                <MudStack Row="true" Spacing="1">
+                    <MudButton Variant="Variant.Outlined"
+                               Disabled="@(_page <= 1)"
+                               OnClick="PreviousPageAsync">
+                        Previous
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Disabled="@(_page >= _totalPages)"
+                               OnClick="NextPageAsync">
+                        Next
+                    </MudButton>
+                </MudStack>
+            </MudStack>
+        }
+    </MudStack>
+}
+
+@code {
+    private const int PageSize = 25;
+
+    private IReadOnlyList<PlanReadModel> _plans = [];
+    private Versioned<PlanReadModel>? _selectedPlan;
+    private Guid? _selectedId;
+    private PlanStatus? _statusFilter;
+    private int _page = 1;
+    private int _totalPages = 1;
+    private int _totalCount;
+    private bool _loading = true;
+    private bool _detailLoading;
+    private string? _listError;
+    private string? _detailError;
+
+    protected override Task OnInitializedAsync() => LoadPageAsync();
+
+    private async Task LoadPageAsync()
+    {
+        _loading = true;
+        _listError = null;
+        try
+        {
+            var result = await Api.ListPlansAsync(_statusFilter, _page, PageSize);
+            _plans = result.Items;
+            _totalCount = result.TotalCount;
+            _totalPages = Math.Max(1, result.TotalPages);
+        }
+        catch (CylonApiException exception)
+        {
+            _listError = FormatError(exception);
+        }
+        catch (HttpRequestException)
+        {
+            _listError = "The API could not be reached. Check the local server and retry.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ChangeStatusAsync(PlanStatus? status)
+    {
+        _statusFilter = status;
+        _page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (_page <= 1)
+            return;
+        _page--;
+        await LoadPageAsync();
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (_page >= _totalPages)
+            return;
+        _page++;
+        await LoadPageAsync();
+    }
+
+    private async Task SelectPlanAsync(Guid id)
+    {
+        _selectedId = id;
+        _selectedPlan = null;
+        _detailLoading = true;
+        _detailError = null;
+        try
+        {
+            _selectedPlan = await Api.GetPlanAsync(id);
+        }
+        catch (CylonApiException exception)
+        {
+            _detailError = FormatError(exception);
+        }
+        catch (HttpRequestException)
+        {
+            _detailError = "The API could not be reached. Check the local server and retry.";
+        }
+        finally
+        {
+            _detailLoading = false;
+        }
+    }
+
+    private void UpdatePlan(PlanReadModel updatedPlan)
+    {
+        var plans = _plans.ToList();
+        var index = plans.FindIndex(plan => plan.Id == updatedPlan.Id);
+        if (index >= 0)
+        {
+            plans[index] = updatedPlan;
+            _plans = plans;
+        }
+
+        if (_selectedPlan is not null)
+            _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, _selectedPlan.ETag);
+    }
+
+    private Task BackToList()
+    {
+        _selectedId = null;
+        _selectedPlan = null;
+        _detailError = null;
+        return Task.CompletedTask;
+    }
+
+    private static Color StatusColor(PlanStatus status) => status switch
+    {
+        PlanStatus.Agreed => Color.Success,
+        PlanStatus.Closed => Color.Info,
+        PlanStatus.Abandoned => Color.Warning,
+        _ => Color.Primary
+    };
+
+    private static string FormatError(CylonApiException exception)
+    {
+        var detail = exception.Detail is null ? "" : $" {exception.Detail}";
+        var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
+        return $"{exception.Message} [{exception.Code}].{detail}{trace}";
+    }
+}

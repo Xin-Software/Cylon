@@ -10,6 +10,9 @@ sources:
   - id: config
     resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
     title: Loopback binding and local configuration
+  - id: frontend-host
+    resource: ../../src/Cylon.Api/Program.cs
+    title: WebAssembly asset and route hosting
   - id: boundary
     resource: ../../src/Cylon.Api/LocalApiBoundaryMiddleware.cs
     title: Host, origin, content type, and error middleware
@@ -37,6 +40,10 @@ It registers SQLite persistence and audit event handling.
 The API maps work item and plan features explicitly.
 Each route has a separate endpoint file.
 OpenAPI remains available at `/openapi/v1.json`, including in Production.
+The host serves the Blazor WebAssembly application from the same origin.
+An API-prefix fallback returns a normalized JSON 404 instead of the frontend shell.
+Known API paths with unsupported methods retain normalized JSON 405 responses.
+Static asset responses pass through without buffering, after the loopback host check.
 
 Endpoints import messages, supporting DTOs, and enums from `Cylon.Application.Contracts.WorkItems`.
 Their definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.

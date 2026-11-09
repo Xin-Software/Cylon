@@ -1,0 +1,47 @@
+---
+type: Architecture Pattern
+title: Cylon frontend
+description: Same-origin Blazor WebAssembly application, API client, and page behaviors.
+tags: [architecture, frontend, blazor, api]
+sources:
+  - id: frontend-project
+    resource: ../../src/Cylon.Frontend/Cylon.Frontend.csproj
+    title: Cylon.Frontend project
+  - id: frontend-api
+    resource: ../../src/Cylon.Frontend/Api/CylonApiClient.cs
+    title: Typed API client
+  - id: work-items-page
+    resource: ../../src/Cylon.Frontend/Pages/WorkItems.razor
+    title: Work Items page
+  - id: plans-page
+    resource: ../../src/Cylon.Frontend/Pages/Plans.razor
+    title: Plans page
+  - id: plan-editor
+    resource: ../../src/Cylon.Frontend/Components/Plans/PlanEditor.razor
+    title: Plan editor
+---
+
+# Hosting and shell
+
+`Cylon.Api` serves the WebAssembly application from the same origin.
+The API host maps unknown `/api` paths to JSON 404 responses before the frontend fallback.
+The loopback host check runs before static assets pass through without response buffering.
+The shell uses one dark `MudTheme` for palette and typography.
+
+# Work Items
+
+The Work Items page filters status and kind through `/api/work-items`.
+The typed client requests every API page before the board displays results.
+The board groups items by status in the domain's lifecycle order.
+Selecting an item expands its description, dependencies, verification criteria, and record values.
+The page does not expose work-item mutations.
+
+# Plans
+
+The Plans page uses API page controls and a status filter.
+Selecting a row loads its authoritative detail and quoted ETag.
+Title, body, and checklist mutations send `X-Cylon-Client: browser`, `If-Match`, and `expectedRevision`.
+Each successful mutation reloads authoritative plan state and its ETag.
+Failed mutations retain current drafts.
+Stale-version failures require an explicit reload before users can retry.
+Closed and abandoned plans disable all mutation controls.

@@ -22,6 +22,9 @@ sources:
   - id: api-csproj
     resource: ../../src/Cylon.Api/Cylon.Api.csproj
     title: Cylon.Api project file
+  - id: frontend-csproj
+    resource: ../../src/Cylon.Frontend/Cylon.Frontend.csproj
+    title: Cylon.Frontend project file
   - id: cli-csproj
     resource: ../../src/Cylon.Cli/Cylon.Cli.csproj
     title: Cylon.Cli project file
@@ -47,6 +50,7 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Cylon.Application.Contracts`  | `src/`   | Implemented  | Public messages, responses, DTOs, context, and independent enums. |
 | `Cylon.Infrastructure`        | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema, including plan snapshots. |
 | `Cylon.Api`                   | `src/`   | Implemented  | Loopback-only work item and plan HTTP endpoints with OpenAPI. |
+| `Cylon.Frontend`              | `src/`   | Implemented  | Blazor WebAssembly interface served by `Cylon.Api`.      |
 | `Cylon.Cli`                    | `src/`   | Implemented  | Repository-local `init` command.                          |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
@@ -64,7 +68,10 @@ Cylon.Tests.Application ──► Cylon.Application ──► Cylon.Domain ─�
 Cylon.Tests.Domain ───────────────────────────────────────► Cylon.Domain
 Cylon.Application ──► Cylon.Application.Contracts ──► Xin.Libs.Framework
 Cylon.Api ──► Cylon.Application, Cylon.Domain, Cylon.Infrastructure, Xin.Libs.Framework
+Cylon.Api ──► Cylon.Frontend (static web assets and WebAssembly host)
+Cylon.Frontend ──► Cylon.Application.Contracts
 Cylon.Tests.Api ──► Cylon.Api
+Cylon.Tests.Frontend ──► Cylon.Frontend
 Cylon.Cli ──► Cylon.Infrastructure ──► Cylon.Application, Cylon.Domain, Xin.Libs.Framework
 Cylon.Tests.Cli ──► Cylon.Cli
 ```
@@ -79,7 +86,10 @@ Cylon.Tests.Cli ──► Cylon.Cli
 * `Cylon.Tests.Application` references the application, domain, and infrastructure projects.
 * The application tests reference `Microsoft.Extensions.DependencyInjection` to run the real framework command bus and middleware.
 * `Cylon.Api` registers application handlers, SQLite persistence, and explicit work item endpoints.
+* `Cylon.Api` serves the `Cylon.Frontend` WebAssembly assets and routes client paths to its shell.
+* `Cylon.Frontend` uses public contract read models and calls its same-origin API.
 * `Cylon.Tests.Api` uses `WebApplicationFactory` and isolated SQLite database files.
+* `Cylon.Tests.Frontend` verifies typed API paging, problem details, and mutation preconditions.
 * `Cylon.Cli` references `Cylon.Infrastructure` for versioned SQLite database initialization.
 * `Cylon.Tests.Cli` uses temporary Git repositories and linked worktrees.
 
@@ -103,6 +113,7 @@ Domain files do not need to import these namespaces.
 [^domain-csproj]: Cylon.Domain project file
 [^framework-csproj]: Xin.Libs.Framework project file
 [^api-csproj]: Cylon.Api project file
+[^frontend-csproj]: Cylon.Frontend project file
 [^api-tests-csproj]: Cylon.Tests.Api project file
 [^cli-csproj]: Cylon.Cli project file
 [^cli-tests-csproj]: Cylon.Tests.Cli project file
