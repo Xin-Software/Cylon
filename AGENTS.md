@@ -1,5 +1,7 @@
 # General
+
 Write all responses in ASD-STE100 simplified technical english.
+
 Rules:
  - Use the active voice.
  - Keep sentences to 20 words or fewer.
@@ -7,14 +9,65 @@ Rules:
  - Write one instruction per sentence.
  - Write only one topic per paragraph.
 
-# Execution
-## Repository knowledge
+
+# Knowledge
 
 Read `knowledge/index.md` before work on this repository.
 Read the concepts that apply to the task.
 Check their sources against the current code before using their claims.
 Update affected concepts when your changes alter their rules or code locations.
 Keep agent knowledge in `knowledge/` and human documentation in `docs/`.
+
+
+# Delegation
+
+**Separate planning, implementation, and review. Always use isolated agents and worktrees.**
+
+## Coordination
+
+The primary agent acts as the coordinator.
+
+- Discuss requirements and agree on a plan before implementation.
+- Define clear, verifiable success criteria.
+- Delegate implementation to a subagent with a fresh context.
+- Provide only the approved plan and necessary context.
+- Do not implement code directly.
+
+## Implementation
+
+**Every implementation agent must use its own Git worktree and branch.**
+
+- Create or assign a dedicated worktree before making changes.
+- Never modify the coordinator's working tree.
+- Follow the approved plan and repository instructions.
+- Make minimal changes and run relevant tests.
+- Delegate an independent review to a fresh subagent.
+
+## Review
+
+**Every implementation must pass independent review.**
+
+- Review the actual changes against the original success criteria.
+- Check correctness, completeness, and test results.
+- Do not modify code during review.
+- Report PASS or FAIL with concise findings.
+- On failure, the implementer must correct the issues and request another fresh review.
+- Repeat until the review passes or progress becomes blocked.
+
+## Completion
+
+- Report only the final status, change summary, and verification results to the coordinator.
+- Report blockers when the agent cannot make progress.
+- Integrate changes only after a successful review.
+- Remove temporary worktrees after integration.
+
+## Harness Independence
+
+Use the available delegation tools without assuming a specific agent harness.
+If nested delegation is unavailable, the coordinator must arrange the independent review.
+Never substitute self-review for independent verification.
+
+# Implementation
 
 ## 1. Think Before Coding
 

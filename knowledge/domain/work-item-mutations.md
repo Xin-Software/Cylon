@@ -44,7 +44,8 @@ The domain does not obtain the current time itself.
 
 # Operations
 
-All operations return `Result<(WorkItem, Event[])>`.[^mutations]
+These item-only operations return `Result<(WorkItem, Event[])>`.[^mutations]
+Decomposition also returns the created child items. See [work item decomposition](work-item-decomposition.md).
 No-op mutations return the same item and an empty event array.
 They do not change `UpdatedAt` or `Version`.
 `Done` and `Cancelled` items reject all mutations, including no-ops.
@@ -66,6 +67,8 @@ Criterion IDs must be nonempty and unique within the item.
 
 `Block` and `Cancel` require a non-empty reason.
 Their events record the reason and the old and new statuses.
+All content setters reject active executions and pending reviews, including no-op calls.
+The hierarchy overload of `SetDependencies` also rejects combined containment and prerequisite deadlocks.
 These item-only operations do not set `InProgress`, `AwaitingReview`, `Rejected`, or `Done`.
 Separate [execution operations](/domain/work-execution.md) set `InProgress` and `AwaitingReview`.
 They prepare validated states before applying cross-aggregate changes.

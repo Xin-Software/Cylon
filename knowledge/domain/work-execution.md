@@ -20,6 +20,12 @@ sources:
   - id: hydration
     resource: ../../tests/Cylon.Tests.Domain/WorkExecutions/WorkExecutionHydrationTests.cs
     title: WorkExecutionHydrationTests.cs
+  - id: persistence
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkExecutionStore.cs
+    title: SqliteWorkExecutionStore.cs
+  - id: integration
+    resource: ../../tests/Cylon.Tests.Application/WorkExecutions/ExecutionCommandTests.cs
+    title: ExecutionCommandTests.cs
 ---
 
 # State
@@ -110,8 +116,30 @@ Use the start operation to create new attempts.
 
 See [execution documentation](../../docs/work-executions.md) and [item lifecycle](/domain/work-item-status-lifecycle.md).
 
+# Application persistence
+
+`StartWorkExecutionCommand` accepts an item ID, explicit provider and model, and a mutation context.[^integration]
+`CompleteWorkExecutionCommand` accepts item and execution IDs, outcome, summary, and mutation context.
+Both handlers load the authoritative actor instead of accepting caller-supplied actor flags.
+Start loads every declared dependency and requires an active actor.
+Completion preserves the domain rule that a deactivated owner can settle an existing attempt.
+The host must authenticate the context actor; an actor ID alone provides no authentication.
+
+Schema version 2 adds execution, actor, and profile stores through `AddSqlitePersistence`.[^persistence]
+The version 1 migration preserves existing item and audit rows.
+The stores use the same [SQLite unit of work](/framework/unit-of-work.md).
+Execution saves require loaded-instance provenance and compare the expected version and payload.
+They permit completion changes only.
+Completed rows reject updates, and all execution rows reject deletes or replacement inserts.
+Actor and profile provisioning commands publish factory events within the same transaction.
+Start and completion publish execution and item events within that transaction.
+Direct store writes do not create audit records automatically.
+Review storage remains outside this integration.
+
 [^exec]: WorkExecution.cs
 [^operations]: WorkExecutionOperations.cs
 [^events]: WorkExecutionEvents.cs
 [^tests]: WorkExecutionTests.cs
 [^hydration]: WorkExecutionHydrationTests.cs
+[^persistence]: SqliteWorkExecutionStore.cs
+[^integration]: ExecutionCommandTests.cs

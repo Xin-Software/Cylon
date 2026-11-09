@@ -68,6 +68,7 @@ internal sealed class SqliteDatabase
         }
         if (version == 1)
         {
+            ValidateSchema(command, 1);
             command.CommandText = """
                 CREATE TABLE agent_profiles (
                     id TEXT PRIMARY KEY NOT NULL,
@@ -102,11 +103,207 @@ internal sealed class SqliteDatabase
                 PRAGMA user_version = 2;
                 """;
             command.ExecuteNonQuery();
+            version = 2;
         }
-        else if (version != 2)
+        if (version == 2)
+        {
+            ValidateSchema(command, 2);
+            command.CommandText = """
+                CREATE TABLE work_reviews (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL CHECK (version = 1),
+                    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                    execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                    executor_id TEXT NOT NULL REFERENCES work_actors(id),
+                    reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
+                    payload TEXT NOT NULL
+                );
+                CREATE TRIGGER reviews_no_update BEFORE UPDATE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_delete BEFORE DELETE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
+                WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
+                BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END;
+                PRAGMA user_version = 3;
+                """;
+            command.ExecuteNonQuery();
+            version = 3;
+        }
+        else if (version != 3)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
+        ValidateSchema(command, version);
         transaction.Commit();
     }
+
+    private static void ValidateSchema(SqliteCommand command, int version)
+    {
+        List<string> tables = ["work_items", "work_item_dependencies", "audit_entries"];
+        List<(string Table, string Name)> triggers =
+        [
+            ("audit_entries", "audit_entries_no_update"),
+            ("audit_entries", "audit_entries_no_delete"),
+            ("audit_entries", "audit_entries_no_replace")
+        ];
+        if (version >= 2)
+        {
+            tables.AddRange(["agent_profiles", "work_actors", "work_executions"]);
+            triggers.AddRange([
+                ("work_executions", "executions_no_completed_update"),
+                ("work_executions", "executions_no_delete"),
+                ("work_executions", "executions_no_replace")
+            ]);
+        }
+        if (version >= 3)
+        {
+            tables.Add("work_reviews");
+            triggers.AddRange([
+                ("work_reviews", "reviews_no_update"),
+                ("work_reviews", "reviews_no_delete"),
+                ("work_reviews", "reviews_no_replace")
+            ]);
+        }
+        foreach (var table in tables)
+        {
+            command.Parameters.Clear();
+            command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $table";
+            command.Parameters.AddWithValue("$table", table);
+            if (command.ExecuteScalar() is not string definition
+                || NormalizeSql(definition) != NormalizeSql(ExpectedTableSql(table)))
+                throw new InvalidOperationException($"SQLite schema version {version} has an invalid table definition for {table}.");
+        }
+        foreach (var trigger in triggers)
+        {
+            command.Parameters.Clear();
+            command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = $name AND tbl_name = $table";
+            command.Parameters.AddWithValue("$name", trigger.Name);
+            command.Parameters.AddWithValue("$table", trigger.Table);
+            if (command.ExecuteScalar() is not string definition
+                || NormalizeSql(definition) != NormalizeSql(ExpectedTriggerSql(trigger.Name)))
+                throw new InvalidOperationException($"SQLite schema version {version} has an invalid safety trigger {trigger.Name}.");
+        }
+        command.Parameters.Clear();
+    }
+
+    private static string ExpectedTableSql(string name) => name switch
+    {
+        "work_items" => """
+            CREATE TABLE work_items (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """,
+        "work_item_dependencies" => """
+            CREATE TABLE work_item_dependencies (
+                work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+                dependency_id TEXT NOT NULL REFERENCES work_items(id),
+                PRIMARY KEY (work_item_id, dependency_id)
+            )
+            """,
+        "audit_entries" => """
+            CREATE TABLE audit_entries (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_id TEXT NOT NULL UNIQUE,
+                aggregate_type TEXT NOT NULL,
+                aggregate_id TEXT NOT NULL,
+                aggregate_version INTEGER NOT NULL,
+                actor_id TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                schema_version INTEGER NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """,
+        "agent_profiles" => """
+            CREATE TABLE agent_profiles (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """,
+        "work_actors" => """
+            CREATE TABLE work_actors (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                profile_id TEXT REFERENCES agent_profiles(id),
+                payload TEXT NOT NULL
+            )
+            """,
+        "work_executions" => """
+            CREATE TABLE work_executions (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                executor_id TEXT NOT NULL REFERENCES work_actors(id),
+                attempt_number INTEGER NOT NULL,
+                completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                payload TEXT NOT NULL,
+                UNIQUE (work_item_id, attempt_number)
+            )
+            """,
+        "work_reviews" => """
+            CREATE TABLE work_reviews (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL CHECK (version = 1),
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                executor_id TEXT NOT NULL REFERENCES work_actors(id),
+                reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
+                payload TEXT NOT NULL
+            )
+            """,
+        _ => throw new InvalidOperationException($"Unknown table: {name}.")
+    };
+
+    private static string NormalizeSql(string sql) =>
+        string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd(';').ToUpperInvariant();
+
+    private static string ExpectedTriggerSql(string name) => name switch
+    {
+        "audit_entries_no_update" => """
+            CREATE TRIGGER audit_entries_no_update BEFORE UPDATE ON audit_entries
+            BEGIN SELECT RAISE(ABORT, 'Audit entries are append-only'); END
+            """,
+        "audit_entries_no_delete" => """
+            CREATE TRIGGER audit_entries_no_delete BEFORE DELETE ON audit_entries
+            BEGIN SELECT RAISE(ABORT, 'Audit entries are append-only'); END
+            """,
+        "audit_entries_no_replace" => """
+            CREATE TRIGGER audit_entries_no_replace BEFORE INSERT ON audit_entries
+            WHEN EXISTS (SELECT 1 FROM audit_entries WHERE entry_id = NEW.entry_id OR sequence = NEW.sequence)
+            BEGIN SELECT RAISE(ABORT, 'Audit entries are append-only'); END
+            """,
+        "executions_no_completed_update" => """
+            CREATE TRIGGER executions_no_completed_update BEFORE UPDATE ON work_executions
+            WHEN OLD.completed = 1
+            BEGIN SELECT RAISE(ABORT, 'Completed executions are immutable'); END
+            """,
+        "executions_no_delete" => """
+            CREATE TRIGGER executions_no_delete BEFORE DELETE ON work_executions
+            BEGIN SELECT RAISE(ABORT, 'Executions cannot be deleted'); END
+            """,
+        "executions_no_replace" => """
+            CREATE TRIGGER executions_no_replace BEFORE INSERT ON work_executions
+            WHEN EXISTS (SELECT 1 FROM work_executions WHERE id = NEW.id
+                OR (work_item_id = NEW.work_item_id AND attempt_number = NEW.attempt_number))
+            BEGIN SELECT RAISE(ABORT, 'Executions cannot be replaced'); END
+            """,
+        "reviews_no_update" => """
+            CREATE TRIGGER reviews_no_update BEFORE UPDATE ON work_reviews
+            BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END
+            """,
+        "reviews_no_delete" => """
+            CREATE TRIGGER reviews_no_delete BEFORE DELETE ON work_reviews
+            BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END
+            """,
+        "reviews_no_replace" => """
+            CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
+            WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
+            BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END
+            """,
+        _ => throw new InvalidOperationException($"Unknown safety trigger: {name}.")
+    };
 
     public SqliteConnection Open()
     {

@@ -102,7 +102,7 @@ Each agent execution will preserve its provider and model in Task 7.
 - [x] A factory creates `WorkActor` instances with valid IDs and a human or agent `Kind`. It emits a created event.
 - [x] An agent actor references an `AgentProfileId`. `AgentProfile` has a factory that sets its `Id`.
 - [x] An actor can be deactivated.
-- [ ] Tasks 7 and 8 enforce that a deactivated actor cannot start an execution or record a review.
+- [x] Tasks 7 and 8 enforce that a deactivated actor cannot start an execution or record a review.
 
 **Verification result:** The actor and profile tests passed all 47 tests. All 219 domain tests passed.
 
@@ -183,18 +183,19 @@ The full application compatibility check runs alongside Task 7.
 `StartExecution` and `CompleteExecution` change the execution and the work item together.
 
 **Domain verification result:** All 311 domain tests passed. All 28 application compatibility tests passed.
-SQLite execution and trusted actor persistence integration runs alongside Task 8.
+SQLite execution and trusted actor persistence passed all 45 application tests.
+Schema version 2 preserves existing work item and audit rows during migration.
 
 **Acceptance criteria:**
-- [ ] `StartExecution` requires `Ready` or `Rejected`, an active executor, and no current execution.
+- [x] `StartExecution` requires `Ready` or `Rejected`, an active executor, and no current execution.
   Every declared dependency must exist and be `Done`, including dependencies in other trees.
   The operation records `InProgress`, `CurrentExecutionId`, and the attempt number.
-- [ ] Agent executions require non-empty provider and model values for the actual attempt.
+- [x] Agent executions require non-empty provider and model values for the actual attempt.
   The execution and its started event retain these snapshots after actor or profile changes.
   Human executions do not require agent metadata.
-- [ ] `CompleteExecution` accepts `Succeeded`, `Failed`, or `Abandoned`. Only the executor can complete it.
+- [x] `CompleteExecution` accepts `Succeeded`, `Failed`, or `Abandoned`. Only the executor can complete it.
   Every outcome sets the item to `AwaitingReview`. A new execution cannot start before review.
-- [ ] A completed execution rejects all changes. Both aggregates emit events.
+- [x] A completed execution rejects all changes. Both aggregates emit events.
 
 **Dependencies:** Tasks 3, 4, 5, 6
 
@@ -212,19 +213,22 @@ SQLite execution and trusted actor persistence integration runs alongside Task 8
 `RecordReview` creates the review and changes the work item status.
 The executor can review their own execution (recorded decision `selfReview=true`).
 
+**Domain verification result:** All 26 focused review tests and all 337 domain tests passed.
+SQLite review and authoritative hierarchy integration passed the final 113 application tests.
+
 **Acceptance criteria:**
-- [ ] `RecordReview` requires `AwaitingReview`, the corresponding completed execution, and an active reviewer.
+- [x] `RecordReview` requires `AwaitingReview`, the corresponding completed execution, and an active reviewer.
   The execution must belong to this item and its pending review.
   The reviewer can be the executor. Tests cover all three execution outcomes.
-- [ ] The `WorkReviewRecorded` event records `IsSelfReview`. A test covers a self-review and a review by another actor.
-- [ ] A successful execution review contains exactly one result for each verification criterion.
+- [x] The `WorkReviewRecorded` event records `IsSelfReview`. A test covers a self-review and a review by another actor.
+- [x] A successful execution review contains exactly one result for each verification criterion.
   `Approved` requires every criterion to pass and sets the item to `Done`.
   `Rejected` sets the item to `Rejected`.
-- [ ] A failed or abandoned execution review records the cause, recovery decision, and need for another work item.
+- [x] A failed or abandoned execution review records the cause, recovery decision, and need for another work item.
   It cannot mark the item `Done` or fabricate passing criteria.
   The user confirmed `Retry`, `Decompose`, `Unresolved`, and `Cancel` recovery states.
   Decomposition cannot complete until Task 10 creates the recovery children and prerequisite links atomically.
-- [ ] The review has no mutation methods. Invalid or duplicate reviews leave all aggregates and events unchanged.
+- [x] The review has no mutation methods. Invalid or duplicate reviews leave all aggregates and events unchanged.
   Task 10 implements the atomic decomposition recovery path.
 
 **Dependencies:** Task 7
@@ -238,12 +242,13 @@ The executor can review their own execution (recorded decision `selfReview=true`
 **Estimated scope:** Medium
 
 ### Checkpoint: Full lifecycle
-- [ ] All tests pass.
-- [ ] One test runs Backlog → Ready → InProgress → AwaitingReview → Rejected → InProgress → AwaitingReview → Done.
-- [ ] The test asserts the complete, ordered audit trail with actors and versions.
-- [ ] Failed and abandoned executions cannot restart without a review.
-- [ ] Historical agent executions retain their recorded provider and model.
+- [x] All tests pass.
+- [x] One test runs Backlog → Ready → InProgress → AwaitingReview → Rejected → InProgress → AwaitingReview → Done.
+- [x] The test asserts the complete, ordered audit trail with actors and versions.
+- [x] Failed and abandoned executions cannot restart without a review.
+- [x] Historical agent executions retain their recorded provider and model.
 - [ ] Human review before Phase 3.
+  Phase 3 implementation proceeded during the approved implementation run without this separate human checkpoint.
 
 ---
 
@@ -255,11 +260,11 @@ The executor can review their own execution (recorded decision `selfReview=true`
 A parent cannot become `Done` while a child remains open.
 
 **Acceptance criteria:**
-- [ ] A `Done` or `Cancelled` parent cannot get new children. The parent emits a `WorkItemDecomposed` event with the child IDs.
-- [ ] Each child emits a created event with the `ParentId`.
-- [ ] `RecordReview` with `Approved` fails for a parent with an open child.
-- [ ] Decomposition preserves existing dependency links and does not implicitly equate containment with prerequisites.
-- [ ] Check for workflow deadlocks that combine parent completion rules with dependency links.
+- [x] A `Done` or `Cancelled` parent cannot get new children. The parent emits a `WorkItemDecomposed` event with the child IDs.
+- [x] Each child emits a created event with the `ParentId`.
+- [x] `RecordReview` with `Approved` fails for a parent with an open child.
+- [x] Decomposition preserves existing dependency links and does not implicitly equate containment with prerequisites.
+- [x] Check for workflow deadlocks that combine parent completion rules with dependency links.
   Do not reject a valid parent-to-child prerequisite merely because it overlaps containment.
 
 **Dependencies:** Tasks 5, 8
@@ -279,16 +284,16 @@ The operation receives the discovered cause and child specifications.
 It creates the review and decomposition together, rather than leaving an unactioned recommendation.
 
 **Acceptance criteria:**
-- [ ] The operation records the review, creates children, and updates the parent atomically.
+- [x] The operation records the review, creates children, and updates the parent atomically.
   The review records the cause and links to the new child items.
-- [ ] When recovery children are prerequisites, the operation explicitly adds their dependency links using Task 5 validation.
+- [x] When recovery children are prerequisites, the operation explicitly adds their dependency links using Task 5 validation.
   Tests prove that unfinished recovery dependencies prevent another parent execution.
-- [ ] Tests cover failed and abandoned execution recovery.
+- [x] Tests cover failed and abandoned execution recovery.
   Any failure leaves no partial children, review records, parent changes, or audit entries.
 
 **Verification:**
-- [ ] Run the failure recovery domain tests and application transaction tests.
-- [ ] Verify the ordered audit trail includes the failure, review, decomposition, and prerequisite changes.
+- [x] Run the failure recovery domain tests and application transaction tests.
+- [x] Verify the ordered audit trail includes the failure, review, decomposition, and prerequisite changes.
 
 **Dependencies:** Tasks 2, 8, 9
 
@@ -301,6 +306,8 @@ It creates the review and decomposition together, rather than leaving an unactio
 **Estimated scope:** Medium
 
 ### Checkpoint: Domain complete
-- [ ] All tests pass.
-- [ ] All gaps in the plan review are closed or recorded as decisions.
+- [x] All tests pass: 533 total, including 420 domain and 113 application tests.
+- [x] All gaps in the plan review are closed or recorded as decisions.
+  Independent reviewers approved the final hierarchy/schema fixes and atomic recovery implementation.
+  Authentication and an audit-trail query remain outside this domain implementation.
 - [ ] Human review of the complete domain and its audit trail.

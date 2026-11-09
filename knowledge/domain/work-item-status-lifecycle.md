@@ -63,7 +63,7 @@ The aggregate validator allows these transitions:
 | `Backlog` | `Ready`, `Cancelled` |
 | `Ready` | `InProgress`, `Cancelled` |
 | `InProgress` | `AwaitingReview`, `Blocked`, `Cancelled` |
-| `AwaitingReview` | `Ready`, `Blocked`, `Rejected`, `Done`, `Cancelled` |
+| `AwaitingReview` | `Ready`, `Blocked`, `Rejected`, `Done`, `Cancelled` through review operations only |
 | `Rejected` | `InProgress`, `Cancelled` |
 | `Blocked` | `Ready`, `Cancelled` |
 | `Done` | None |
@@ -78,7 +78,13 @@ Cross-aggregate operations must enforce their execution and review rules before 
 Item-only changes would leave an execution active or discard the required review.
 The domain rejects those intents rather than introducing unrequested cross-aggregate cancellation or review behavior.
 Existing `Blocked` items without execution references can still return to `Ready`.
-Task 8 must record the required review before it moves `AwaitingReview` to `Ready`, `Blocked`, `Rejected`, or `Done`.
+Review operations record the required review before they move `AwaitingReview` to `Ready`, `Blocked`, `Rejected`, or `Done`.
+Successful criteria all pass before approval to `Done`.
+An authoritative hierarchy must also confirm that the parent's child branches are closed.
+Cancelled children close their branches; Done child branches cannot contain open descendants.
+All content edits and normal decomposition reject active executions and pending reviews.
+See [work item decomposition](work-item-decomposition.md).
+Failed and abandoned executions cannot become `Done`.
 
 # Creation and rehydration
 

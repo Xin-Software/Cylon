@@ -8,6 +8,7 @@ namespace Cylon.Domain.WorkReviews;
 public sealed class WorkReview
 {
     private readonly WorkReviewCriterionResult[] _criterionResults;
+    private readonly WorkItemId[] _recoveryChildIds;
 
     public WorkReviewId Id { get; }
     public WorkItemId WorkItemId { get; }
@@ -22,6 +23,7 @@ public sealed class WorkReview
     public string? Recommendation { get; }
     public WorkRecoveryDecision? RecoveryDecision { get; }
     public string? RecoveryReason { get; }
+    public WorkItemId[] RecoveryChildIds => _recoveryChildIds.ToArray();
     public int Version { get; }
     public DateTimeOffset ReviewedAt { get; }
 
@@ -40,7 +42,8 @@ public sealed class WorkReview
         WorkRecoveryDecision? recoveryDecision,
         string? recoveryReason,
         int version,
-        DateTimeOffset reviewedAt)
+        DateTimeOffset reviewedAt,
+        WorkItemId[] recoveryChildIds)
     {
         Id = id;
         WorkItemId = workItemId;
@@ -55,6 +58,7 @@ public sealed class WorkReview
         Recommendation = recommendation;
         RecoveryDecision = recoveryDecision;
         RecoveryReason = recoveryReason;
+        _recoveryChildIds = recoveryChildIds.ToArray();
         Version = version;
         ReviewedAt = reviewedAt;
     }
@@ -74,7 +78,8 @@ public sealed class WorkReview
         WorkRecoveryDecision? recoveryDecision,
         string? recoveryReason,
         int version,
-        DateTimeOffset reviewedAt)
+        DateTimeOffset reviewedAt,
+        WorkItemId[]? recoveryChildIds = null)
     {
         if (criterionResults is null)
             return Error.Validation("Review criterion results are required.")
@@ -82,7 +87,7 @@ public sealed class WorkReview
 
         var review = new WorkReview(id, workItemId, executionId, executorId, reviewerId, isSelfReview,
             executionOutcome, verdict, criterionResults, cause, recommendation, recoveryDecision,
-            recoveryReason, version, reviewedAt);
+            recoveryReason, version, reviewedAt, recoveryChildIds ?? []);
         var validation = Validator.Validate(review).ToResult();
         if (validation.IsFailure)
             return validation.Error.ToFailureResult<WorkReview>();
@@ -106,6 +111,10 @@ public sealed class WorkReview
             RuleFor(review => review.Verdict).IsInEnum();
             RuleFor(review => review.Version).GreaterThan(0);
             RuleFor(review => review.ReviewedAt).NotEmpty();
+            RuleFor(review => review._recoveryChildIds)
+                .Must((review, ids) => ids.All(id => id.Value != Guid.Empty && id != review.WorkItemId)
+                    && ids.Distinct().Count() == ids.Length)
+                .WithMessage("Recovery child IDs must be nonempty, unique, and different from the reviewed item.");
             RuleFor(review => review._criterionResults).NotNull();
             RuleFor(review => review._criterionResults)
                 .Must(results => results.All(result => result is not null && result.CriterionId.Value != Guid.Empty))
@@ -114,6 +123,10 @@ public sealed class WorkReview
                 .Must(results => results.All(result => result is not null)
                     && results.Select(result => result.CriterionId).Distinct().Count() == results.Length)
                 .WithMessage("Review criterion IDs must be unique.");
+            RuleFor(review => review._criterionResults)
+                .Must(results => results.All(result => result is not null
+                    && VerificationCriterion.IsValidContent(result.Description, result.VerificationMethod)))
+                .WithMessage("Review criteria require nonblank descriptions and defined verification methods.");
             RuleFor(review => review).Must(HasValidOutcomeDetails)
                 .WithMessage("Review details must match the execution outcome and verdict.");
         }
@@ -127,6 +140,7 @@ public sealed class WorkReview
             {
                 if (review.Cause is not null || review.Recommendation is not null
                     || review.RecoveryDecision.HasValue || review.RecoveryReason is not null
+                    || review._recoveryChildIds.Length != 0
                     || review._criterionResults.Any(result => !result.Passed.HasValue))
                     return false;
 
@@ -147,11 +161,16 @@ public sealed class WorkReview
                 || !Enum.IsDefined(review.RecoveryDecision.Value))
                 return false;
 
+            if (review.RecoveryDecision != WorkRecoveryDecision.Decompose && review._recoveryChildIds.Length != 0)
+                return false;
+
             return review.RecoveryDecision.Value switch
             {
                 WorkRecoveryDecision.Unresolved or WorkRecoveryDecision.Cancel =>
                     !string.IsNullOrWhiteSpace(review.RecoveryReason),
-                WorkRecoveryDecision.Retry or WorkRecoveryDecision.Decompose => true,
+                WorkRecoveryDecision.Retry => true,
+                WorkRecoveryDecision.Decompose => review._recoveryChildIds.Length > 0
+                    && !string.IsNullOrWhiteSpace(review.RecoveryReason),
                 _ => false
             };
         }

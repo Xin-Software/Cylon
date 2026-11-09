@@ -33,7 +33,7 @@ It follows the [aggregate state pattern](/domain/aggregate-state-pattern.md).
 | `Status`               | `WorkItemStatus`         | Defined enum value. Valid transition.   | Intent operations; internal lifecycle transitions. |
 | `Kind`                 | `WorkItemKind`           | Defined enum value.                     | `SetKind`              |
 | `Dependencies`         | `WorkItemId[]`           | Nonempty, unique IDs. No self-reference. | `SetDependencies`      |
-| `VerificationCriteria` | `VerificationCriterion[]` | Nonnull entries with unique, nonempty IDs. | `SetVerificationCriteria` |
+| `VerificationCriteria` | `VerificationCriterion[]` | Nonnull entries with unique, nonempty IDs, nonblank descriptions, and defined verification methods. | `SetVerificationCriteria` |
 | `CreatedAt`            | `DateTimeOffset`         | Not default.                            | Not mutable.           |
 | `UpdatedAt`            | `DateTimeOffset?`        | Cannot precede creation or the latest update, or disappear after an update. | State-changing mutations set it from `MutationContext.Now`. |
 | `CurrentExecutionId`   | `WorkExecutionId?`       | Nonempty when present; required in `InProgress` and `AwaitingReview` only. | Execution and future review operations. |
@@ -42,6 +42,7 @@ It follows the [aggregate state pattern](/domain/aggregate-state-pattern.md).
 `WorkItemId` is a `readonly record struct WorkItemId(Guid Value)`.
 The aggregate copies input arrays and returns array copies from its public collection properties.
 `Done` and `Cancelled` items reject every edit, including unchanged values.
+Content changes also reject active executions and pending reviews.
 Dependencies do not change `ParentId` and can reference other trees.
 `MarkReady`, `Block(reason)`, `Unblock`, and `Cancel(reason)` expose public status intent.
 No public status setter can bypass execution or review.
@@ -81,6 +82,8 @@ See [dependency integrity](../../docs/work-item-dependencies.md) for graph valid
 * [Verification criteria](/domain/verification-criteria.md)
 * [Work item versioning](/domain/work-item-versioning.md)
 * [Work execution](/domain/work-execution.md)
+* [Work review](/domain/work-review.md)
+* [Work item decomposition](/domain/work-item-decomposition.md)
 
 [^workitem]: WorkItem.cs
 [^tests]: WorkItemMutationTests.cs

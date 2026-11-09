@@ -11,11 +11,18 @@ public static class WorkReviewOperations
         WorkExecution execution,
         WorkActor reviewer,
         IEnumerable<WorkReviewCriterionInput> criterionResults,
+        WorkItemHierarchySnapshot hierarchy,
         MutationContext context)
     {
         var contextError = ValidateContext(item, execution, reviewer, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        if (hierarchy is null)
+            return Error.Validation("An authoritative complete hierarchy is required.")
+                .ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        var hierarchyResult = hierarchy.ValidateCurrent(item);
+        if (hierarchyResult.IsFailure)
+            return hierarchyResult.Error.ToFailureResult<(WorkItem, WorkReview, Event[])>();
         if (execution.Outcome != WorkExecutionOutcome.Succeeded)
             return Error.Validation("Successful execution review requires a succeeded execution.")
                 .ToFailureResult<(WorkItem, WorkReview, Event[])>();
@@ -42,6 +49,12 @@ public static class WorkReviewOperations
             ? WorkReviewVerdict.Approved
             : WorkReviewVerdict.Rejected;
         var status = verdict == WorkReviewVerdict.Approved ? WorkItemStatus.Done : WorkItemStatus.Rejected;
+        if (verdict == WorkReviewVerdict.Approved)
+        {
+            var completionResult = hierarchy.ValidateCompletion(item);
+            if (completionResult.IsFailure)
+                return completionResult.Error.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        }
 
         return Record(item, execution, reviewer, verdict, snapshots, null, null, null, null, status, context);
     }
@@ -131,7 +144,7 @@ public static class WorkReviewOperations
         return (item, review, events).ToResult();
     }
 
-    private static ValidationError? ValidateContext(
+    internal static ValidationError? ValidateContext(
         WorkItem? item, WorkExecution? execution, WorkActor? reviewer, MutationContext? context)
     {
         if (context is null)

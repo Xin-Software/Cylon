@@ -1,7 +1,8 @@
 # Work item dependencies
 
 Dependencies identify prerequisites. `ParentId` identifies containment.
-Dependency validation does not follow or constrain containment links.
+The independent dependency graph checks prerequisite links only.
+The complete hierarchy snapshot also checks containment and combined completion waits.
 Items can reference other branches and trees.
 
 ## Mutation contracts
@@ -9,6 +10,7 @@ Items can reference other branches and trees.
 `VerificationCriterion` replaces `VerificationCriteria`.
 Each criterion requires a nonempty `VerificationCriterionId`.
 Criterion IDs must be unique within the work item.
+Each criterion requires a nonblank description and a defined verification method.
 
 `Create` and `SetDependencies` require a `WorkItemDependencyGraph` immediately before their `MutationContext` argument.
 Construct the graph with `new WorkItemDependencyGraph(workItems)`.
@@ -36,12 +38,18 @@ Dependency IDs must be nonempty and unique.
 An item cannot depend on itself.
 `Done` and `Cancelled` items reject every edit, including no-ops.
 Other dependency no-ops still require a valid reachable graph.
+All content edits reject active executions and pending reviews, including no-op dependency calls.
 Failed mutations change no state and return no item or events.
 Public aggregate collection properties return copies, so callers cannot bypass validation by changing an array.
 
 `WorkItem.New` rehydrates stored state and checks local invariants.
 It does not validate the graph because loading one item does not supply other items.
 Do not use rehydration to create new items or persist unvalidated dependency changes.
+
+The hierarchy overload accepts `SetDependencies(dependencies, hierarchy, context)`.
+It checks the full authoritative inventory, containment links, prerequisites, and combined completion deadlocks.
+Parents may depend on children, but open children cannot depend on parents.
+See [work item decomposition](work-item-decomposition.md) for the complete-input contract and cancelled-child rules.
 
 ## Concurrent graph integrity
 

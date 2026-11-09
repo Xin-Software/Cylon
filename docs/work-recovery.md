@@ -1,0 +1,73 @@
+# Failure recovery decomposition
+
+Use coordinated recovery when a completed failed or abandoned attempt has a clear resolution and complete child specifications.
+Ordinary failure review still rejects `Decompose`.
+Ordinary decomposition still rejects pending reviews.
+
+## Domain API
+
+Import `Cylon.Domain.WorkReviews` and `Cylon.Domain.WorkItems`.
+
+```csharp
+var result = item.ReviewFailedExecutionAndDecompose(
+    execution, reviewer, cause, recommendation, recoveryReason, resolutionIsClear,
+    childSpecifications, hierarchy, context);
+```
+
+The operation returns `Result<(WorkItem, WorkReview, WorkItem[], Event[])>`.
+The reviewer must be active and match the mutation actor.
+The executor can review their own attempt.
+The execution must match the item's pending review, item ID, and attempt number.
+The review time must not precede either aggregate's latest change.
+
+Set `resolutionIsClear` only when the recommendation describes a known repair.
+The domain requires this explicit confirmation because it cannot judge the meaning of free text.
+Supply nonblank cause, recommendation, and recovery reason.
+Supply at least one child specification.
+Every child must identify the reviewed item as its direct parent.
+Child IDs must be new and unique.
+Child prerequisites can reference siblings or existing items.
+
+## Atomic outcome
+
+The operation prepares every child, the final parent state, and the immutable review before it applies any change.
+It validates the authoritative hierarchy against the original parent.
+It checks containment cycles, prerequisite cycles, and combined completion deadlocks against the complete proposed graph.
+Parent-to-child prerequisites remain valid.
+Child-to-parent waits and transitive completion deadlocks fail.
+Validation failure returns no aggregates or events and leaves the parent and execution unchanged.
+
+The parent becomes `Ready` and clears its pending execution reference.
+Its content, verification criteria, attempt count, and existing prerequisites remain unchanged.
+The operation appends every recovery child ID to the parent's explicit prerequisites.
+Each child starts in `Backlog`, with version 1, no execution reference, and zero attempts.
+The failed or abandoned execution remains unchanged.
+
+The parent cannot restart until every declared prerequisite is `Done`.
+Cancelled children do not satisfy these execution prerequisites.
+Containment alone does not enforce this execution restriction.
+
+The review records `Failed`, `Decompose`, the failure details, and the exact ordered recovery child IDs.
+`WorkReview.RecoveryChildIds` and `WorkReviewRecorded.RecoveryChildIds` return defensive copies.
+Hydration accepts the optional final argument `WorkItemId[]? recoveryChildIds = null` in `WorkReview.New`.
+Decomposition reviews require nonempty, distinct child IDs and a nonblank reason.
+Other review decisions reject recovery child IDs.
+
+## Audit and persistence boundary
+
+The operation returns events in this order:
+
+1. `WorkReviewRecorded`.
+2. `WorkItemReviewRecorded`.
+3. `WorkItemDecomposed`.
+4. One `WorkItemCreated` for each child, in specification order.
+5. `WorkItemDependenciesChanged`, with complete old and new prerequisite snapshots.
+
+Every event uses the supplied reviewer actor and time.
+All parent events use the same final version.
+The operation follows the existing one-increase-per-loaded-parent version rule.
+
+Load the authoritative inventory and all items from protected storage, not from client-provided item lists.
+Persist the review, children, parent, and ordered audit events in one transaction.
+Storage must enforce one review per execution and protect concurrent item and graph changes.
+Domain validation does not provide database rollback or authenticate the caller.

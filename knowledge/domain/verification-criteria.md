@@ -21,7 +21,7 @@ Each criterion requires a nonempty ID. IDs must be unique within one work item.
 |----------------------|----------------------|----------|--------------------------------------------|
 | `Id`                 | `VerificationCriterionId` | Yes | Identifies this criterion. |
 | `Description`        | `string`             | Yes      | What must be true.                         |
-| `VerificationMethod` | `VerificationMethod` | No       | How to verify. Default is 0, which is not a defined value. |
+| `VerificationMethod` | `VerificationMethod` | Yes      | How to verify. The value must be defined. |
 | `VerificationHint`   | `string?`            | No       | Extra guidance for the verifier.           |
 
 # VerificationMethod
@@ -36,6 +36,7 @@ Each criterion requires a nonempty ID. IDs must be unique within one work item.
 
 * The work item rejects null criteria, empty IDs, and duplicate IDs.
 * The work item copies input arrays and returns copies from public collection properties.
-* Description and method validation remain outside this task.
+* Work item boundaries and review hydration reject blank descriptions and undefined verification methods.
+* Both boundaries use the shared `VerificationCriterion.IsValidContent` rule.
 
 [^criteria]: VerificationCriterion.cs

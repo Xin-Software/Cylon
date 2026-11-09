@@ -119,6 +119,9 @@ public sealed class WorkItem
             return Error.Validation("Dependency IDs must be unique.");
         if (state.VerificationCriteria.Any(criterion => criterion is null || criterion.Id.Value == Guid.Empty))
             return Error.Validation("Verification criterion IDs must not be empty.");
+        if (state.VerificationCriteria.Any(criterion =>
+            !VerificationCriterion.IsValidContent(criterion.Description, criterion.VerificationMethod)))
+            return Error.Validation("Verification criteria require a description and a valid verification method.");
         if (state.VerificationCriteria.Select(criterion => criterion.Id).Distinct().Count()
             != state.VerificationCriteria.Length)
             return Error.Validation("Verification criterion IDs must be unique.");

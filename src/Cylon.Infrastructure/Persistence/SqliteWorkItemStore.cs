@@ -2,38 +2,59 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkExecutions;
+using Cylon.Application.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteWorkItemStore(SqliteTransaction transaction) : IStore<WorkItem, WorkItemId>
+internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
+    : IStore<WorkItem, WorkItemId>, IWorkItemHierarchyStore
 {
     private readonly ConditionalWeakTable<WorkItem, LoadProvenance> _loadedItems = new();
 
-    public Result<Unit> Add(WorkItem item)
+    public Result<Unit> Add(WorkItem item) => AddRange([item]);
+
+    public Result<Unit> AddRange(WorkItem[] items)
     {
         if (!transaction.IsActive)
             return Error.Validation("A work item can only be added inside a unit of work.").ToFailureResult<Unit>();
-        if (GetCurrent(item.Id) is not null)
-            return Error.Business($"Work item '{item.Id}' already exists.").ToFailureResult<Unit>();
-        if (item.Version != 1 || item.Status != WorkItemStatus.Backlog || item.UpdatedAt is not null)
+        if (items is null || items.Any(item => item is null))
+            return Error.Validation("Complete work items are required.").ToFailureResult<Unit>();
+        if (items.Any(item => GetCurrent(item.Id) is not null))
+            return Error.Business("A work item already exists.").ToFailureResult<Unit>();
+        if (items.Any(item => item.Version != 1 || item.Status != WorkItemStatus.Backlog || item.UpdatedAt is not null))
             return Error.Validation("A new work item must have its initial state.").ToFailureResult<Unit>();
 
-        var graphResult = ValidateDependencyGraph(item);
-        if (graphResult.IsFailure)
-            return graphResult.Error.ToFailureResult<Unit>();
-        var copy = WorkItemSnapshot.Copy(item);
-        if (copy.IsFailure)
-            return copy.Error.ToFailureResult<Unit>();
+        var all = ReadAll().Concat(items).ToArray();
+        var hierarchy = WorkItemHierarchySnapshot.Create(all, all.Select(item => item.Id));
+        if (hierarchy.IsFailure)
+            return hierarchy.Error.ToFailureResult<Unit>();
+        foreach (var item in items)
+        {
+            var copy = WorkItemSnapshot.Copy(item);
+            if (copy.IsFailure)
+                return copy.Error.ToFailureResult<Unit>();
 
-        using var command = transaction.Command("INSERT INTO work_items (id, version, payload) VALUES ($id, $version, $payload)");
-        command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
-        command.Parameters.AddWithValue("$version", item.Version);
-        command.Parameters.AddWithValue("$payload", Serialize(copy.Value!));
-        command.ExecuteNonQuery();
-        WriteDependencies(item);
+            using var command = transaction.Command("INSERT INTO work_items (id, version, payload) VALUES ($id, $version, $payload)");
+            command.Parameters.AddWithValue("$id", item.Id.Value.ToString());
+            command.Parameters.AddWithValue("$version", item.Version);
+            command.Parameters.AddWithValue("$payload", Serialize(copy.Value!));
+            command.ExecuteNonQuery();
+        }
+        foreach (var item in items)
+            WriteDependencies(item);
         return Result<Unit>.Success(Unit.Value);
+    }
+
+    public Task<Result<WorkItemHierarchySnapshot>> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Task.FromResult(Error.Validation("A hierarchy read requires an active unit of work.")
+                .ToFailureResult<WorkItemHierarchySnapshot>());
+        var all = ReadAll();
+        return Task.FromResult(WorkItemHierarchySnapshot.Create(all, all.Select(item => item.Id)));
     }
 
     public Task<Result<WorkItem>> LoadAsync(WorkItemId id, CancellationToken cancellationToken = default)
@@ -94,23 +115,37 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction) : IStor
 
     private WorkItem? GetCurrent(WorkItemId id)
     {
-        using var command = transaction.Command("SELECT payload FROM work_items WHERE id = $id");
+        using var command = transaction.Command("SELECT id, version, payload FROM work_items WHERE id = $id");
         command.Parameters.AddWithValue("$id", id.Value.ToString());
-        return command.ExecuteScalar() is string payload ? Deserialize(payload) : null;
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadItem(reader) : null;
     }
 
     private Result<Unit> ValidateDependencyGraph(WorkItem item)
     {
-        using var command = transaction.Command("SELECT payload FROM work_items");
+        var items = ReadAll().Where(existing => existing.Id != item.Id).Append(item).ToArray();
+        var hierarchy = WorkItemHierarchySnapshot.Create(items, items.Select(existing => existing.Id));
+        return hierarchy.IsFailure ? hierarchy.Error.ToFailureResult<Unit>() : Result<Unit>.Success();
+    }
+
+    private WorkItem[] ReadAll()
+    {
+        using var command = transaction.Command("SELECT id, version, payload FROM work_items");
         using var reader = command.ExecuteReader();
         var items = new List<WorkItem>();
         while (reader.Read())
         {
-            var existing = Deserialize(reader.GetString(0));
-            if (existing.Id != item.Id)
-                items.Add(existing);
+            items.Add(ReadItem(reader));
         }
-        return new WorkItemDependencyGraph(items).Validate(item.Id, item.Dependencies);
+        return items.ToArray();
+    }
+
+    private static WorkItem ReadItem(Microsoft.Data.Sqlite.SqliteDataReader reader)
+    {
+        var item = Deserialize(reader.GetString(2));
+        if (item.Id.Value.ToString() != reader.GetString(0) || item.Version != reader.GetInt32(1))
+            throw new InvalidOperationException("The stored work item identity or version is invalid.");
+        return item;
     }
 
     private void WriteDependencies(WorkItem item)

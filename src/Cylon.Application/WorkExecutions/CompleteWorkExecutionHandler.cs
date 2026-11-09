@@ -24,8 +24,6 @@ public sealed class CompleteWorkExecutionHandler(
         var actorResult = await actors.LoadAsync(command.Context.ActorId, cancellationToken);
         if (!actorResult.IsSuccessGetValue(out var actor))
             return actorResult.Error.ToFailureResult<WorkExecutionId>();
-        if (!actor.IsActive)
-            return Error.Validation("An active executor is required.").ToFailureResult<WorkExecutionId>();
         var executionResult = await executions.LoadAsync(command.ExecutionId, cancellationToken);
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkExecutionId>();

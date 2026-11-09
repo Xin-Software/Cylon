@@ -29,7 +29,7 @@ public class WorkReviewOperationsTests
             WorkExecutionOutcome.Succeeded, hasCriteria: true, selfReview: false);
 
         var (returnedItem, review, events) = item.ReviewSuccessfulExecution(
-            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, true)], ReviewContext)
+            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, true)], Hierarchy(item), ReviewContext)
             .ToValueOrThrow();
 
         Assert.Same(item, returnedItem);
@@ -67,7 +67,7 @@ public class WorkReviewOperationsTests
             WorkExecutionOutcome.Succeeded, hasCriteria: true, selfReview: false);
 
         var review = item.ReviewSuccessfulExecution(
-            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, false)], ReviewContext)
+            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, false)], Hierarchy(item), ReviewContext)
             .ToValueOrThrow().Item2;
 
         Assert.Equal(WorkItemStatus.Rejected, item.Status);
@@ -76,7 +76,8 @@ public class WorkReviewOperationsTests
         Assert.False(review.CriterionResults[1].Passed);
         Assert.Null(review.RecoveryDecision);
         item.SetVerificationCriteria(
-            [new() { Id = CriterionTwoId, Description = "Changed after review" }],
+            [new() { Id = CriterionTwoId, Description = "Changed after review",
+                VerificationMethod = VerificationMethod.Manual }],
             ReviewContext with { Now = ReviewContext.Now.AddMinutes(1) }).ToValueOrThrow();
         Assert.Equal("Second criterion", review.CriterionResults[1].Description);
         Assert.True(item.StartExecution(reviewer, [], null, null,
@@ -91,7 +92,7 @@ public class WorkReviewOperationsTests
 
         var context = ReviewContext with { ActorId = reviewer.Id };
         var (_, review, events) = item.ReviewSuccessfulExecution(
-            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, true)], context)
+            execution, reviewer, [new(CriterionOneId, true), new(CriterionTwoId, true)], Hierarchy(item), context)
             .ToValueOrThrow();
 
         Assert.True(review.IsSelfReview);
@@ -129,7 +130,7 @@ public class WorkReviewOperationsTests
     }
 
     [Fact]
-    public void ReviewFailedExecution_DecomposeIsRejectedUntilAtomicChildCreationExists()
+    public void ReviewFailedExecution_DecomposeRequiresTheCoordinatedRecoveryOperation()
     {
         var (item, execution, reviewer) = CompletedExecution(
             WorkExecutionOutcome.Failed, hasCriteria: true, selfReview: false);
@@ -152,7 +153,7 @@ public class WorkReviewOperationsTests
             AssertReviewFailed(item.ReviewFailedExecution(execution, reviewer, WorkRecoveryDecision.Retry,
                 "Cause", "Recommendation", null, ReviewContext), item, execution, before);
         else
-            AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], ReviewContext),
+            AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(item), ReviewContext),
                 item, execution, before);
     }
 
@@ -163,14 +164,14 @@ public class WorkReviewOperationsTests
             WorkExecutionOutcome.Succeeded, hasCriteria: true, selfReview: false);
         var before = Snapshot(item, execution);
 
-        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], ReviewContext),
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(item), ReviewContext),
             item, execution, before);
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [new(CriterionOneId, true)],
-            ReviewContext), item, execution, before);
+            Hierarchy(item), ReviewContext), item, execution, before);
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer,
-            [new(CriterionOneId, true), new(CriterionOneId, false)], ReviewContext), item, execution, before);
+            [new(CriterionOneId, true), new(CriterionOneId, false)], Hierarchy(item), ReviewContext), item, execution, before);
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer,
-            [new(CriterionOneId, true), new(new VerificationCriterionId(Guid.NewGuid()), true)], ReviewContext),
+            [new(CriterionOneId, true), new(new VerificationCriterionId(Guid.NewGuid()), true)], Hierarchy(item), ReviewContext),
             item, execution, before);
     }
 
@@ -201,10 +202,10 @@ public class WorkReviewOperationsTests
             reviewer.ProfileId, reviewer.Version + 1, false).ToValueOrThrow();
 
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, inactiveReviewer,
-            [new(CriterionOneId, true), new(CriterionTwoId, true)], ReviewContext), item, execution, before);
+            [new(CriterionOneId, true), new(CriterionTwoId, true)], Hierarchy(item), ReviewContext), item, execution, before);
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer,
             [new(CriterionOneId, true), new(CriterionTwoId, true)],
-            ReviewContext with { ActorId = ExecutorId }), item, execution, before);
+            Hierarchy(item), ReviewContext with { ActorId = ExecutorId }), item, execution, before);
     }
 
     [Fact]
@@ -218,14 +219,14 @@ public class WorkReviewOperationsTests
             execution.CompletedAt, execution.Outcome, execution.Summary).ToValueOrThrow();
 
         AssertReviewFailed(item.ReviewSuccessfulExecution(otherExecution, reviewer,
-            [new(CriterionOneId, true), new(CriterionTwoId, true)], ReviewContext), item, execution, before);
+            [new(CriterionOneId, true), new(CriterionTwoId, true)], Hierarchy(item), ReviewContext), item, execution, before);
 
         item.ReviewSuccessfulExecution(execution, reviewer,
-            [new(CriterionOneId, true), new(CriterionTwoId, true)], ReviewContext).ToValueOrThrow();
+            [new(CriterionOneId, true), new(CriterionTwoId, true)], Hierarchy(item), ReviewContext).ToValueOrThrow();
         var reviewedSnapshot = Snapshot(item, execution);
         AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer,
             [new(CriterionOneId, true), new(CriterionTwoId, true)],
-            ReviewContext with { Now = ReviewContext.Now.AddMinutes(1) }), item, execution, reviewedSnapshot);
+            Hierarchy(item), ReviewContext with { Now = ReviewContext.Now.AddMinutes(1) }), item, execution, reviewedSnapshot);
     }
 
     [Fact]
@@ -247,6 +248,111 @@ public class WorkReviewOperationsTests
         Assert.True(item.SetVerificationCriteria([], ReviewContext).IsFailure);
         Assert.Equal(pending, JsonSerializer.Serialize(item));
     }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Backlog)]
+    [InlineData(WorkItemStatus.Ready)]
+    [InlineData(WorkItemStatus.InProgress)]
+    [InlineData(WorkItemStatus.Blocked)]
+    [InlineData(WorkItemStatus.AwaitingReview)]
+    [InlineData(WorkItemStatus.Rejected)]
+    public void ReviewSuccessfulExecution_OpenChildPreventsApprovalWithoutPartialState(WorkItemStatus status)
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: false, selfReview: false);
+        var child = Child(item.Id, status);
+        var before = Snapshot(item, execution);
+
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(item, child), ReviewContext),
+            item, execution, before);
+        Assert.Equal(status, child.Status);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Done)]
+    [InlineData(WorkItemStatus.Cancelled)]
+    public void ReviewSuccessfulExecution_ClosedChildrenAllowParentApproval(WorkItemStatus status)
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: false, selfReview: false);
+        var child = Child(item.Id, status);
+        var (_, review, events) = item.ReviewSuccessfulExecution(execution, reviewer, [],
+            Hierarchy(item, child), ReviewContext).ToValueOrThrow();
+
+        Assert.Equal(WorkItemStatus.Done, item.Status);
+        Assert.Equal(WorkReviewVerdict.Approved, review.Verdict);
+        Assert.Equal(status, child.Status);
+        Assert.Equal(2, events.Length);
+    }
+
+    [Fact]
+    public void ReviewSuccessfulExecution_ChecksNestedDescendantsUnderDoneChildren()
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: false, selfReview: false);
+        var child = Child(item.Id, WorkItemStatus.Done);
+        var grandchild = Child(child.Id, WorkItemStatus.Backlog);
+        var before = Snapshot(item, execution);
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [],
+            Hierarchy(item, child, grandchild), ReviewContext), item, execution, before);
+
+        grandchild.Cancel("No longer required", ReviewContext).ToValueOrThrow();
+        var result = item.ReviewSuccessfulExecution(execution, reviewer, [],
+            Hierarchy(item, child, grandchild), ReviewContext).ToValueOrThrow();
+        Assert.Equal(WorkReviewVerdict.Approved, result.Item2.Verdict);
+    }
+
+    [Fact]
+    public void ReviewSuccessfulExecution_CancelledChildClosesItsBranch()
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: false, selfReview: false);
+        var child = Child(item.Id, WorkItemStatus.Cancelled);
+        var grandchild = Child(child.Id, WorkItemStatus.Backlog);
+        item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(item, child, grandchild),
+            ReviewContext).ToValueOrThrow();
+        Assert.Equal(WorkItemStatus.Done, item.Status);
+        Assert.Equal(WorkItemStatus.Backlog, grandchild.Status);
+    }
+
+    [Fact]
+    public void ReviewSuccessfulExecution_RequiresMatchingHierarchyAndCannotOmitKnownChildren()
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: false, selfReview: false);
+        var child = Child(item.Id, WorkItemStatus.Ready);
+        var before = Snapshot(item, execution);
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], null!, ReviewContext),
+            item, execution, before);
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(Item(false)),
+            ReviewContext), item, execution, before);
+        Assert.True(WorkItemHierarchySnapshot.Create([item], [item.Id, child.Id]).IsFailure);
+        AssertReviewFailed(item.ReviewSuccessfulExecution(execution, reviewer, [], Hierarchy(item, child),
+            ReviewContext), item, execution, before);
+    }
+
+    [Fact]
+    public void ReviewSuccessfulExecution_FailedCriterionCanRejectParentWithOpenChildren()
+    {
+        var (item, execution, reviewer) = CompletedExecution(
+            WorkExecutionOutcome.Succeeded, hasCriteria: true, selfReview: false);
+        var child = Child(item.Id, WorkItemStatus.Backlog);
+        var (_, review, _) = item.ReviewSuccessfulExecution(execution, reviewer,
+            [new(CriterionOneId, false), new(CriterionTwoId, true)], Hierarchy(item, child), ReviewContext)
+            .ToValueOrThrow();
+        Assert.Equal(WorkReviewVerdict.Rejected, review.Verdict);
+        Assert.Equal(WorkItemStatus.Rejected, item.Status);
+    }
+
+    private static WorkItem Child(WorkItemId parentId, WorkItemStatus status, WorkItemId? id = null) =>
+        WorkItem.New(id ?? new WorkItemId(Guid.NewGuid()), parentId, "Child", "Child description", 1,
+            status, WorkItemKind.General, [], [], Now.AddDays(-1), null,
+            status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview
+                ? new WorkExecutionId(Guid.NewGuid()) : null,
+            status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview ? 1 : 0).ToValueOrThrow();
+
+    private static WorkItemHierarchySnapshot Hierarchy(params WorkItem[] items) =>
+        WorkItemHierarchySnapshot.Create(items, items.Select(item => item.Id)).ToValueOrThrow();
 
     private static (WorkItem Item, WorkExecution Execution, WorkActor Reviewer) CompletedExecution(
         WorkExecutionOutcome outcome, bool hasCriteria, bool selfReview)

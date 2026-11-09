@@ -53,13 +53,15 @@ public class WorkReviewHydrationTests
     [InlineData(WorkExecutionOutcome.Failed, WorkRecoveryDecision.Retry, null)]
     [InlineData(WorkExecutionOutcome.Abandoned, WorkRecoveryDecision.Unresolved, "Need input")]
     [InlineData(WorkExecutionOutcome.Failed, WorkRecoveryDecision.Cancel, "Stop work")]
-    [InlineData(WorkExecutionOutcome.Failed, WorkRecoveryDecision.Decompose, null)]
+    [InlineData(WorkExecutionOutcome.Failed, WorkRecoveryDecision.Decompose, "Create the specified recovery work")]
     public void New_RestoresFailureReviewDetails(
         WorkExecutionOutcome outcome, WorkRecoveryDecision recovery, string? reason)
     {
         var review = New(outcome: outcome, verdict: WorkReviewVerdict.Failed,
             results: [Criterion(null)], cause: "Cause", recommendation: "Recommendation",
-            recoveryDecision: recovery, recoveryReason: reason).ToValueOrThrow();
+            recoveryDecision: recovery, recoveryReason: reason,
+            recoveryChildIds: recovery == WorkRecoveryDecision.Decompose ? [new(Guid.NewGuid())] : null)
+            .ToValueOrThrow();
 
         Assert.Equal(outcome, review.ExecutionOutcome);
         Assert.Equal(WorkReviewVerdict.Failed, review.Verdict);
@@ -106,8 +108,41 @@ public class WorkReviewHydrationTests
             recoveryDecision: WorkRecoveryDecision.Retry));
     }
 
+    [Fact]
+    public void New_RejectsRecoveryChildrenOutsideDecompositionAndMissingResolution()
+    {
+        WorkItemId[] children = [new(Guid.NewGuid())];
+        AssertFailure(New(recoveryChildIds: children));
+        foreach (var decision in new[] { WorkRecoveryDecision.Retry, WorkRecoveryDecision.Unresolved,
+            WorkRecoveryDecision.Cancel })
+            AssertFailure(New(outcome: WorkExecutionOutcome.Failed, verdict: WorkReviewVerdict.Failed,
+                results: [Criterion(null)], cause: "Cause", recommendation: "Recommendation",
+                recoveryDecision: decision, recoveryReason: "Reason", recoveryChildIds: children));
+        AssertFailure(New(outcome: WorkExecutionOutcome.Failed, verdict: WorkReviewVerdict.Failed,
+            results: [Criterion(null)], cause: "Cause", recommendation: "Recommendation",
+            recoveryDecision: WorkRecoveryDecision.Decompose, recoveryChildIds: children));
+        AssertFailure(New(outcome: WorkExecutionOutcome.Failed, verdict: WorkReviewVerdict.Failed,
+            results: [Criterion(null)], cause: "Cause", recommendation: "Recommendation",
+            recoveryDecision: WorkRecoveryDecision.Decompose, recoveryReason: "Reason"));
+    }
+
     private static WorkReviewCriterionResult Criterion(bool? passed) =>
         new(CriterionId, "Criterion description", VerificationMethod.Automated, "Check output", passed);
+
+    [Theory]
+    [InlineData(null, VerificationMethod.Manual)]
+    [InlineData("", VerificationMethod.Automated)]
+    [InlineData(" ", VerificationMethod.AgentReview)]
+    [InlineData("Description", (VerificationMethod)0)]
+    [InlineData("Description", (VerificationMethod)99)]
+    public void New_RejectsInvalidCriterionContent(string? description, VerificationMethod method)
+    {
+        var invalid = Criterion(true) with { Description = description!, VerificationMethod = method };
+        AssertFailure(New(results: [invalid]));
+        AssertFailure(New(outcome: WorkExecutionOutcome.Failed, verdict: WorkReviewVerdict.Failed,
+            results: [invalid with { Passed = null }], cause: "Cause", recommendation: "Recommendation",
+            recoveryDecision: WorkRecoveryDecision.Retry));
+    }
 
     private static Result<WorkReview> New(
         WorkReviewId? id = null,
@@ -124,11 +159,12 @@ public class WorkReviewHydrationTests
         WorkRecoveryDecision? recoveryDecision = null,
         string? recoveryReason = null,
         int version = 42,
-        DateTimeOffset? reviewedAt = null) =>
+        DateTimeOffset? reviewedAt = null,
+        WorkItemId[]? recoveryChildIds = null) =>
         WorkReview.New(id ?? ReviewId, itemId ?? ItemId, executionId ?? ExecutionId,
             executorId ?? ExecutorId, reviewerId ?? (selfReview ? ExecutorId : ReviewerId), selfReview,
             outcome, verdict, results ?? [Criterion(true)], cause, recommendation, recoveryDecision,
-            recoveryReason, version, reviewedAt ?? ReviewedAt);
+            recoveryReason, version, reviewedAt ?? ReviewedAt, recoveryChildIds);
 
     private static void AssertFailure(Result<WorkReview> result)
     {

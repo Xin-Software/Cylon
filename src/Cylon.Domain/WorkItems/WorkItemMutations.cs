@@ -53,7 +53,7 @@ public static class WorkItemMutations
     public static Result<(WorkItem, Event[])> SetTitle(
         this WorkItem workItem, string title, MutationContext context)
     {
-        var contextError = ValidateContext(context, workItem);
+        var contextError = ValidateContentContext(context, workItem);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
 
@@ -66,7 +66,7 @@ public static class WorkItemMutations
     public static Result<(WorkItem, Event[])> SetDescription(
         this WorkItem workItem, string description, MutationContext context)
     {
-        var contextError = ValidateContext(context, workItem);
+        var contextError = ValidateContentContext(context, workItem);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
 
@@ -172,7 +172,7 @@ public static class WorkItemMutations
     public static Result<(WorkItem, Event[])> SetKind(
         this WorkItem workItem, WorkItemKind kind, MutationContext context)
     {
-        var contextError = ValidateContext(context, workItem);
+        var contextError = ValidateContentContext(context, workItem);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
 
@@ -184,9 +184,30 @@ public static class WorkItemMutations
 
     public static Result<(WorkItem, Event[])> SetDependencies(
         this WorkItem workItem, IEnumerable<WorkItemId> dependencies,
+        WorkItemHierarchySnapshot hierarchy, MutationContext context)
+    {
+        var contextError = ValidateContentContext(context, workItem);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, Event[])>();
+        if (hierarchy is null)
+            return Error.Validation("A complete hierarchy is required.")
+                .ToFailureResult<(WorkItem, Event[])>();
+
+        var proposed = dependencies.ToArray();
+        var graphResult = hierarchy.ValidateDependencies(workItem, proposed);
+        if (graphResult.IsFailure)
+            return graphResult.Error.ToFailureResult<(WorkItem, Event[])>();
+        var current = workItem.CurrentState;
+        return CommitMutation(workItem, context, current with { Dependencies = proposed },
+            !current.Dependencies.SequenceEqual(proposed),
+            () => new WorkItemDependenciesChanged(workItem, context, current.Dependencies, proposed));
+    }
+
+    public static Result<(WorkItem, Event[])> SetDependencies(
+        this WorkItem workItem, IEnumerable<WorkItemId> dependencies,
         WorkItemDependencyGraph dependencyGraph, MutationContext context)
     {
-        var contextError = ValidateContext(context, workItem);
+        var contextError = ValidateContentContext(context, workItem);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
 
@@ -211,13 +232,9 @@ public static class WorkItemMutations
         IEnumerable<VerificationCriterion> verificationCriteria,
         MutationContext context)
     {
-        var contextError = ValidateContext(context, workItem);
+        var contextError = ValidateContentContext(context, workItem);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
-
-        if (workItem.Status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview)
-            return Error.Validation("Verification criteria cannot change during an execution or pending review.")
-                .ToFailureResult<(WorkItem, Event[])>();
 
         var current = workItem.CurrentState;
         var nextCriteria = verificationCriteria.ToArray();
@@ -245,6 +262,18 @@ public static class WorkItemMutations
 
         Event[] events = [ createEvent() ];
         return (workItem, events).ToResult();
+    }
+
+    internal static ValidationError? ValidateContentContext(MutationContext? context, WorkItem? workItem)
+    {
+        var error = ValidateContext(context, workItem);
+        if (error is not null)
+            return error;
+        if (workItem is null)
+            return Error.Validation("A work item is required.");
+        if (workItem.CurrentExecutionId.HasValue)
+            return Error.Validation("Content cannot change during an execution or pending review.");
+        return null;
     }
 
     private static ValidationError? ValidateContext(MutationContext? context, WorkItem? workItem = null)

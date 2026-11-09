@@ -64,8 +64,21 @@ public sealed class ExecutionCommandTests : IDisposable
         Assert.Equal(typeof(WorkExecutionStarted).FullName, executionTrail[0].EventType);
         Assert.Equal(typeof(WorkExecutionCompleted).FullName, executionTrail[1].EventType);
         Assert.All(executionTrail, entry => Assert.Equal(actorId, entry.ActorId));
-        Assert.Equal(2, (await audit.ReadAsync(itemId.Value)).Count);
+        Assert.Equal([1, 2], executionTrail.Select(entry => entry.AggregateVersion));
+        Assert.Equal(Provisioning.Now.AddMinutes(1), executionTrail[0].OccurredAtUtc);
+        Assert.Equal(Provisioning.Now.AddMinutes(2), executionTrail[1].OccurredAtUtc);
+        Assert.Contains("\"Provider\":\" actual provider \"", executionTrail[0].SerializedPayload);
+        Assert.Contains("\"Summary\":\"Summary\"", executionTrail[1].SerializedPayload);
+        var itemTrail = await audit.ReadAsync(itemId.Value);
+        Assert.Equal(2, itemTrail.Count);
+        Assert.Equal(typeof(WorkItemExecutionStarted).FullName, itemTrail[0].EventType);
+        Assert.Equal(typeof(WorkItemExecutionCompleted).FullName, itemTrail[1].EventType);
+        Assert.Equal([3, 4], itemTrail.Select(entry => entry.AggregateVersion));
         Assert.Single(await audit.ReadAsync(actorId.Value));
+        var actor = (await sp.GetRequiredService<IStore<WorkActor, WorkActorId>>().LoadAsync(actorId)).Value!;
+        var profile = (await sp.GetRequiredService<IStore<AgentProfile, AgentProfileId>>().LoadAsync(actor.ProfileId!.Value)).Value!;
+        Assert.Equal("default-model", profile.Model);
+        Assert.Single(await audit.ReadAsync(profile.Id.Value));
     }
 
     [Fact]
@@ -142,7 +155,7 @@ public sealed class ExecutionCommandTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Commands_RejectPersistedInactiveExecutor(bool complete)
+    public async Task Commands_DeactivationPreventsStartButPermitsOwningCompletion(bool complete)
     {
         using var provider = Provider();
         using var scope = provider.CreateScope();
@@ -164,7 +177,7 @@ public sealed class ExecutionCommandTests : IDisposable
             ? await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(new(itemId, executionId,
                 WorkExecutionOutcome.Succeeded, "Summary", context))
             : await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context));
-        Assert.True(result.IsFailure);
+        Assert.Equal(complete, result.IsSuccess);
     }
 
     [Fact]
@@ -189,6 +202,10 @@ public sealed class ExecutionCommandTests : IDisposable
         await unit.ExecuteAsync(async ct =>
         {
             Assert.True(store.Add(copy).IsFailure);
+            var duplicateAttempt = WorkExecution.New(new WorkExecutionId(Guid.NewGuid()), execution.WorkItemId,
+                execution.ExecutorId, execution.ExecutorKind, execution.AttemptNumber, execution.Provider,
+                execution.Model, 1, execution.StartedAt, null, null, null).Value!;
+            Assert.True(store.Add(duplicateAttempt).IsFailure);
             Assert.True((await store.SaveAsync(copy, ct)).IsFailure);
             Assert.True((await store.SaveAsync(execution, ct)).IsSuccess);
             return Result<Unit>.Success();
@@ -332,6 +349,39 @@ public sealed class ExecutionCommandTests : IDisposable
         Assert.Equal(WorkActorKind.Human, execution.ExecutorKind);
         Assert.Null(execution.Provider);
         Assert.Null(execution.Model);
+    }
+
+    [Fact]
+    public async Task ProvisioningCommands_RollBackFactoryAggregatesAndAuditOnLaterFailure()
+    {
+        using var provider = Provider(services =>
+        {
+            services.AddScoped<FailureState>();
+            services.AddKeyedScoped<IEventHandler, LaterFailureHandler>(typeof(Event));
+        });
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        var bus = sp.GetRequiredService<ICommandBus>();
+        var state = sp.GetRequiredService<FailureState>();
+        state.Enabled = true;
+        Assert.True((await bus.SendAsync<CreateAgentProfileCommand, AgentProfileId>(
+            new("Profile", "provider", "model", Provisioning))).IsFailure);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM agent_profiles"));
+        Assert.Empty(await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
+        state.Enabled = false;
+        var profile = await bus.SendAsync<CreateAgentProfileCommand, AgentProfileId>(
+            new("Profile", "provider", "model", Provisioning));
+        Assert.True(profile.IsSuccess);
+        state.Enabled = true;
+        Assert.True((await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(
+            new("Actor", profile.Value, Provisioning))).IsFailure);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_actors"));
+        Assert.Single(await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
+        state.Enabled = false;
+        Assert.True((await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(
+            new("Actor", profile.Value, Provisioning))).IsSuccess);
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM work_actors"));
+        Assert.Equal(2, (await sp.GetRequiredService<IAuditLog>().ReadAllAsync()).Count);
     }
 
     private object? Sql(string sql)

@@ -7,6 +7,7 @@ namespace Cylon.Domain.WorkReviews;
 public sealed record WorkReviewRecorded : WorkDomainEvent
 {
     private readonly WorkReviewCriterionResult[] _criterionResults;
+    private readonly WorkItemId[] _recoveryChildIds;
 
     public WorkReviewRecorded(WorkReview review, MutationContext context)
         : base(review.Id.Value, nameof(WorkReview), context.ActorId, review.Version, context.Now)
@@ -23,6 +24,7 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
         Recommendation = review.Recommendation;
         RecoveryDecision = review.RecoveryDecision;
         RecoveryReason = review.RecoveryReason;
+        _recoveryChildIds = review.RecoveryChildIds;
         ReviewedAt = review.ReviewedAt;
     }
 
@@ -38,6 +40,7 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
     public string? Recommendation { get; }
     public WorkRecoveryDecision? RecoveryDecision { get; }
     public string? RecoveryReason { get; }
+    public WorkItemId[] RecoveryChildIds => _recoveryChildIds.ToArray();
     public DateTimeOffset ReviewedAt { get; }
 }
 

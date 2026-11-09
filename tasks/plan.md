@@ -125,16 +125,24 @@ Tasks are tracked in [todo.md](./todo.md).
 ### Phase 2: Lifecycle
 - [x] Task 6: Replace `SetStatus` with intent operations
 - [x] Task 7: Add the `WorkExecution` aggregate
-  SQLite execution and actor persistence integration remains in progress.
-- [ ] Task 8: Review successful, failed, and abandoned executions
+  SQLite execution and actor persistence integration passed all 45 application tests.
+- [x] Task 8: Review successful, failed, and abandoned executions
+  SQLite review and decomposition integration passed all 72 application tests.
 
 ### Checkpoint: Full lifecycle
 
 ### Phase 3: Decomposition
-- [ ] Task 9: Decompose work items
-- [ ] Task 10: Apply automatic decomposition after a failure review
+- [x] Task 9: Decompose work items
+  Domain decomposition and criterion validation passed all 382 domain tests.
+  Durable application integration passed all 72 application tests. Independent hierarchy review remains pending.
+- [x] Task 10: Apply automatic decomposition after a failure review
 
 ### Checkpoint: Domain complete
+
+The final solution passed all 533 tests: 420 domain tests and 113 application tests.
+The build completed with zero warnings and errors.
+Independent reviews approved the lifecycle, hierarchy, SQLite schema fixes, and atomic recovery flow.
+Human review of the completed domain remains pending.
 
 ### Later (not in this plan)
 - A query that shows the audit trail for a work item, its children, its executions, and its reviews.
@@ -160,6 +168,6 @@ The six original questions are answered in Architecture Decisions.
 
 The user confirmed recovery actions and cancelled-child behavior before Task 8.
 
-1. Define workflow deadlock checks involving containment and dependencies before automatic recovery.
-   A parent depending on a child is valid.
-   A child depending on its parent can prevent parent completion, despite having no explicit dependency cycle.
+Task 9 defines workflow deadlock checks involving containment and dependency links.
+A parent depending on a child is valid. A child depending on its parent fails the combined completion check.
+No unresolved recovery decisions remain.

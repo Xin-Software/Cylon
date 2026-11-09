@@ -442,7 +442,8 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
             var loaded = (await store.LoadAsync(item.Id, token)).Value!;
             Assert.Equal(executionId, loaded.CurrentExecutionId);
             Assert.Equal(1, loaded.AttemptCount);
-            Assert.True(loaded.SetTitle("Changed", context).IsSuccess);
+            Assert.True(loaded.SetTitle("Changed", context).IsFailure);
+            Assert.Equal(item.Title, loaded.Title);
             return await store.SaveAsync(loaded, token);
         });
 
@@ -509,7 +510,7 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version";
-        Assert.Equal(2L, command.ExecuteScalar());
+        Assert.Equal(3L, command.ExecuteScalar());
         command.CommandText = "UPDATE audit_entries SET payload = 'changed'";
         Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
         command.CommandText = "DELETE FROM audit_entries";

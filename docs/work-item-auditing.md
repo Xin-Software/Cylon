@@ -23,6 +23,8 @@ The occurrence time is `context.Now`.
 | Set kind | `WorkItemKindChanged` | Old and new kind |
 | Set dependencies | `WorkItemDependenciesChanged` | Old and new dependency snapshots |
 | Set verification criteria | `WorkItemVerificationCriteriaChanged` | Old and new criteria snapshots |
+| Decompose | `WorkItemDecomposed`, then child `WorkItemCreated` events | Parent state and full child snapshots |
+| Record review | `WorkReviewRecorded`, then `WorkItemReviewRecorded` | Execution, reviewer, criterion results, recovery, and resulting item status |
 
 Collection snapshots do not share arrays with the mutable arrays exposed by the aggregate.
 Event collection properties also return fresh array copies.
@@ -42,14 +44,27 @@ Register persistence with `services.AddSqlitePersistence(databasePath)`.
 The path must identify a file-backed database.
 The registration rejects blank paths and `:memory:`, then resolves the path to an absolute path.
 
-On first resolution, the database initializes schema version 1 in a transaction when `PRAGMA user_version` is 0.
-It creates the work item, dependency, and audit tables.
+On first resolution, the database initializes an empty file and upgrades through schema versions 1, 2, and 3 transactionally.
+Version 0 with existing tables fails because version metadata is missing.
+Version 1 upgrades without changing existing item, dependency, or audit rows.
+Version 2 upgrades without changing existing execution, actor, profile, item, dependency, or audit rows.
+Version 3 opens without changing the schema.
+Any other schema version fails.
+Before migration, the initializer validates the complete declared source schema.
+It validates supported existing schemas before committing initialization.
+It compares normalized table and safety trigger SQL with the exact definitions generated for supported schema versions.
+This includes column types, nullability, primary keys, uniqueness, foreign keys, and required `CHECK` constraints.
+Missing source tables or constraints fail without changing the schema or version.
+Named no-op replacement triggers also fail initialization without changes.
+These checks detect malformed schemas; they do not protect against privileged schema or file changes.
+The initializer supports the known generated definitions, not arbitrary equivalent SQL or externally modified table layouts.
+The schema includes work items, dependencies, audit entries, executions, actors, agent profiles, and reviews.
 It also creates triggers that reject audit updates, deletes, and replacement inserts for existing entry IDs or sequence values.
-Version 1 opens without changing the schema.
-Any other nonzero schema version causes initialization to fail.
-The implementation does not migrate older schemas.
+Execution triggers reject completed-row updates and all execution deletes or replacement inserts.
+Review triggers reject updates, deletes, and replacement inserts.
+Each execution can have only one review.
 
-Work item rows and audit entries use the same SQLite transaction when the application runs them through `IUnitOfWork`.
+Items, executions, reviews, actors, profiles, and audit entries share one SQLite transaction through `IUnitOfWork`.
 The unit of work commits only after the operation succeeds.
 Committed rows remain in the database file after the process stops.
 Failure results, exceptions, and cancellation leave the transaction uncommitted and clear pending events.
@@ -72,10 +87,88 @@ It accepts saves only for the exact aggregate instance loaded from that scoped s
 It compares the loaded state with the current database state and rejects stale saves and rehydrated replacements.
 Changed saves must advance the version once from the version loaded.
 An unchanged repeated save is a no-op.
-The store validates the full dependency graph before it adds or saves an aggregate.
+The item store validates the complete hierarchy before it adds or saves an aggregate.
+It checks parent references, dependencies, containment cycles, dependency cycles, and combined completion waits.
 
-The create command adds its creation event to the event sink, and the dispatcher audits it in the same transaction.
+The item, actor, and profile creation commands publish their factory events.
+Execution start and completion commands publish both execution and item events.
+Review commands publish the immutable review event and the changed item event.
+Decomposition commands publish the parent event followed by each child creation event.
+The dispatcher audits these events in the same transaction.
 Other application handlers must stage their aggregate events to receive the same audit guarantee.
+
+## Authoritative hierarchy and atomic decomposition
+
+`IWorkItemHierarchyStore.LoadAsync` reads every stored item inside the active transaction.
+It verifies each row identity and version against its payload.
+It builds the hierarchy inventory from those verified rows.
+This includes dependencies across separate trees.
+The complete snapshot costs one full item scan at the current application scale.
+The application never accepts a caller-selected child subset for parent approval.
+
+`DecomposeWorkItemCommand(WorkItemId, Children, Context)` accepts flat `WorkItemChildSpecification` values.
+Child IDs act as temporary references within the command.
+The handler assigns fresh IDs with `GuidFactory.New`.
+It remaps child parent references and child dependencies to those new IDs.
+External parent and dependency IDs retain their stored identities.
+The result contains the actual child IDs in specification order.
+
+The domain validates the complete proposed hierarchy before changing the parent.
+`AddRange` validates all existing and proposed items before it inserts them.
+It inserts every child row before writing dependency links.
+The handler saves the loaded parent and dispatches all events within the same transaction.
+Invalid children, storage errors, or audit errors roll back parent, children, dependency links, and audit entries together.
+Normal decomposition cannot change an item with an active execution or a pending review.
+The basic failure-review command rejects `Decompose` because it cannot create the required children.
+
+## Atomic failure recovery
+
+Import `Cylon.Application.WorkReviews` for `RecordFailedWorkReviewAndDecomposeCommand`.
+The command receives `WorkItemId`, `ExecutionId`, `Cause`, `Recommendation`, `RecoveryReason`, `ResolutionIsClear`, `Children`, and `Context`.
+The command returns the new `WorkReviewId`.
+Load that review to obtain the generated `RecoveryChildIds` in specification order.
+These IDs replace each temporary child reference in the submitted specifications.
+Recovery accepts only direct children of the reviewed item.
+
+The handler loads the authoritative item, completed execution, active reviewer, and complete hierarchy within one unit of work.
+The execution must match the item's current failed or abandoned attempt.
+The domain requires a clear resolution and nonblank cause, recommendation, and recovery reason.
+It validates all children and the final parent prerequisite graph before changing any aggregate.
+Recovery preserves old prerequisites and adds every recovery child as a prerequisite.
+The parent returns to `Ready`, clears its execution reference, and retains its historical attempt count.
+
+The handler first inserts all children through `AddRange`.
+It then saves the loaded parent against the complete hierarchy, including the newly inserted children.
+It finally inserts the immutable review.
+The review store verifies each recovery child exists under that parent and appears in its prerequisite links.
+All writes share the command transaction.
+
+The dispatcher writes these audit events in domain order:
+
+1. `WorkReviewRecorded`
+2. `WorkItemReviewRecorded`
+3. `WorkItemDecomposed`
+4. Each child `WorkItemCreated`, in specification order
+5. `WorkItemDependenciesChanged`
+
+The review event retains the exact cause, recommendation, reason, criterion snapshots, reviewer identity, and recovery child IDs.
+It also records whether the reviewer is the executor.
+The decomposition event retains full child snapshots.
+The dependency event retains the exact old and new prerequisite arrays.
+Every parent event uses the same final parent version and context time.
+
+Schema 3 needs no structural migration for `RecoveryChildIds`.
+The review JSON payload stores this immutable array.
+Older non-decomposition review payloads without this property hydrate an empty array.
+Decomposition payloads without required child IDs fail hydration.
+Reopening the database preserves child parent links, sibling dependencies, review links, and audit order.
+
+Child insert errors, parent save errors, review insert errors, and later audit failures roll back every recovery write.
+Malformed child data or completion deadlocks fail before persistence.
+Unfinished recovery children prevent another parent execution from starting.
+Each prerequisite child must reach `Done` through an approved review before the parent can retry.
+Cancelled prerequisites do not satisfy this execution gate.
+See [work recovery](work-recovery.md) for the domain contract.
 
 The connection sets `DefaultTimeout` to 30 seconds.
 Microsoft.Data.Sqlite retries commands after busy or locked errors until that timeout.

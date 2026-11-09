@@ -49,12 +49,21 @@ Task<Result<T>> ExecuteAsync<T>(
 Register it with `services.AddSqlitePersistence(databasePath)`.
 The provider rejects blank paths and `:memory:`.
 
-On first resolution, `SqliteDatabase` initializes schema version 1 transactionally when `PRAGMA user_version` is 0.
-It accepts schema version 1 and rejects other nonzero versions.
-It does not migrate schemas.
+On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades through versions 1, 2, and 3 transactionally.
+It rejects version 0 files with existing tables because they lack metadata.
+Version 1 upgrades without changing item, dependency, or audit rows.
+Version 2 upgrades without changing existing items, dependencies, executions, actors, profiles, or audit rows.
+Version 3 opens unchanged.
+Other versions fail.
+The initializer compares normalized table and safety trigger SQL against exact supported definitions before migration and initialization commit.
+The known definitions include required columns, keys, uniqueness, foreign keys, and `CHECK` constraints.
+Incomplete supported schemas fail without schema or version changes.
+Named no-op safety triggers also fail.
+Schema validation detects malformed databases and does not provide privileged-user tamper protection.
+It supports known generated schema layouts, not arbitrary equivalent SQL definitions.
 
 The outer call starts a SQLite transaction.
-Work item rows and audit entries share that transaction.
+Work items, executions, reviews, actors, agent profiles, and audit entries share that transaction.
 The unit of work commits only after the operation succeeds.
 Committed rows remain in the database file after the process stops.
 Failure results, exceptions, and cancellation leave it uncommitted, so disposing it rolls back the writes.
@@ -70,12 +79,29 @@ The outer command then returns a failure and rolls back its writes.
 It compares the loaded state with the current row and rejects stale saves and rehydrated replacements.
 A changed item must advance one version from its loaded version.
 An unchanged repeated save is a no-op.
-The store validates the complete dependency graph before it adds or saves an item.
+The store validates the complete hierarchy before it adds or saves an item.
+It checks containment, dependencies across trees, parent IDs, and combined completion waits.
 Collection properties return copies.
 
 `SqliteAuditLog.AppendAsync` also requires an active transaction.
 Store writes do not automatically create audit entries.
 Application handlers must publish their domain events for the dispatcher to append audit records.
+Execution start and completion handlers publish execution and item events in this transaction.
+Actor and profile provisioning handlers publish their factory events.
+Review handlers load the authoritative reviewer, item, and completed execution.
+Successful review also loads the complete stored hierarchy within the same transaction.
+Review insertion, item update, and both audit events commit together.
+Normal decomposition inserts all children, saves the parent, and appends every creation event within that transaction.
+The basic failure-review command still rejects `Decompose`.
+`RecordFailedWorkReviewAndDecomposeCommand` atomically inserts recovery children, saves parent prerequisites, and records the immutable review.
+The dispatcher appends every recovery event in domain order.
+Review payloads preserve immutable `RecoveryChildIds`; schema 3 needs no additional structural migration.
+Legacy non-decomposition payloads without child IDs hydrate an empty array.
+The execution store checks loaded-instance provenance, identity, version, and payload through compare-and-swap updates.
+It permits only completion changes and treats repeated unchanged saves as no-ops.
+SQLite triggers prevent completed execution updates and all execution deletes or replacements.
+Schema version 3 adds immutable review rows, unique execution links, and review mutation prevention triggers.
+Saved snapshot caches clear at transaction end, including rollback.
 
 The SQLite connection sets `DefaultTimeout` to 30 seconds.
 Microsoft.Data.Sqlite retries commands after busy or locked errors until that timeout.

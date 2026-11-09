@@ -9,6 +9,7 @@
 * [Work item](work-item.md) - The WorkItem aggregate: properties, kinds, and factory.
 * [Work item status lifecycle](work-item-status-lifecycle.md) - Allowed status transitions for a work item.
 * [Work item mutations](work-item-mutations.md) - Create, field mutation, and status intent operations that return domain events.
+* [Work item decomposition](work-item-decomposition.md) - Nested child creation, complete hierarchy snapshots, and parent completion guards.
 * [Work item versioning](work-item-versioning.md) - The version increases once per loaded instance.
 * [Verification criteria](verification-criteria.md) - Criteria that define how to verify a work item.
 

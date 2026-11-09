@@ -41,7 +41,7 @@ Every outcome sets `AwaitingReview`.
 `CurrentExecutionId` remains present until review because it identifies the attempt awaiting review.
 Completed executions reject further completion.
 No new attempt can start before review.
-No current public operation sets `Done`.
+Only an approved review sets `Done`.
 
 Completion emits `WorkExecutionCompleted` and `WorkItemExecutionCompleted`, in that order.
 The events retain actor, version, time, attempt links, outcome, and summary.
@@ -56,7 +56,7 @@ Each aggregate increases its version once per loaded instance.
 Times cannot move backwards.
 Versions and attempt numbers cannot overflow.
 
-The application must save the item, execution, and events within one database transaction.
+The application must save every affected aggregate and event within one database transaction.
 It must protect dependency completion and executor activity during the start transaction.
 Domain prevalidation does not protect database writes or concurrent commands.
 
@@ -81,6 +81,101 @@ New items use null and zero.
 `InProgress` and `AwaitingReview` require a nonempty execution reference and a positive attempt count.
 Other statuses require a null execution reference and preserve their nonnegative historical attempt count.
 
+## Application commands and SQLite
+
+Register the framework services, command handlers, audit handler, and SQLite persistence.
+Register `UnitOfWorkMiddleware<,>` before `DispatchEventsMiddleware<,>`.
+These commands require this pipeline for atomic state and audit writes.
+
+```csharp
+await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
+    new(itemId, actualProvider, actualModel, context));
+await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
+    new(itemId, executionId, outcome, summary, context));
+```
+
+Import `Cylon.Application.WorkExecutions` for these commands.
+Both commands load the authoritative item and actor identified by `context.ActorId`.
+Start loads every declared dependency from the item store.
+It requires an active actor and completed dependencies.
+Completion loads the authoritative execution and requires its owning actor.
+A deactivated owner may complete an existing attempt, as the domain permits.
+Neither command accepts actor activity flags, actor kinds, or dependency snapshots.
+Start preserves the supplied provider and model exactly.
+It never substitutes agent profile defaults.
+Human starts require null provider and model.
+
+`CreateAgentProfileCommand(Name, Provider, Model, Context)` provisions an immutable profile.
+`CreateWorkActorCommand(DisplayName, ProfileId, Context)` provisions an active actor.
+Import `Cylon.Application.WorkActors` for these provisioning commands.
+A null profile creates a human actor.
+An existing profile creates an agent actor.
+Both commands persist their aggregate and factory event within one transaction.
+The host must restrict provisioning and supply an authenticated mutation actor.
+Loading an actor by ID does not authenticate a caller.
+This integration does not expose HTTP endpoints or implement authentication.
+
+`AddSqlitePersistence` registers `IStore` instances for executions, items, actors, profiles, and immutable reviews.
+The stores validate hydration, loaded-instance provenance, identity, and version.
+Changed execution saves allow completion only and use version-plus-payload compare-and-swap.
+Unchanged repeated saves are no-ops.
+Execution snapshots preserve all identity, model, timing, outcome, and summary fields.
+Completed execution rows reject updates.
+All execution rows reject deletes and replacement inserts.
+These triggers cannot protect against privileged schema changes or file access.
+
+Schema version 2 adds execution, actor, and profile tables with foreign keys.
+The execution table also enforces one execution per item attempt.
+The version 1 upgrade preserves item and audit rows.
+Schema version 3 adds immutable reviews and enforces one review per execution.
+The version 2 upgrade preserves all existing rows and audit entries.
+Empty version 0 files initialize and upgrade within one transaction.
+Version 0 files with existing tables fail because they lack metadata.
+Unsupported versions fail without changes.
+The initializer also rejects supported versions with missing tables, required columns, uniqueness, foreign keys, or safety triggers.
+It validates the declared source schema before each upgrade.
+Execution, item, and audit changes roll back together on failure, exception, cancellation, or later event-handler failure.
+Direct store writes remain a trusted boundary and do not create audit entries automatically.
+
+Import `Cylon.Application.WorkReviews` for the review commands.
+
+```csharp
+await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewId>(
+    new(itemId, executionId, criterionResults, context));
+await bus.SendAsync<RecordFailedWorkReviewCommand, WorkReviewId>(
+    new(itemId, executionId, recovery, cause, recommendation, reason, context));
+```
+
+Both handlers load the exact stored item, execution, and reviewer identified by `context.ActorId`.
+The domain requires an active reviewer and determines the verdict from the criterion results.
+The success handler loads the complete authoritative hierarchy inside the transaction.
+Neither command accepts a verdict, actor snapshot, hierarchy inventory, or selected child subset.
+The transaction persists the review, item update, and both audit events together.
+Reviews preserve criterion descriptions, methods, hints, results, recovery details, and the self-review flag after reopening.
+Duplicate execution reviews fail without partial writes.
+The basic failure-review command rejects `Decompose`.
+Use the combined recovery command when the resolution needs new child prerequisites:
+
+```csharp
+await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
+    new(itemId, executionId, cause, recommendation, reason, true, childSpecifications, context));
+```
+
+The handler loads the authoritative item, failed or abandoned execution, active reviewer, and complete hierarchy.
+It generates new child IDs and invokes `ReviewFailedExecutionAndDecompose`.
+The transaction inserts children, saves parent prerequisites, inserts the review, and appends all domain events.
+Load the returned review to read its immutable `RecoveryChildIds`.
+Unfinished child prerequisites block parent execution until each child receives an approved review and reaches `Done`.
+See [work item auditing](work-item-auditing.md) for persistence ordering, legacy payload handling, and rollback guarantees.
+
+Import `Cylon.Application.WorkItems` for the item path commands.
+`MarkWorkItemReadyCommand(WorkItemId, Context)` moves a new item from `Backlog` to `Ready`.
+`SetWorkItemVerificationCriteriaCommand(WorkItemId, VerificationCriteria, Context)` records criteria through the domain intent.
+`SetWorkItemDependenciesCommand(WorkItemId, Dependencies, Context)` validates dependencies against the complete stored hierarchy.
+`CancelWorkItemCommand(WorkItemId, Reason, Context)` cancels an item without an active execution or pending review.
+These handlers save the loaded item and publish its domain events within the transaction.
+See [work item auditing](work-item-auditing.md) for atomic decomposition and hierarchy storage contracts.
+
 ## Review an attempt
 
 Import `Cylon.Domain.WorkReviews` to use the review operations.
@@ -89,9 +184,18 @@ The operation requires the matching current execution, item, attempt number, and
 The reviewer may be the executor.
 The review records `IsSelfReview` for audit.
 
+```csharp
+item.ReviewSuccessfulExecution(execution, reviewer, criterionResults, hierarchy, context);
+item.ReviewFailedExecution(execution, reviewer, recovery, cause, recommendation, reason, context);
+```
+
 For a succeeded execution, `ReviewSuccessfulExecution` requires one result for every criterion.
 It stores immutable criterion snapshots with each result.
-All passing results approve the item and move it to `Done`.
+All passing results permit approval only when the authoritative hierarchy confirms closed child branches.
+Open children prevent approval and preserve the pending review.
+Done child branches must contain no open descendants.
+Cancelled children close their branches.
+See [work item decomposition](work-item-decomposition.md) for hierarchy loading and completion rules.
 Any failed result rejects the item and moves it to `Rejected`.
 
 For a failed or abandoned execution, `ReviewFailedExecution` requires a cause, recommendation, and recovery decision.
@@ -100,9 +204,11 @@ For a failed or abandoned execution, `ReviewFailedExecution` requires a cause, r
 `Cancel` moves it to `Cancelled` and requires a reason.
 `Decompose` fails until one atomic operation can create recovery children and prerequisite links.
 Failure reviews cannot move an item to `Done`.
+All item content changes and normal decomposition reject active executions and pending reviews.
 
 Review operations return `Result<(WorkItem, WorkReview, Event[])>`.
 They prepare the review and item changes before mutating either aggregate.
 They clear `CurrentExecutionId` only after a valid review is prepared.
 They emit `WorkReviewRecorded` and `WorkItemReviewRecorded`.
 Criterion edits fail during execution and pending review.
+Storage must enforce one review per execution and compare-and-swap the pending item state in the same transaction.

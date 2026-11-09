@@ -38,6 +38,27 @@ public sealed record WorkItemCreated : WorkDomainEvent
     public int AttemptCount { get; }
 }
 
+public sealed record WorkItemDecomposed : WorkDomainEvent
+{
+    private readonly WorkItemCreated[] _children;
+
+    public WorkItemDecomposed(WorkItem parent, WorkItem[] children, MutationContext context)
+        : base(parent.Id.Value, nameof(WorkItem), context.ActorId, parent.Version, context.Now)
+    {
+        ParentId = parent.ParentId;
+        Title = parent.Title;
+        Description = parent.Description;
+        Status = parent.Status;
+        _children = children.Select(child => new WorkItemCreated(child, context)).ToArray();
+    }
+
+    public WorkItemId? ParentId { get; }
+    public string Title { get; }
+    public string Description { get; }
+    public WorkItemStatus Status { get; }
+    public WorkItemCreated[] Children => _children.ToArray();
+}
+
 public sealed record WorkItemExecutionStarted : WorkDomainEvent
 {
     public WorkItemExecutionStarted(

@@ -34,6 +34,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             });
         }
         Sql("""
+            DROP TABLE work_reviews;
             DROP TABLE work_executions;
             DROP TABLE work_actors;
             DROP TABLE agent_profiles;
@@ -46,8 +47,137 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(2L, Sql("PRAGMA user_version"));
+        Assert.Equal(3L, Sql("PRAGMA user_version"));
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles')"));
+    }
+
+    [Fact]
+    public void VersionTwo_UpgradeFailurePreservesVersionAndExistingTables()
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql("""
+            DROP TABLE work_reviews;
+            CREATE TABLE work_reviews (id TEXT);
+            PRAGMA user_version = 2;
+            """);
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<SqliteException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal(2L, Sql("PRAGMA user_version"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'work_executions'"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'reviews_no_update'"));
+    }
+
+    [Theory]
+    [InlineData("work_items")]
+    [InlineData("work_item_dependencies")]
+    [InlineData("audit_entries")]
+    [InlineData("agent_profiles")]
+    [InlineData("work_actors")]
+    [InlineData("work_executions")]
+    public void VersionTwo_MissingSourceTableRejectsUpgradeWithoutSchemaOrVersionChanges(string table)
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql($"DROP TABLE work_reviews; DROP TABLE {table}; PRAGMA user_version = 2");
+        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal(2L, Sql("PRAGMA user_version"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'work_reviews'"));
+        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+    }
+
+    [Theory]
+    [InlineData(1, "DROP TABLE work_reviews; DROP TABLE work_executions; DROP TABLE work_actors; DROP TABLE agent_profiles; DROP TRIGGER audit_entries_no_delete")]
+    [InlineData(2, "DROP TABLE work_reviews; ALTER TABLE work_executions DROP COLUMN payload")]
+    [InlineData(2, "DROP TABLE work_reviews; DROP TRIGGER executions_no_completed_update")]
+    [InlineData(3, "DROP TRIGGER reviews_no_replace")]
+    [InlineData(3, "ALTER TABLE work_reviews DROP COLUMN payload")]
+    public void SupportedVersion_RejectsMissingColumnsOrSafetyTriggersWithoutChanges(int version, string corrupt)
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql($"{corrupt}; PRAGMA user_version = {version}");
+        var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal((long)version, Sql("PRAGMA user_version"));
+        Assert.Equal(before, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+    }
+
+    [Fact]
+    public void VersionTwo_RejectsMissingAttemptUniquenessConstraintBeforeUpgrade()
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var executionSchema = ((string)Sql("SELECT sql FROM sqlite_master WHERE name = 'work_executions'")!)
+            .Replace(",\n    UNIQUE (work_item_id, attempt_number)", "");
+        Assert.DoesNotContain("UNIQUE (work_item_id, attempt_number)", executionSchema);
+        var triggers = (string)Sql("SELECT group_concat(sql, ';') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'work_executions'")!;
+        Sql($"DROP TABLE work_reviews; DROP TABLE work_executions; {executionSchema}; {triggers}; PRAGMA user_version = 2");
+        var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal(2L, Sql("PRAGMA user_version"));
+        Assert.Equal(before, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'work_reviews'"));
+    }
+
+    [Theory]
+    [InlineData(1, "audit_entries", "audit_entries_no_update", "UPDATE")]
+    [InlineData(2, "work_executions", "executions_no_completed_update", "UPDATE")]
+    [InlineData(3, "work_reviews", "reviews_no_update", "UPDATE")]
+    [InlineData(3, "work_reviews", "reviews_no_delete", "DELETE")]
+    [InlineData(3, "work_reviews", "reviews_no_replace", "INSERT")]
+    public void SupportedVersion_RejectsNamedNoOpSafetyTriggerWithoutSchemaChanges(
+        int version, string table, string trigger, string operation)
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        if (version < 3)
+            Sql("DROP TABLE work_reviews");
+        if (version < 2)
+            Sql("DROP TABLE work_executions; DROP TABLE work_actors; DROP TABLE agent_profiles");
+        Sql($"""
+            DROP TRIGGER {trigger};
+            CREATE TRIGGER {trigger} BEFORE {operation} ON {table} BEGIN SELECT 1; END;
+            PRAGMA user_version = {version};
+            """);
+        var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal((long)version, Sql("PRAGMA user_version"));
+        Assert.Equal(before, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+    }
+
+    [Theory]
+    [InlineData("work_reviews", " CHECK (version = 1)")]
+    [InlineData("work_executions", " CHECK (completed IN (0, 1))")]
+    public void VersionThree_RejectsMissingRequiredCheckConstraintWithoutChanges(string table, string check)
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var schema = ((string)Sql($"SELECT sql FROM sqlite_master WHERE name = '{table}'")!).Replace(check, "");
+        var triggers = (string)Sql($"SELECT group_concat(sql, ';') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{table}'")!;
+        Sql($"DROP TABLE {table}; {schema}; {triggers}");
+        var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => scope2.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Equal(3L, Sql("PRAGMA user_version"));
+        Assert.Equal(before, Sql("SELECT group_concat(sql) FROM sqlite_master"));
     }
 
     [Fact]
@@ -69,6 +199,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         Sql("""
+            DROP TABLE work_reviews;
             DROP TABLE work_executions;
             DROP TABLE work_actors;
             DROP TABLE agent_profiles;

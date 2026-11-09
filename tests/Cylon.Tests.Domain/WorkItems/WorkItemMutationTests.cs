@@ -492,11 +492,12 @@ public class WorkItemMutationTests
 
     [Theory]
     [MemberData(nameof(Statuses))]
-    public void SetTitle_RejectsTerminalStatusesAndAllowsOtherStatuses(WorkItemStatus status)
+    public void SetTitle_RejectsTerminalAndExecutionStatusesAndAllowsOtherStatuses(WorkItemStatus status)
     {
         var item = NewItem(status: status);
 
-        if (status is WorkItemStatus.Done or WorkItemStatus.Cancelled)
+        if (status is WorkItemStatus.Done or WorkItemStatus.Cancelled
+            or WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview)
             AssertFailedMutation(item.SetTitle("Updated title", Context), item, NewItem(status: status));
         else
             AssertSuccessfulMutation(

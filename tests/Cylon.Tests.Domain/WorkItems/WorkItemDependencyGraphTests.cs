@@ -144,7 +144,7 @@ public class WorkItemDependencyGraphTests
     public void NullGraph_DoesNotSilentlyAllowCreationOrEdit()
     {
         var item = Item(1);
-        AssertFailure(item.SetDependencies([], null!, Context), item);
+        AssertFailure(item.SetDependencies([], (WorkItemDependencyGraph)null!, Context), item);
         var result = WorkItemMutations.Create(null, "Title", "Description", WorkItemKind.General,
             [], [], null!, Context);
         Assert.True(result.IsFailure);

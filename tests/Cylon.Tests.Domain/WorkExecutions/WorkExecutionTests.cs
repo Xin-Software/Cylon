@@ -218,7 +218,9 @@ public class WorkExecutionTests
             "Summary", Context), startedItem, execution);
         AssertCompleteFailed(item.CompleteExecution(execution, Actor(), WorkExecutionOutcome.Succeeded,
             "Summary", Context with { Now = Context.Now.AddTicks(-1) }), startedItem, execution);
-        item.SetTitle("Later edit", Context with { Now = Context.Now.AddMinutes(2) }).ToValueOrThrow();
+        item = WorkItem.New(item.Id, item.ParentId, item.Title, item.Description, item.Version, item.Status,
+            item.Kind, item.Dependencies, item.VerificationCriteria, item.CreatedAt,
+            Context.Now.AddMinutes(2), item.CurrentExecutionId, item.AttemptCount).ToValueOrThrow();
         AssertCompleteFailed(item.CompleteExecution(execution, Actor(), WorkExecutionOutcome.Succeeded,
             "Summary", Context with { Now = Context.Now.AddMinutes(1) }), item, execution);
     }
