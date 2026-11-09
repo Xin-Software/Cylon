@@ -11,6 +11,6 @@ okf_version: "0.2"
 * [Architecture](architecture/) - Solution layout, project references, and package management.
 * [Results library](results/) - The Xin.Libs.Results types for explicit success and failure values.
 * [Application framework](framework/) - The Xin.Libs.Framework CQRS buses, middleware, events, and unit of work.
-* [Domain](domain/) - The Cylon.Domain aggregates: work items, work actors, and work executions.
+* [Domain](domain/) - The Cylon.Domain aggregates: plans, work items, work actors, and work executions.
 * [Conventions](conventions/) - Coding, documentation, and testing conventions for this repository.
 * [Playbooks](playbooks/) - Step-by-step procedures for common tasks.

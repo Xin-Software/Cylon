@@ -10,6 +10,7 @@
 
 # Work items
 
+* [Plan](plans.md) - The Plan aggregate, content revision, agreement, and lifecycle.
 * [Work item](work-item.md) - The WorkItem aggregate: properties, kinds, and factory.
 * [Work item status lifecycle](work-item-status-lifecycle.md) - Allowed status transitions for a work item.
 * [Work item mutations](work-item-mutations.md) - Create, field mutation, and status intent operations that return domain events.

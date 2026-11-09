@@ -27,12 +27,15 @@ Supply at least one child specification.
 Every child must identify the reviewed item as its direct parent.
 Child IDs must be new and unique.
 Child prerequisites can reference siblings or existing items.
+Every recovery child inherits the reviewed item's optional plan identity.
+The authoritative hierarchy rejects dependencies that cross plan boundaries.
 
 ## Atomic outcome
 
 The operation prepares every child, the final parent state, and the immutable review before it applies any change.
 It validates the authoritative hierarchy against the original parent.
 It checks containment cycles, prerequisite cycles, and combined completion deadlocks against the complete proposed graph.
+Every recovery dependency must stay within the same plan.
 Parent-to-child prerequisites remain valid.
 Child-to-parent waits and transitive completion deadlocks fail.
 Validation failure returns no aggregates or events and leaves the parent and execution unchanged.
@@ -41,6 +44,7 @@ The parent becomes `Ready` and clears its pending execution reference.
 Its content, verification criteria, attempt count, and existing prerequisites remain unchanged.
 The operation appends every recovery child ID to the parent's explicit prerequisites.
 Each child starts in `Backlog`, with version 1, no execution reference, and zero attempts.
+Each child creation event preserves the parent's optional plan identity.
 The failed or abandoned execution remains unchanged.
 
 The parent cannot restart until every declared prerequisite is `Done`.

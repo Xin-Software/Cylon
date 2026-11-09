@@ -28,8 +28,10 @@ sources:
 `WorkItemChildSpecification` supplies ID, parent ID, title, description, kind, dependencies, and verification criteria.
 The application assigns child IDs before domain validation.
 Each proposed child belongs below the target parent, directly or through another proposed child.
+Child dependencies can cross branches or trees only within the same plan.
 Existing children remain unchanged.
 New children start in Backlog with version 1, null execution references, and zero attempts.
+Each child inherits the parent's optional plan identity.
 The operation updates the parent timestamp and follows the existing loaded-instance version rule.
 It preserves the parent's content, status, and explicit prerequisites.
 It validates all new states and graphs before it changes the parent.
@@ -43,6 +45,8 @@ All events use the same mutation actor and time.
 `WorkItemHierarchySnapshot.Create(items, authoritativeItemIds)` returns a validated snapshot.
 The item set must exactly match the unique authoritative inventory.
 Each parent and prerequisite target must exist in the supplied complete state.
+Every parent-child pair and prerequisite edge must use equal plan IDs.
+Two null plan IDs match.
 The snapshot rejects containment cycles, dependency cycles, and combined completion wait cycles separately.
 It copies state and rejects targets whose current state differs, including same-version changes.
 The application must load the complete inventory from authoritative storage, never from client child IDs.

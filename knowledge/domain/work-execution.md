@@ -59,6 +59,7 @@ Start requires `Ready` or `Rejected`, an active executor, and no current executi
 The executor ID must match `MutationContext.ActorId`.
 Supply every declared dependency exactly once.
 The supplied dependencies must all be `Done`.
+Every supplied dependency must have the same optional plan ID as the work item.
 The operation rejects extra, duplicate, missing, null, and unfinished dependencies.
 Dependencies can belong to other trees.
 The operation increments `AttemptCount` and stores `CurrentExecutionId`.

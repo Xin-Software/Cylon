@@ -54,7 +54,7 @@ Criterion IDs must be nonempty and unique within the item.
 
 | Operation | Changes | Event on change |
 |-----------|---------|-----------------|
-| `Create(parentId, title, description, kind, dependencies, verificationCriteria, dependencyGraph, context)` | Creates a `Backlog` item. | `WorkItemCreated` |
+| `Create(parentId, title, description, kind, dependencies, verificationCriteria, dependencyGraph, context, planId = null)` | Creates a `Backlog` item. | `WorkItemCreated` |
 | `SetTitle(title, context)` | `Title` | `WorkItemTitleChanged` |
 | `SetDescription(description, context)` | `Description` | `WorkItemDescriptionChanged` |
 | `MarkReady(context)` | `Backlog` → `Ready` | `WorkItemMarkedReady` |
@@ -80,7 +80,10 @@ These guards prevent item-only changes from leaving executions active or discard
 
 `Create` and `SetDependencies` require an explicit `WorkItemDependencyGraph`.
 Construct it from `IEnumerable<WorkItem>` with complete dependency lists for every reachable target.
-The graph snapshots those lists independently of `ParentId`.
+The graph snapshots those lists and plan identities independently of `ParentId`.
+Every edge must connect items with equal plan IDs, including transitive edges.
+Pass the target's plan ID when the target is not in the graph snapshot.
+Two null plan IDs match.
 Validation substitutes proposed edges for the target's stored edges.
 It rejects missing reachable targets and cycles anywhere in the reachable graph.
 Cycle errors identify the involved IDs.
@@ -101,6 +104,7 @@ Separate optimistic checks on target versions do not prevent cross-item write sk
 * `UpdatedAt` is `null`.
 * `CurrentExecutionId` is `null`.
 * `AttemptCount` is zero.
+* `PlanId` is the optional supplied plan identity.
 
 `WorkItem.New(...)` is the separate rehydration factory.
 It accepts non-`Backlog` statuses because it restores persisted state.
@@ -111,6 +115,7 @@ Every work item event derives from `WorkDomainEvent`.
 It records the aggregate ID and type, actor ID, version, and `OccurredAtUtc`.
 The occurrence time equals `MutationContext.Now`.
 `WorkItemCreated` carries a full creation snapshot.
+The snapshot includes the optional `PlanId`.
 Each change event carries the old and new values.
 Collection values use separate array snapshots from the aggregate.
 Collection event properties return a fresh array on every read.

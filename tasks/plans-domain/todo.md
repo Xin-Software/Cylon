@@ -112,7 +112,7 @@ Likely files: execution validation, recovery operations, execution tests, and re
 - [x] Inherit plan identity during automatic recovery decomposition.
 - [x] Preserve atomic failure behavior and all existing execution and review lifecycle rules.
 
-Verification: Focused graph, hierarchy, execution, and recovery tests passed, 244 passed. The full domain suite passed, 537 passed.
+Verification: Focused graph, hierarchy, execution, and recovery tests passed, 244 passed. The full domain suite passed, 539 passed.
 
 ## Task 7: Documenting and reviewing the result
 
@@ -121,9 +121,16 @@ Dependencies: Tasks 4, 6a, 6b, and 6c.
 Likely files: human plan documentation, domain knowledge, domain index, dependency documentation, and decomposition documentation.
 Update further directly affected concepts only when their existing claims become incorrect.
 
-- [ ] Document plan rules, revised dependency boundaries, inherited identity, and persistence limitations.
-- [ ] Record focused tests, complete solution tests, build results, and remaining limitations.
+- [x] Document plan rules, revised dependency boundaries, inherited identity, and persistence limitations.
+- [x] Record focused tests, complete solution tests, build results, and remaining limitations.
 - [ ] Obtain independent PASS review in an isolated worktree before integration.
+
+Verification:
+
+- `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj`: passed, 539 tests.
+- `dotnet test Cylon.slnx`: passed, 705 tests across domain (539), application (146), and API (20).
+- `dotnet build Cylon.slnx`: succeeded with 0 warnings and 0 errors.
+- Durable plan storage and linked work-item persistence remain outside this domain-only change.
 
 Verification:
 
@@ -136,5 +143,5 @@ Verification:
 
 - [ ] All acceptance criteria pass without disabled tests or weaker validation.
 - [ ] The coordinator integrates only reviewed changes.
-- [ ] Existing plans and unrelated working-tree changes remain unchanged.
+- [x] Existing plans and unrelated working-tree changes remain unchanged.
 - [ ] Clean temporary worktrees are removed after integration.

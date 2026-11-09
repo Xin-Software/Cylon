@@ -27,6 +27,7 @@ It follows the [aggregate state pattern](/domain/aggregate-state-pattern.md).
 |------------------------|--------------------------|-----------------------------------------|------------------------|
 | `Id`                   | `WorkItemId`             | Nonempty GUID.                          | Not mutable.           |
 | `ParentId`             | `WorkItemId?`            | Nonempty GUID when present.             | Not mutable.           |
+| `PlanId`               | `PlanId?`                | Nonempty GUID when present. Immutable after creation or hydration. | Not mutable. |
 | `Title`                | `string`                 | Not empty and not whitespace.           | `SetTitle`             |
 | `Description`          | `string`                 | Not empty and not whitespace.           | `SetDescription`       |
 | `Version`              | `int`                    | 0 or more. Not less than the current version. | Automatic. See [versioning](/domain/work-item-versioning.md). |
@@ -66,16 +67,18 @@ See [work item status lifecycle](/domain/work-item-status-lifecycle.md).
 # Factory
 
 `WorkItem.New(...)` takes every field and returns `Result<WorkItem>`.
-Its final arguments after `updatedAt` are `WorkExecutionId? currentExecutionId` and `int attemptCount`.
+Its final arguments after `updatedAt` are `WorkExecutionId? currentExecutionId`, `int attemptCount`, and optional `PlanId? planId`.
 Creation initializes those values to null and zero.
 Completion retains the execution reference because it identifies the pending review.
 Other statuses disallow a current execution reference but retain a nonnegative historical attempt count.
 It validates the state but not a transition.
 Use it only to rehydrate a stored work item or to create test fixtures.
-It checks local IDs but does not validate a dependency graph.
+It checks local IDs but does not validate a dependency graph or plan existence.
 Use `WorkItemMutations.Create` to create a new work item. See [work item mutations](/domain/work-item-mutations.md).
 Creation and dependency changes require a snapshot containing all reachable dependency targets.
 See [dependency integrity](../../docs/work-item-dependencies.md) for graph validation and concurrent update requirements.
+Every dependency edge must connect items with equal plan IDs.
+Two null plan IDs match.
 
 # Related
 
@@ -84,6 +87,7 @@ See [dependency integrity](../../docs/work-item-dependencies.md) for graph valid
 * [Work execution](/domain/work-execution.md)
 * [Work review](/domain/work-review.md)
 * [Work item decomposition](/domain/work-item-decomposition.md)
+* [Plan](plans.md)
 
 [^workitem]: WorkItem.cs
 [^tests]: WorkItemMutationTests.cs

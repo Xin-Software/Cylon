@@ -2,7 +2,7 @@
 
 Decomposition creates a nested subtree below an existing work item.
 It keeps containment separate from execution prerequisites.
-Dependencies may connect different branches or trees.
+Dependencies may connect different branches or trees within one plan.
 
 ## Domain contracts
 
@@ -27,10 +27,12 @@ It validates every child before it changes the parent.
 
 Each new child starts in `Backlog`, with version 1 and the supplied creation time.
 Its current execution is null, and its attempt count is zero.
+Each child inherits the parent's optional plan identity.
 Decomposition preserves the parent's status, content, and prerequisites.
 It updates the parent's timestamp and uses the existing loaded-instance version rule.
 It emits `WorkItemDecomposed`, then one `WorkItemCreated` event for each child.
 The parent event contains immutable child creation snapshots, including parent links, content, and prerequisites.
+Each child creation snapshot includes the inherited plan identity.
 Every event records the same actor and time.
 Failed decomposition returns no aggregates or events and changes no existing state.
 
@@ -45,6 +47,9 @@ That operation coordinates review, child creation, and explicit recovery prerequ
 
 The snapshot requires the full authoritative item inventory and every corresponding item exactly once.
 Each item must contain its complete stored parent, status, and dependency data.
+Every child and parent must share a plan identity.
+Every prerequisite edge must connect items with the same plan identity.
+Two null plan IDs match.
 The snapshot rejects missing inventory items, extra items, duplicate IDs, and missing parent or dependency targets.
 It rejects containment cycles, dependency cycles, and combined completion deadlocks.
 It copies aggregate state and collection values.

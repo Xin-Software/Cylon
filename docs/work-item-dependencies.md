@@ -1,9 +1,13 @@
 # Work item dependencies
 
 Dependencies identify prerequisites. `ParentId` identifies containment.
+Every dependency edge requires equal `PlanId` values.
+Two null plan IDs match, and items in different trees can share dependencies within one plan.
+Planned and unplanned items cannot depend on each other.
 The independent dependency graph checks prerequisite links only.
 The complete hierarchy snapshot also checks containment and combined completion waits.
 Items can reference other branches and trees.
+Containment also requires each child and parent to use the same plan.
 
 ## Mutation contracts
 
@@ -13,12 +17,14 @@ Criterion IDs must be unique within the work item.
 Each criterion requires a nonblank description and a defined verification method.
 
 `Create` and `SetDependencies` require a `WorkItemDependencyGraph` immediately before their `MutationContext` argument.
+`Create` also accepts an optional final `PlanId` after the context.
 Construct the graph with `new WorkItemDependencyGraph(workItems)`.
-The constructor copies the supplied items' dependency arrays.
+The constructor copies the supplied items' dependency arrays and plan identities.
 The supplied items must have distinct IDs.
 Pass `new WorkItemDependencyGraph([])` when the proposed dependency list is empty.
 There is no optional graph argument or permissive null fallback.
 `WorkItemDependencyGraph.Validate(targetId, proposedDependencies)` also exposes the reachable graph check.
+An overload accepts the target `PlanId` when the target is not in the snapshot.
 The aggregate separately enforces nonempty, unique IDs and rejects direct self-dependencies.
 
 The application must supply every dependency target reachable through the proposed links.
@@ -28,7 +34,8 @@ The domain cannot detect omitted edges when a supplied item's dependency list is
 Missing reachable targets produce validation errors.
 
 Validation replaces the target item's old edges with the proposed edges.
-It checks every reachable node, not only paths returning to the target.
+It checks every reachable node and dependency edge, not only paths returning to the target.
+The plan identity must match on every edge.
 Cycle errors include the cycle's work item IDs.
 Diamonds are valid because completed nodes can have multiple incoming links.
 Unreachable cyclic or incomplete components do not prevent the change.
@@ -43,12 +50,14 @@ Failed mutations change no state and return no item or events.
 Public aggregate collection properties return copies, so callers cannot bypass validation by changing an array.
 
 `WorkItem.New` rehydrates stored state and checks local invariants.
+Its optional final `planId` argument restores immutable plan identity.
 It does not validate the graph because loading one item does not supply other items.
 Do not use rehydration to create new items or persist unvalidated dependency changes.
 
 The hierarchy overload accepts `SetDependencies(dependencies, hierarchy, context)`.
-It checks the full authoritative inventory, containment links, prerequisites, and combined completion deadlocks.
+It checks the full authoritative inventory, same-plan containment and prerequisites, and combined completion deadlocks.
 Parents may depend on children, but open children cannot depend on parents.
+Execution requires each supplied completed prerequisite to share the item's plan identity.
 See [work item decomposition](work-item-decomposition.md) for the complete-input contract and cancelled-child rules.
 
 ## Concurrent graph integrity

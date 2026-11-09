@@ -1,0 +1,72 @@
+# Plans
+
+A plan records a direction, an ordered checklist, agreement, and terminal status.
+Its statuses are `Draft`, `Agreed`, `Closed`, and `Abandoned`.
+The plan aggregate does not create, load, validate, or change work items.
+It does not check whether a referenced plan exists or whether that plan is agreed.
+Plans do not store knowledge-document relationships.
+
+## Plan lifecycle and revisions
+
+`PlanMutations.Create(title, body, context)` creates a draft plan.
+The plan starts at aggregate version 1 and content revision 1.
+The body can be empty, but the title cannot be blank.
+
+Content mutations require the current expected content revision.
+`SetTitle` and `SetBody` change content revision only when values change.
+Checklist add, edit, remove, reorder, check, and uncheck operations also change content revision.
+Each successful content change updates the timestamp and emits an immutable audit event.
+No-op content changes return no events and change no state.
+Stale revisions return validation errors before state changes.
+
+The aggregate version differs from the content revision.
+The aggregate version follows the loaded-instance rule used by work items.
+It increases on the first successful mutation of a loaded plan.
+Content revision increases for each content change.
+Agreement and terminal lifecycle operations do not change content revision.
+Persistence must enforce aggregate versions for concurrent lifecycle changes.
+
+## Agreement and terminal states
+
+Only an active human actor can agree to or withdraw agreement.
+The actor ID must match `MutationContext.ActorId`.
+Agreement records its content revision, actor, and time.
+Content edits preserve agreement and status.
+`Revision > AgreedRevision` marks content that changed after agreement.
+Agreeing again records the current content revision.
+Agreement without content changes is a no-op.
+
+Withdrawal returns the plan to `Draft` and clears current agreement fields.
+The withdrawal event retains the previous actor, revision, and time.
+Closing and abandonment work from either nonterminal status.
+Closing does not require checked checklist entries or completed work items.
+Closed and abandoned plans reject every mutation, including no-op requests.
+
+Every plan event derives from `WorkDomainEvent`.
+Events record plan identity, actor, aggregate version, and occurrence time.
+Mutation events preserve relevant old and new values.
+Checklist events return defensive copies of their ordered snapshots.
+
+## Work item plan boundaries
+
+`WorkItem.PlanId` is optional and immutable.
+Callers can set it during work item creation or rehydration.
+Existing callers can omit it and retain null-plan behavior.
+Creation events preserve the plan identity.
+Normal and recovery decomposition copy the parent plan identity to every child.
+
+Every dependency edge must connect items with equal plan IDs.
+Two null plan IDs match.
+Items in different trees can depend on each other when both use the same plan.
+Hierarchy snapshots also require each child and parent to use the same plan.
+Execution rejects dependency snapshots from another plan.
+Graph checks cover every reachable dependency edge.
+
+The domain does not validate plan existence or status.
+Planned and unplanned items can exist before a plan is agreed.
+
+## Persistence boundary
+
+This change adds domain behavior only.
+It does not add application commands, API endpoints, infrastructure, or storage schemas.
+Durable plan storage and persistence of linked work-item plan IDs require later work.
