@@ -1,3 +1,5 @@
+using Cylon.Domain.Plans;
+
 namespace Cylon.Domain.WorkItems;
 
 public sealed class WorkItemHierarchySnapshot
@@ -49,7 +51,7 @@ public sealed class WorkItemHierarchySnapshot
             Dependencies = entry.State.Dependencies,
             VerificationCriteria = entry.State.VerificationCriteria
         };
-        if (entry.ParentId != item.ParentId || entry.State != comparable
+        if (entry.ParentId != item.ParentId || entry.PlanId != item.PlanId || entry.State != comparable
             || !entry.State.Dependencies.SequenceEqual(state.Dependencies)
             || !entry.State.VerificationCriteria.SequenceEqual(state.VerificationCriteria))
             return Error.Validation("The hierarchy does not match the current target work item.")
@@ -87,7 +89,8 @@ public sealed class WorkItemHierarchySnapshot
             return current;
         var proposed = new Dictionary<WorkItemId, Entry>(_items)
         {
-            [item.Id] = new(item.ParentId, item.CurrentState with { Dependencies = dependencies.ToArray() })
+            [item.Id] = new(item.ParentId, item.PlanId,
+                item.CurrentState with { Dependencies = dependencies.ToArray() })
         };
         return new WorkItemHierarchySnapshot(proposed).ValidateGraphs();
     }
@@ -100,7 +103,7 @@ public sealed class WorkItemHierarchySnapshot
             return current;
         var proposed = new Dictionary<WorkItemId, Entry>(_items);
         if (proposedParentState.HasValue)
-            proposed[parent.Id] = new(parent.ParentId, proposedParentState.Value);
+            proposed[parent.Id] = new(parent.ParentId, parent.PlanId, proposedParentState.Value);
         foreach (var child in children)
         {
             if (!proposed.TryAdd(child.Id, Capture(child)))
@@ -131,10 +134,18 @@ public sealed class WorkItemHierarchySnapshot
             if (item.ParentId.HasValue && !_items.ContainsKey(item.ParentId.Value))
                 return Error.Validation($"Parent {item.ParentId.Value.Value} is missing from the hierarchy.")
                     .ToFailureResult<Unit>();
+            if (item.ParentId.HasValue && item.PlanId != _items[item.ParentId.Value].PlanId)
+                return Error.Validation("A work item and its parent must belong to the same plan.")
+                    .ToFailureResult<Unit>();
             foreach (var dependency in item.State.Dependencies)
+            {
                 if (!_items.ContainsKey(dependency))
                     return Error.Validation($"Dependency target {dependency.Value} is missing from the hierarchy.")
                         .ToFailureResult<Unit>();
+                if (item.PlanId != _items[dependency].PlanId)
+                    return Error.Validation("Dependency items must belong to the same plan.")
+                        .ToFailureResult<Unit>();
+            }
         }
 
         var containment = _items.ToDictionary(pair => pair.Key,
@@ -195,11 +206,11 @@ public sealed class WorkItemHierarchySnapshot
         return Result<Unit>.Success();
     }
 
-    private static Entry Capture(WorkItem item) => new(item.ParentId, item.CurrentState with
+    private static Entry Capture(WorkItem item) => new(item.ParentId, item.PlanId, item.CurrentState with
     {
         Dependencies = item.Dependencies,
         VerificationCriteria = item.VerificationCriteria
     });
 
-    private readonly record struct Entry(WorkItemId? ParentId, WorkItem.State State);
+    private readonly record struct Entry(WorkItemId? ParentId, PlanId? PlanId, WorkItem.State State);
 }

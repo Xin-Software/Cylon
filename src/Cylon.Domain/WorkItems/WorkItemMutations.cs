@@ -1,4 +1,5 @@
 using Cylon.Domain;
+using Cylon.Domain.Plans;
 
 namespace Cylon.Domain.WorkItems;
 
@@ -12,7 +13,8 @@ public static class WorkItemMutations
         IEnumerable<WorkItemId> dependencies,
         IEnumerable<VerificationCriterion> verificationCriteria,
         WorkItemDependencyGraph dependencyGraph,
-        MutationContext context)
+        MutationContext context,
+        PlanId? planId = null)
     {
         var contextError = ValidateContext(context);
         if (contextError is not null)
@@ -35,13 +37,14 @@ public static class WorkItemMutations
             createdAt: context.Now,
             updatedAt: null,
             currentExecutionId: null,
-            attemptCount: 0
+            attemptCount: 0,
+            planId: planId
         );
 
         if (!createResult.IsSuccessGetValue(out var workItem))
             return createResult.Error.ToFailureResult<(WorkItem, Event[])>();
 
-        var graphResult = dependencyGraph.Validate(workItem.Id, workItem.Dependencies);
+        var graphResult = dependencyGraph.Validate(workItem.Id, workItem.Dependencies, workItem.PlanId);
         if (graphResult.IsFailure)
             return graphResult.Error.ToFailureResult<(WorkItem, Event[])>();
 
@@ -217,7 +220,7 @@ public static class WorkItemMutations
 
         var current = workItem.CurrentState;
         var nextDependencies = dependencies.ToArray();
-        var graphResult = dependencyGraph.Validate(workItem.Id, nextDependencies);
+        var graphResult = dependencyGraph.Validate(workItem.Id, nextDependencies, workItem.PlanId);
         if (graphResult.IsFailure)
             return graphResult.Error.ToFailureResult<(WorkItem, Event[])>();
 

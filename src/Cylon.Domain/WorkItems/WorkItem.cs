@@ -1,4 +1,5 @@
 using FluentValidation;
+using Cylon.Domain.Plans;
 using Cylon.Domain.WorkExecutions;
 
 namespace Cylon.Domain.WorkItems;
@@ -13,6 +14,7 @@ public sealed class WorkItem
 
     public WorkItemId Id { get; }
     public WorkItemId? ParentId { get; }
+    public PlanId? PlanId { get; }
 
     public string Title => CurrentState.Title;
     public string Description => CurrentState.Description;
@@ -29,12 +31,14 @@ public sealed class WorkItem
     private WorkItem(
         WorkItemId id,
         WorkItemId? parentId,
+        PlanId? planId,
         State state
     )
     {
         Id = id;
         _baseVersion = state.Version;
         ParentId = parentId;
+        PlanId = planId;
         CurrentState = state;
     }
 
@@ -51,7 +55,8 @@ public sealed class WorkItem
         DateTimeOffset createdAt,
         DateTimeOffset? updatedAt,
         WorkExecutionId? currentExecutionId,
-        int attemptCount
+        int attemptCount,
+        PlanId? planId = null
     )
     {
         var state = new State(
@@ -73,11 +78,11 @@ public sealed class WorkItem
         if (validationResult.IsFailure)
             return validationResult.Error.ToFailureResult<WorkItem>();
 
-        var identityError = ValidateIdentities(id, parentId, state);
+        var identityError = ValidateIdentities(id, parentId, planId, state);
         if (identityError is not null)
             return identityError.ToFailureResult<WorkItem>();
 
-        return new WorkItem(id, parentId, state).ToResult();
+        return new WorkItem(id, parentId, planId, state).ToResult();
     }
 
     internal Result<Unit> CommitState(State next)
@@ -92,7 +97,7 @@ public sealed class WorkItem
 
     internal Result<State> PrepareState(State next)
     {
-        var identityError = ValidateIdentities(Id, ParentId, next);
+        var identityError = ValidateIdentities(Id, ParentId, PlanId, next);
         if (identityError is not null)
             return identityError.ToFailureResult<State>();
 
@@ -105,9 +110,10 @@ public sealed class WorkItem
 
     internal void ApplyPreparedState(State prepared) => CurrentState = prepared;
 
-    private static ValidationError? ValidateIdentities(WorkItemId id, WorkItemId? parentId, State state)
+    private static ValidationError? ValidateIdentities(
+        WorkItemId id, WorkItemId? parentId, PlanId? planId, State state)
     {
-        if (id.Value == Guid.Empty || parentId?.Value == Guid.Empty)
+        if (id.Value == Guid.Empty || parentId?.Value == Guid.Empty || planId?.Value == Guid.Empty)
             return Error.Validation("Work item IDs must not be empty.");
         if (state.CurrentExecutionId?.Value == Guid.Empty)
             return Error.Validation("The current execution ID must not be empty.");

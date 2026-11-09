@@ -1,4 +1,5 @@
 using Cylon.Domain;
+using Cylon.Domain.Plans;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 
@@ -13,6 +14,7 @@ public sealed record WorkItemCreated : WorkDomainEvent
         : base(workItem.Id.Value, nameof(WorkItem), context.ActorId, workItem.Version, context.Now)
     {
         ParentId = workItem.ParentId;
+        PlanId = workItem.PlanId;
         Title = workItem.Title;
         Description = workItem.Description;
         Status = workItem.Status;
@@ -26,6 +28,7 @@ public sealed record WorkItemCreated : WorkDomainEvent
     }
 
     public WorkItemId? ParentId { get; }
+    public PlanId? PlanId { get; }
     public string Title { get; }
     public string Description { get; }
     public WorkItemStatus Status { get; }

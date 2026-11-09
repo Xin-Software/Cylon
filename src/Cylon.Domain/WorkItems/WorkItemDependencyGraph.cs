@@ -1,16 +1,32 @@
+using Cylon.Domain.Plans;
+
 namespace Cylon.Domain.WorkItems;
 
 public sealed class WorkItemDependencyGraph
 {
     private readonly Dictionary<WorkItemId, WorkItemId[]> _dependencies;
+    private readonly Dictionary<WorkItemId, PlanId?> _planIds;
 
     public WorkItemDependencyGraph(IEnumerable<WorkItem> workItems)
     {
-        _dependencies = workItems.ToDictionary(item => item.Id, item => item.Dependencies);
+        var items = workItems.ToArray();
+        _dependencies = items.ToDictionary(item => item.Id, item => item.Dependencies);
+        _planIds = items.ToDictionary(item => item.Id, item => item.PlanId);
     }
 
     public Result<Unit> Validate(WorkItemId targetId, WorkItemId[] proposedDependencies)
     {
+        var targetPlanId = _planIds.GetValueOrDefault(targetId);
+        return Validate(targetId, proposedDependencies, targetPlanId);
+    }
+
+    public Result<Unit> Validate(
+        WorkItemId targetId, WorkItemId[] proposedDependencies, PlanId? targetPlanId)
+    {
+        if (_planIds.TryGetValue(targetId, out var snapshotPlanId) && snapshotPlanId != targetPlanId)
+            return Error.Validation("The target work item's plan identity differs from the dependency graph.")
+                .ToFailureResult<Unit>();
+
         var complete = new HashSet<WorkItemId>();
         var active = new HashSet<WorkItemId>();
         var path = new List<WorkItemId>();
@@ -44,6 +60,13 @@ public sealed class WorkItemDependencyGraph
             else if (!_dependencies.TryGetValue(visit.Id, out dependencies!))
                 return Error.Validation($"Dependency target {visit.Id.Value} is missing from the graph.")
                     .ToFailureResult<Unit>();
+
+            var sourcePlanId = visit.Id == targetId ? targetPlanId : _planIds[visit.Id];
+            foreach (var dependency in dependencies)
+                if (_planIds.TryGetValue(dependency, out var dependencyPlanId)
+                    && sourcePlanId != dependencyPlanId)
+                    return Error.Validation("Dependency items must belong to the same plan.")
+                        .ToFailureResult<Unit>();
 
             path.Add(visit.Id);
             pending.Push((visit.Id, true));

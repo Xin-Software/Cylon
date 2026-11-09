@@ -72,11 +72,11 @@ Dependencies: Task 1.
 
 Likely files: work item aggregate, creation mutations, creation events, snapshots, and identity tests.
 
-- [ ] Add immutable optional `PlanId` and validate supplied IDs without loading plans.
-- [ ] Preserve identity through rehydration and creation event snapshots.
-- [ ] Keep existing null-plan callers source-compatible and behavior-compatible.
+- [x] Add immutable optional `PlanId` and validate supplied IDs without loading plans.
+- [x] Preserve identity through rehydration and creation event snapshots.
+- [x] Keep existing null-plan callers source-compatible and behavior-compatible.
 
-Verification: Test linked and unlinked creation, rehydration, invalid IDs, and event snapshots.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 5 passed.
 
 ## Task 6a: Enforcing dependency boundaries
 
