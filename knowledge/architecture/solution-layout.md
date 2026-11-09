@@ -22,9 +22,15 @@ sources:
   - id: api-csproj
     resource: ../../src/Cylon.Api/Cylon.Api.csproj
     title: Cylon.Api project file
+  - id: cli-csproj
+    resource: ../../src/Cylon.Cli/Cylon.Cli.csproj
+    title: Cylon.Cli project file
   - id: api-tests-csproj
     resource: ../../tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj
     title: Cylon.Tests.Api project file
+  - id: cli-tests-csproj
+    resource: ../../tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj
+    title: Cylon.Tests.Cli project file
 ---
 
 # Projects
@@ -41,9 +47,11 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Cylon.Application.Contracts`  | `src/`   | Implemented  | Public messages, responses, DTOs, context, and independent enums. |
 | `Cylon.Infrastructure`         | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema.     |
 | `Cylon.Api`                    | `src/`   | Implemented  | Loopback-only HTTP endpoints and OpenAPI.                 |
+| `Cylon.Cli`                    | `src/`   | Implemented  | Repository-local `init` command.                          |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
 | `Cylon.Tests.Api`              | `tests/` | Implemented  | File-backed HTTP integration tests for the local API.     |
+| `Cylon.Tests.Cli`              | `tests/` | Implemented  | Git repository and SQLite integration tests for `init`.  |
 
 # Project references
 
@@ -57,6 +65,8 @@ Cylon.Tests.Domain ────────────────────�
 Cylon.Application ──► Cylon.Application.Contracts ──► Xin.Libs.Framework
 Cylon.Api ──► Cylon.Application, Cylon.Domain, Cylon.Infrastructure, Xin.Libs.Framework
 Cylon.Tests.Api ──► Cylon.Api
+Cylon.Cli ──► Cylon.Infrastructure ──► Cylon.Application, Cylon.Domain, Xin.Libs.Framework
+Cylon.Tests.Cli ──► Cylon.Cli
 ```
 
 * `Cylon.Domain` references both libraries and the `FluentValidation` package.[^domain-csproj]
@@ -70,6 +80,8 @@ Cylon.Tests.Api ──► Cylon.Api
 * The application tests reference `Microsoft.Extensions.DependencyInjection` to run the real framework command bus and middleware.
 * `Cylon.Api` registers application handlers, SQLite persistence, and explicit work item endpoints.
 * `Cylon.Tests.Api` uses `WebApplicationFactory` and isolated SQLite database files.
+* `Cylon.Cli` references `Cylon.Infrastructure` for versioned SQLite database initialization.
+* `Cylon.Tests.Cli` uses temporary Git repositories and linked worktrees.
 
 # Work item boundary
 
@@ -92,3 +104,5 @@ Domain files do not need to import these namespaces.
 [^framework-csproj]: Xin.Libs.Framework project file
 [^api-csproj]: Cylon.Api project file
 [^api-tests-csproj]: Cylon.Tests.Api project file
+[^cli-csproj]: Cylon.Cli project file
+[^cli-tests-csproj]: Cylon.Tests.Cli project file

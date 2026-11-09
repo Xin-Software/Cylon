@@ -15,6 +15,9 @@ sources:
   - id: actors
     resource: ../src/Cylon.Domain/WorkActors/AgentProfile.cs
     title: AgentProfile source
+  - id: cli
+    resource: ../src/Cylon.Cli/Program.cs
+    title: Cylon CLI entry point
 ---
 
 # Purpose
@@ -35,18 +38,19 @@ The evidence is as follows:
 * `Cylon.Domain` contains work item, actor, and execution aggregates.
 * `Cylon.Application` and `Cylon.Infrastructure` implement work item commands, queries, SQLite persistence, and audit logging.
 * `Cylon.Api` exposes the local work item HTTP API.
+* `Cylon.Cli` exposes only the repository-local `init` command today.
 * `Cylon.Application.Contracts` defines public messages, responses, supporting DTOs, context, and independent enums.
-* `docs/` contains the [work item auditing contract](../docs/work-item-auditing.md).
-* `tests/` contains domain, application, and API test projects.
+* `docs/` contains the [work item auditing contract](../docs/work-item-auditing.md) and guides for the local API and CLI.
+* `tests/` contains domain, application, API, and CLI test projects.
 
 # Layout
 
 | Folder   | Contents                                                              |
 |----------|-----------------------------------------------------------------------|
 | `libs/`  | Reusable libraries with the `Xin.Libs.*` namespace.                   |
-| `src/`   | Cylon application projects.                                           |
+| `src/`   | Cylon application projects and the CLI.                              |
 | `tests/` | Test projects.                                                        |
-| `docs/`  | Human documentation for work item audit events.                        |
+| `docs/`  | Human documentation for work item audit events and the API.            |
 
 Read [solution layout](/architecture/solution-layout.md) for the project graph.[^slnx]
 

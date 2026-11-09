@@ -2,9 +2,9 @@
 
 ## Status
 
-This document describes the intended use of Cylon and a proposed CLI.
-The CLI and shared repository discovery are not implemented.
-The command examples describe the intended interface, not commands that work today.
+The CLI currently implements `cylon init` only.
+The CLI is not packaged as a standalone `cylon` command.
+The `start`, `status`, and `stop` examples describe planned commands.
 
 ## Repository scope
 
@@ -18,10 +18,11 @@ Separate clones are separate local repositories, even when they have the same re
 Sharing data between machines or separate clones is outside this design.
 
 The database contains project work and audit history.
-It will live in `.cylon/` in the main checkout.
-The CLI will add `/.cylon/` to the repository's local Git exclude file.
+It lives in `.cylon/` in the main checkout.
+The `init` command adds `/.cylon/` to the repository's local Git exclude file.
 Git must not track the database or its SQLite sidecar files.
-Agents in linked worktrees must access the database through the API.
+The `init` command checks that Git ignores the database and sidecars.
+Agents in linked worktrees will access the database through the API.
 Removing the main checkout also removes the database.
 The backup procedure remains an open decision.
 
@@ -29,10 +30,10 @@ The API has no caller authentication.
 Other processes on the local machine can access it.
 See [Local work item HTTP API](local-work-item-api.md) for the current security boundary.
 
-## Intended workflow
+## Command status
 
-The examples below are proposals.
-They assume `cylon` is available on the command line.
+The examples below show the intended command names.
+Only `init` is implemented, and standalone CLI packaging remains future work.
 
 ```sh
 # From any worktree of the repository:
@@ -44,26 +45,27 @@ cylon status
 cylon stop
 ```
 
-`cylon init` initializes the repository's shared database.
-Running it again must preserve existing work and audit history.
-It must report an incompatible or invalid database rather than replace it.
+`cylon init` resolves the main checkout from the current directory or linked worktree.
+It creates or validates the repository's shared database.
+Repeated initialization preserves existing work and audit history.
+The command reports an incompatible or invalid database rather than replacing it.
 
-`cylon start` starts the repository's API against the shared database.
+`cylon start` is planned to start the repository's API against the shared database.
 If that API is already running, the command should report its address.
 Starting it from another linked worktree must not start a second repository API.
 
-`cylon status` reports whether the repository is initialized and whether its API is running.
+`cylon status` is planned to report whether the repository is initialized and whether its API is running.
 When the API is running, it reports the address that clients should use.
 
-`cylon stop` stops the shared API for the repository.
+`cylon stop` is planned to stop the shared API for the repository.
 Stopping it affects agents in every linked worktree.
 Stopping it must not delete the database.
 When no API is running, the command should report that state.
 
-The CLI must identify the repository from the current worktree.
-Outside a repository, it must report an error rather than use another repository's data.
-It must distinguish a running Cylon API from an unrelated process before reporting or stopping it.
-It must report startup failures and address conflicts clearly.
+The implemented `init` command identifies the repository through Git.
+It rejects calls outside a Git working tree.
+Future process commands must distinguish a Cylon API from unrelated processes.
+They must report startup failures and address conflicts clearly.
 
 Different repositories need distinct local API addresses when their APIs run at the same time.
 The port allocation and API discovery mechanisms remain open decisions.
@@ -76,6 +78,6 @@ Its configured database path is relative to the process working directory.
 The current API does not discover a repository or coordinate linked worktrees.
 Starting the API independently in different worktrees does not provide the intended shared workflow.
 
-The current SQLite persistence code initializes a new database and upgrades supported schemas when it opens the database.
-This behavior does not provide the proposed `cylon init` command.
+The CLI `init` command uses SQLite persistence to create new databases and upgrade supported schemas.
+It does not start or coordinate an API process.
 See [Local work item HTTP API](local-work-item-api.md) for the current run command and configuration.
