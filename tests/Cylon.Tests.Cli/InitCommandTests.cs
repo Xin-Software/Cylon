@@ -286,6 +286,67 @@ public sealed class InitCommandTests
     }
 
     [Fact]
+    public void Init_WhenGitCannotReadRepositoryConfiguration_ReportsGitFailure()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var excludePath = GetGitPath(repository, "info/exclude");
+            var originalExcludes = File.ReadAllText(excludePath);
+            File.AppendAllText(Path.Combine(repository, ".git", "config"), "\n[invalid\n");
+
+            var result = RunCli(repository);
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("Git command", result.Error);
+            Assert.False(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.Equal(originalExcludes, File.ReadAllText(excludePath));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Init_WhenGitExcludeFileIsReadOnly_ReportsPermissionFailure()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        var excludePath = GetGitPath(repository, "info/exclude");
+        var originalExcludes = File.ReadAllText(excludePath);
+        var originalAttributes = File.GetAttributes(excludePath);
+        var originalUnixMode = OperatingSystem.IsWindows()
+            ? default
+            : File.GetUnixFileMode(excludePath);
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                File.SetAttributes(excludePath, originalAttributes | FileAttributes.ReadOnly);
+            else
+                File.SetUnixFileMode(excludePath, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+            var result = RunCli(repository);
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("Could not update the local Git exclude file", result.Error);
+            Assert.False(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.Equal(originalExcludes, File.ReadAllText(excludePath));
+        }
+        finally
+        {
+            if (OperatingSystem.IsWindows())
+                File.SetAttributes(excludePath, originalAttributes);
+            else
+                File.SetUnixFileMode(excludePath, originalUnixMode);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Init_WhenDatabasePathIsNotAFile_ReportsDatabaseFailure()
     {
         var testDirectory = CreateTestDirectory();
