@@ -31,7 +31,23 @@ public sealed class OllamaKnowledgeEmbeddingServiceTests
         Assert.Equal(new[] { 0.25f, 0.5f }, result.Value!);
         using var document = JsonDocument.Parse(requestBody!);
         Assert.Equal("nomic-embed-text:latest", document.RootElement.GetProperty("model").GetString());
+        Assert.False(document.RootElement.GetProperty("truncate").GetBoolean());
         Assert.Equal("search_query: revision history", document.RootElement.GetProperty("input")[0].GetString());
+    }
+
+    [Fact]
+    public async Task EmbedAsync_WhenModelRejectsOversizedInputReturnsFailure()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest))));
+        var service = new OllamaKnowledgeEmbeddingService(
+            client,
+            new Uri("http://127.0.0.1:11434"),
+            "nomic-embed-text:latest");
+
+        var result = await service.EmbedAsync(new string('x', 20_000), KnowledgeEmbeddingPurpose.Document);
+
+        Assert.True(result.IsFailure);
     }
 
     [Fact]

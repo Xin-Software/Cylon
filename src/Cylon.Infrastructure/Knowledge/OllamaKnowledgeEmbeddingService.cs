@@ -39,7 +39,7 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
         {
             using var response = await _httpClient.PostAsJsonAsync(
                 new Uri(_endpoint, "api/embed"),
-                new EmbedRequest(_model, [prefix + text]),
+                new EmbedRequest(_model, [prefix + text], Truncate: false),
                 cancellationToken);
             if (!response.IsSuccessStatusCode)
                 return Error.System($"The local embedding model returned HTTP {(int)response.StatusCode}.")
@@ -80,7 +80,8 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
 
     private sealed record EmbedRequest(
         [property: JsonPropertyName("model")] string Model,
-        [property: JsonPropertyName("input")] string[] Input);
+        [property: JsonPropertyName("input")] string[] Input,
+        [property: JsonPropertyName("truncate")] bool Truncate);
 
     private sealed record EmbedResponse(
         [property: JsonPropertyName("embeddings")] float[][]? Embeddings);

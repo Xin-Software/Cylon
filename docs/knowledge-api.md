@@ -86,4 +86,5 @@ Import and non-semantic retrieval remain available when the model is unavailable
 Knowledge concepts and approved Markdown source projections are searchable.
 Source-code references remain links to repository files, not copied source documents.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
+The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.
 Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.

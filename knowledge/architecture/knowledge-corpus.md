@@ -89,6 +89,7 @@ The SQLite metadata records the configured model tag and vector dimension.
 The model digest is not currently verified or stored by the application.
 The current index uses one vector per concept or approved source document.
 It does not split oversized documents into chunks.
+Ollama embedding requests disable truncation, so oversized inputs fail instead of publishing partial-content vectors.
 An embedding error remains visible and does not imply semantic coverage.
 Retrieval scores indicate similarity, not factual confidence.
 
