@@ -7,8 +7,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly bool _deleteDatabaseOnDispose;
     private readonly string? _previousDatabasePath;
+    private readonly string? _previousKnowledgePath;
 
-    public ApiFactory(string? databasePath = null, string environment = "Development", bool deleteDatabaseOnDispose = true)
+    public ApiFactory(
+        string? databasePath = null,
+        string environment = "Development",
+        bool deleteDatabaseOnDispose = true,
+        string? knowledgePath = null)
     {
         DatabasePath = databasePath ?? Path.Combine(
             AppContext.BaseDirectory,
@@ -16,7 +21,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         Environment = environment;
         _deleteDatabaseOnDispose = deleteDatabaseOnDispose;
         _previousDatabasePath = System.Environment.GetEnvironmentVariable("Cylon__Api__DatabasePath");
+        _previousKnowledgePath = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__CorpusPath");
         System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", DatabasePath);
+        System.Environment.SetEnvironmentVariable(
+            "Cylon__Knowledge__CorpusPath",
+            knowledgePath ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", "knowledge")));
     }
 
     public string DatabasePath { get; }
@@ -33,6 +42,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         if (disposing)
         {
             System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", _previousDatabasePath);
+            System.Environment.SetEnvironmentVariable("Cylon__Knowledge__CorpusPath", _previousKnowledgePath);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
         }
