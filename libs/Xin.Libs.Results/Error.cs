@@ -9,6 +9,8 @@ public record UnknownError() : Error("An unknown error has occurred.")
 
 public record BusinessRuleViolationError(string Message) : Error(Message);
 
+public record ConcurrencyError(string Message) : Error(Message);
+
 public record NotFoundError(string ResourceName) : Error($"{ResourceName} was not found.")
 {
     public static NotFoundError WithId(string resourceName, string id) =>

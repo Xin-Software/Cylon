@@ -5,4 +5,5 @@ using Xin.Libs.Framework;
 namespace Cylon.Application.WorkItems;
 
 public sealed record SetWorkItemDependenciesCommand(
-    WorkItemId WorkItemId, WorkItemId[] Dependencies, MutationContext Context) : ICommand<WorkItemId>;
+    WorkItemId WorkItemId, WorkItemId[] Dependencies, MutationContext Context, int? ExpectedVersion = null)
+    : ICommand<WorkItemId>;

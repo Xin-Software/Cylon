@@ -80,7 +80,8 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
             return Task.FromResult(Error.NotFound(nameof(WorkItem), item.Id.ToString()).ToFailureResult<Unit>());
         var expected = transaction.TryGetSavedItem(provenance, out var saved) ? saved! : provenance.Snapshot;
         if (!HasSameState(current, expected))
-            return Task.FromResult(Error.Validation("The work item changed after it was loaded.").ToFailureResult<Unit>());
+            return Task.FromResult(new ConcurrencyError("The work item changed after it was loaded.")
+                .ToFailureResult<Unit>());
         if (HasSameState(item, expected))
             return Task.FromResult(Result<Unit>.Success(Unit.Value));
         if (provenance.Version == int.MaxValue || item.Version != provenance.Version + 1)
@@ -103,7 +104,8 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         command.Parameters.AddWithValue("$expectedVersion", current.Version);
         command.Parameters.AddWithValue("$expectedPayload", Serialize(current));
         if (command.ExecuteNonQuery() != 1)
-            return Task.FromResult(Error.Validation("The work item changed after it was loaded.").ToFailureResult<Unit>());
+            return Task.FromResult(new ConcurrencyError("The work item changed after it was loaded.")
+                .ToFailureResult<Unit>());
 
         using var delete = transaction.Command("DELETE FROM work_item_dependencies WHERE work_item_id = $id");
         delete.Parameters.AddWithValue("$id", item.Id.Value.ToString());

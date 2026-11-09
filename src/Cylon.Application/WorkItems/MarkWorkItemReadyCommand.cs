@@ -4,4 +4,5 @@ using Xin.Libs.Framework;
 
 namespace Cylon.Application.WorkItems;
 
-public sealed record MarkWorkItemReadyCommand(WorkItemId WorkItemId, MutationContext Context) : ICommand<WorkItemId>;
+public sealed record MarkWorkItemReadyCommand(
+    WorkItemId WorkItemId, MutationContext Context, int? ExpectedVersion = null) : ICommand<WorkItemId>;

@@ -19,9 +19,15 @@ public sealed class DecomposeWorkItemHandler(
             || command.Children.Select(child => child.Id).Distinct().Count() != command.Children.Length)
             return Error.Validation("Unique child reference IDs and complete child specifications are required.")
                 .ToFailureResult<WorkItemId[]>();
+        var versionError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion);
+        if (versionError is not null)
+            return versionError.ToFailureResult<WorkItemId[]>();
         var itemResult = await items.LoadAsync(command.WorkItemId, cancellationToken);
         if (!itemResult.IsSuccessGetValue(out var item))
             return itemResult.Error.ToFailureResult<WorkItemId[]>();
+        var concurrencyError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion, item.Version);
+        if (concurrencyError is not null)
+            return concurrencyError.ToFailureResult<WorkItemId[]>();
         var hierarchyResult = await hierarchyStore.LoadAsync(cancellationToken);
         if (!hierarchyResult.IsSuccessGetValue(out var hierarchy))
             return hierarchyResult.Error.ToFailureResult<WorkItemId[]>();

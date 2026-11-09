@@ -76,7 +76,8 @@ The outer command then returns a failure and rolls back its writes.
 
 `SqliteWorkItemStore.Add` and `SaveAsync` require an active transaction.
 `SaveAsync` accepts only the exact work item instance loaded from that scoped store.
-It compares the loaded state with the current row and rejects stale saves and rehydrated replacements.
+It compares the loaded state with the current row and returns `ConcurrencyError` for stale saves.
+It rejects rehydrated replacements.
 A changed item must advance one version from its loaded version.
 An unchanged repeated save is a no-op.
 The store validates the complete hierarchy before it adds or saves an item.

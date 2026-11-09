@@ -122,6 +122,7 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         var staleSave = await SaveAsync(staleScope.ServiceProvider, stale);
 
         Assert.True(staleSave.IsFailure);
+        Assert.IsType<ConcurrencyError>(staleSave.Error);
         var persisted = (await currentScope.ServiceProvider
             .GetRequiredService<IStore<WorkItem, WorkItemId>>()
             .LoadAsync(item.Id)).Value!;

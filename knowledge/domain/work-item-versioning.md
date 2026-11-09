@@ -39,11 +39,19 @@ Mutations skip `CommitState` when their requested value is unchanged.
 The tests confirm this behavior for initial versions 0, 1, 41, and `int.MaxValue - 1`.[^tests]
 A failed commit or a no-op does not change the version.
 
-# Purpose (inferred)
+# Application preconditions
+
+Existing-item mutation commands accept a final optional `ExpectedVersion`.
+Handlers compare a supplied positive value with the freshly loaded item inside the command transaction.
+An omitted value preserves trusted callers that do not send a precondition.
+Values at or below zero return `ValidationError`.
+A stale value returns `ConcurrencyError` before the handler mutates the item.
+The SQLite work-item store also returns `ConcurrencyError` when a loaded item is stale at save time.
+
+# Purpose
 
 The version changes once per unit of work.
-A [store](/framework/store.md) can compare the stored version to `_baseVersion` for optimistic concurrency.
-No store implementation exists yet.
+Application preconditions reject stale client intent, while the store protects the persisted write.
 
 [^workitem]: WorkItem.cs (BumpVersion)
 [^tests]: WorkItemMutationTests.cs

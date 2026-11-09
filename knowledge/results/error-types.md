@@ -23,6 +23,7 @@ All errors are records that derive from `record Error(string Message)`.[^error]
 | `Error`                      | Caller-supplied.                          | `Error.WithMessage(message)`    |
 | `UnknownError`               | "An unknown error has occurred."          | `UnknownError.Instance`         |
 | `BusinessRuleViolationError` | Caller-supplied.                          | `Error.Business(message)`       |
+| `ConcurrencyError`           | Caller-supplied stale-version message.    | Construct with `new ConcurrencyError(message)` |
 | `NotFoundError`              | "{ResourceName} was not found." or "{ResourceName} with ID '{id}' was not found." | `Error.NotFound(name, id?)` |
 | `ValidationError`            | Caller-supplied, or messages joined with `"; "`. | `Error.Validation(message)` or `Error.Validation(messages)` |
 | `UnauthenticatedError`       | "Not authenticated."                      | `Error.Unauthenticated()`       |
@@ -35,6 +36,7 @@ The factories are static members in a C# 14 `extension(Error)` block.[^error-ext
 
 * Validation failures use `ValidationError`. See [aggregate state pattern](/domain/aggregate-state-pattern.md).
 * A denied [Decision](/results/decision.md) converts to `BusinessRuleViolationError`.
+* Stale work-item versions and stale work-item saves use `ConcurrencyError`.
 * The [command bus](/framework/command-bus.md) replaces a `null` error with `UnknownError`.
 
 [^error]: Error.cs
