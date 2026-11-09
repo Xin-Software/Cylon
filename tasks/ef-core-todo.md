@@ -138,10 +138,10 @@ Likely files: Unit-of-work knowledge, package inventory, persistence documentati
 
 Dependencies: Task 10.
 
-- [ ] A fresh reviewer checks the actual diff against the plan and reports PASS or FAIL.
-- [ ] The implementer fixes review defects and obtains a fresh PASS.
-- [ ] The coordinator integrates only reviewed changes and preserves unrelated local edits.
-- [ ] The coordinator removes the temporary implementation worktree after integration.
+- [x] A fresh reviewer checks the actual diff against the plan and reports PASS or FAIL.
+- [x] The implementer fixes review defects and obtains a fresh PASS.
+- [x] The coordinator integrates only reviewed changes and preserves unrelated local edits.
+- [x] The coordinator removes the temporary implementation worktree after integration.
 
 ## Implementation verification
 
@@ -151,7 +151,7 @@ Dependencies: Task 10.
 - The new paging regression covers mixed timestamp offsets and binary ID tie ordering.
 - Schema migration and safety-trigger tests passed within all 148 application tests.
 - EF Core packages remain at their existing centrally managed versions.
-- Independent review remains with the coordinator.
+- Independent review passed after the legacy-payload and human-documentation corrections.
 
 ## Independent review correction
 
@@ -166,11 +166,18 @@ Both regression cases failed before the correction.
 - Full suite: 506 domain, 148 application, and 20 API tests passed.
 - Solution build: 0 warnings and 0 errors.
 - `git diff --check`: passed.
-- The coordinator must arrange a fresh independent review.
+- A fresh independent review verified the correction.
 
 ## Human documentation correction
 
 The fresh review passed the technical implementation and requested an update to the human persistence documentation.
 `docs/work-item-auditing.md` now describes the scoped EF context, seven models, shared transaction, and schema-only SQL boundary.
 This documentation-only correction does not change production code or require another test run.
-The coordinator retains responsibility for the final independent review.
+The final independent review reported PASS.
+
+## Integration verification
+
+The coordinator integrated the reviewed migration into `main` at commit `4cae229`.
+All 674 tests passed again after integration.
+The solution build passed with zero warnings and errors.
+The coordinator preserved unrelated local changes and removed the clean implementation worktree.
