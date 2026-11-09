@@ -303,7 +303,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
         if (queryIndex >= 0)
             targetWithoutAnchor = targetWithoutAnchor[..queryIndex];
         var target = targetWithoutAnchor.Length == 0
-            ? $"concept:{Path.GetRelativePath(root, filePath).Replace('\\', '/')[..^3]}"
+            ? document.Reference
             : Uri.TryCreate(targetWithoutAnchor, UriKind.Absolute, out var uri)
                 ? uri.ToString()
                 : ResolveTarget(root, filePath, targetWithoutAnchor);

@@ -747,6 +747,46 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task ImportProjectsAnchorOnlyLinksInSourceDocumentsToTheirSourceReference()
+    {
+        using var database = new SqliteTestDatabase();
+        var repositoryPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-source-anchor-{Guid.NewGuid():N}");
+        var bundlePath = Path.Combine(repositoryPath, "knowledge");
+        var docsPath = Path.Combine(repositoryPath, "docs");
+        Directory.CreateDirectory(bundlePath);
+        Directory.CreateDirectory(docsPath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "anchor-concept.md"),
+                "---\ntitle: Anchor concept\n---\n# Anchor concept\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(docsPath, "guide.md"),
+                "# Guide\n[Jump to section](#section)\n## Section\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("source:docs/guide.md"));
+
+            Assert.True(relationships.IsSuccess, relationships.Error?.ToString());
+            var edge = Assert.Single(relationships.Value!.Items);
+            Assert.Equal("source:docs/guide.md", edge.ToReference);
+            Assert.Equal("section", edge.Anchor);
+            Assert.True(edge.IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(repositoryPath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Import_WhenMissingTargetAppears_RefreshesIncomingEdgeResolution()
     {
         using var database = new SqliteTestDatabase();
