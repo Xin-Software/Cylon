@@ -36,7 +36,17 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        Sql("DROP TABLE knowledge_edge_history; PRAGMA user_version = 4");
+        Sql("""
+            DROP TABLE plans;
+            DROP TABLE knowledge_edge_history;
+            INSERT INTO knowledge_documents
+                (id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, revision,
+                 created_at, updated_at, content_hash, owner, embedding_state)
+            VALUES
+                ('knowledge-1', 'concept:kept', 'concept', '# Kept', '{}', '', 'note', 'active', 1,
+                 '2026-01-01', NULL, 'hash-1', 'concept', 'pending');
+            PRAGMA user_version = 4
+            """);
 
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
@@ -44,6 +54,41 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
 
         Assert.Equal(6L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
+        Assert.Equal("# Kept", Sql("SELECT markdown FROM knowledge_documents WHERE id = 'knowledge-1'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
+    }
+
+    [Fact]
+    public void VersionFive_UpgradeAddsPlansWithoutChangingKnowledgeHistory()
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql("""
+            DROP TABLE plans;
+            INSERT INTO knowledge_documents
+                (id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, revision,
+                 created_at, updated_at, content_hash, owner, embedding_state)
+            VALUES
+                ('knowledge-1', 'concept:kept', 'concept', '# Kept', '{}', '', 'note', 'active', 1,
+                 '2026-01-01', NULL, 'hash-1', 'concept', 'pending');
+            INSERT INTO knowledge_edge_history
+                (edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision, context,
+                 resolved, created_at, archived_at)
+            VALUES
+                ('edge-1', 'concept:kept', 'concept:target', 'links_to', 'MarkdownLink',
+                 'concept:kept', 1, 'Evidence', 0, '2026-01-01', '2026-01-02');
+            PRAGMA user_version = 5
+            """);
+
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        Assert.Equal(6L, Sql("PRAGMA user_version"));
+        Assert.Equal("# Kept", Sql("SELECT markdown FROM knowledge_documents WHERE id = 'knowledge-1'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM knowledge_edge_history WHERE edge_id = 'edge-1'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
     }
 
     [Fact]
@@ -53,7 +98,10 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         DropKnowledgeSchema();
-        Sql("PRAGMA user_version = 4");
+        Sql("""
+            INSERT INTO plans (id, version, payload) VALUES ('plan-1', 1, '{"title":"Keep"}');
+            PRAGMA user_version = 4
+            """);
 
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
@@ -63,6 +111,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
+        Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM plans WHERE id = 'plan-1'"));
     }
 
     [Fact]
