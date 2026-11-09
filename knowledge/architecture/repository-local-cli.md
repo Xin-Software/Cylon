@@ -19,6 +19,9 @@ sources:
   - id: api-configuration
     resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
     title: Local API listener configuration
+  - id: api-control-endpoints
+    resource: ../../src/Cylon.Api/LocalApiControlEndpoints.cs
+    title: Optional local API lifecycle endpoints
   - id: api-host
     resource: ../../src/Cylon.Api/Program.cs
     title: Local API host
@@ -45,16 +48,29 @@ It rejects invalid or unsupported schemas without replacing the database.
 `start`, `status`, and `stop` are not implemented.
 The CLI does not manage API processes or provide package distribution.
 
+## Optional API control routes
+
+When `Cylon:Api:ControlToken` is non-empty, the API exposes `GET /_cylon/health` and `POST /_cylon/shutdown`.
+Both routes require one matching `X-Cylon-Control-Token` header.
+Missing or incorrect tokens return 401.
+The shutdown route also uses the existing mutation middleware.
+It requires `X-Cylon-Client: agent` and a JSON content type.
+It returns 202 and requests graceful host shutdown after the response completes.
+Without a configured token, neither route is exposed.
+The control token manages lifecycle only. It does not authenticate work-item callers.
+
 ## Approved but not yet implemented
 
 The approved design distributes the CLI and API together as a .NET tool for Linux and Windows. It requires the .NET runtime.
-One detached API serves each repository and OS user, including its linked worktrees.
-The OS assigns an ephemeral loopback port. Start must wait for token-verified health.
+The CLI does not yet start or discover detached API processes.
+One detached API will serve each repository and OS user, including its linked worktrees.
+The OS will assign an ephemeral loopback port. Start will wait for token-verified health.
 The `.cylon/` state records the PID, process start time, address, and random control token.
 Status and stop verify ownership. Stop requests graceful shutdown and never force-kills.
 State is removed only when the process is confirmed gone or its start time changed.
 A possibly live API that fails health checks must block a second start.
-The token controls lifecycle only. It does not authenticate work-item callers.
 Multi-user access and OS service management are out of scope.
 
-The work proceeds in four reviewed slices: API binding and control contract; detached start and discovery; status and graceful stop; then tool distribution and outside-checkout verification.
+Work proceeds in four reviewed slices.
+They cover API binding and control, detached start and discovery, status and graceful stop, and tool distribution.
+Verify tool use outside the source checkout.

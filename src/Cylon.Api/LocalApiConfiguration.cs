@@ -47,6 +47,12 @@ internal static class LocalApiConfiguration
         return ports.ToArray();
     }
 
+    public static string? GetControlToken(IConfiguration configuration)
+    {
+        var token = configuration["Cylon:Api:ControlToken"];
+        return string.IsNullOrEmpty(token) ? null : token;
+    }
+
     public static string GetDatabasePath(IConfiguration configuration)
     {
         var path = configuration["Cylon:Api:DatabasePath"];

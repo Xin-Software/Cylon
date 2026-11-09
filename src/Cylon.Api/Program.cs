@@ -9,6 +9,7 @@ using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
 var ports = LocalApiConfiguration.GetPorts(builder.Configuration);
+var controlToken = LocalApiConfiguration.GetControlToken(builder.Configuration);
 builder.WebHost.ConfigureKestrel(options =>
 {
     foreach (var port in ports)
@@ -45,6 +46,7 @@ var app = builder.Build();
 app.UseMiddleware<LocalApiBoundaryMiddleware>();
 app.MapOpenApi();
 app.MapWorkItemsEndpoints();
+app.MapLocalApiControlEndpoints(controlToken);
 app.Run();
 
 public partial class Program { }

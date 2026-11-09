@@ -1,10 +1,11 @@
 # Local work item HTTP API
 
 The API exposes work items over loopback HTTP. It stores work items and audit events in SQLite.
-It does not provide authentication, retries, or idempotency keys.
+Work-item routes do not provide caller authentication, retries, or idempotency keys.
 
 For the intended repository-local workflow, see [Repository-local use and CLI](repository-local-use.md).
-The repository-local CLI is not implemented.
+The CLI process commands remain future work.
+Optional API control routes are implemented when a control token is configured.
 
 ## Run the API
 
@@ -26,6 +27,35 @@ For example, `ASPNETCORE_URLS=http://localhost:5281` selects port 5281.
 The default port and configured fixed-port behavior remain unchanged.
 The server rejects direct Kestrel endpoint overrides.
 The server does not redirect local HTTP to HTTPS.
+
+## Optional lifecycle control
+
+Set a non-empty `Cylon__Api__ControlToken` value to expose the lifecycle routes.
+Without this setting, the API does not expose these routes.
+Both routes require one matching `X-Cylon-Control-Token` header.
+Missing or incorrect tokens return 401.
+
+```sh
+Cylon__Api__ControlToken=YOUR_RANDOM_TOKEN dotnet run --project src/Cylon.Api/Cylon.Api.csproj
+curl -i http://localhost:5280/_cylon/health \
+  -H 'X-Cylon-Control-Token: YOUR_RANDOM_TOKEN'
+```
+
+`POST /_cylon/shutdown` returns 202 and requests graceful host shutdown after the response completes.
+The existing mutation middleware still applies.
+Send `X-Cylon-Client: agent` and a JSON content type:
+
+```sh
+curl -i -X POST http://localhost:5280/_cylon/shutdown \
+  -H 'X-Cylon-Control-Token: YOUR_RANDOM_TOKEN' \
+  -H 'X-Cylon-Client: agent' \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+The control token manages lifecycle only.
+It does not authenticate work-item API callers.
+The CLI does not yet start, discover, report, or stop API processes.
 
 The default database path is `Data/work-items.sqlite`, relative to the process working directory.
 Set `Cylon__Api__DatabasePath` to use another file.
