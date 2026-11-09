@@ -9,16 +9,17 @@ Resolve the main checkout and initialize its shared SQLite database.
 Protect `.cylon/` with the repository's local Git exclude file.
 
 **Acceptance criteria:**
-- [ ] `init` works from the main checkout, a nested directory, and a linked worktree.
-- [ ] All linked worktrees resolve the same database; separate repositories do not.
-- [ ] Repeated initialization preserves existing data and rejects invalid schemas.
-- [ ] Git ignores the database and sidecars without changing tracked ignore files.
-- [ ] Initialization preserves existing exclude rules and reports tracked `.cylon` conflicts.
-- [ ] Calls outside a Git working tree and Git or database failures produce clear errors.
-- [ ] The user documentation distinguishes implemented and future commands.
+- [x] `init` works from the main checkout, a nested directory, and a linked worktree.
+- [x] All linked worktrees resolve the same database; separate repositories do not.
+- [x] Repeated initialization preserves existing data and rejects invalid schemas.
+- [x] Git ignores the database and sidecars without changing tracked ignore files.
+- [x] Initialization preserves existing exclude rules and reports tracked `.cylon` conflicts.
+- [x] Calls outside a Git working tree and Git or database failures produce clear errors.
+- [x] The user documentation distinguishes implemented and future commands.
 
-**Verification:** Run focused CLI and SQLite tests.
-Run the solution tests and verify `init` against a temporary repository and linked worktree.
+**Verification evidence:**
+- `dotnet test tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj` — passed, 13 tests.
+- `dotnet test Cylon.slnx` — passed: 539 Domain, 13 CLI, 20 API, and 180 Application tests.
 
 **Dependencies:** None.
 
