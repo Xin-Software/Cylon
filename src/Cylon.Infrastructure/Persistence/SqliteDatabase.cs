@@ -130,7 +130,21 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 3;
         }
-        else if (version != 3)
+        if (version == 3)
+        {
+            ValidateSchema(command, 3);
+            command.CommandText = """
+                CREATE TABLE plans (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL,
+                    payload TEXT NOT NULL
+                );
+                PRAGMA user_version = 4;
+                """;
+            command.ExecuteNonQuery();
+            version = 4;
+        }
+        else if (version != 4)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
@@ -165,6 +179,8 @@ internal sealed class SqliteDatabase
                 ("work_reviews", "reviews_no_replace")
             ]);
         }
+        if (version >= 4)
+            tables.Add("plans");
         foreach (var table in tables)
         {
             command.Parameters.Clear();
@@ -252,6 +268,13 @@ internal sealed class SqliteDatabase
                 execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
                 executor_id TEXT NOT NULL REFERENCES work_actors(id),
                 reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
+                payload TEXT NOT NULL
+            )
+            """,
+        "plans" => """
+            CREATE TABLE plans (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
                 payload TEXT NOT NULL
             )
             """,

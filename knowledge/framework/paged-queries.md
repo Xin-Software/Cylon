@@ -47,7 +47,10 @@ Work item lists use `Cylon.Application.Contracts.WorkItems.ListWorkItemsQuery`, 
 This query directly accepts `Page` and `PageSize`.
 Its definition is in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
 The handler returns `PagedResponse<Cylon.Application.Contracts.WorkItems.WorkItemReadModel>`.
-SQLite applies filtering and pagination before the shared Application projection creates each contract read model.
+Plan lists use `Cylon.Application.Contracts.Plans.ListPlansQuery`, with optional status filtering.
+The plan handler returns `PagedResponse<Cylon.Application.Contracts.Plans.PlanReadModel>`.
+SQLite applies filtering and pagination before it creates plan contract read models.
+Work item and plan readers use stable creation-time and ID ordering.
 
 [^criteria]: PagedQueryCriteria.cs
 [^response]: PagedResponse.cs

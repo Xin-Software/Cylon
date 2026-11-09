@@ -5,7 +5,7 @@ namespace Cylon.Api.WorkItems;
 
 internal static class ApiProblems
 {
-    public static IResult FromError(HttpContext context, Error? error) =>
+    public static IResult FromError(HttpContext context, Error? error, string resource = "work item") =>
         error switch
         {
             ValidationError validation => Create(
@@ -18,13 +18,13 @@ internal static class ApiProblems
                 context,
                 StatusCodes.Status409Conflict,
                 "business_rule_violation",
-                "The requested change conflicts with work item rules.",
+                $"The requested change conflicts with {resource} rules.",
                 business.Message),
             NotFoundError => Create(
                 context,
                 StatusCodes.Status404NotFound,
                 "not_found",
-                "The requested work item was not found."),
+                $"The requested {resource} was not found."),
             ConcurrencyError => Create(
                 context,
                 StatusCodes.Status412PreconditionFailed,

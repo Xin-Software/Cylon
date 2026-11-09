@@ -16,16 +16,25 @@ sources:
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
+  - id: plan-routes
+    resource: ../../src/Cylon.Api/Plans/PlanEndpointRegistration.cs
+    title: Explicit plan route registration
+  - id: plan-store
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
+    title: SQLite plan snapshot store
   - id: docs
     resource: ../../docs/local-work-item-api.md
     title: Local API user documentation
+  - id: plan-docs
+    resource: ../../docs/local-plans-api.md
+    title: Local plan API user documentation
 ---
 
 # Host and routes
 
 `Cylon.Api` registers command and query handlers from `Cylon.Application`.
 It registers SQLite persistence and audit event handling.
-The API maps the work item feature explicitly.
+The API maps work item and plan features explicitly.
 Each route has a separate endpoint file.
 OpenAPI remains available at `/openapi/v1.json`, including in Production.
 
@@ -60,6 +69,14 @@ The server does not seed actor records for these IDs.
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.
 The command handler checks the version inside the transaction.
+
+Plan routes use `/api/plans`.
+They support creation, detail reads, filtered paged reads, title and body changes, checklist changes, agreement, withdrawal, closure, and abandonment.
+Plan mutation bodies include the expected content `revision`.
+The API supplies `If-Match` aggregate versions and server-created mutation context.
+Agreement and withdrawal load the configured actor from persistence.
+The API does not create or seed actor records.
+Plan snapshots and audit events commit in the same SQLite transaction.
 
 # Error responses
 

@@ -28,7 +28,8 @@ internal static class IfMatchOpenApi
             return Task.CompletedTask;
         });
 
-    public static RouteHandlerBuilder DescribeIfMatch(this RouteHandlerBuilder endpoint) =>
+    public static RouteHandlerBuilder DescribeIfMatch(
+        this RouteHandlerBuilder endpoint, string resource = "work item") =>
         endpoint
             .DescribeClientHeader()
             .AddOpenApiOperationTransformer((operation, _, _) =>
@@ -39,7 +40,7 @@ internal static class IfMatchOpenApi
                     Name = "If-Match",
                     In = Microsoft.OpenApi.ParameterLocation.Header,
                     Required = true,
-                    Description = "One quoted, positive work item version.",
+                    Description = $"One quoted, positive {resource} version.",
                     Schema = new Microsoft.OpenApi.OpenApiSchema
                     {
                         Type = Microsoft.OpenApi.JsonSchemaType.String,

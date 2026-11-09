@@ -38,6 +38,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             DROP TABLE work_executions;
             DROP TABLE work_actors;
             DROP TABLE agent_profiles;
+            DROP TABLE plans;
             PRAGMA user_version = 1;
             """);
         var payloadBefore = Sql("SELECT payload FROM work_items");
@@ -47,8 +48,8 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(3L, Sql("PRAGMA user_version"));
-        Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles')"));
+        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(4L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles', 'plans')"));
     }
 
     [Fact]
@@ -148,6 +149,8 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             Sql("DROP TABLE work_reviews");
         if (version < 2)
             Sql("DROP TABLE work_executions; DROP TABLE work_actors; DROP TABLE agent_profiles");
+        if (version < 4)
+            Sql("DROP TABLE plans");
         Sql($"""
             DROP TRIGGER {trigger};
             CREATE TRIGGER {trigger} BEFORE {operation} ON {table} BEGIN SELECT 1; END;
@@ -171,7 +174,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var schema = ((string)Sql($"SELECT sql FROM sqlite_master WHERE name = '{table}'")!).Replace(check, "");
         var triggers = (string)Sql($"SELECT group_concat(sql, ';') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{table}'")!;
-        Sql($"DROP TABLE {table}; {schema}; {triggers}");
+        Sql($"DROP TABLE {table}; {schema}; {triggers}; DROP TABLE plans; PRAGMA user_version = 3");
         var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
@@ -203,6 +206,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             DROP TABLE work_executions;
             DROP TABLE work_actors;
             DROP TABLE agent_profiles;
+            DROP TABLE plans;
             CREATE TABLE work_actors (id TEXT);
             PRAGMA user_version = 1;
             """);
@@ -213,6 +217,36 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'agent_profiles'"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'work_executions'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'audit_entries'"));
+    }
+
+    [Fact]
+    public async Task VersionThree_UpgradeAddsPlansWithoutChangingExistingData()
+    {
+        var context = new MutationContext(new WorkActorId(Guid.NewGuid()), DateTimeOffset.UtcNow);
+        var item = WorkItemMutations.Create(null, "Existing", "Description", WorkItemKind.General,
+            [], [], new WorkItemDependencyGraph([]), context).Value!.Item1;
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+        {
+            var services = scope.ServiceProvider;
+            await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(async ct =>
+            {
+                Assert.True(services.GetRequiredService<IStore<WorkItem, WorkItemId>>().Add(item).IsSuccess);
+                return await services.GetRequiredService<IAuditLog>().AppendAsync(new AuditEntry(
+                    Guid.NewGuid(), nameof(WorkItem), item.Id.Value, 1, context.ActorId, context.Now,
+                    "LegacyEvent", 1, "{}"), ct);
+            });
+        }
+        Sql("DROP TABLE plans; PRAGMA user_version = 3");
+        var before = Sql("SELECT payload FROM work_items");
+        using var reopened = Provider();
+        using var reopenedScope = reopened.CreateScope();
+        Assert.True((await reopenedScope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>()
+            .LoadAsync(item.Id)).IsSuccess);
+        Assert.Equal(before, Sql("SELECT payload FROM work_items"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM audit_entries"));
+        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
     }
 
     private ServiceProvider Provider()

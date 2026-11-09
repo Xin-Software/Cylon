@@ -3,7 +3,9 @@ using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkReviews;
+using Cylon.Domain.Plans;
 using Cylon.Application.WorkItems;
+using Cylon.Application.Plans;
 using Cylon.Infrastructure.Auditing;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -31,6 +33,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IWorkItemReadStore, SqliteWorkItemReader>();
         services.AddScoped<IStore<WorkExecution, WorkExecutionId>, SqliteWorkExecutionStore>();
         services.AddScoped<IStore<WorkReview, WorkReviewId>, SqliteWorkReviewStore>();
+        services.AddScoped<IStore<Plan, PlanId>, SqlitePlanStore>();
+        services.AddScoped<IPlanReadStore, SqlitePlanReader>();
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();

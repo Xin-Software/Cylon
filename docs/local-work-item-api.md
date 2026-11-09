@@ -5,6 +5,7 @@ It does not provide authentication, retries, or idempotency keys.
 
 For the intended repository-local workflow, see [Repository-local use and CLI](repository-local-use.md).
 The repository-local CLI is not implemented.
+For plan routes and their content-revision rules, see [Local plan HTTP API](local-plans-api.md).
 
 ## Run the API
 

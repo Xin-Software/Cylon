@@ -3,6 +3,7 @@ using Cylon.Application.Contracts.WorkActors;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkReviews;
+using Cylon.Application.Contracts.Plans;
 using Cylon.Application.WorkItems;
 using Xin.Libs.Framework;
 
@@ -64,7 +65,13 @@ public sealed class ContractsArchitectureTests
             typeof(CreateWorkActorCommand), typeof(CreateAgentProfileCommand),
             typeof(StartWorkExecutionCommand), typeof(CompleteWorkExecutionCommand),
             typeof(RecordSuccessfulWorkReviewCommand), typeof(RecordFailedWorkReviewCommand),
-            typeof(RecordFailedWorkReviewAndDecomposeCommand)
+            typeof(RecordFailedWorkReviewAndDecomposeCommand),
+            typeof(CreatePlanCommand), typeof(SetPlanTitleCommand), typeof(SetPlanBodyCommand),
+            typeof(AddPlanChecklistItemCommand), typeof(EditPlanChecklistItemCommand),
+            typeof(RemovePlanChecklistItemCommand), typeof(ReorderPlanChecklistCommand),
+            typeof(SetPlanChecklistItemCheckedCommand), typeof(AgreePlanCommand),
+            typeof(WithdrawPlanAgreementCommand), typeof(ClosePlanCommand), typeof(AbandonPlanCommand),
+            typeof(GetPlanQuery), typeof(ListPlansQuery)
         ];
         Assert.Equal(messages.OrderBy(type => type.FullName),
             Contracts.GetExportedTypes().Where(IsMessage).OrderBy(type => type.FullName));

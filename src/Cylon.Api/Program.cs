@@ -3,6 +3,7 @@ using Cylon.Application.Auditing;
 using Cylon.Application.WorkItems;
 using Cylon.Api;
 using Cylon.Api.WorkItems;
+using Cylon.Api.Plans;
 using Cylon.Infrastructure;
 using Microsoft.AspNetCore.Http.Json;
 using Xin.Libs.Framework;
@@ -44,6 +45,7 @@ var app = builder.Build();
 app.UseMiddleware<LocalApiBoundaryMiddleware>();
 app.MapOpenApi();
 app.MapWorkItemsEndpoints();
+app.MapPlansEndpoints();
 app.Run();
 
 public partial class Program { }

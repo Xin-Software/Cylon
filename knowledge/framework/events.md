@@ -43,8 +43,8 @@ See [work item events](/domain/work-item-mutations.md).
 | `Drain()`      | Returns all events as an `ImmutableArray` and empties the buffer. |
 | `Clear()`      | Empties the buffer.                              |
 
-Domain mutations return events. Application code must add these events to the sink.
-No code does this yet.
+Domain mutations return events. Application handlers add successful mutation events to the sink.
+Plan and work item handlers publish events inside the unit of work.
 
 # Event handlers
 

@@ -503,12 +503,12 @@ public sealed class ReviewCommandTests : IDisposable
             profileRows = (string?)Sql("SELECT group_concat(payload) FROM agent_profiles");
             dependencyRows = (string?)Sql("SELECT group_concat(work_item_id || ':' || dependency_id) FROM work_item_dependencies");
         }
-        Sql("DROP TABLE work_reviews; PRAGMA user_version = 2");
+        Sql("DROP TABLE work_reviews; DROP TABLE plans; PRAGMA user_version = 2");
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(3L, Sql("PRAGMA user_version"));
+        Assert.Equal(4L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

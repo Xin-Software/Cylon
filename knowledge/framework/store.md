@@ -18,6 +18,12 @@ sources:
   - id: reviews
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkReviewStore.cs
     title: SqliteWorkReviewStore.cs
+  - id: plans
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
+    title: SqlitePlanStore.cs
+  - id: plan-reader
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanReader.cs
+    title: SqlitePlanReader.cs
 ---
 
 # Contract
@@ -32,11 +38,12 @@ The interface is `IStore<T, TId>`. The file name is `IAggregateStore.cs`.[^store
 
 # Notes
 
-* `AddSqlitePersistence(path)` registers stores for work items, executions, actors, agent profiles, and immutable reviews.
+* `AddSqlitePersistence(path)` registers stores for plans, work items, executions, actors, agent profiles, and immutable reviews.
 * Loads return independent validated snapshots.
 * Writes require an active [unit of work](/framework/unit-of-work.md).
 * Saves require the exact instance loaded from that scoped store.
 * Changed saves advance one version and compare the expected version and payload with the stored row.
+* Plan saves return `ConcurrencyError` for stale aggregate versions or snapshots.
 * Stale and reconstructed saves fail.
 * Unchanged repeated saves succeed without writing.
 * Completed executions and agent profiles are immutable.
@@ -49,6 +56,7 @@ The interface is `IStore<T, TId>`. The file name is `IAggregateStore.cs`.[^store
 * Deactivated actors cannot reactivate.
 * Stores do not publish audit events automatically.
 * Application commands must publish factory or mutation events within their transaction.
+* `SqlitePlanReader` filters and pages plan snapshots in SQLite before contract projection.
 
 # Complete hierarchy
 
