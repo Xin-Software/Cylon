@@ -2,6 +2,9 @@ namespace Cylon.Api.WorkItems;
 
 internal static class IfMatchOpenApi
 {
+    public const string PositiveInt32Pattern =
+        "^\\\"(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]|214748364[0-7])\\\"$";
+
     public static RouteHandlerBuilder DescribeClientHeader(this RouteHandlerBuilder endpoint) =>
         endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
         {
@@ -40,7 +43,7 @@ internal static class IfMatchOpenApi
                     Schema = new Microsoft.OpenApi.OpenApiSchema
                     {
                         Type = Microsoft.OpenApi.JsonSchemaType.String,
-                        Pattern = "^\\\"[1-9][0-9]*\\\"$"
+                        Pattern = PositiveInt32Pattern
                     }
                 });
                 return Task.CompletedTask;

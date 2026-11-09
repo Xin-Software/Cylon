@@ -59,6 +59,7 @@ internal static class WorkItemEndpointSupport
             || value[0] != '"'
             || value[^1] != '"'
             || value.AsSpan(1, value.Length - 2).Contains('"')
+            || value[1] == '0'
             || !value.AsSpan(1, value.Length - 2).ToString().All(char.IsAsciiDigit)
             || !int.TryParse(
                 value.AsSpan(1, value.Length - 2),

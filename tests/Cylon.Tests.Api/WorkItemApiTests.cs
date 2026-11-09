@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cylon.Application.Auditing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -131,12 +132,20 @@ public sealed class WorkItemApiTests
         using var missingResponse = await client.SendAsync(missing);
         await AssertProblemAsync(missingResponse, HttpStatusCode.PreconditionRequired, "precondition_required");
 
-        foreach (var tag in new[] { "*", "W/\"1\"", "1", "\"0\"", "\"a\"", "\"1\", \"2\"" })
+        foreach (var tag in new[]
+                 {
+                     "*", "W/\"1\"", "1", "\"0\"", "\"01\"", "\"a\"", "\"1\", \"2\"",
+                     "\"2147483648\"", "\"9999999999999999999999999999999999999999\""
+                 })
         {
             using var invalid = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", tag);
             using var response = await client.SendAsync(invalid);
             await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_precondition");
         }
+
+        using var maxVersion = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", "\"2147483647\"");
+        using var maxVersionResponse = await client.SendAsync(maxVersion);
+        await AssertProblemAsync(maxVersionResponse, HttpStatusCode.PreconditionFailed, "stale_version");
 
         using var stale = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", "\"2\"");
         using var staleResponse = await client.SendAsync(stale);
@@ -408,7 +417,22 @@ public sealed class WorkItemApiTests
             parameter.GetProperty("name").GetString() == "If-Match"
             && parameter.GetProperty("in").GetString() == "header"
             && parameter.GetProperty("required").GetBoolean());
-        Assert.Equal("^\\\"[1-9][0-9]*\\\"$", ifMatch.GetProperty("schema").GetProperty("pattern").GetString());
+        var ifMatchPattern = ifMatch.GetProperty("schema").GetProperty("pattern").GetString()!;
+        var matchesIfMatchPattern = new[]
+        {
+            Regex.IsMatch("\"1\"", ifMatchPattern),
+            Regex.IsMatch("\"2147483647\"", ifMatchPattern),
+            Regex.IsMatch("\"0\"", ifMatchPattern),
+            Regex.IsMatch("\"01\"", ifMatchPattern),
+            Regex.IsMatch("\"2147483648\"", ifMatchPattern),
+            Regex.IsMatch("\"9999999999999999999999999999999999999999\"", ifMatchPattern),
+            Regex.IsMatch("W/\"1\"", ifMatchPattern),
+            Regex.IsMatch("*", ifMatchPattern),
+            Regex.IsMatch("\"1\", \"2\"", ifMatchPattern)
+        };
+        Assert.Equal(
+            new[] { true, true, false, false, false, false, false, false, false },
+            matchesIfMatchPattern);
         var responses = ready.GetProperty("responses");
         Assert.True(responses.TryGetProperty("428", out _));
         Assert.True(responses.TryGetProperty("412", out _));

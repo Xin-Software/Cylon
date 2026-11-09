@@ -101,7 +101,7 @@ curl -i -X POST http://localhost:5280/api/work-items/ITEM_ID/ready \
 
 ## Preconditions and errors
 
-Every mutation to an existing item requires one quoted positive integer in `If-Match`.
+Every mutation to an existing item requires one quoted positive 32-bit decimal value without leading zeros in `If-Match`.
 Use the version from the detail response `ETag`.
 The server does not perform a read after a successful mutation.
 Therefore, a successful mutation returns an identifier without a new `ETag`.
