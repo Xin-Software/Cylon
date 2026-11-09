@@ -41,6 +41,23 @@ The path query accepts `fromReference`, `toReference`, `direction`, `relation`, 
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
 Relationship responses preserve the supporting evidence reference and revision.
 
+## Concept writes
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/knowledge/concepts` | Create a concept with its metadata and lifecycle. |
+| `PUT /api/knowledge/concepts/{id}` | Update a concept at the expected revision. |
+| `POST /api/knowledge/concepts/{id}/move` | Move a concept and preserve its old reference as an alias. |
+
+Updates and moves require one quoted positive revision in `If-Match`.
+Successful writes return the new revision in `ETag`.
+The API rejects stale revisions with `412 Precondition Failed`.
+Writes store document revisions, change-feed entries, and indexing requests in one SQLite transaction.
+They do not require a work item or an available embedding model.
+Changed Markdown removes its top-level `verified` metadata value.
+Updates retain metadata keys that the request omits.
+Moves keep prior references readable and update current relationship projections.
+
 ## Local indexing
 
 The API uses the local Ollama endpoint by default.
@@ -58,4 +75,4 @@ Import and non-semantic retrieval remain available when the model is unavailable
 Knowledge concepts and approved Markdown source projections are searchable.
 Source-code references remain links to repository files, not copied source documents.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
-Knowledge write and move endpoints are not implemented.
+Historical relationship edges do not have a separate revision query.

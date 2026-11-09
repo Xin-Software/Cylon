@@ -66,7 +66,7 @@ public static class KnowledgeDocumentOperations
         if (contextError is not null)
             return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
         if (expectedRevision != document.Revision)
-            return Error.Validation(
+            return new ConcurrencyError(
                     $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
         if (document.Kind == KnowledgeDocumentKind.Source)
@@ -122,6 +122,37 @@ public static class KnowledgeDocumentOperations
         return (document, events).ToResult();
     }
 
+    public static Result<(KnowledgeDocument, Event[])> Move(
+        this KnowledgeDocument document,
+        int expectedRevision,
+        KnowledgeReference newReference,
+        KnowledgeMutationContext context)
+    {
+        var contextError = ValidateContext(context, document);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (expectedRevision != document.Revision)
+            return new ConcurrencyError(
+                    $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (document.Kind == KnowledgeDocumentKind.Source)
+            return Error.Validation("Repository source documents are read-only projections.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (!newReference.IsValidForDocumentKind(document.Kind))
+            return Error.Validation("The new knowledge reference is invalid for this document kind.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (document.Reference == newReference)
+            return (document, Array.Empty<Event>()).ToResult();
+        if (document.Revision == int.MaxValue)
+            return Error.Validation("The knowledge document revision cannot be increased further.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+
+        var previousReference = document.Reference;
+        document.ApplyMove(newReference, document.Revision + 1, context.Now);
+        Event[] events = [new KnowledgeDocumentMoved(document, previousReference, context)];
+        return (document, events).ToResult();
+    }
+
     private static Error? ValidateContext(
         KnowledgeMutationContext context,
         KnowledgeDocument? document = null)
@@ -141,6 +172,14 @@ public static class KnowledgeDocumentOperations
         var copy = metadata
             .Where(item => !string.Equals(item.Key, "verified", StringComparison.Ordinal))
             .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        if (copy.TryGetValue("rawFrontmatter", out var rawFrontmatter)
+            && rawFrontmatter.ValueKind == JsonValueKind.String)
+        {
+            var value = rawFrontmatter.GetString()!;
+            var lines = value.Split('\n')
+                .Where(line => !line.TrimStart().StartsWith("verified:", StringComparison.Ordinal));
+            copy["rawFrontmatter"] = JsonSerializer.SerializeToElement(string.Join('\n', lines));
+        }
         return new ReadOnlyDictionary<string, JsonElement>(copy);
     }
 

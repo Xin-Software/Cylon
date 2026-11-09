@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cylon.Application.Auditing;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
@@ -12,6 +13,107 @@ namespace Cylon.Tests.Application.Knowledge;
 
 public sealed class KnowledgeCorpusTests
 {
+    [Fact]
+    public async Task ConceptWrites_PreserveUnknownMetadataHistoryAndOldReferences()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var actor = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/write-lifecycle",
+                "# Original",
+                new Dictionary<string, JsonElement>
+                {
+                    ["customField"] = JsonSerializer.SerializeToElement("keep"),
+                    ["verified"] = JsonSerializer.SerializeToElement(true)
+                },
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal(1, created.Value!.Revision);
+
+        var duplicate = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/write-lifecycle",
+                "# Duplicate",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now.AddSeconds(1))));
+        Assert.True(duplicate.IsFailure);
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value.Id,
+                1,
+                "# Updated",
+                new Dictionary<string, JsonElement>
+                {
+                    ["title"] = JsonSerializer.SerializeToElement("Updated")
+                },
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.Equal(2, updated.Value!.Revision);
+
+        var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value.Id,
+                2,
+                "concept:custom/moved-lifecycle",
+                new MutationContext(actor, now.AddMinutes(2))));
+        Assert.True(moved.IsSuccess, moved.Error?.ToString());
+        Assert.Equal(3, moved.Value!.Revision);
+
+        var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle"));
+        Assert.True(current.IsSuccess);
+        Assert.Equal("concept:custom/moved-lifecycle", current.Value!.Reference);
+        Assert.True(current.Value.Metadata.TryGetProperty("customField", out var customField));
+        Assert.Equal("keep", customField.GetString());
+        Assert.False(current.Value.Metadata.TryGetProperty("verified", out _));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("Updated", KnowledgeSearchMode.Keyword));
+        Assert.True(search.IsSuccess);
+        Assert.Contains(search.Value!.Results, result =>
+            result.Reference == "concept:custom/moved-lifecycle" && result.Revision == 3);
+
+        var oldRevision = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle", Revision: 1));
+        Assert.True(oldRevision.IsSuccess);
+        Assert.Equal("# Original", oldRevision.Value!.Markdown);
+
+        var history = await queries.GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+            new GetKnowledgeHistoryQuery("concept:custom/moved-lifecycle"));
+        Assert.True(history.IsSuccess);
+        Assert.Equal([3, 2, 1], history.Value!.Items.Select(item => item.Revision));
+
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM audit_entries WHERE aggregate_type = 'KnowledgeDocument'),
+                (SELECT COUNT(*) FROM work_items),
+                (SELECT state FROM knowledge_indexing_jobs WHERE document_id = $id ORDER BY requested_at DESC LIMIT 1)
+            """;
+        command.Parameters.AddWithValue("$id", created.Value.Id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(3, reader.GetInt32(0));
+        Assert.Equal(0, reader.GetInt32(1));
+        Assert.Equal("pending", reader.GetString(2));
+    }
+
     [Fact]
     public async Task ImportAndRead_PreservesDocumentTextAndSkipsIdenticalReimports()
     {

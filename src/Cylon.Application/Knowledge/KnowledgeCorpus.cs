@@ -45,6 +45,22 @@ public interface IKnowledgeBundleReader
 
 public interface IKnowledgeCorpusStore
 {
+    Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
+        KnowledgeDocument document,
+        string actor,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        string operation,
+        string actor,
+        CancellationToken cancellationToken = default);
+
     Task<Result<KnowledgeImportResponse>> ImportAsync(
         KnowledgeImportBatch batch,
         KnowledgeMutationContext context,

@@ -102,6 +102,51 @@ public sealed class KnowledgeApiTests
         Assert.Equal(HttpStatusCode.OK, historicalRead.StatusCode);
     }
 
+    [Fact]
+    public async Task ConceptWriteEndpoints_RequireRevisionsAndKeepOldReferencesReadable()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var createRequest = AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/write-flow","markdown":"# Original","metadata":{"customField":"keep","verified":true},"conceptType":"guidance","lifecycle":"stable"}""");
+        using var created = await client.SendAsync(createRequest);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal("\"1\"", created.Headers.ETag?.Tag);
+        using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
+        var id = createdJson.RootElement.GetProperty("id").GetGuid();
+
+        using var updateRequest = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# Updated","metadata":{"title":"Updated"},"conceptType":"guidance","lifecycle":"stable"}""",
+            "\"1\"");
+        using var updated = await client.SendAsync(updateRequest);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal("\"2\"", updated.Headers.ETag?.Tag);
+
+        using var moveRequest = AgentPost(
+            $"/api/knowledge/concepts/{id:D}/move",
+            """{"newReference":"concept:api/renamed-flow"}""");
+        moveRequest.Headers.TryAddWithoutValidation("If-Match", "\"2\"");
+        using var moved = await client.SendAsync(moveRequest);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.Equal("\"3\"", moved.Headers.ETag?.Tag);
+
+        using var oldReference = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fwrite-flow");
+        Assert.Equal(HttpStatusCode.OK, oldReference.StatusCode);
+        using var oldJson = await JsonDocument.ParseAsync(await oldReference.Content.ReadAsStreamAsync());
+        Assert.Equal("concept:api/renamed-flow", oldJson.RootElement.GetProperty("reference").GetString());
+        Assert.False(oldJson.RootElement.GetProperty("metadata").TryGetProperty("verified", out _));
+
+        using var staleRequest = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# Stale","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            "\"2\"");
+        using var stale = await client.SendAsync(staleRequest);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+    }
+
     private static async Task<HttpResponseMessage> ImportAsync(HttpClient client)
     {
         using var request = AgentPost("/api/knowledge/imports", "{}");
@@ -115,6 +160,17 @@ public sealed class KnowledgeApiTests
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
         request.Headers.Add("X-Cylon-Client", "agent");
+        return request;
+    }
+
+    private static HttpRequestMessage AgentPut(string path, string body, string ifMatch)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, path)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-Cylon-Client", "agent");
+        request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
         return request;
     }
 }

@@ -19,6 +19,208 @@ namespace Cylon.Infrastructure.Persistence;
 internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
+    public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (documentId == Guid.Empty)
+            return Task.FromResult(Error.Validation("A knowledge document ID is required.")
+                .ToFailureResult<KnowledgeDocument?>());
+
+        var stored = ReadDocument(documentId);
+        if (stored is null)
+            return Task.FromResult(((KnowledgeDocument?)null).ToResult());
+
+        var kind = Enum.Parse<KnowledgeDocumentKind>(stored.Kind, ignoreCase: true);
+        var referenceValue = stored.Reference[(stored.Reference.IndexOf(':') + 1)..];
+        var reference = kind switch
+        {
+            KnowledgeDocumentKind.Concept => KnowledgeReference.Concept(referenceValue),
+            KnowledgeDocumentKind.Index => KnowledgeReference.Index(referenceValue),
+            KnowledgeDocumentKind.Log => KnowledgeReference.Log(referenceValue),
+            KnowledgeDocumentKind.Source => KnowledgeReference.RepositorySource(referenceValue),
+            _ => Error.Validation("The stored knowledge document kind is invalid.")
+                .ToFailureResult<KnowledgeReference>()
+        };
+        if (!reference.IsSuccessGetValue(out var parsedReference))
+            return Task.FromResult(reference.Error.ToFailureResult<KnowledgeDocument?>());
+
+        var metadata = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.MetadataJson);
+        var documentResult = KnowledgeDocument.New(
+            new KnowledgeDocumentId(stored.Id),
+            parsedReference,
+            kind,
+            stored.Markdown,
+            metadata,
+            stored.ConceptType,
+            Enum.Parse<KnowledgeDocumentLifecycle>(stored.Lifecycle, ignoreCase: true),
+            stored.Revision,
+            stored.CreatedAt,
+            stored.UpdatedAt);
+        return Task.FromResult(documentResult.IsSuccessGetValue(out var document)
+            ? ((KnowledgeDocument?)document).ToResult()
+            : documentResult.Error.ToFailureResult<KnowledgeDocument?>());
+    }
+
+    public Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
+        KnowledgeDocument document,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var error = ValidateMutation(document, actor);
+        if (error is not null)
+            return Task.FromResult(error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (!transaction.IsActive)
+            return Task.FromResult(Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (document.Kind != KnowledgeDocumentKind.Concept)
+            return Task.FromResult(Error.Validation("Only knowledge concepts can be created through this operation.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (ReadDocument(document.Reference.ToString()) is not null)
+            return Task.FromResult(new ConcurrencyError(
+                    $"A knowledge document already uses reference '{document.Reference}'.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        var importDocument = ToImportDocument(document);
+        InsertDocument(
+            document.Id.Value,
+            importDocument,
+            document.Revision,
+            document.CreatedAt,
+            document.UpdatedAt,
+            RequiresEmbedding(importDocument) ? "pending" : "not_applicable");
+        InsertRevision(
+            document.Id.Value,
+            importDocument,
+            document.Revision,
+            actor,
+            document.CreatedAt,
+            "created");
+        AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
+        QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.CreatedAt);
+        RefreshFts(importDocument);
+        return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
+    }
+
+    public Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        string operation,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var error = ValidateMutation(document, actor);
+        if (error is not null)
+            return Task.FromResult(error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (!transaction.IsActive)
+            return Task.FromResult(Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (document.Kind != KnowledgeDocumentKind.Concept)
+            return Task.FromResult(Error.Validation("Only knowledge concepts can be changed through this operation.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        var current = ReadDocument(document.Id.Value);
+        if (current is null)
+            return Task.FromResult(Error.NotFound("Knowledge document", document.Id.Value.ToString("D"))
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (current.Revision != expectedRevision)
+            return Task.FromResult(new ConcurrencyError(
+                    $"Expected knowledge document revision {expectedRevision}, but current revision is {current.Revision}.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (document.Revision == expectedRevision)
+            return Task.FromResult(ToWriteResponse(document, current.ContentHash).ToResult());
+        if (document.Revision != expectedRevision + 1)
+            return Task.FromResult(Error.Validation("A knowledge write must increase the revision by one.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (operation is not ("updated" or "moved"))
+            return Task.FromResult(Error.Validation("The knowledge write operation is invalid.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        var previousReference = current.Reference;
+        var nextReference = document.Reference.ToString();
+        var resolved = ReadDocument(nextReference);
+        if (resolved is not null && resolved.Id != document.Id.Value)
+            return Task.FromResult(new ConcurrencyError(
+                    $"A knowledge document already uses reference '{nextReference}'.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (ReadAliasDocumentId(nextReference) is { } aliasDocumentId && aliasDocumentId != document.Id.Value)
+            return Task.FromResult(new ConcurrencyError(
+                    $"A knowledge alias already uses reference '{nextReference}'.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        var importDocument = ToImportDocument(document);
+        var changedRows = ExecuteWithResult("""
+            UPDATE knowledge_documents SET
+                reference = $reference,
+                markdown = $markdown,
+                metadata = $metadata,
+                raw_frontmatter = $frontmatter,
+                concept_type = $concept_type,
+                lifecycle = $lifecycle,
+                revision = $revision,
+                updated_at = $updated_at,
+                content_hash = $hash,
+                embedding_state = $state
+            WHERE id = $id AND revision = $expected_revision
+            """,
+            ("$reference", nextReference),
+            ("$markdown", importDocument.Markdown),
+            ("$metadata", importDocument.MetadataJson),
+            ("$frontmatter", importDocument.RawFrontmatter),
+            ("$concept_type", (object?)importDocument.ConceptType ?? DBNull.Value),
+            ("$lifecycle", importDocument.Lifecycle),
+            ("$revision", document.Revision),
+            ("$updated_at", Format(document.UpdatedAt!.Value)),
+            ("$hash", importDocument.ContentHash),
+            ("$state", RequiresEmbedding(importDocument) ? "pending" : "not_applicable"),
+            ("$id", document.Id.Value.ToString("D")),
+            ("$expected_revision", expectedRevision));
+        if (changedRows != 1)
+            return Task.FromResult(new ConcurrencyError(
+                    $"Knowledge document revision {expectedRevision} is no longer current.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        if (!string.Equals(previousReference, nextReference, StringComparison.Ordinal))
+        {
+            Execute("""
+                INSERT INTO knowledge_aliases(old_reference, document_id, created_at)
+                VALUES ($reference, $document_id, $created_at)
+                ON CONFLICT(old_reference) DO NOTHING
+                """,
+                ("$reference", previousReference),
+                ("$document_id", document.Id.Value.ToString("D")),
+                ("$created_at", Format(document.UpdatedAt.Value)));
+            Execute("""
+                UPDATE knowledge_edges
+                SET from_ref = $new_reference, evidence_ref = $new_reference,
+                    evidence_revision = $revision
+                WHERE evidence_ref = $old_reference
+                """,
+                ("$new_reference", nextReference),
+                ("$revision", document.Revision),
+                ("$old_reference", previousReference));
+            Execute("UPDATE knowledge_edges SET to_ref = $new_reference WHERE to_ref = $old_reference",
+                ("$new_reference", nextReference),
+                ("$old_reference", previousReference));
+            AddChange("moved", previousReference, document.Revision, "reference", document.UpdatedAt.Value);
+        }
+
+        InsertRevision(
+            document.Id.Value,
+            importDocument,
+            document.Revision,
+            actor,
+            document.UpdatedAt!.Value,
+            operation);
+        AddChange(operation, nextReference, document.Revision, "content", document.UpdatedAt.Value);
+        QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.UpdatedAt.Value);
+        RefreshFts(importDocument);
+        return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
+    }
+
     public Task<Result<KnowledgeImportResponse>> ImportAsync(
         KnowledgeImportBatch batch,
         KnowledgeMutationContext context,
@@ -1221,6 +1423,62 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             ("$owner", document.Owner),
             ("$state", indexingState));
 
+    private static Error? ValidateMutation(KnowledgeDocument document, string actor)
+    {
+        if (document is null || string.IsNullOrWhiteSpace(actor))
+            return Error.Validation("A knowledge write requires a document and actor.");
+        if (document.CreatedAt == default || document.CreatedAt.Offset != TimeSpan.Zero
+            || (document.UpdatedAt.HasValue
+                && (document.UpdatedAt.Value == default || document.UpdatedAt.Value.Offset != TimeSpan.Zero)))
+            return Error.Validation("A knowledge write requires a UTC timestamp.");
+        return null;
+    }
+
+    private static KnowledgeImportDocument ToImportDocument(KnowledgeDocument document)
+    {
+        var metadata = document.Metadata.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        var rawFrontmatter = new List<string>();
+        foreach (var (key, value) in metadata.OrderBy(item => item.Key, StringComparer.Ordinal))
+            rawFrontmatter.Add($"{key}: {value.GetRawText()}");
+        if (!metadata.ContainsKey("type") && document.ConceptType is not null)
+            rawFrontmatter.Add($"type: {JsonSerializer.Serialize(document.ConceptType)}");
+        if (!metadata.ContainsKey("lifecycle"))
+            rawFrontmatter.Add($"lifecycle: {document.Lifecycle}");
+
+        var frontmatter = string.Join('\n', rawFrontmatter);
+        var metadataJson = JsonSerializer.Serialize(metadata);
+        var contentHash = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(document.Markdown))).ToLowerInvariant();
+        return new KnowledgeImportDocument(
+            document.Reference.ToString(),
+            document.Kind.ToString(),
+            document.Markdown,
+            metadataJson,
+            frontmatter,
+            document.ConceptType,
+            document.Lifecycle.ToString(),
+            contentHash,
+            MetadataText(metadata, "title") ?? ReadTitle(frontmatter, document.Reference.ToString()),
+            MetadataText(metadata, "description") ?? string.Empty,
+            MetadataText(metadata, "tags") ?? string.Empty);
+    }
+
+    private static string? MetadataText(
+        IReadOnlyDictionary<string, JsonElement> metadata,
+        string key)
+    {
+        if (!metadata.TryGetValue(key, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        if (value.ValueKind == JsonValueKind.Array)
+            return string.Join(' ', value.EnumerateArray().Select(item => item.ToString()));
+        return value.ToString();
+    }
+
+    private static KnowledgeDocumentWriteResponse ToWriteResponse(KnowledgeDocument document, string contentHash) =>
+        new(document.Id.Value, document.Reference.ToString(), document.Revision, contentHash);
+
     private void UpdateDocument(Guid id, KnowledgeImportDocument document, int revision, DateTimeOffset now, string state) =>
         Execute("""
             UPDATE knowledge_documents SET
@@ -1530,6 +1788,28 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         return reader.Read() ? ReadStoredDocument(reader) : null;
     }
 
+    private StoredDocument? ReadDocument(Guid id)
+    {
+        using var command = CreateCommand("""
+            SELECT id, reference, kind, markdown, metadata, raw_frontmatter, concept_type,
+                   lifecycle, revision, content_hash, created_at, updated_at, embedding_state
+            FROM knowledge_documents
+            WHERE id = $id
+            """);
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadStoredDocument(reader) : null;
+    }
+
+    private Guid? ReadAliasDocumentId(string reference)
+    {
+        using var command = CreateCommand(
+            "SELECT document_id FROM knowledge_aliases WHERE old_reference = $reference");
+        command.Parameters.AddWithValue("$reference", reference);
+        var value = command.ExecuteScalar() as string;
+        return value is null ? null : Guid.Parse(value);
+    }
+
     private StoredDocument? ReadRevision(Guid id, int revision)
     {
         using var command = CreateCommand("""
@@ -1593,6 +1873,14 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
         command.ExecuteNonQuery();
+    }
+
+    private int ExecuteWithResult(string sql, params (string Name, object Value)[] parameters)
+    {
+        using var command = CreateCommand(sql);
+        foreach (var (name, value) in parameters)
+            command.Parameters.AddWithValue(name, value);
+        return command.ExecuteNonQuery();
     }
 
     private static void SetCorpusMeta(

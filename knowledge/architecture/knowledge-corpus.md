@@ -10,6 +10,18 @@ sources:
   - id: store
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteKnowledgeCorpusStore.cs
     title: Knowledge corpus persistence and retrieval
+  - id: commands
+    resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.cs
+    title: Knowledge concept command handlers
+  - id: domain
+    resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.cs
+    title: Knowledge document mutations
+  - id: contracts
+    resource: ../../src/Cylon.Application.Contracts/Knowledge/KnowledgeContracts.cs
+    title: Knowledge API contracts
+  - id: audit
+    resource: ../../src/Cylon.Application/Auditing/AuditEventHandler.cs
+    title: Knowledge audit event handling
   - id: reader
     resource: ../../src/Cylon.Infrastructure/Knowledge/KnowledgeBundleReader.cs
     title: Local bundle and source projections
@@ -38,6 +50,11 @@ The API supports snapshot-bound browsing and search, complete reads, revision re
 Relationship reads preserve evidence references and revisions.
 Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.
+Concept create, update, and move commands use domain validation and expected revisions.
+SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
+Concept writes do not require work records or a running embedding model.
+Moves preserve prior references as aliases and update current edge references.
+Historical document reads resolve through those aliases.
 
 # Local semantic retrieval
 
@@ -70,7 +87,7 @@ Retrieval scores indicate similarity, not factual confidence.
 
 # Current implementation limits
 
-Knowledge creation, update, and move endpoints are not implemented.
+Historical relationship edges do not have a separate revision query.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.

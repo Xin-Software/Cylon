@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Api.WorkItems;
 using Microsoft.AspNetCore.Http.Json;
@@ -40,7 +41,93 @@ internal static class KnowledgeEndpointRegistration
         group.MapGet("/documents/by-reference/revisions", (Delegate)(Func<HttpContext, Task<IResult>>)HistoryAsync)
             .WithName("GetKnowledgeHistory")
             .Produces<KnowledgeRevisionPage>();
+        group.MapPost("/concepts", (Func<HttpContext, Task<IResult>>)CreateConceptAsync)
+            .WithName("CreateKnowledgeConcept")
+            .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+        group.MapPut("/concepts/{id:guid}", (Func<Guid, HttpContext, Task<IResult>>)UpdateConceptAsync)
+            .WithName("UpdateKnowledgeConcept")
+            .Produces<KnowledgeDocumentWriteResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+        group.MapPost("/concepts/{id:guid}/move", (Func<Guid, HttpContext, Task<IResult>>)MoveConceptAsync)
+            .WithName("MoveKnowledgeConcept")
+            .Produces<KnowledgeDocumentWriteResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
         return group;
+    }
+
+    private static async Task<IResult> CreateConceptAsync(HttpContext context)
+    {
+        var request = await ReadJsonAsync<CreateConceptRequest>(context);
+        if (request?.Reference is null || request.Markdown is null || request.ConceptType is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A concept reference, Markdown, and type are required."));
+        var command = new CreateKnowledgeConceptCommand(
+            request.Reference,
+            request.Markdown,
+            request.Metadata ?? [],
+            request.ConceptType,
+            request.Lifecycle,
+            WorkItemEndpointSupport.CreateMutationContext(context));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        return TypedResults.Created(
+            $"/api/knowledge/documents/by-reference?reference={Uri.EscapeDataString(result.Value.Reference)}",
+            result.Value);
+    }
+
+    private static async Task<IResult> UpdateConceptAsync(Guid id, HttpContext context)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedRevision) is { } problem)
+            return problem;
+        if (id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
+        var request = await ReadJsonAsync<UpdateConceptRequest>(context);
+        if (request?.Markdown is null || request.ConceptType is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("Concept Markdown and type are required."));
+        var command = new UpdateKnowledgeConceptCommand(
+            id,
+            expectedRevision,
+            request.Markdown,
+            request.Metadata ?? [],
+            request.ConceptType,
+            request.Lifecycle,
+            WorkItemEndpointSupport.CreateMutationContext(context));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        return TypedResults.Ok(result.Value);
+    }
+
+    private static async Task<IResult> MoveConceptAsync(Guid id, HttpContext context)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedRevision) is { } problem)
+            return problem;
+        if (id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
+        var request = await ReadJsonAsync<MoveConceptRequest>(context);
+        if (string.IsNullOrWhiteSpace(request?.NewReference))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A new concept reference is required."));
+        var command = new MoveKnowledgeConceptCommand(
+            id,
+            expectedRevision,
+            request.NewReference,
+            WorkItemEndpointSupport.CreateMutationContext(context));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        return TypedResults.Ok(result.Value);
     }
 
     private static async Task<IResult> ImportAsync(HttpContext context)
@@ -206,4 +293,16 @@ internal static class KnowledgeEndpointRegistration
     }
 
     private sealed record ImportKnowledgeRequest(bool? Confirm);
+    private sealed record CreateConceptRequest(
+        string? Reference,
+        string? Markdown,
+        Dictionary<string, JsonElement>? Metadata,
+        string? ConceptType,
+        KnowledgeLifecycle Lifecycle = KnowledgeLifecycle.Stable);
+    private sealed record UpdateConceptRequest(
+        string? Markdown,
+        Dictionary<string, JsonElement>? Metadata,
+        string? ConceptType,
+        KnowledgeLifecycle Lifecycle);
+    private sealed record MoveConceptRequest(string? NewReference);
 }

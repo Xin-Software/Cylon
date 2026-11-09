@@ -86,3 +86,17 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
         IReadOnlyDictionary<string, JsonElement> metadata) =>
         KnowledgeMetadata.Copy(metadata).ToValueOrThrow();
 }
+
+public sealed record KnowledgeDocumentMoved : KnowledgeDomainEvent
+{
+    public KnowledgeDocumentMoved(
+        KnowledgeDocument document,
+        KnowledgeReference previousReference,
+        KnowledgeMutationContext context)
+        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+    {
+        PreviousReference = previousReference;
+    }
+
+    public KnowledgeReference PreviousReference { get; }
+}
