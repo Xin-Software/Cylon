@@ -339,6 +339,116 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task BundleReader_RejectsMalformedYamlFlowValues()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-invalid-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "invalid.md"),
+                "---\ntitle: [unterminated\n---\n# Invalid\n");
+            var reader = provider.GetRequiredService<IKnowledgeBundleReader>();
+
+            var result = await reader.ReadAsync(bundlePath);
+
+            Assert.True(result.IsFailure);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Import_WhenMissingTargetAppears_RefreshesIncomingEdgeResolution()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-target-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](new-target.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+            var unresolved = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.False(Assert.Single(unresolved.Value!.Items).IsResolved);
+
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "new-target.md"),
+                "---\ntitle: Target\n---\n# Target\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(context with { Now = context.Now.AddSeconds(1) }));
+
+            var resolved = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.True(Assert.Single(resolved.Value!.Items).IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SearchContinuation_IsSnapshotBoundAndExhaustive()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-search-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "one.md"), "# Needle one\n");
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "two.md"), "# Needle two\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+
+            var first = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("Needle", KnowledgeSearchMode.Literal, PageSize: 1));
+            Assert.True(first.IsSuccess);
+            Assert.NotNull(first.Value!.ContinuationToken);
+
+            var second = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery(
+                    "Needle",
+                    KnowledgeSearchMode.Literal,
+                    PageSize: 1,
+                    ContinuationToken: first.Value.ContinuationToken));
+            Assert.True(second.IsSuccess);
+            Assert.NotEqual(first.Value.Results[0].Reference, second.Value!.Results[0].Reference);
+            Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
+
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "three.md"), "# Needle three\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(context with { Now = context.Now.AddSeconds(1) }));
+            var stale = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery(
+                    "Needle",
+                    KnowledgeSearchMode.Literal,
+                    PageSize: 1,
+                    ContinuationToken: first.Value.ContinuationToken));
+            Assert.True(stale.IsFailure);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task SharedSourceDiscovery_FindsConceptsThatCiteTheSameEvidence()
     {
         using var database = new SqliteTestDatabase();
@@ -381,7 +491,8 @@ public sealed class KnowledgeCorpusTests
 
     private static ServiceProvider CreateProvider(
         string databasePath,
-        IKnowledgeEmbeddingService? embeddingService = null)
+        IKnowledgeEmbeddingService? embeddingService = null,
+        string? knowledgePath = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -395,7 +506,7 @@ public sealed class KnowledgeCorpusTests
         if (embeddingService is not null)
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
         services.AddSingleton(new KnowledgeCorpusOptions(
-            Path.Combine(RepositoryRoot(), "knowledge")));
+            knowledgePath ?? Path.Combine(RepositoryRoot(), "knowledge")));
         services.AddSqlitePersistence(databasePath);
         return services.BuildServiceProvider();
     }

@@ -300,6 +300,9 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
 
     private static bool IsValidFrontmatter(string frontmatter)
     {
+        var flowDelimiters = new Stack<char>();
+        var quote = '\0';
+        var escaped = false;
         foreach (var line in frontmatter.Split('\n'))
         {
             var value = line.Trim();
@@ -308,8 +311,56 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
             var separator = line.IndexOf(':');
             if (separator <= 0 || string.IsNullOrWhiteSpace(line[..separator]))
                 return false;
+
+            for (var index = 0; index < line.Length; index++)
+            {
+                var character = line[index];
+                if (quote == '"')
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                        continue;
+                    }
+                    if (character == '\\')
+                    {
+                        escaped = true;
+                        continue;
+                    }
+                    if (character == '"')
+                        quote = '\0';
+                    continue;
+                }
+                if (quote == '\'')
+                {
+                    if (character == '\'' && index + 1 < line.Length && line[index + 1] == '\'')
+                    {
+                        index++;
+                        continue;
+                    }
+                    if (character == '\'')
+                        quote = '\0';
+                    continue;
+                }
+
+                if (character == '#' && (index == 0 || char.IsWhiteSpace(line[index - 1])))
+                    break;
+                if (character is '"' or '\'')
+                {
+                    quote = character;
+                    continue;
+                }
+                if (character is '[' or '{')
+                    flowDelimiters.Push(character);
+                else if (character is ']' or '}')
+                {
+                    var expected = character == ']' ? '[' : '{';
+                    if (!flowDelimiters.TryPop(out var open) || open != expected)
+                        return false;
+                }
+            }
         }
-        return true;
+        return quote == '\0' && flowDelimiters.Count == 0 && !escaped;
     }
 
     private static string? ReadScalar(string frontmatter, string name)

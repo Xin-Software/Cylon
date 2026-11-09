@@ -25,7 +25,8 @@ public sealed record SearchKnowledgeQuery(
     string? ConceptType = null,
     KnowledgeLifecycle? Lifecycle = null,
     int PageSize = 10,
-    int Page = 1) : IQuery<KnowledgeSearchResponse>;
+    int Page = 1,
+    string? ContinuationToken = null) : IQuery<KnowledgeSearchResponse>;
 
 public sealed record GetKnowledgeRelationshipsQuery(
     string Reference,
@@ -140,7 +141,8 @@ public sealed record KnowledgeSearchResponse(
     int TotalCount,
     int TotalPages,
     long Snapshot,
-    KnowledgeSearchDiagnostics Diagnostics);
+    KnowledgeSearchDiagnostics Diagnostics,
+    string? ContinuationToken = null);
 
 public sealed record KnowledgeSearchResult(
     string Reference,

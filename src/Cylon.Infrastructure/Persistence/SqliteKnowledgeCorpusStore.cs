@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -81,12 +82,17 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             }
         }
 
-        foreach (var reference in changedReferences)
+        var affectedEdgeSources = batch.Edges
+            .Where(edge => changedReferences.Contains(edge.FromReference)
+                || changedReferences.Contains(edge.ToReference))
+            .Select(edge => edge.FromReference)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var reference in affectedEdgeSources)
             Execute("DELETE FROM knowledge_edges WHERE evidence_ref = $reference", ("$reference", reference));
 
         var unresolved = 0;
         var relationships = 0;
-        foreach (var edge in batch.Edges.Where(edge => changedReferences.Contains(edge.FromReference)))
+        foreach (var edge in batch.Edges.Where(edge => affectedEdgeSources.Contains(edge.FromReference)))
         {
             InsertEdge(edge, context.Now);
             relationships++;
@@ -236,6 +242,30 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         if (!Enum.IsDefined(query.Mode) || query.Page is < 1 or > 10000 || query.PageSize is < 1 or > 100)
             return Task.FromResult(Error.Validation("Knowledge search mode or page values are invalid.")
                 .ToFailureResult<KnowledgeSearchResponse>());
+        var model = embeddingModel ?? string.Empty;
+        var fingerprint = SearchFingerprint(query, model);
+        var snapshot = Snapshot();
+        var offset = 0;
+        if (query.ContinuationToken is not null)
+        {
+            if (!TryDecodeSearchContinuation(
+                    query.ContinuationToken,
+                    out var tokenSnapshot,
+                    out offset,
+                    out var tokenFingerprint)
+                || !string.Equals(tokenFingerprint, fingerprint, StringComparison.Ordinal))
+                return Task.FromResult(Error.Validation("The knowledge search continuation token is invalid.")
+                    .ToFailureResult<KnowledgeSearchResponse>());
+            if (tokenSnapshot != snapshot)
+                return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during search enumeration.")
+                    .ToFailureResult<KnowledgeSearchResponse>());
+        }
+        else if (query.Page > 1)
+        {
+            return Task.FromResult(Error.Validation("Later search pages require a snapshot-bound continuation token.")
+                .ToFailureResult<KnowledgeSearchResponse>());
+        }
+
         if (query.Mode is KnowledgeSearchMode.Semantic or KnowledgeSearchMode.Hybrid)
         {
             if (queryVector is null || queryVector.Length == 0
@@ -252,7 +282,7 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
                 return Task.FromResult(Error.Validation("The query embedding is invalid.")
                     .ToFailureResult<KnowledgeSearchResponse>());
             }
-            return Task.FromResult(SearchWithVectors(query, queryVector, embeddingModel));
+            return Task.FromResult(SearchWithVectors(query, queryVector, model, fingerprint, snapshot, offset));
         }
 
         var terms = Regex.Matches(query.Text, @"[\p{L}\p{N}_]+")
@@ -283,7 +313,6 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             """;
         var ftsQuery = string.Join(" OR ", terms.Select(term => $"\"{term.Replace("\"", "\"\"")}\""));
         var count = ExecuteSearchCount(where, query, ftsQuery);
-        var offset = (query.Page - 1) * query.PageSize;
         using var command = CreateCommand($"""
             SELECT d.id, d.reference, d.kind, d.markdown, d.lifecycle, d.revision, d.owner,
                    d.raw_frontmatter, d.content_hash
@@ -334,7 +363,6 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
                 warnings.ToArray());
         }).ToArray();
 
-        var snapshot = Snapshot();
         var activeModes = new[] { query.Mode };
         var diagnostics = new KnowledgeSearchDiagnostics(
             activeModes,
@@ -347,15 +375,24 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
                 """, ("$model", (object?)embeddingModel ?? DBNull.Value)),
             ReadSearchWarnings());
         var totalPages = count == 0 ? 0 : (count + query.PageSize - 1) / query.PageSize;
+        if (Snapshot() != snapshot)
+                return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during search enumeration.")
+                    .ToFailureResult<KnowledgeSearchResponse>());
+        var next = offset + results.Length < count
+                ? EncodeSearchContinuation(snapshot, offset + results.Length, fingerprint)
+                : null;
         var response = new KnowledgeSearchResponse(
-            results, query.Page, query.PageSize, count, totalPages, snapshot, diagnostics);
+                results, offset / query.PageSize + 1, query.PageSize, count, totalPages, snapshot, diagnostics, next);
         return Task.FromResult(response.ToResult());
     }
 
     private Result<KnowledgeSearchResponse> SearchWithVectors(
         SearchKnowledgeQuery query,
         float[] queryVector,
-        string embeddingModel)
+        string embeddingModel,
+        string fingerprint,
+        long snapshot,
+        int offset)
     {
         var terms = Regex.Matches(query.Text, @"[\p{L}\p{N}_]+")
             .Select(match => match.Value)
@@ -463,7 +500,6 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             .ThenBy(item => item.Candidate.Reference, StringComparer.Ordinal)
             .ToArray();
         var count = ranked.Length;
-        var offset = (query.Page - 1) * query.PageSize;
         var results = ranked.Skip(offset).Take(query.PageSize).Select(item =>
         {
             var candidate = item.Candidate;
@@ -508,10 +544,15 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
                 WHERE e.model = $model AND e.content_hash = d.content_hash
                 """, ("$model", embeddingModel)),
             diagnosticsWarnings.ToArray());
-        var snapshot = Snapshot();
+        if (Snapshot() != snapshot)
+            return new ConcurrencyError("The knowledge corpus changed during search enumeration.")
+                .ToFailureResult<KnowledgeSearchResponse>();
         var totalPages = count == 0 ? 0 : (count + query.PageSize - 1) / query.PageSize;
+        var next = offset + results.Length < count
+            ? EncodeSearchContinuation(snapshot, offset + results.Length, fingerprint)
+            : null;
         return new KnowledgeSearchResponse(
-            results, query.Page, query.PageSize, count, totalPages, snapshot, diagnostics).ToResult();
+            results, offset / query.PageSize + 1, query.PageSize, count, totalPages, snapshot, diagnostics, next).ToResult();
     }
 
     public Task<Result<KnowledgeRelationshipPage>> GetRelationshipsAsync(
@@ -1581,6 +1622,53 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
 
     private static string EncodeContinuation(long snapshot, int offset) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}"));
+
+    private static string EncodeSearchContinuation(long snapshot, int offset, string fingerprint) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}:{fingerprint}"));
+
+    private static string SearchFingerprint(SearchKnowledgeQuery query, string model)
+    {
+        var input = JsonSerializer.Serialize(new
+        {
+            query.Text,
+            query.Mode,
+            query.PathPrefix,
+            query.ConceptType,
+            query.Lifecycle,
+            query.PageSize,
+            Model = model
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+    }
+
+    private static bool TryDecodeSearchContinuation(
+        string token,
+        out long snapshot,
+        out int offset,
+        out string fingerprint)
+    {
+        snapshot = 0;
+        offset = 0;
+        fingerprint = string.Empty;
+        try
+        {
+            var parts = Encoding.UTF8.GetString(Convert.FromBase64String(token)).Split(':');
+            if (parts.Length != 3
+                || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out snapshot)
+                || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out offset)
+                || snapshot < 0
+                || offset <= 0
+                || parts[2].Length != 64
+                || !parts[2].All(Uri.IsHexDigit))
+                return false;
+            fingerprint = parts[2];
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
 
     private static bool TryDecodeContinuation(string token, out long snapshot, out int offset)
     {

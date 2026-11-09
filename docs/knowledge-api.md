@@ -25,6 +25,8 @@ The response marks whether the returned Markdown is complete.
 Semantic model failures return errors and never fall back to keyword-only results.
 
 Search responses include result revisions, cited sources, retrieval scores, document completeness, and coverage warnings.
+Use the returned search continuation token for later pages.
+The token binds the search query to the corpus snapshot and expires when that snapshot changes.
 Scores show retrieval order, not factual confidence.
 Agents can use browsing, literal search, or relationship queries when semantic indexing is incomplete.
 

@@ -34,7 +34,7 @@ The importer reads the configured local `knowledge/` bundle.
 It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
 The projections do not change ownership of those repository files.
 
-The API supports snapshot-bound browsing, complete reads, revision reads, literal search, and FTS5 keyword search.
+The API supports snapshot-bound browsing and search, complete reads, revision reads, literal search, and FTS5 keyword search.
 Relationship reads preserve evidence references and revisions.
 Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.
