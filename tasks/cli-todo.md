@@ -25,18 +25,21 @@ Protect `.cylon/` with the repository's local Git exclude file.
 
 ## Task 2: Start and discover the API
 
-**Description:** Design and implement a repository-owned API process.
+**Description:** Implement the approved API binding and detached start/discovery design.
 
 **Acceptance criteria:**
-- [ ] Concurrent starts result in one ready API for each repository.
-- [ ] Linked worktrees discover the same address and database.
-- [ ] Different repositories can run simultaneously without address conflicts.
-- [ ] Startup errors and stale state are reported without claiming success.
+- [ ] Step 1 adds OS-assigned ephemeral IPv4 loopback binding and token-verified readiness/control. Default direct API behavior and fixed-port behavior remain unchanged.
+- [ ] Step 2 starts one detached API per repository and OS user. Linked worktrees share its database and address. Start waits for token-verified health.
+- [ ] Step 2 stores the PID, process start time, address, and random control token under `.cylon/`. Concurrent starts publish one process's state atomically.
+- [ ] Step 2 reports an error instead of starting another API when a possibly live API fails health checks.
+- [ ] Step 3 makes status and stop verify process ownership. Stop requests graceful shutdown, never force-kills, and removes state only after the process is gone or its start time changed.
+- [ ] Step 4 packages the CLI and API as a .NET tool for Linux and Windows. The tool requires the .NET runtime and works outside the source checkout.
+- [ ] All steps preserve current API request protections. The control token does not authenticate work-item callers. Multi-user access and OS service management remain out of scope.
 
-**Verification:** Run process-level tests with multiple worktrees and repositories.
-Verify the work item API through the reported address.
+**Verification:** Test process ownership, readiness, state publication, status, and graceful stop with multiple worktrees and repositories.
+Verify the work item API through the reported address and test installation outside the source checkout on Linux and Windows.
 
-**Dependencies:** Task 1 and the process ownership and distribution decisions.
+**Dependencies:** Task 1.
 
 ## Task 3: Report and stop the API
 
@@ -63,4 +66,4 @@ Verify the work item API through the reported address.
 **Verification:** Test installation and the documented workflow in a temporary repository.
 Run the complete solution test suite.
 
-**Dependencies:** Tasks 1–3 and the distribution decision.
+**Dependencies:** Tasks 1–3. The distribution design is approved.

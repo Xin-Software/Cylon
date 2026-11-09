@@ -22,6 +22,8 @@ It rejects wildcard, non-loopback, and DNS host names.
 The server reads `ASPNETCORE_URLS` and other URL overrides.
 Every configured URL must use HTTP and a loopback host.
 For example, `ASPNETCORE_URLS=http://localhost:5281` selects port 5281.
+`ASPNETCORE_URLS=http://127.0.0.1:0` requests an OS-assigned IPv4 loopback port.
+The default port and configured fixed-port behavior remain unchanged.
 The server rejects direct Kestrel endpoint overrides.
 The server does not redirect local HTTP to HTTPS.
 

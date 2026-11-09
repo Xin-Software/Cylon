@@ -16,6 +16,12 @@ sources:
   - id: database
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
     title: SQLite schema validation and upgrades
+  - id: api-configuration
+    resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
+    title: Local API listener configuration
+  - id: api-host
+    resource: ../../src/Cylon.Api/Program.cs
+    title: Local API host
 ---
 
 # Implemented command
@@ -38,4 +44,17 @@ It rejects invalid or unsupported schemas without replacing the database.
 
 `start`, `status`, and `stop` are not implemented.
 The CLI does not manage API processes or provide package distribution.
-Process ownership, readiness, port selection, and distribution need decisions first.
+
+## Approved but not yet implemented
+
+The approved design distributes the CLI and API together as a .NET tool for Linux and Windows. It requires the .NET runtime.
+One detached API serves each repository and OS user, including its linked worktrees.
+The OS assigns an ephemeral loopback port. Start must wait for token-verified health.
+The `.cylon/` state records the PID, process start time, address, and random control token.
+Status and stop verify ownership. Stop requests graceful shutdown and never force-kills.
+State is removed only when the process is confirmed gone or its start time changed.
+A possibly live API that fails health checks must block a second start.
+The token controls lifecycle only. It does not authenticate work-item callers.
+Multi-user access and OS service management are out of scope.
+
+The work proceeds in four reviewed slices: API binding and control contract; detached start and discovery; status and graceful stop; then tool distribution and outside-checkout verification.

@@ -14,7 +14,8 @@ builder.WebHost.ConfigureKestrel(options =>
     foreach (var port in ports)
     {
         options.Listen(IPAddress.Loopback, port);
-        options.Listen(IPAddress.IPv6Loopback, port);
+        if (port != 0)
+            options.Listen(IPAddress.IPv6Loopback, port);
     }
 });
 
