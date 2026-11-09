@@ -21,6 +21,10 @@ Keep agent knowledge in `knowledge/` and human documentation in `docs/`.
 
 # Delegation
 
+For small, isolated implementation tasks, the primary agent may undertake the implementation directly.
+
+For all other implementation tasks:
+
 **Separate planning, implementation, and review. Always use isolated agents and worktrees.**
 
 ## Coordination
