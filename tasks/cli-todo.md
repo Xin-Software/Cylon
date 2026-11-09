@@ -52,12 +52,16 @@ Verify the work item API through the reported address.
 **Description:** Implement `status` and `stop` against verified repository ownership.
 
 **Acceptance criteria:**
-- [ ] Status reports initialization, API state, and the address when running. It verifies process ownership.
-- [ ] Stop affects the shared API without deleting the database. It requests graceful shutdown and never force-kills.
-- [ ] Stop removes state only after the process exits or its start time changes.
-- [ ] Stale records and unrelated processes cannot cause an unrelated process to be stopped.
+- [ ] `status` reports initialization and API state. It reports the address only for a live process with matching start time and token-verified health.
+- [ ] `status` succeeds when the repository is initialized but the API is stopped. It reports an error and preserves state when a live process is unresponsive or ownership is uncertain.
+- [ ] `stop` succeeds when the API is already stopped. It preserves the database.
+- [ ] `stop` verifies process identity and token health before requesting graceful shutdown. It never force-kills.
+- [ ] `stop` waits up to five seconds. It reports an error and preserves state if the process remains alive.
+- [ ] Commands remove stale state only after confirming process exit or a changed process start time. They never stop unrelated processes.
 
-**Verification:** Run process-level tests for running, stopped, stale, and unrelated-process cases.
+**Implementation order:** Add and review `status` first. Then add and review `stop`.
+
+**Verification:** Run process-level tests from main and linked worktrees for running, stopped, stale, unresponsive, timeout, and unrelated-process cases. Verify `stop` preserves the database.
 
 **Dependencies:** Task 2.
 

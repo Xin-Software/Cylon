@@ -23,7 +23,7 @@ The current API startup remains available while the CLI is developed.
 
 1. **API binding and control contract:** Add dynamic IPv4 loopback binding and token-verified readiness and lifecycle control. Preserve the existing default and fixed-port behavior.
 2. **Detached start and discovery:** Launch one API per repository and OS user. Share it across linked worktrees. Wait for token-verified health, and publish state atomically under `.cylon/`.
-3. **Status and graceful stop:** Verify process ownership using the PID and process start time. Request graceful shutdown without force-killing. Remove state only when the process is confirmed gone or its start time changed.
+3. **Status and graceful stop:** Add `status` and `stop` as separate tested slices. Verify process ownership using the PID and process start time. Report uncertain state without clearing it. Request graceful shutdown without force-killing. Wait up to five seconds, and remove state only when the process is confirmed gone or its start time changed.
 4. **Tool distribution:** Package the CLI and API together as a .NET tool for Linux and Windows. Require the .NET runtime and verify the workflow outside the source checkout.
 
 Each slice requires focused tests, independent review, and integration.
@@ -58,6 +58,21 @@ The detailed tasks and their acceptance criteria are in [cli-todo.md](cli-todo.m
 The API binding and detached `start` slices are implemented.
 The `status`, `stop`, and .NET tool distribution slices remain future work.
 See [cli-todo.md](cli-todo.md) for verified acceptance criteria.
+
+### Approved Task 3 behavior
+
+- `status` reports whether the repository is initialized, whether its API is running, and the address when healthy.
+- An initialized repository with no running API is a successful status result.
+- A live process that fails health or ownership checks produces an error. The command keeps uncertain state.
+- `stop` succeeds when no API is running.
+- For a verified API, `stop` requests token-protected graceful shutdown and waits up to five seconds.
+- If the process remains alive after five seconds, `stop` reports an error and keeps state.
+- Commands never force-kill a process or stop a process with unverified ownership.
+- Commands preserve the database and current API request protections.
+- Multi-user access, service management, restarts, force-kill, and .NET tool packaging are outside Task 3.
+
+Implement `status` first, then implement `stop` against the same ownership checks.
+Each slice requires focused process-level tests, independent review, and integration.
 
 ## Verification
 
