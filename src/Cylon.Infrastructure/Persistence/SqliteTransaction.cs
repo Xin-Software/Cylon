@@ -1,33 +1,35 @@
 using Cylon.Domain.WorkItems;
-using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteTransaction(SqliteDatabase database) : IDisposable
+internal sealed class SqliteTransaction : IDisposable
 {
+    private readonly SqlitePersistenceContext _context;
     private readonly Dictionary<object, WorkItem> _savedItems = [];
     private readonly Dictionary<object, string> _savedSnapshots = [];
+
+    public SqliteTransaction(SqlitePersistenceContext context)
+    {
+        _context = context;
+        _context.Database.OpenConnection();
+    }
+
     public SemaphoreSlim Gate { get; } = new(1, 1);
-    public SqliteConnection Connection { get; } = database.Open();
-    public Microsoft.Data.Sqlite.SqliteTransaction? Transaction { get; private set; }
+    public SqlitePersistenceContext Context => _context;
+    public IDbContextTransaction? Transaction { get; private set; }
     public bool IsActive => Transaction is not null;
     public Error? Failure { get; private set; }
 
     public void Begin()
     {
-        Transaction = Connection.BeginTransaction();
+        _context.ChangeTracker.Clear();
+        Transaction = _context.Database.BeginTransaction();
         _savedItems.Clear();
         _savedSnapshots.Clear();
         Failure = null;
-    }
-
-    public SqliteCommand Command(string sql)
-    {
-        var command = Connection.CreateCommand();
-        command.Transaction = Transaction;
-        command.CommandText = sql;
-        return command;
     }
 
     public bool TryGetSavedItem(object provenance, out WorkItem? item) =>
@@ -48,6 +50,7 @@ internal sealed class SqliteTransaction(SqliteDatabase database) : IDisposable
     {
         Transaction?.Dispose();
         Transaction = null;
+        _context.ChangeTracker.Clear();
         _savedItems.Clear();
         _savedSnapshots.Clear();
         Failure = null;
@@ -56,7 +59,7 @@ internal sealed class SqliteTransaction(SqliteDatabase database) : IDisposable
     public void Dispose()
     {
         End();
-        Connection.Dispose();
+        _context.Database.CloseConnection();
         Gate.Dispose();
     }
 }

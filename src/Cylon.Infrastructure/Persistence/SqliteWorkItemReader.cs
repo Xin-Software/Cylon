@@ -2,11 +2,12 @@ using System.Text.Json;
 using Cylon.Application.WorkItems;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
+using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteWorkItemReader(SqliteDatabase database) : IWorkItemReadStore
+internal sealed class SqliteWorkItemReader(SqlitePersistenceContext context) : IWorkItemReadStore
 {
     public Task<Result<(int TotalCount, IReadOnlyList<WorkItemReadModel> Items)>> ReadPageAsync(
         int offset,
@@ -19,55 +20,32 @@ internal sealed class SqliteWorkItemReader(SqliteDatabase database) : IWorkItemR
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var connection = database.Open();
-        var filters = new List<string>();
+        var query = context.WorkItems.AsNoTracking();
         if (status.HasValue)
-            filters.Add("json_extract(payload, '$.Status') = $status");
+            query = query.Where(item =>
+                SqliteDatabaseFunctions.JsonExtractInteger(item.Payload, "$.Status") == (int)status.Value);
         if (kind.HasValue)
-            filters.Add("json_extract(payload, '$.Kind') = $kind");
+            query = query.Where(item =>
+                SqliteDatabaseFunctions.JsonExtractInteger(item.Payload, "$.Kind") == (int)kind.Value);
         if (parentId.HasValue)
-            filters.Add("json_extract(payload, '$.ParentId.Value') = $parentId");
-        var whereClause = filters.Count == 0 ? "" : $"WHERE {string.Join(" AND ", filters)}";
+            query = query.Where(item =>
+                SqliteDatabaseFunctions.JsonExtractText(item.Payload, "$.ParentId.Value") == parentId.Value.Value.ToString());
 
-        using var countCommand = connection.CreateCommand();
-        countCommand.CommandText = $"SELECT COUNT(*) FROM work_items {whereClause}";
-        AddFilterParameters(countCommand, status, kind, parentId);
-        var totalCount = Convert.ToInt32(countCommand.ExecuteScalar());
-
-        using var pageCommand = connection.CreateCommand();
-        pageCommand.CommandText = $"""
-            SELECT payload FROM work_items
-            {whereClause}
-            ORDER BY julianday(json_extract(payload, '$.CreatedAt')) DESC, id COLLATE BINARY DESC
-            LIMIT $pageSize OFFSET $offset
-            """;
-        AddFilterParameters(pageCommand, status, kind, parentId);
-        pageCommand.Parameters.AddWithValue("$pageSize", pageSize);
-        pageCommand.Parameters.AddWithValue("$offset", offset);
-
-        using var reader = pageCommand.ExecuteReader();
-        var items = new List<WorkItemReadModel>(pageSize);
-        while (reader.Read())
-            items.Add(ToReadModel(Deserialize(reader.GetString(0))));
+        var totalCount = query.Count();
+        var payloads = query
+            .OrderByDescending(item =>
+                SqliteDatabaseFunctions.JulianDay(
+                    SqliteDatabaseFunctions.JsonExtractText(item.Payload, "$.CreatedAt")!))
+            .ThenByDescending(item => EF.Functions.Collate(item.Id, "BINARY"))
+            .Skip(offset)
+            .Take(pageSize)
+            .Select(item => item.Payload)
+            .ToArray();
+        var items = payloads.Select(payload => ToReadModel(Deserialize(payload))).ToArray();
 
         return Task.FromResult(Result<(int TotalCount, IReadOnlyList<WorkItemReadModel> Items)>.Success(
             (totalCount, items)
         ));
-    }
-
-    private static void AddFilterParameters(
-        Microsoft.Data.Sqlite.SqliteCommand command,
-        WorkItemStatus? status,
-        WorkItemKind? kind,
-        WorkItemId? parentId
-    )
-    {
-        if (status.HasValue)
-            command.Parameters.AddWithValue("$status", (int)status.Value);
-        if (kind.HasValue)
-            command.Parameters.AddWithValue("$kind", (int)kind.Value);
-        if (parentId.HasValue)
-            command.Parameters.AddWithValue("$parentId", parentId.Value.Value.ToString());
     }
 
     private static StoredWorkItem Deserialize(string payload) =>

@@ -40,8 +40,8 @@ Library projects set explicit `Version` attributes on each package reference.[^f
 | `MudBlazor`                                        | 9.12.0  | No       |
 | `Microsoft.AspNetCore.OpenApi`                     | 10.0.14 | Yes      |
 | `Scalar.AspNetCore`                                | 2.18.7  | No       |
-| `Microsoft.EntityFrameworkCore`                    | 10.0.14 | No       |
-| `Microsoft.EntityFrameworkCore.Sqlite`             | 10.0.14 | No       |
+| `Microsoft.EntityFrameworkCore`                    | 10.0.14 | Yes      |
+| `Microsoft.EntityFrameworkCore.Sqlite`             | 10.0.14 | Yes      |
 | `Microsoft.EntityFrameworkCore.Design`             | 10.0.14 | No       |
 
 # Versions declared for tests

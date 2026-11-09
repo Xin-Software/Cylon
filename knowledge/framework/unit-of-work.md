@@ -61,6 +61,17 @@ Incomplete supported schemas fail without schema or version changes.
 Named no-op safety triggers also fail.
 Schema validation detects malformed databases and does not provide privileged-user tamper protection.
 It supports known generated schema layouts, not arbitrary equivalent SQL definitions.
+`SqliteDatabase` remains the only schema owner.
+It uses direct SQL only for schema creation, migration, validation, PRAGMA commands, and safety triggers.
+The persistence context never calls `EnsureCreated`, `EnsureDeleted`, or EF migrations.
+
+The scoped `SqlitePersistenceContext` maps seven infrastructure models.
+Each model and its EF configuration share one file under `Cylon.Infrastructure.Persistence.Models`.
+Runtime aggregate, audit, and query reads and writes use EF Core.
+The stores flush writes when they need immediate visibility or constraint failures.
+They retain lowercase GUID text and round-trip timestamp text in existing columns and JSON payloads.
+The work item reader translates JSON filters, totals, chronological ordering, and paging into SQLite queries.
+It orders creation times with SQLite `julianday` and breaks ties by descending binary ID.
 
 The outer call starts a SQLite transaction.
 Work items, executions, reviews, actors, agent profiles, and audit entries share that transaction.
@@ -77,6 +88,8 @@ The outer command then returns a failure and rolls back its writes.
 `SqliteWorkItemStore.Add` and `SaveAsync` require an active transaction.
 `SaveAsync` accepts only the exact work item instance loaded from that scoped store.
 It compares the loaded state with the current row and returns `ConcurrencyError` for stale saves.
+The store retains the exact loaded JSON for payload concurrency comparisons.
+An unchanged legacy payload remains unchanged, including omitted execution metadata fields.
 It rejects rehydrated replacements.
 A changed item must advance one version from its loaded version.
 An unchanged repeated save is a no-op.
@@ -106,7 +119,7 @@ Saved snapshot caches clear at transaction end, including rollback.
 
 The SQLite connection sets `DefaultTimeout` to 30 seconds.
 Microsoft.Data.Sqlite retries commands after busy or locked errors until that timeout.
-The persistence methods use synchronous SQLite commands, even when their interfaces return `Task`.
+Persistence methods use synchronous EF Core calls, even when their interfaces return `Task`.
 
 # IUnitOfWorkExecutionContext
 

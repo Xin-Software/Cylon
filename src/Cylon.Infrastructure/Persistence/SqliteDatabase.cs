@@ -136,6 +136,8 @@ internal sealed class SqliteDatabase
         transaction.Commit();
     }
 
+    internal string ConnectionString => _connectionString;
+
     private static void ValidateSchema(SqliteCommand command, int version)
     {
         List<string> tables = ["work_items", "work_item_dependencies", "audit_entries"];

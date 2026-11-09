@@ -172,6 +172,15 @@ See [work recovery](work-recovery.md) for the domain contract.
 
 The connection sets `DefaultTimeout` to 30 seconds.
 Microsoft.Data.Sqlite retries commands after busy or locked errors until that timeout.
-The persistence methods use synchronous SQLite commands, even when their interfaces return `Task`.
+Runtime persistence uses one scoped `SqlitePersistenceContext` with EF Core.
+Seven table models reside in `Cylon.Infrastructure.Persistence.Models`.
+Each model file includes its EF configuration.
+The context shares one transaction across aggregate writes, dependency changes, and audit appends.
+Stores flush writes immediately to preserve visibility and constraint checks.
+Runtime reads and writes use EF Core queries and model operations.
+The existing initializer alone owns schema creation, migration, and validation.
+Handwritten SQL remains only for those schema operations, PRAGMA commands, and safety triggers.
+The context does not create, delete, or migrate the schema.
+Persistence methods use synchronous EF Core calls, even when their interfaces return `Task`.
 The application does not set file permissions or create backups.
 The deployment owner must protect and back up the database file.

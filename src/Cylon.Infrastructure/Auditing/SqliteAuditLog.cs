@@ -2,6 +2,8 @@ using System.Globalization;
 using Cylon.Application.Auditing;
 using Cylon.Domain.WorkActors;
 using Cylon.Infrastructure.Persistence;
+using Cylon.Infrastructure.Persistence.Models;
+using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Auditing;
@@ -14,22 +16,20 @@ internal sealed class SqliteAuditLog(SqliteTransaction transaction) : IAuditLog
         if (!transaction.IsActive)
             return Task.FromResult(Error.Validation("An audit entry can only be appended inside a unit of work.").ToFailureResult<Unit>());
 
-        using var command = transaction.Command("""
-            INSERT INTO audit_entries
-                (entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id, occurred_at, event_type, schema_version, payload)
-            VALUES ($entry, $type, $aggregate, $version, $actor, $occurred, $event, $schema, $payload)
-            """);
-        command.Parameters.AddWithValue("$entry", entry.EntryId.ToString());
-        command.Parameters.AddWithValue("$type", entry.AggregateType);
-        command.Parameters.AddWithValue("$aggregate", entry.AggregateId.ToString());
-        command.Parameters.AddWithValue("$version", entry.AggregateVersion);
-        command.Parameters.AddWithValue("$actor", entry.ActorId.Value.ToString());
-        command.Parameters.AddWithValue("$occurred", entry.OccurredAtUtc.ToString("O", CultureInfo.InvariantCulture));
-        command.Parameters.AddWithValue("$event", entry.EventType);
-        command.Parameters.AddWithValue("$schema", entry.SchemaVersion);
-        command.Parameters.AddWithValue("$payload", entry.SerializedPayload);
-        command.ExecuteNonQuery();
-        return Task.FromResult(Result<Unit>.Success(Unit.Value));
+        transaction.Context.AuditEntries.Add(new AuditEntryModel
+        {
+            EntryId = entry.EntryId.ToString(),
+            AggregateType = entry.AggregateType,
+            AggregateId = entry.AggregateId.ToString(),
+            AggregateVersion = entry.AggregateVersion,
+            ActorId = entry.ActorId.Value.ToString(),
+            OccurredAt = entry.OccurredAtUtc.ToString("O", CultureInfo.InvariantCulture),
+            EventType = entry.EventType,
+            SchemaVersion = entry.SchemaVersion,
+            Payload = entry.SerializedPayload
+        });
+        transaction.Context.SaveChanges();
+        return Task.FromResult(Result<Unit>.Success());
     }
 
     public Task<IReadOnlyList<AuditEntry>> ReadAsync(Guid aggregateId, CancellationToken cancellationToken = default) =>
@@ -41,19 +41,14 @@ internal sealed class SqliteAuditLog(SqliteTransaction transaction) : IAuditLog
     private Task<IReadOnlyList<AuditEntry>> ReadEntriesAsync(Guid? aggregateId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var command = transaction.Command("""
-            SELECT entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id, occurred_at, event_type, schema_version, payload
-            FROM audit_entries WHERE ($aggregate IS NULL OR aggregate_id = $aggregate) ORDER BY sequence
-            """);
-        command.Parameters.AddWithValue("$aggregate", (object?)aggregateId?.ToString() ?? DBNull.Value);
-        using var reader = command.ExecuteReader();
-        var entries = new List<AuditEntry>();
-        while (reader.Read())
-            entries.Add(new AuditEntry(
-                Guid.Parse(reader.GetString(0)), reader.GetString(1), Guid.Parse(reader.GetString(2)),
-                reader.GetInt32(3), new WorkActorId(Guid.Parse(reader.GetString(4))),
-                DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
-                reader.GetString(6), reader.GetInt32(7), reader.GetString(8)));
+        var query = transaction.Context.AuditEntries.AsNoTracking();
+        if (aggregateId.HasValue)
+            query = query.Where(entry => entry.AggregateId == aggregateId.Value.ToString());
+        var entries = query.OrderBy(entry => entry.Sequence).ToArray().Select(entry => new AuditEntry(
+            Guid.Parse(entry.EntryId), entry.AggregateType, Guid.Parse(entry.AggregateId),
+            entry.AggregateVersion, new WorkActorId(Guid.Parse(entry.ActorId)),
+            DateTimeOffset.Parse(entry.OccurredAt, CultureInfo.InvariantCulture),
+            entry.EventType, entry.SchemaVersion, entry.Payload)).ToArray();
         return Task.FromResult<IReadOnlyList<AuditEntry>>(entries);
     }
 }

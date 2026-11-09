@@ -1,0 +1,49 @@
+using Cylon.Infrastructure.Persistence.Models;
+using System.Runtime.ExceptionServices;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace Cylon.Infrastructure.Persistence;
+
+internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenceContext> options)
+    : DbContext(options)
+{
+    public DbSet<WorkItemModel> WorkItems => Set<WorkItemModel>();
+    public DbSet<WorkItemDependencyModel> WorkItemDependencies => Set<WorkItemDependencyModel>();
+    public DbSet<AgentProfileModel> AgentProfiles => Set<AgentProfileModel>();
+    public DbSet<WorkActorModel> WorkActors => Set<WorkActorModel>();
+    public DbSet<WorkExecutionModel> WorkExecutions => Set<WorkExecutionModel>();
+    public DbSet<WorkReviewModel> WorkReviews => Set<WorkReviewModel>();
+    public DbSet<AuditEntryModel> AuditEntries => Set<AuditEntryModel>();
+
+    public override int SaveChanges()
+    {
+        try
+        {
+            return base.SaveChanges();
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqliteException sqliteException)
+        {
+            ExceptionDispatchInfo.Capture(sqliteException).Throw();
+            throw;
+        }
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(SqlitePersistenceContext).Assembly);
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JsonExtractInteger))!)
+            .HasName("json_extract").IsBuiltIn();
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JsonExtractText))!)
+            .HasName("json_extract").IsBuiltIn();
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JulianDay))!)
+            .HasName("julianday").IsBuiltIn();
+    }
+}
+
+internal static class SqliteDatabaseFunctions
+{
+    public static int JsonExtractInteger(string payload, string path) => throw new NotSupportedException();
+    public static string? JsonExtractText(string payload, string path) => throw new NotSupportedException();
+    public static double JulianDay(string value) => throw new NotSupportedException();
+}

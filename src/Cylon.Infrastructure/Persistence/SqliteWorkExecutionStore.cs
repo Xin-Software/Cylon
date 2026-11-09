@@ -2,38 +2,24 @@ using System.Text.Json;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
-using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
 internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
-    : SqliteSnapshotStore<WorkExecution, WorkExecutionId>(transaction, "work_executions")
+    : SqliteSnapshotStore<WorkExecution, WorkExecutionId>(transaction)
 {
     protected override Guid Id(WorkExecution item) => item.Id.Value;
     protected override Guid Id(WorkExecutionId id) => id.Value;
     protected override int Version(WorkExecution item) => item.Version;
-    protected override string ExtraColumns => ", work_item_id, executor_id, attempt_number, completed";
-    protected override string ExtraValues => ", $item, $executor, $attempt, $completed";
-    protected override string ExtraUpdates => ", completed = $completed";
-
-    protected override void AddParameters(SqliteCommand command, WorkExecution item)
-    {
-        command.Parameters.AddWithValue("$item", item.WorkItemId.Value.ToString());
-        command.Parameters.AddWithValue("$executor", item.ExecutorId.Value.ToString());
-        command.Parameters.AddWithValue("$attempt", item.AttemptNumber);
-        command.Parameters.AddWithValue("$completed", item.IsCompleted ? 1 : 0);
-    }
-
     protected override Result<Unit> ValidateAdd(WorkExecution item)
     {
         if (item.IsCompleted)
             return Error.Validation("A new execution cannot be completed.").ToFailureResult<Unit>();
-        using var command = Transaction.Command(
-            "SELECT COUNT(*) FROM work_executions WHERE work_item_id = $item AND attempt_number = $attempt");
-        command.Parameters.AddWithValue("$item", item.WorkItemId.Value.ToString());
-        command.Parameters.AddWithValue("$attempt", item.AttemptNumber);
-        return Convert.ToInt32(command.ExecuteScalar()) == 0
+        return !Context.WorkExecutions.AsNoTracking().Any(execution =>
+            execution.WorkItemId == item.WorkItemId.Value.ToString()
+            && execution.AttemptNumber == item.AttemptNumber)
             ? Result<Unit>.Success()
             : Error.Validation("An execution already exists for this attempt.").ToFailureResult<Unit>();
     }
@@ -45,6 +31,31 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
         && item.Provider == original.Provider && item.Model == original.Model && item.StartedAt == original.StartedAt
             ? Result<Unit>.Success()
             : Error.Validation("Only completion can change an execution; its identity and snapshots are immutable.").ToFailureResult<Unit>();
+
+    protected override StoredSnapshot? Current(Guid id) =>
+        Context.WorkExecutions.AsNoTracking().Where(execution => execution.Id == id.ToString())
+            .Select(execution => (StoredSnapshot?)new StoredSnapshot(execution.Version, execution.Payload)).SingleOrDefault();
+    protected override void Insert(WorkExecution item, string payload)
+    {
+        Context.WorkExecutions.Add(new()
+        {
+            Id = Id(item).ToString(),
+            Version = Version(item),
+            WorkItemId = item.WorkItemId.Value.ToString(),
+            ExecutorId = item.ExecutorId.Value.ToString(),
+            AttemptNumber = item.AttemptNumber,
+            Completed = item.IsCompleted ? 1 : 0,
+            Payload = payload
+        });
+        Context.SaveChanges();
+    }
+    protected override bool Update(WorkExecution item, string payload, int expectedVersion, string expectedPayload) =>
+        Context.WorkExecutions.Where(execution => execution.Id == Id(item).ToString()
+                && execution.Version == expectedVersion && execution.Payload == expectedPayload)
+            .ExecuteUpdate(setters => setters
+                .SetProperty(execution => execution.Version, Version(item))
+                .SetProperty(execution => execution.Completed, item.IsCompleted ? 1 : 0)
+                .SetProperty(execution => execution.Payload, payload)) == 1;
 
     protected override WorkExecution Deserialize(string payload)
     {

@@ -6,6 +6,8 @@ using Cylon.Domain.WorkReviews;
 using Cylon.Application.WorkItems;
 using Cylon.Infrastructure.Auditing;
 using Cylon.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 
@@ -16,6 +18,11 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath)
     {
         services.AddSingleton(_ => new SqliteDatabase(databasePath));
+        services.AddDbContext<SqlitePersistenceContext>((provider, options) =>
+        {
+            options.UseSqlite(provider.GetRequiredService<SqliteDatabase>().ConnectionString);
+            options.AddInterceptors(provider.GetServices<IInterceptor>());
+        });
         services.AddScoped<SqliteTransaction>();
         services.AddScoped<IUnitOfWork, SqliteUnitOfWork>();
         services.AddScoped<SqliteWorkItemStore>();

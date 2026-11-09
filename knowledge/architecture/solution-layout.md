@@ -39,7 +39,7 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Cylon.Domain`                 | `src/`   | Partial      | [Domain aggregates](/domain/index.md).                    |
 | `Cylon.Application`            | `src/`   | Implemented  | Work item command handlers and audit contracts.          |
 | `Cylon.Application.Contracts`  | `src/`   | Placeholder  | Only a template `Class1`. Intended for DTOs and commands. |
-| `Cylon.Infrastructure`         | `src/`   | Implemented  | File-backed SQLite work item and audit persistence.        |
+| `Cylon.Infrastructure`         | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema.     |
 | `Cylon.Api`                    | `src/`   | Implemented  | Loopback-only HTTP endpoints and OpenAPI.                 |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
