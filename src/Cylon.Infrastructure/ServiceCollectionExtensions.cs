@@ -21,6 +21,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SqliteWorkItemStore>();
         services.AddScoped<IStore<WorkItem, WorkItemId>>(sp => sp.GetRequiredService<SqliteWorkItemStore>());
         services.AddScoped<IWorkItemHierarchyStore>(sp => sp.GetRequiredService<SqliteWorkItemStore>());
+        services.AddScoped<IWorkItemReadStore, SqliteWorkItemReader>();
         services.AddScoped<IStore<WorkExecution, WorkExecutionId>, SqliteWorkExecutionStore>();
         services.AddScoped<IStore<WorkReview, WorkReviewId>, SqliteWorkReviewStore>();
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
