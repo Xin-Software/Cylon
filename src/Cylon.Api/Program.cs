@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Http.Json;
 using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseStaticWebAssets();
 var addressFile = LocalApiConfiguration.GetAddressFile(builder.Configuration);
 try
 {

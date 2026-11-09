@@ -24,6 +24,7 @@ sources:
 # Hosting and shell
 
 `Cylon.Api` serves the WebAssembly application from the same origin.
+The host loads static web asset manifests in every environment, so build output serves the frontend without `wwwroot`.
 The API host maps unknown `/api` paths to JSON 404 responses before the frontend fallback.
 The loopback host check runs before static assets pass through without response buffering.
 The shell uses one dark `MudTheme` for palette and typography.

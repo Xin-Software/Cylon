@@ -23,6 +23,19 @@ public sealed class FrontendHostingTests
     }
 
     [Fact]
+    public async Task RootRoute_ReturnsTheWebAssemblyShellInProduction()
+    {
+        using var factory = new ApiFactory(environment: "Production");
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<div id=\"app\"", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task UnknownApiRoute_ReturnsProblemDetailsInsteadOfTheFrontendShell()
     {
         using var factory = new ApiFactory();
