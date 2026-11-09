@@ -56,7 +56,7 @@ The detailed tasks and their acceptance criteria are in [cli-todo.md](cli-todo.m
 - Multi-user access and OS service management are out of scope.
 
 The API binding and detached `start` slices are implemented.
-The `status`, `stop`, and .NET tool distribution slices remain future work.
+The `status` behavior is implemented. The `stop` and .NET tool distribution slices remain future work.
 See [cli-todo.md](cli-todo.md) for verified acceptance criteria.
 
 ### Approved Task 3 behavior

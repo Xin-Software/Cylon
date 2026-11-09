@@ -2,9 +2,9 @@
 
 ## Status
 
-The CLI currently implements `cylon init` and `cylon start`.
+The CLI currently implements `cylon init`, `cylon start`, and `cylon status`.
 The CLI is not packaged as a .NET tool.
-The `status` and `stop` commands remain future work.
+The `stop` command remains future work.
 The API exposes optional token-verified readiness and shutdown routes when configured.
 
 ## Repository scope
@@ -43,6 +43,7 @@ The API control routes are implemented when `Cylon:Api:ControlToken` is non-empt
 # From any worktree of the repository:
 cylon init
 cylon start
+cylon status
 ```
 
 `cylon init` resolves the main checkout from the current directory or linked worktree.
@@ -66,11 +67,18 @@ It removes stale state only after the process exits or its start time changes.
 If a live API fails health checks, the CLI reports an error and does not start another API.
 The control token manages lifecycle only. It does not authenticate work-item callers.
 
-`cylon status` and `cylon stop` are not implemented.
-The planned `stop` command will request graceful shutdown and will never force-kill.
-The planned `status` and `stop` commands will verify process ownership.
+`cylon status` reports whether the repository is initialized and whether its API is running.
+It reports the API address only after process identity and token-protected health checks pass.
+If the repository is not initialized, the command reports an error without creating a database.
+If the API is stopped, the command succeeds and reports that it is not running.
+If a live process fails ownership or health checks, the command reports an error and preserves state.
+The command removes stale state only after confirming process exit or a changed process start time.
+It shares the start lock while it reads or cleans up API state.
 
-Both implemented commands identify the repository through Git.
+`cylon stop` is not implemented.
+The planned `stop` command will request graceful shutdown and will never force-kill.
+
+All implemented commands identify the repository through Git.
 They reject calls outside a Git working tree.
 The API request protections remain unchanged.
 Multi-user access and OS service management are out of scope.

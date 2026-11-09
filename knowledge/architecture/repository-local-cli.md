@@ -70,9 +70,15 @@ It retains state and refuses another API when a live process fails health.
 The control token protects lifecycle routes only.
 It does not authenticate work-item API callers.
 
+`status` requires the shared database to exist and does not initialize it.
+It serializes state reads and stale-state cleanup with the start lock.
+It reports the API address only after process-start-time and token-health checks pass.
+It removes stale state only after confirming process exit or a changed process start time.
+It reports uncertain or unhealthy live state as an error and preserves that state.
+
 # Deferred commands and distribution
 
-`status` and `stop` are not implemented.
+`stop` is not implemented.
 The CLI and API do not have .NET tool package metadata.
 The CLI currently runs from build output with its API companion.
 

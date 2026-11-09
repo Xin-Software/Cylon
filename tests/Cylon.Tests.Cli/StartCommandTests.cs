@@ -270,6 +270,131 @@ public sealed class StartCommandTests
         }
     }
 
+    [Fact]
+    public void Status_UninitializedRepository_ReportsErrorWithoutCreatingDatabase()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var result = RunCli(repository, command: "status");
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("not initialized", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Status_InitializedRepositoryWithoutApi_ReportsStopped()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var initResult = RunCli(repository, command: "init");
+            var statusResult = RunCli(repository, command: "status");
+
+            Assert.Equal(0, initResult.ExitCode);
+            Assert.Equal(0, statusResult.ExitCode);
+            Assert.Contains("initialized", statusResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("not running", statusResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_LiveHealthyApi_ReportsAddress()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            var statusResult = RunCli(repository, command: "status");
+
+            Assert.Equal(0, startResult.ExitCode);
+            Assert.Equal(0, statusResult.ExitCode);
+            Assert.Contains(state.Address, statusResult.Output);
+            await AssertHealthyAsync(state);
+        }
+        finally
+        {
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_ExitedApi_ClearsStaleState()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var startResult = RunCli(repository);
+            Assert.Equal(0, startResult.ExitCode);
+            await StopApiIfOwnedAsync(repository);
+
+            var statusResult = RunCli(repository, command: "status");
+
+            Assert.Equal(0, statusResult.ExitCode);
+            Assert.Contains("not running", statusResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(GetStatePath(repository)));
+        }
+        finally
+        {
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_LiveApiWithoutHealthyEndpoint_ReportsErrorAndPreservesState()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        ApiState? originalState = null;
+        try
+        {
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            originalState = state;
+            Assert.Equal(0, startResult.ExitCode);
+            WriteState(repository, state, "http://127.0.0.1:1/");
+            var stateContents = File.ReadAllText(GetStatePath(repository));
+
+            var statusResult = RunCli(repository, command: "status");
+
+            Assert.NotEqual(0, statusResult.ExitCode);
+            Assert.Contains("health", statusResult.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
+            await AssertHealthyAsync(state);
+        }
+        finally
+        {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                WriteState(repository, originalState, originalState.Address);
+
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
     private static string CreateTestDirectory()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "cli-tests", Guid.NewGuid().ToString("N"));
@@ -290,7 +415,8 @@ public sealed class StartCommandTests
 
     private static (int ExitCode, string Output, string Error) RunCli(
         string workingDirectory,
-        IReadOnlyDictionary<string, string?>? environment = null)
+        IReadOnlyDictionary<string, string?>? environment = null,
+        string command = "start")
     {
         var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -301,7 +427,7 @@ public sealed class StartCommandTests
             RedirectStandardError = true
         };
         startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Cylon.Cli.dll"));
-        startInfo.ArgumentList.Add("start");
+        startInfo.ArgumentList.Add(command);
         if (environment is not null)
             foreach (var (key, value) in environment)
                 startInfo.Environment[key] = value;
@@ -346,6 +472,15 @@ public sealed class StartCommandTests
             startupAddressFile
         }));
     }
+
+    private static void WriteState(string repository, ApiState state, string address) =>
+        File.WriteAllText(GetStatePath(repository), JsonSerializer.Serialize(new
+        {
+            processId = state.ProcessId,
+            processStartTime = state.ProcessStartTime,
+            address,
+            controlToken = state.ControlToken
+        }));
 
     private static IReadOnlyList<int> FindApiProcessesForDatabase(string databasePath) =>
         Directory.GetDirectories("/proc")

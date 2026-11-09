@@ -57,6 +57,52 @@ internal static class ApiStarter
         return LaunchApi(databasePath, stateDirectory, statePath);
     }
 
+    public static string? Status(string workingDirectory)
+    {
+        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
+        var stateDirectory = Path.GetDirectoryName(databasePath)!;
+        if (!Directory.Exists(stateDirectory))
+            throw NotInitialized();
+
+        using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
+        if (!File.Exists(databasePath))
+            throw NotInitialized();
+
+        var statePath = Path.Combine(stateDirectory, "api-state.json");
+        var state = ReadStateIfPresent(statePath);
+        if (state is null)
+            return null;
+
+        if (!IsSameLiveProcess(state))
+        {
+            DeleteState(statePath);
+            return null;
+        }
+
+        if (!IsHealthy(state))
+        {
+            if (!IsSameLiveProcess(state))
+            {
+                DeleteState(statePath);
+                return null;
+            }
+
+            throw new ApiStartException(
+                "A Cylon API process is still running but failed token-verified health.");
+        }
+
+        if (!IsSameLiveProcess(state))
+        {
+            DeleteState(statePath);
+            return null;
+        }
+
+        return state.Address;
+    }
+
+    private static InitializationException NotInitialized() =>
+        new("The Cylon repository is not initialized. Run 'cylon init' first.");
+
     private static FileStream AcquireLock(string lockPath)
     {
         var deadline = DateTime.UtcNow + LockTimeout;
