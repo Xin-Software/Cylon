@@ -1,5 +1,9 @@
 # Domain (Cylon.Domain)
 
+# Knowledge documents
+
+* [Knowledge domain](../../docs/knowledge-domain.md) - Document identity, metadata, lifecycle, and revision-safe mutations.
+
 # Patterns
 
 * [Aggregate state pattern](aggregate-state-pattern.md) - Aggregates hold an immutable, validated State record and change it only through CommitState.
