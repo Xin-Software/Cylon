@@ -1,0 +1,103 @@
+---
+type: Architecture Pattern
+title: SQLite Knowledge Corpus
+description: Local knowledge import, browsing, retrieval, relationship evidence, and embedding lifecycle.
+tags: [architecture, knowledge, sqlite, retrieval, embeddings]
+sources:
+  - id: database
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
+    title: SQLite schema and migrations
+  - id: store
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteKnowledgeCorpusStore.cs
+    title: Knowledge corpus persistence and retrieval
+  - id: commands
+    resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.cs
+    title: Knowledge concept command handlers
+  - id: domain
+    resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.cs
+    title: Knowledge document mutations
+  - id: contracts
+    resource: ../../src/Cylon.Application.Contracts/Knowledge/KnowledgeContracts.cs
+    title: Knowledge API contracts
+  - id: audit
+    resource: ../../src/Cylon.Application/Auditing/AuditEventHandler.cs
+    title: Knowledge audit event handling
+  - id: reader
+    resource: ../../src/Cylon.Infrastructure/Knowledge/KnowledgeBundleReader.cs
+    title: Local bundle and source projections
+  - id: embedding
+    resource: ../../src/Cylon.Infrastructure/Knowledge/OllamaKnowledgeEmbeddingService.cs
+    title: Loopback-only embedding provider
+  - id: worker
+    resource: ../../src/Cylon.Api/Knowledge/KnowledgeIndexingBackgroundService.cs
+    title: Durable background indexing
+  - id: api
+    resource: ../../src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.cs
+    title: Knowledge HTTP endpoints
+  - id: human-docs
+    resource: ../../docs/knowledge-api.md
+    title: Knowledge API documentation
+---
+
+# Storage and browsing
+
+SQLite is the authoritative store for imported knowledge documents, revisions, relationships, source projections, embeddings, and indexing jobs.
+It uses WAL mode and a 30-second busy timeout.
+The importer reads the configured local `knowledge/` bundle.
+It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
+The projections do not change ownership of those repository files.
+The importer validates frontmatter with YamlDotNet.
+It preserves the original frontmatter and stores title, description, and tags as searchable metadata.
+Anchor-only Markdown links point to the current document.
+Central package versions live in `src/Directory.Packages.props`.
+
+The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
+Relationship reads preserve evidence references and revisions.
+Bounded path and shared-source queries do not require embeddings.
+Read APIs expose incomplete content explicitly.
+Concept create, update, and move commands use domain validation and expected revisions.
+SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
+Concept writes do not require work records or a running embedding model.
+Moves preserve prior references as aliases and update current edge references.
+Bundle imports ignore old paths that now resolve through move aliases.
+Changed links to aliased paths resolve to the current document reference.
+Historical document reads resolve through those aliases.
+Historical relationship snapshots are queryable by reference and direction.
+Source-impact queries return direct source evidence and bounded downstream paths.
+
+# Local semantic retrieval
+
+Semantic and hybrid queries use the configured local Ollama embedding provider.
+The provider accepts only HTTP loopback endpoints.
+It prefixes documents with `search_document:` and queries with `search_query:`.
+It does not send repository content to a remote service.
+
+The API starts a durable indexing worker by default.
+Imports enqueue revision-bound jobs in the same SQLite transaction as document changes.
+The worker claims jobs, stores vectors for current revisions, and retries model failures at most three times.
+Stale claims cannot overwrite a newer document revision.
+Literal and keyword search remain available while embeddings are pending or failed.
+
+The target host has `nomic-embed-text:latest` installed with digest `0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f`.
+The model reports 768 dimensions and a 2048-token context.
+A local benchmark embedded 37 Markdown files from `knowledge/` and one query in 11.991 seconds.
+The work-item-versioning concept ranked first with cosine score 0.7884.
+The loaded model used 335 MB and 100% GPU according to `ollama ps`.
+The measured time combines document and query embedding.
+Separate warm query and database latency remain unmeasured.
+These measurements describe one host and one corpus snapshot.
+
+The SQLite metadata records the configured model tag and vector dimension.
+The model digest is not currently verified or stored by the application.
+The current index uses one vector per concept or approved source document.
+It does not split oversized documents into chunks.
+Ollama embedding requests disable truncation, so oversized inputs fail instead of publishing partial-content vectors.
+An embedding error remains visible and does not imply semantic coverage.
+Retrieval scores indicate similarity, not factual confidence.
+
+# Current implementation limits
+
+The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
+Optional authored relationship writes and OKF export are not implemented.
+Source-code references remain links to repository files rather than copied documents.
+The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.

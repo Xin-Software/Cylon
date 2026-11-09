@@ -148,6 +148,57 @@ public class KnowledgeDocumentTests
     }
 
     [Fact]
+    public void UpdateContent_RemovesVerificationFromImportedFrontmatterMetadata()
+    {
+        var metadata = new Dictionary<string, JsonElement>
+        {
+            ["rawFrontmatter"] = JsonSerializer.SerializeToElement(
+                "title: Example\nverified: { by: reviewer }\nx-future: keep")
+        };
+        var (document, _) = KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/frontmatter").ToValueOrThrow(),
+            KnowledgeDocumentKind.Concept,
+            "Original",
+            Context,
+            conceptType: "type",
+            metadata: metadata).ToValueOrThrow();
+
+        var (_, events) = document.Update(1, "Changed", Context with { Now = Context.Now.AddMinutes(1) })
+            .ToValueOrThrow();
+
+        var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
+        var frontmatter = change.Metadata["rawFrontmatter"].GetString();
+        Assert.DoesNotContain("verified:", frontmatter, StringComparison.Ordinal);
+        Assert.Contains("x-future: keep", frontmatter);
+    }
+
+    [Fact]
+    public void Move_ChangesReferenceAndCreatesARevisionEvent()
+    {
+        var (document, _) = KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/old-name").ToValueOrThrow(),
+            KnowledgeDocumentKind.Concept,
+            "Body",
+            Context,
+            conceptType: "type").ToValueOrThrow();
+        var movedAt = Context.Now.AddMinutes(1);
+
+        var (moved, events) = KnowledgeDocumentOperations.Move(
+            document,
+            expectedRevision: 1,
+            KnowledgeReference.Concept("concepts/new-name").ToValueOrThrow(),
+            Context with { Now = movedAt }).ToValueOrThrow();
+
+        Assert.Equal(document.Id, moved.Id);
+        Assert.Equal("concept:concepts/new-name", moved.Reference.ToString());
+        Assert.Equal(2, moved.Revision);
+        Assert.Equal(movedAt, moved.UpdatedAt);
+        var change = Assert.IsType<KnowledgeDocumentMoved>(Assert.Single(events));
+        Assert.Equal("concept:concepts/old-name", change.PreviousReference.ToString());
+        Assert.Equal(moved.Reference, change.Reference);
+    }
+
+    [Fact]
     public void Update_WithChangedMetadataAndUnchangedContentPreservesVerification()
     {
         var originalMetadata = Metadata(("verified", """{"by":"process:check"}"""));
@@ -270,6 +321,24 @@ public class KnowledgeDocumentTests
         Assert.Equal("Original body", document.Markdown);
         Assert.Equal(1, document.Revision);
         Assert.Null(document.UpdatedAt);
+    }
+
+    [Fact]
+    public void UpdateAndMove_WithStaleRevisionReportConflictBeforeTimestampValidation()
+    {
+        var document = NewConcept();
+        KnowledgeDocumentOperations.Update(
+            document, 1, "Changed", Context with { Now = Context.Now.AddMinutes(2) }).ToValueOrThrow();
+
+        var update = KnowledgeDocumentOperations.Update(document, 1, "Stale", Context);
+        var move = KnowledgeDocumentOperations.Move(
+            document,
+            1,
+            KnowledgeReference.Concept("concepts/stale-move").ToValueOrThrow(),
+            Context);
+
+        Assert.IsType<ConcurrencyError>(update.Error);
+        Assert.IsType<ConcurrencyError>(move.Error);
     }
 
     [Fact]

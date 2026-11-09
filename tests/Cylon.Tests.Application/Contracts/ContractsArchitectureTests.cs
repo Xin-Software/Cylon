@@ -1,6 +1,7 @@
 using System.Reflection;
 using Cylon.Application.Contracts.WorkActors;
 using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Application.Contracts.Plans;
@@ -66,6 +67,13 @@ public sealed class ContractsArchitectureTests
             typeof(StartWorkExecutionCommand), typeof(CompleteWorkExecutionCommand),
             typeof(RecordSuccessfulWorkReviewCommand), typeof(RecordFailedWorkReviewCommand),
             typeof(RecordFailedWorkReviewAndDecomposeCommand),
+            typeof(ImportKnowledgeCommand), typeof(GetKnowledgeDocumentQuery),
+            typeof(ListKnowledgeDocumentsQuery), typeof(SearchKnowledgeQuery),
+            typeof(GetKnowledgeRelationshipsQuery), typeof(GetKnowledgeRelationshipHistoryQuery),
+            typeof(GetKnowledgeSourceImpactQuery), typeof(GetKnowledgeHistoryQuery),
+            typeof(GetKnowledgePathQuery), typeof(GetKnowledgeSharedSourcesQuery),
+            typeof(CreateKnowledgeConceptCommand), typeof(UpdateKnowledgeConceptCommand),
+            typeof(MoveKnowledgeConceptCommand),
             typeof(CreatePlanCommand), typeof(SetPlanTitleCommand), typeof(SetPlanBodyCommand),
             typeof(AddPlanChecklistItemCommand), typeof(EditPlanChecklistItemCommand),
             typeof(RemovePlanChecklistItemCommand), typeof(ReorderPlanChecklistCommand),

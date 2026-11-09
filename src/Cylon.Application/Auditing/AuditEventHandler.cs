@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Cylon.Domain;
+using Cylon.Domain.Knowledge;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -12,7 +13,17 @@ public sealed class AuditEventHandler(IAuditLog auditLog) : IEventHandler<Event>
         CancellationToken cancellationToken = default
     )
     {
-        if (@event is not WorkDomainEvent workEvent)
+        var (aggregateType, aggregateId, aggregateVersion, actorId, occurredAt) = @event switch
+        {
+            WorkDomainEvent workEvent =>
+                (workEvent.AggregateType, workEvent.AggregateId, workEvent.Version, workEvent.ActorId.Value,
+                    workEvent.OccurredAtUtc),
+            KnowledgeDomainEvent knowledgeEvent when Guid.TryParse(knowledgeEvent.Actor, out var knowledgeActor) =>
+                ("KnowledgeDocument", knowledgeEvent.DocumentId.Value, knowledgeEvent.Revision, knowledgeActor,
+                    knowledgeEvent.OccurredAtUtc),
+            _ => (null, Guid.Empty, 0, Guid.Empty, default)
+        };
+        if (aggregateType is null)
         {
             return Task.FromResult(
                 Result<Unit>.Failure(
@@ -24,11 +35,11 @@ public sealed class AuditEventHandler(IAuditLog auditLog) : IEventHandler<Event>
         var eventType = @event.GetType();
         var entry = new AuditEntry(
             GuidFactory.New(),
-            workEvent.AggregateType,
-            workEvent.AggregateId,
-            workEvent.Version,
-            workEvent.ActorId,
-            workEvent.OccurredAtUtc,
+            aggregateType,
+            aggregateId,
+            aggregateVersion,
+            new Cylon.Domain.WorkActors.WorkActorId(actorId),
+            occurredAt,
             eventType.FullName ?? eventType.Name,
             1,
             JsonSerializer.Serialize(@event, eventType)

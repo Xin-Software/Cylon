@@ -1,0 +1,1208 @@
+using System.Text.Json;
+using Cylon.Application.Auditing;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Knowledge;
+using Cylon.Infrastructure;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
+using Xin.Libs.Results;
+
+namespace Cylon.Tests.Application.Knowledge;
+
+public sealed class KnowledgeCorpusTests
+{
+    [Fact]
+    public async Task ConceptWrites_PreserveUnknownMetadataHistoryAndOldReferences()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var actor = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/write-lifecycle",
+                "# Original",
+                new Dictionary<string, JsonElement>
+                {
+                    ["customField"] = JsonSerializer.SerializeToElement("keep"),
+                    ["verified"] = JsonSerializer.SerializeToElement(true)
+                },
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal(1, created.Value!.Revision);
+
+        var duplicate = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/write-lifecycle",
+                "# Duplicate",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now.AddSeconds(1))));
+        Assert.True(duplicate.IsFailure);
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value.Id,
+                1,
+                "# Updated",
+                new Dictionary<string, JsonElement>
+                {
+                    ["title"] = JsonSerializer.SerializeToElement("Updated")
+                },
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(actor, now.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.Equal(2, updated.Value!.Revision);
+
+        var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value.Id,
+                2,
+                "concept:custom/moved-lifecycle",
+                new MutationContext(actor, now.AddMinutes(2))));
+        Assert.True(moved.IsSuccess, moved.Error?.ToString());
+        Assert.Equal(3, moved.Value!.Revision);
+
+        var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle"));
+        Assert.True(current.IsSuccess);
+        Assert.Equal("concept:custom/moved-lifecycle", current.Value!.Reference);
+        Assert.True(current.Value.Metadata.TryGetProperty("customField", out var customField));
+        Assert.Equal("keep", customField.GetString());
+        Assert.False(current.Value.Metadata.TryGetProperty("verified", out _));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("Updated", KnowledgeSearchMode.Keyword));
+        Assert.True(search.IsSuccess);
+        Assert.Contains(search.Value!.Results, result =>
+            result.Reference == "concept:custom/moved-lifecycle" && result.Revision == 3);
+
+        var oldRevision = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle", Revision: 1));
+        Assert.True(oldRevision.IsSuccess);
+        Assert.Equal("# Original", oldRevision.Value!.Markdown);
+
+        var history = await queries.GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+            new GetKnowledgeHistoryQuery("concept:custom/moved-lifecycle"));
+        Assert.True(history.IsSuccess);
+        Assert.Equal([3, 2, 1], history.Value!.Items.Select(item => item.Revision));
+
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM audit_entries WHERE aggregate_type = 'KnowledgeDocument'),
+                (SELECT COUNT(*) FROM work_items),
+                (SELECT state FROM knowledge_indexing_jobs WHERE document_id = $id ORDER BY requested_at DESC LIMIT 1)
+            """;
+        command.Parameters.AddWithValue("$id", created.Value.Id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(3, reader.GetInt32(0));
+        Assert.Equal(0, reader.GetInt32(1));
+        Assert.Equal("pending", reader.GetString(2));
+    }
+
+    [Fact]
+    public async Task DocumentRangeContinuation_UsesTheOriginalRevisionAfterAnUpdate()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var now = DateTimeOffset.UtcNow;
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/range-continuation",
+                "# Original\nold-2\nold-3\nold-4\nold-5",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(Guid.NewGuid(), now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        var firstPage = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                FirstLine: 1,
+                LastLine: 2));
+        Assert.True(firstPage.IsSuccess, firstPage.Error?.ToString());
+        Assert.Equal(1, firstPage.Value!.Revision);
+        Assert.Equal("# Original\nold-2", firstPage.Value.Markdown);
+        Assert.NotNull(firstPage.Value.ContinuationToken);
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value!.Id,
+                1,
+                "# Updated\nnew-2\nnew-3\nnew-4\nnew-5",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+        var secondPage = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(secondPage.IsSuccess, secondPage.Error?.ToString());
+        Assert.Equal(1, secondPage.Value!.Revision);
+        Assert.Equal(3, secondPage.Value.FirstLine);
+        Assert.Equal("old-3\nold-4\nold-5", secondPage.Value.Markdown);
+
+        var mismatchedRevision = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                Revision: 2,
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(mismatchedRevision.IsFailure);
+
+        var malformedToken = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                ContinuationToken: "not-a-token"));
+        Assert.True(malformedToken.IsFailure);
+
+        var invalidRange = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery(
+                "concept:custom/range-continuation",
+                LastLine: 2,
+                ContinuationToken: firstPage.Value.ContinuationToken));
+        Assert.True(invalidRange.IsFailure);
+    }
+
+    [Fact]
+    public async Task SourceImpact_ReturnsDirectEvidenceAndBoundedDownstreamPaths()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-impact-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "direct.md"),
+                "---\ntitle: Direct\nresource: source:src/Example.cs\n---\n# Direct\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "candidate.md"),
+                "---\ntitle: Candidate\n---\n# Candidate\n[Direct](direct.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+            var incoming = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:direct", KnowledgeRelationshipDirection.Incoming));
+            Assert.Contains(incoming.Value!.Items, edge =>
+                edge.FromReference == "concept:candidate"
+                && edge.ToReference == "concept:direct"
+                && edge.IsResolved);
+            var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:direct"));
+            Assert.Contains(
+                outgoing.Value!.Items,
+                edge => edge.ToReference == "source:src/Example.cs" && edge.Relation == "derived_from");
+
+            var impact = await queries.GetAsync<GetKnowledgeSourceImpactQuery, KnowledgeSourceImpactResponse>(
+                new GetKnowledgeSourceImpactQuery("source:src/Example.cs", MaxDepth: 1));
+
+            Assert.True(impact.IsSuccess, impact.Error?.ToString());
+            Assert.Equal(
+                "concept:direct",
+                Assert.Single(impact.Value!.DirectEvidence).FromReference);
+            var candidate = Assert.Single(impact.Value.DownstreamCandidates);
+            Assert.Equal("concept:candidate", candidate.Reference);
+            Assert.Equal(1, candidate.Depth);
+            Assert.Equal(
+                ["concept:candidate", "concept:direct"],
+                candidate.EvidencePath.Select(edge => edge.FromReference));
+            Assert.Equal(
+                ["concept:direct", "source:src/Example.cs"],
+                candidate.EvidencePath.Select(edge => edge.ToReference));
+            Assert.True(impact.Value.IsComplete);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ConceptWrite_RollsBackDocumentHistoryAuditAndIndexingTogether()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var create = new CreateKnowledgeConceptCommand(
+            "concept:custom/rolled-back",
+            "# Must roll back",
+            new Dictionary<string, JsonElement>(),
+            "guidance",
+            KnowledgeLifecycle.Stable,
+            new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow));
+
+        var transaction = await unitOfWork.ExecuteAsync(async cancellationToken =>
+        {
+            var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                create,
+                cancellationToken);
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+            return Error.Validation("Force transaction rollback.").ToFailureResult<Unit>();
+        });
+
+        Assert.True(transaction.IsFailure);
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM knowledge_documents WHERE reference = 'concept:custom/rolled-back'),
+                (SELECT COUNT(*) FROM knowledge_revisions),
+                (SELECT COUNT(*) FROM knowledge_changes),
+                (SELECT COUNT(*) FROM knowledge_indexing_jobs),
+                (SELECT COUNT(*) FROM audit_entries WHERE aggregate_type = 'KnowledgeDocument')
+            """;
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(0, reader.GetInt32(0));
+        Assert.Equal(0, reader.GetInt32(1));
+        Assert.Equal(0, reader.GetInt32(2));
+        Assert.Equal(0, reader.GetInt32(3));
+        Assert.Equal(0, reader.GetInt32(4));
+    }
+
+    [Fact]
+    public async Task ImportAndRead_PreservesDocumentTextAndSkipsIdenticalReimports()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+
+        var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new ImportKnowledgeCommand(context));
+        Assert.True(imported.IsSuccess);
+        Assert.Equal(0, imported.Value!.UnchangedDocuments);
+
+        var read = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:domain/work-item-versioning"));
+        Assert.True(read.IsSuccess);
+        Assert.Contains("The version changes once per unit of work.", read.Value!.Markdown);
+        Assert.True(read.Value.IsComplete);
+
+        var repeated = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new ImportKnowledgeCommand(context with { Now = context.Now.AddSeconds(1) }));
+        Assert.True(repeated.IsSuccess);
+        Assert.Equal(0, repeated.Value!.ImportedDocuments);
+        Assert.Equal(0, repeated.Value.UpdatedDocuments);
+        Assert.Equal(repeated.Value.UnchangedDocuments, imported.Value.ImportedDocuments);
+    }
+
+    [Fact]
+    public async Task ListDocuments_UsesSnapshotBoundContinuation()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+
+        var first = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new ListKnowledgeDocumentsQuery(PageSize: 1));
+        Assert.True(first.IsSuccess);
+        Assert.Single(first.Value!.Items);
+        Assert.NotNull(first.Value.ContinuationToken);
+
+        var second = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new ListKnowledgeDocumentsQuery(PageSize: 1, ContinuationToken: first.Value.ContinuationToken));
+        Assert.True(second.IsSuccess);
+        Assert.Single(second.Value!.Items);
+        Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
+        Assert.NotEqual(first.Value.Items[0].Reference, second.Value.Items[0].Reference);
+    }
+
+    [Fact]
+    public async Task LiteralSearchAndRelationships_PreservePunctuationAndSourceEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("_baseVersion", KnowledgeSearchMode.Literal));
+        Assert.True(search.IsSuccess);
+        var result = Assert.Single(search.Value!.Results);
+        Assert.Equal("concept:domain/work-item-versioning", result.Reference);
+        Assert.Contains("_baseVersion", result.Match);
+        Assert.False(result.IsComplete);
+
+        var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new GetKnowledgeRelationshipsQuery(
+                "concept:domain/work-item-versioning",
+                Relation: "derived_from"));
+        Assert.True(relationships.IsSuccess);
+        Assert.Contains(
+            relationships.Value!.Items,
+            item => item.ToReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
+                && item.EvidenceRevision == result.Revision);
+
+        var source = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("source:tasks/plan.md"));
+        Assert.True(source.IsSuccess);
+        Assert.Equal(KnowledgeDocumentType.Source, source.Value!.Kind);
+        Assert.Contains("# Implementation Plan: Cylon Work Tracking", source.Value.Markdown);
+    }
+
+    [Fact]
+    public async Task IndexingJobs_ClaimPublishAndUpdateTheCurrentDocumentAtomically()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobStore = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var claimed = await jobStore.ClaimNextAsync();
+        Assert.True(claimed.IsSuccess);
+        Assert.NotNull(claimed.Value);
+        Assert.NotEmpty(claimed.Value!.Markdown);
+
+        var zeroVector = await jobStore.PublishAsync(claimed.Value, "test-model", [0f, 0f]);
+        Assert.True(zeroVector.IsFailure);
+
+        var stalePublish = await jobStore.PublishAsync(
+            claimed.Value with { Attempt = 0 },
+            "test-model",
+            [0.25f, -0.5f, 0.75f]);
+        Assert.True(stalePublish.IsFailure);
+
+        var published = await jobStore.PublishAsync(
+            claimed.Value,
+            "test-model",
+            [0.25f, -0.5f, 0.75f]);
+        Assert.True(published.IsSuccess);
+
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT d.embedding_state, e.dimensions, j.state
+            FROM knowledge_documents d
+            JOIN knowledge_embeddings e ON e.document_id = d.id AND e.revision = d.revision
+            JOIN knowledge_indexing_jobs j ON j.id = $job_id
+            WHERE d.id = $document_id
+            """;
+        command.Parameters.AddWithValue("$job_id", claimed.Value.Id.ToString("D"));
+        command.Parameters.AddWithValue("$document_id", claimed.Value.DocumentId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("ready", reader.GetString(0));
+        Assert.Equal(3, reader.GetInt32(1));
+        Assert.Equal("completed", reader.GetString(2));
+    }
+
+    [Fact]
+    public async Task FailedIndexing_RetriesTwiceThenMarksTheDocumentUnavailableToSemanticSearch()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobStore = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var claim = (await jobStore.ClaimNextAsync()).Value!;
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_indexing_jobs SET state = 'stale'
+                WHERE id <> $id AND state = 'pending'
+                """;
+            command.Parameters.AddWithValue("$id", claim.Id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            Assert.Equal(attempt, claim.Attempt);
+            var failed = await jobStore.FailAsync(claim, "Local model unavailable.");
+            Assert.True(failed.IsSuccess);
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT j.state, d.embedding_state
+                FROM knowledge_indexing_jobs j
+                JOIN knowledge_documents d ON d.id = j.document_id
+                WHERE j.id = $id
+                """;
+            command.Parameters.AddWithValue("$id", claim.Id.ToString("D"));
+            using var reader = command.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(attempt < 3 ? "pending" : "failed", reader.GetString(0));
+            Assert.Equal(attempt < 3 ? "pending" : "failed", reader.GetString(1));
+            reader.Close();
+            connection.Close();
+            if (attempt < 3)
+                claim = (await jobStore.ClaimNextAsync()).Value!;
+        }
+    }
+
+    [Fact]
+    public async Task AbandonedIndexingJob_ExhaustsItsRetryLimitAfterHostInterruption()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var abandoned = (await jobs.ClaimNextAsync()).Value!;
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_indexing_jobs
+                SET attempts = 3, started_at = '2000-01-01T00:00:00.0000000+00:00'
+                WHERE id = $id
+                """;
+            command.Parameters.AddWithValue("$id", abandoned.Id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+
+        await jobs.ClaimNextAsync();
+
+        using var verification = new SqliteConnection($"Data Source={database.Path}");
+        verification.Open();
+        using var check = verification.CreateCommand();
+        check.CommandText = """
+            SELECT j.state, d.embedding_state
+            FROM knowledge_indexing_jobs j
+            JOIN knowledge_documents d ON d.id = j.document_id
+            WHERE j.id = $id
+            """;
+        check.Parameters.AddWithValue("$id", abandoned.Id.ToString("D"));
+        using var reader = check.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("failed", reader.GetString(0));
+        Assert.Equal("failed", reader.GetString(1));
+    }
+
+    [Fact]
+    public async Task SemanticSearch_RanksCurrentEmbeddingsAndReportsTheirCoverage()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([0.25f, 0.75f]));
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var job = (await jobs.ClaimNextAsync()).Value!;
+        await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("version changes once per work unit", KnowledgeSearchMode.Semantic));
+
+        Assert.True(search.IsSuccess);
+        var result = Assert.Single(search.Value!.Results);
+        Assert.Equal(job.DocumentId, ReadDocumentId(database.Path, result.Reference));
+        Assert.Equal(KnowledgeSearchMode.Semantic, result.Mode);
+        Assert.Equal(1d, result.Score!.Value, precision: 6);
+        Assert.Equal(1, search.Value.Diagnostics.EmbeddingIndexedDocuments);
+    }
+
+    [Fact]
+    public async Task HybridSearch_FusesKeywordAndSemanticRanks()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([0.25f, 0.75f]));
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var job = (await jobs.ClaimNextAsync()).Value!;
+        await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("title", KnowledgeSearchMode.Hybrid));
+
+        Assert.True(search.IsSuccess);
+        Assert.Contains(search.Value!.Results, result => result.Reference == ReadDocumentReference(
+            database.Path, job.DocumentId));
+        Assert.All(search.Value.Results, result => Assert.Equal(KnowledgeSearchMode.Hybrid, result.Mode));
+        Assert.Equal(
+            [KnowledgeSearchMode.Keyword, KnowledgeSearchMode.Semantic],
+            search.Value.Diagnostics.ActiveModes);
+    }
+
+    [Fact]
+    public async Task SemanticSearch_DoesNotFallBackWhenTheLocalModelFails()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FailingEmbeddingService());
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("_baseVersion", KnowledgeSearchMode.Semantic));
+
+        Assert.True(search.IsFailure);
+    }
+
+    [Fact]
+    public async Task RelationshipPath_FindsTheShortestEvidenceBoundPath()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new GetKnowledgePathQuery(
+                "concept:domain/work-item-versioning",
+                "source:src/Cylon.Domain/WorkItems/WorkItem.cs",
+                Relation: "derived_from"));
+
+        Assert.True(path.IsSuccess);
+        Assert.Equal(
+            ["concept:domain/work-item-versioning", "source:src/Cylon.Domain/WorkItems/WorkItem.cs"],
+            path.Value!.References);
+        Assert.Single(path.Value.Edges);
+        Assert.True(path.Value.IsComplete);
+    }
+
+    [Fact]
+    public async Task BundleReader_RejectsMalformedYamlFlowValues()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-invalid-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "invalid.md"),
+                "---\ntitle: [unterminated\n---\n# Invalid\n");
+            var reader = provider.GetRequiredService<IKnowledgeBundleReader>();
+
+            var result = await reader.ReadAsync(bundlePath);
+
+            Assert.True(result.IsFailure);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BundleReader_AcceptsYamlBlockScalars()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-block-scalar-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "block.md"),
+                "---\ntitle: Block scalar\ndescription: |\n  This is valid YAML text.\n  This line has no mapping separator.\n---\n# Body\n");
+            var result = await provider.GetRequiredService<IKnowledgeBundleReader>().ReadAsync(bundlePath);
+
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+            Assert.Single(result.Value!.Documents);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportThenUpdate_PreservesFrontmatterTitleAndSearchMetadata()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-frontmatter-update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "frontmatter.md"),
+                "---\ntitle: Preserved Search Title\ndescription: retained description\ntags: retained-tag\n---\n# Original body\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var before = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+                new GetKnowledgeDocumentQuery("concept:frontmatter"));
+            Assert.True(before.IsSuccess, before.Error?.ToString());
+            var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    before.Value!.Id,
+                    before.Value.Revision,
+                    "# Updated body",
+                    new Dictionary<string, JsonElement>(),
+                    before.Value.ConceptType!,
+                    before.Value.Lifecycle,
+                    context with { Now = context.Now.AddMinutes(1) }));
+            Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+            var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("Preserved Search Title", KnowledgeSearchMode.Keyword));
+
+            Assert.True(search.IsSuccess, search.Error?.ToString());
+            var result = Assert.Single(search.Value!.Results);
+            Assert.Equal("Preserved Search Title", result.Title);
+            var descriptionSearch = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("retained description", KnowledgeSearchMode.Keyword));
+            Assert.True(descriptionSearch.IsSuccess, descriptionSearch.Error?.ToString());
+            Assert.Contains(descriptionSearch.Value!.Results, result =>
+                result.Reference == "concept:frontmatter"
+                && result.Title == "Preserved Search Title");
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportProjectsAnchorOnlyMarkdownLinksToTheCurrentDocument()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-anchor-only-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "anchor.md"),
+                "---\ntitle: Anchor\n---\n# Anchor\n[Jump to section](#section)\n## Section\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:anchor"));
+
+            Assert.True(relationships.IsSuccess, relationships.Error?.ToString());
+            var edge = Assert.Single(relationships.Value!.Items);
+            Assert.Equal("concept:anchor", edge.ToReference);
+            Assert.Equal("section", edge.Anchor);
+            Assert.True(edge.IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportProjectsAnchorOnlyLinksInSourceDocumentsToTheirSourceReference()
+    {
+        using var database = new SqliteTestDatabase();
+        var repositoryPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-source-anchor-{Guid.NewGuid():N}");
+        var bundlePath = Path.Combine(repositoryPath, "knowledge");
+        var docsPath = Path.Combine(repositoryPath, "docs");
+        Directory.CreateDirectory(bundlePath);
+        Directory.CreateDirectory(docsPath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "anchor-concept.md"),
+                "---\ntitle: Anchor concept\n---\n# Anchor concept\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(docsPath, "guide.md"),
+                "# Guide\n[Jump to section](#section)\n## Section\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("source:docs/guide.md"));
+
+            Assert.True(relationships.IsSuccess, relationships.Error?.ToString());
+            var edge = Assert.Single(relationships.Value!.Items);
+            Assert.Equal("source:docs/guide.md", edge.ToReference);
+            Assert.Equal("section", edge.Anchor);
+            Assert.True(edge.IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(repositoryPath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Import_WhenMissingTargetAppears_RefreshesIncomingEdgeResolution()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-target-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](new-target.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+            var unresolved = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.False(Assert.Single(unresolved.Value!.Items).IsResolved);
+
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "new-target.md"),
+                "---\ntitle: Target\n---\n# Target\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(context with { Now = context.Now.AddSeconds(1) }));
+
+            var resolved = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.True(Assert.Single(resolved.Value!.Items).IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Import_WhenChangedDocumentRemovesAllLinks_DeletesStaleEdgesAndArchivesThem()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-removed-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        var originPath = Path.Combine(bundlePath, "origin.md");
+        try
+        {
+            await File.WriteAllTextAsync(originPath, "# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "target.md"), "# Target\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            await File.WriteAllTextAsync(originPath, "# Origin without links\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Empty(relationships.Value!.Items);
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT(*) FROM knowledge_edge_history
+                WHERE evidence_ref = 'concept:origin' AND to_ref = 'concept:target'
+                """;
+            Assert.Equal(1L, command.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Update_ReprojectsRelationshipsAndPreservesPreviousEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-write-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "target.md"),
+                "---\ntitle: Target\n---\n# Target\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            var before = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Equal("concept:target", Assert.Single(before.Value!.Items).ToReference);
+
+            var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    ReadDocumentId(database.Path, "concept:origin"),
+                    1,
+                    "# Origin without a link\n",
+                    new Dictionary<string, JsonElement>(),
+                    "Concept",
+                    KnowledgeLifecycle.Stable,
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+            var after = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Empty(after.Value!.Items);
+
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var historyCommand = connection.CreateCommand();
+            historyCommand.CommandText = """
+                SELECT to_ref, evidence_revision
+                FROM knowledge_edge_history
+                WHERE evidence_ref = 'concept:origin'
+                """;
+            using var historyReader = historyCommand.ExecuteReader();
+            Assert.True(historyReader.Read());
+            Assert.Equal("concept:target", historyReader.GetString(0));
+            Assert.Equal(1, historyReader.GetInt32(1));
+            Assert.False(historyReader.Read());
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Move_RefreshesRelativeAndIncomingEdgesAndArchivesPriorEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-move-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(bundlePath, "nested"));
+        Directory.CreateDirectory(Path.Combine(bundlePath, "other"));
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "target.md"),
+                "---\ntitle: Nested target\n---\n# Nested target\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "other", "target.md"),
+                "---\ntitle: Other target\n---\n# Other target\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "linker.md"),
+                "---\ntitle: Linker\n---\n# Linker\n[Origin](nested/origin.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    ReadDocumentId(database.Path, "concept:nested/origin"),
+                    1,
+                    "concept:other/origin",
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            Assert.True(moved.IsSuccess, moved.Error?.ToString());
+
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "origin.md"),
+                "---\ntitle: Stale source\n---\n# Stale source\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "linker.md"),
+                "---\ntitle: Linker\n---\n# Linker updated\n[Origin](nested/origin.md)\n");
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now.AddMinutes(2))));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+                new GetKnowledgeDocumentQuery("concept:other/origin"));
+            Assert.Contains("# Origin\n[Target](target.md)", current.Value!.Markdown);
+            Assert.DoesNotContain("Stale source", current.Value.Markdown);
+
+            var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:other/origin"));
+            Assert.Equal("concept:other/target", Assert.Single(outgoing.Value!.Items).ToReference);
+            var incoming = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery(
+                    "concept:other/origin",
+                    KnowledgeRelationshipDirection.Incoming));
+            var incomingEdge = Assert.Single(incoming.Value!.Items);
+            Assert.Equal("concept:linker", incomingEdge.FromReference);
+            Assert.Equal("concept:other/origin", incomingEdge.ToReference);
+            Assert.True(incomingEdge.IsResolved);
+
+            var historyFirst = await queries.GetAsync<GetKnowledgeRelationshipHistoryQuery, KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1));
+            Assert.True(historyFirst.IsSuccess, historyFirst.Error?.ToString());
+            Assert.NotNull(historyFirst.Value!.ContinuationToken);
+            var historySecond = await queries.GetAsync<GetKnowledgeRelationshipHistoryQuery, KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(historySecond.IsSuccess, historySecond.Error?.ToString());
+            Assert.Equal(historyFirst.Value.Snapshot, historySecond.Value!.Snapshot);
+            var historicalEdges = historyFirst.Value.Items
+                .Concat(historySecond.Value.Items)
+                .Select(item => item.Relationship)
+                .ToArray();
+            Assert.Equal(2, historicalEdges.Length);
+            Assert.Contains(historicalEdges, item =>
+                item.FromReference == "concept:nested/origin"
+                && item.ToReference == "concept:nested/target");
+            Assert.Contains(historicalEdges, item =>
+                item.FromReference == "concept:linker"
+                && item.ToReference == "concept:nested/origin");
+
+            var mismatchedHistory = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:linker",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedHistory.IsFailure);
+            var mismatchedDirection = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Outgoing,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedDirection.IsFailure);
+            var mismatchedRelation = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    Relation: "unrelated",
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedRelation.IsFailure);
+            var mismatchedPageSize = await queries.GetAsync<
+                GetKnowledgeRelationshipHistoryQuery,
+                KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 2,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(mismatchedPageSize.IsFailure);
+
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var historyCommand = connection.CreateCommand();
+            historyCommand.CommandText = """
+                SELECT COUNT(*) FROM knowledge_edge_history
+                WHERE from_ref = 'concept:nested/origin' OR to_ref = 'concept:nested/origin'
+                """;
+            Assert.Equal(2L, historyCommand.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SearchContinuation_IsSnapshotBoundAndExhaustive()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-search-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "one.md"), "# Needle one\n");
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "two.md"), "# Needle two\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+
+            var first = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("Needle", KnowledgeSearchMode.Literal, PageSize: 1));
+            Assert.True(first.IsSuccess);
+            Assert.NotNull(first.Value!.ContinuationToken);
+
+            var second = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery(
+                    "Needle",
+                    KnowledgeSearchMode.Literal,
+                    PageSize: 1,
+                    ContinuationToken: first.Value.ContinuationToken));
+            Assert.True(second.IsSuccess);
+            Assert.NotEqual(first.Value.Results[0].Reference, second.Value!.Results[0].Reference);
+            Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
+
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "three.md"), "# Needle three\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(context with { Now = context.Now.AddSeconds(1) }));
+            var stale = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery(
+                    "Needle",
+                    KnowledgeSearchMode.Literal,
+                    PageSize: 1,
+                    ContinuationToken: first.Value.ContinuationToken));
+            Assert.True(stale.IsFailure);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SharedSourceDiscovery_FindsConceptsThatCiteTheSameEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var related = await queries.GetAsync<GetKnowledgeSharedSourcesQuery, KnowledgeSharedSourcePage>(
+            new GetKnowledgeSharedSourcesQuery("concept:domain/work-item-versioning"));
+
+        Assert.True(related.IsSuccess);
+        Assert.Contains(
+            related.Value!.Items,
+            item => item.SourceReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
+                && item.RelatedReference == "concept:domain/work-item");
+    }
+
+    private static Guid ReadDocumentId(string databasePath, string reference)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id FROM knowledge_documents WHERE reference = $reference";
+        command.Parameters.AddWithValue("$reference", reference);
+        return Guid.Parse((string)command.ExecuteScalar()!);
+    }
+
+    private static string ReadDocumentReference(string databasePath, Guid documentId)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT reference FROM knowledge_documents WHERE id = $id";
+        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
+        return (string)command.ExecuteScalar()!;
+    }
+
+    private static ServiceProvider CreateProvider(
+        string databasePath,
+        IKnowledgeEmbeddingService? embeddingService = null,
+        string? knowledgePath = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services
+            .AddApplicationFrameworkServices()
+            .AddApplicationFrameworkMiddleware()
+            .AddCommandHandlersFromAssembly(typeof(ImportKnowledgeHandler).Assembly)
+            .AddQueryHandlersFromAssembly(typeof(GetKnowledgeDocumentHandler).Assembly)
+            .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
+        services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+        if (embeddingService is not null)
+            services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
+        services.AddSingleton(new KnowledgeCorpusOptions(
+            knowledgePath ?? Path.Combine(RepositoryRoot(), "knowledge")));
+        services.AddSqlitePersistence(databasePath);
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class FixedEmbeddingService(float[] vector) : IKnowledgeEmbeddingService
+    {
+        public string Model => "test-model";
+
+        public Task<Result<float[]>> EmbedAsync(
+            string text,
+            KnowledgeEmbeddingPurpose purpose,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(vector.ToResult());
+    }
+
+    private sealed class FailingEmbeddingService : IKnowledgeEmbeddingService
+    {
+        public string Model => "test-model";
+
+        public Task<Result<float[]>> EmbedAsync(
+            string text,
+            KnowledgeEmbeddingPurpose purpose,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Error.System("Model unavailable.").ToFailureResult<float[]>());
+    }
+
+    private static string RepositoryRoot() =>
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+}

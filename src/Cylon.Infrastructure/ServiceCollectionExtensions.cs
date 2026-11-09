@@ -5,8 +5,10 @@ using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkReviews;
 using Cylon.Domain.Plans;
 using Cylon.Application.WorkItems;
+using Cylon.Application.Knowledge;
 using Cylon.Application.Plans;
 using Cylon.Infrastructure.Auditing;
+using Cylon.Infrastructure.Knowledge;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -38,6 +40,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();
+        services.AddScoped<IKnowledgeBundleReader, KnowledgeBundleReader>();
+        services.AddScoped<SqliteKnowledgeCorpusStore>();
+        services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
+        services.AddScoped<IKnowledgeIndexingJobStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         return services;
     }
 }

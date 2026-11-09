@@ -503,12 +503,27 @@ public sealed class ReviewCommandTests : IDisposable
             profileRows = (string?)Sql("SELECT group_concat(payload) FROM agent_profiles");
             dependencyRows = (string?)Sql("SELECT group_concat(work_item_id || ':' || dependency_id) FROM work_item_dependencies");
         }
-        Sql("DROP TABLE work_reviews; DROP TABLE plans; PRAGMA user_version = 2");
+        Sql("""
+            DROP TABLE knowledge_documents_fts;
+            DROP TABLE knowledge_corpus_meta;
+            DROP TABLE knowledge_changes;
+            DROP TABLE knowledge_indexing_jobs;
+            DROP TABLE knowledge_embeddings;
+            DROP TABLE knowledge_aliases;
+            DROP TABLE knowledge_source_documents;
+            DROP TABLE knowledge_edges;
+            DROP TABLE knowledge_edge_history;
+            DROP TABLE knowledge_revisions;
+            DROP TABLE knowledge_documents;
+            DROP TABLE work_reviews;
+            DROP TABLE plans;
+            PRAGMA user_version = 2
+            """);
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(6L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

@@ -34,7 +34,7 @@ public sealed class KnowledgeDocument
     }
 
     public KnowledgeDocumentId Id { get; }
-    public KnowledgeReference Reference { get; }
+    public KnowledgeReference Reference { get; private set; }
     public KnowledgeDocumentKind Kind { get; }
     public string Markdown { get; private set; }
     public IReadOnlyDictionary<string, JsonElement> Metadata => _metadata;
@@ -101,6 +101,13 @@ public sealed class KnowledgeDocument
         _metadata = metadata;
         ConceptType = conceptType;
         Lifecycle = lifecycle;
+        Revision = revision;
+        UpdatedAt = updatedAt;
+    }
+
+    internal void ApplyMove(KnowledgeReference reference, int revision, DateTimeOffset updatedAt)
+    {
+        Reference = reference;
         Revision = revision;
         UpdatedAt = updatedAt;
     }

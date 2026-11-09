@@ -19,6 +19,12 @@ sources:
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
+  - id: knowledge-routes
+    resource: ../../src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.cs
+    title: Explicit knowledge route registration
+  - id: knowledge-docs
+    resource: ../../docs/knowledge-api.md
+    title: Knowledge API documentation
   - id: plan-routes
     resource: ../../src/Cylon.Api/Plans/PlanEndpointRegistration.cs
     title: Explicit plan route registration
@@ -37,13 +43,15 @@ sources:
 
 `Cylon.Api` registers command and query handlers from `Cylon.Application`.
 It registers SQLite persistence and audit event handling.
-The API maps work item and plan features explicitly.
+The API maps the work item, knowledge, and plan features explicitly.
 Each route has a separate endpoint file.
 OpenAPI remains available at `/openapi/v1.json`, including in Production.
 The host serves the Blazor WebAssembly application from the same origin.
 An API-prefix fallback returns a normalized JSON 404 instead of the frontend shell.
 Known API paths with unsupported methods retain normalized JSON 405 responses.
 Static asset responses pass through without buffering, after the loopback host check.
+
+Knowledge route behavior and local inference limits are described in [Knowledge API](../../docs/knowledge-api.md).
 
 Endpoints import messages, supporting DTOs, and enums from `Cylon.Application.Contracts.WorkItems`.
 Their definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.

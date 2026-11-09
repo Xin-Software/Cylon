@@ -1,0 +1,91 @@
+# Knowledge API
+
+The local API exposes the SQLite knowledge corpus at `/api/knowledge`.
+Requests must pass the local API boundary and use an allowed client identity.
+The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
+
+## Import and read
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/knowledge/imports` | Read the configured local knowledge bundle and approved Markdown projections. |
+| `GET /api/knowledge/documents` | Browse documents with snapshot-bound continuation tokens. |
+| `GET /api/knowledge/documents/by-reference` | Read a document or a revision-bound line range. |
+| `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
+
+The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
+It returns an `ETag` that contains the selected revision.
+The response marks whether the returned Markdown is complete.
+Range responses include a continuation token bound to the document ID and revision.
+Pass `continuationToken` to read the next range from the same revision.
+
+## Search and relationships
+
+`POST /api/knowledge/search` accepts a `SearchKnowledgeQuery` JSON body.
+`literal` mode searches exact text without embedding inference.
+`keyword` mode uses SQLite FTS5 and BM25 without embedding inference.
+`semantic` and `hybrid` modes use the configured local embedding model.
+Semantic model failures return errors and never fall back to keyword-only results.
+
+Search responses include result revisions, cited sources, retrieval scores, document completeness, and coverage warnings.
+Use the returned search continuation token for later pages.
+The token binds the search query to the corpus snapshot and expires when that snapshot changes.
+Scores show retrieval order, not factual confidence.
+Agents can use browsing, literal search, or relationship queries when semantic indexing is incomplete.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/knowledge/relationships/query` | Read incoming, outgoing, or bidirectional edges. |
+| `POST /api/knowledge/relationships/history` | Read archived relationship evidence by endpoint and direction. |
+| `POST /api/knowledge/relationships/source-impact` | Find direct source evidence and bounded downstream review candidates. |
+| `POST /api/knowledge/relationships/path` | Find a shortest evidence-bound path with a bounded depth. |
+| `POST /api/knowledge/relationships/shared-sources` | Find other concepts that cite the same source. |
+
+The relationship query accepts `reference`, `direction`, `relation`, `pageSize`, and `continuationToken`.
+The path query accepts `fromReference`, `toReference`, `direction`, `relation`, and `maxDepth`.
+The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
+Relationship responses preserve the supporting evidence reference and revision.
+Anchor-only Markdown links resolve to the current document and retain their anchors.
+Relationship-history pages include the archive time and use snapshot-bound continuation tokens.
+Source-impact queries accept a source reference and `maxDepth` from zero to eight.
+Source-impact responses separate direct evidence from downstream candidates and include each candidate's evidence path.
+They report partial results when traversal reaches its 500-result bound.
+
+## Concept writes
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/knowledge/concepts` | Create a concept with its metadata and lifecycle. |
+| `PUT /api/knowledge/concepts/{id}` | Update a concept at the expected revision. |
+| `POST /api/knowledge/concepts/{id}/move` | Move a concept and preserve its old reference as an alias. |
+
+Updates and moves require one quoted positive revision in `If-Match`.
+Successful writes return the new revision in `ETag`.
+The API rejects stale revisions with `412 Precondition Failed`.
+Writes store document revisions, change-feed entries, and indexing requests in one SQLite transaction.
+They do not require a work item or an available embedding model.
+Changed Markdown removes its top-level `verified` metadata value.
+Updates retain metadata keys that the request omits.
+Moves keep prior references readable and update current relationship projections.
+Later bundle imports ignore old paths that resolve through move aliases.
+Changed links to an old path resolve to the current document reference.
+
+## Local indexing
+
+The API uses the local Ollama endpoint by default.
+Set `Cylon:Knowledge:EmbeddingEndpoint` and `Cylon:Knowledge:EmbeddingModel` to change the loopback endpoint or model.
+The embedding provider rejects non-loopback HTTP endpoints.
+Set `Cylon:Knowledge:EnableEmbeddingWorker` to `false` to disable background indexing.
+
+The worker claims revision-bound SQLite jobs and retries failures at most three times.
+A successful job stores the model tag, vector dimensions, and vector in the same transaction that marks the current document indexed.
+A stale job cannot publish a vector for newer document content.
+Import and non-semantic retrieval remain available when the model is unavailable.
+
+## Current limits
+
+Knowledge concepts and approved Markdown source projections are searchable.
+Source-code references remain links to repository files, not copied source documents.
+Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
+The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.
+Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.
