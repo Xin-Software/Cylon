@@ -53,6 +53,11 @@ internal static class LocalApiConfiguration
         return string.IsNullOrEmpty(token) ? null : token;
     }
 
+    public static string? GetAddressFile(IConfiguration configuration) =>
+        string.IsNullOrWhiteSpace(configuration["Cylon:Api:AddressFile"])
+            ? null
+            : configuration["Cylon:Api:AddressFile"];
+
     public static string GetDatabasePath(IConfiguration configuration)
     {
         var path = configuration["Cylon:Api:DatabasePath"];

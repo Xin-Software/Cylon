@@ -28,14 +28,22 @@ Protect `.cylon/` with the repository's local Git exclude file.
 **Description:** Implement the approved API binding/control contract and detached start/discovery design.
 
 **Acceptance criteria:**
-- [ ] Step 1 adds OS-assigned ephemeral IPv4 loopback binding and optional token-verified readiness and shutdown routes. Default direct API behavior and fixed-port behavior remain unchanged.
-- [ ] Step 2 starts one detached API per repository and OS user. Linked worktrees share its database and address. Start waits for token-verified health.
-- [ ] Step 2 stores the PID, process start time, address, and random control token under `.cylon/`. Concurrent starts publish one process's state atomically.
-- [ ] Step 2 reports an error instead of starting another API when a possibly live API fails health checks.
-- [ ] All steps preserve current API request protections. The control token does not authenticate work-item callers. Multi-user access and OS service management remain out of scope.
+- [x] Step 1 adds OS-assigned ephemeral IPv4 loopback binding and optional token-verified readiness and shutdown routes. Default direct API behavior and fixed-port behavior remain unchanged.
+- [x] Step 2 starts one detached API per repository and OS user. Linked worktrees share its database and address. Start waits for token-verified health.
+- [x] Step 2 stores the PID, process start time, address, and random control token under `.cylon/`. Concurrent starts publish one process's state atomically.
+- [x] Step 2 reports an error instead of starting another API when a possibly live API fails health checks.
+- [x] All steps preserve current API request protections. The control token does not authenticate work-item callers. Multi-user access and OS service management remain out of scope.
 
 **Verification:** Test API binding, token-verified readiness and shutdown, and detached start with multiple worktrees and repositories.
 Verify the work item API through the reported address.
+
+**Verification evidence:**
+- Focused CLI start tests — passed, 9 tests.
+- `dotnet test tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj` — passed, 22 tests.
+- `dotnet test tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj` — passed, 28 tests.
+- `dotnet test Cylon.slnx` — passed, 769 tests.
+- CLI integration tests launched real child APIs, verified health, and stopped them through token-protected graceful shutdown.
+- Windows runtime tests were not available in the Linux environment.
 
 **Dependencies:** Task 1.
 

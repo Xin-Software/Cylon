@@ -55,7 +55,9 @@ The detailed tasks and their acceptance criteria are in [cli-todo.md](cli-todo.m
 - Preserve current API request protections. The control token manages lifecycle only; it does not authenticate work-item callers.
 - Multi-user access and OS service management are out of scope.
 
-The approved design is not implemented yet, except for the API's explicit ephemeral IPv4 loopback binding support in stage 1.
+The API binding and detached `start` slices are implemented.
+The `status`, `stop`, and .NET tool distribution slices remain future work.
+See [cli-todo.md](cli-todo.md) for verified acceptance criteria.
 
 ## Verification
 

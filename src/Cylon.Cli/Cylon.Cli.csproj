@@ -9,6 +9,18 @@
 
   <ItemGroup>
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
+    <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyApiCompanion" AfterTargets="Build">
+    <ItemGroup>
+      <ApiCompanionFiles Include="../Cylon.Api/bin/$(Configuration)/net10.0/**/*" />
+    </ItemGroup>
+    <MakeDir Directories="$(OutDir)api" />
+    <Copy
+      SourceFiles="@(ApiCompanionFiles)"
+      DestinationFiles="@(ApiCompanionFiles->'$(OutDir)api/%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

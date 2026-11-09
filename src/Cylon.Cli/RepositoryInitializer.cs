@@ -12,20 +12,16 @@ internal static class RepositoryInitializer
 
     public static string Initialize(string workingDirectory)
     {
-        var currentRoot = ResolveCurrentRoot(workingDirectory);
-        var worktrees = GetWorktrees(currentRoot);
-        var mainRoot = worktrees[0];
-        EnsureNoTrackedCylonPaths(worktrees);
+        var repository = ResolveRepository(workingDirectory);
 
-        var excludePath = GetGitPath(mainRoot, "info/exclude");
+        var excludePath = GetGitPath(repository.MainRoot, "info/exclude");
         AddExcludeRule(excludePath);
-        VerifyIgnoredPaths(mainRoot);
+        VerifyIgnoredPaths(repository.MainRoot);
 
-        var databasePath = Path.GetFullPath(Path.Combine(mainRoot, DatabaseRelativePath));
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-            SqliteDatabaseInitializer.Initialize(databasePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(repository.DatabasePath)!);
+            SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidOperationException or SqliteException)
@@ -33,7 +29,20 @@ internal static class RepositoryInitializer
             throw new InitializationException($"Database initialization failed: {exception.Message}");
         }
 
-        return databasePath;
+        return repository.DatabasePath;
+    }
+
+    public static string ResolveDatabasePath(string workingDirectory) =>
+        ResolveRepository(workingDirectory).DatabasePath;
+
+    private static RepositoryLocation ResolveRepository(string workingDirectory)
+    {
+        var currentRoot = ResolveCurrentRoot(workingDirectory);
+        var worktrees = GetWorktrees(currentRoot);
+        EnsureNoTrackedCylonPaths(worktrees);
+        return new RepositoryLocation(
+            worktrees[0],
+            Path.GetFullPath(Path.Combine(worktrees[0], DatabaseRelativePath)));
     }
 
     private static string ResolveCurrentRoot(string workingDirectory)
@@ -180,6 +189,7 @@ internal static class RepositoryInitializer
     }
 
     private sealed record GitResult(int ExitCode, string Output, string Error);
+    private sealed record RepositoryLocation(string MainRoot, string DatabasePath);
 }
 
 internal sealed class InitializationException(string message) : Exception(message);
