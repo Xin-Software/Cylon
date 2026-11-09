@@ -45,6 +45,7 @@ The relationship query accepts `reference`, `direction`, `relation`, `pageSize`,
 The path query accepts `fromReference`, `toReference`, `direction`, `relation`, and `maxDepth`.
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
 Relationship responses preserve the supporting evidence reference and revision.
+Anchor-only Markdown links resolve to the current document and retain their anchors.
 Relationship-history pages include the archive time and use snapshot-bound continuation tokens.
 Source-impact queries accept a source reference and `maxDepth` from zero to eight.
 Source-impact responses separate direct evidence from downstream candidates and include each candidate's evidence path.

@@ -69,7 +69,13 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
                 if (kind == KnowledgeDocumentKind.Concept && string.IsNullOrWhiteSpace(conceptType))
                     conceptType = "Concept";
                 var lifecycle = ReadScalar(rawFrontmatter, "lifecycle") ?? "Stable";
-                var metadata = JsonSerializer.Serialize(new { rawFrontmatter });
+                var metadata = JsonSerializer.Serialize(new
+                {
+                    rawFrontmatter,
+                    title = ReadScalar(rawFrontmatter, "title"),
+                    description = ReadScalar(rawFrontmatter, "description"),
+                    tags = ReadScalar(rawFrontmatter, "tags")
+                });
                 var document = new KnowledgeImportDocument(
                     reference.ToString(),
                     kind.ToString(),
@@ -296,13 +302,20 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
         var queryIndex = targetWithoutAnchor.IndexOf('?');
         if (queryIndex >= 0)
             targetWithoutAnchor = targetWithoutAnchor[..queryIndex];
-        var target = Uri.TryCreate(targetWithoutAnchor, UriKind.Absolute, out var uri)
-            ? uri.ToString()
-            : ResolveTarget(root, filePath, targetWithoutAnchor);
+        var target = targetWithoutAnchor.Length == 0
+            ? $"concept:{Path.GetRelativePath(root, filePath).Replace('\\', '/')[..^3]}"
+            : Uri.TryCreate(targetWithoutAnchor, UriKind.Absolute, out var uri)
+                ? uri.ToString()
+                : ResolveTarget(root, filePath, targetWithoutAnchor);
 
         string toReference;
         var resolved = false;
-        if (target.StartsWith("source:", StringComparison.Ordinal))
+        if (target.StartsWith("concept:", StringComparison.Ordinal))
+        {
+            toReference = target;
+            resolved = known.ContainsKey(toReference);
+        }
+        else if (target.StartsWith("source:", StringComparison.Ordinal))
         {
             toReference = target;
             resolved = known.ContainsKey(toReference);

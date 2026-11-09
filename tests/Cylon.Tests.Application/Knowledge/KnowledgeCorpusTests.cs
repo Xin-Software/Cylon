@@ -661,6 +661,92 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task ImportThenUpdate_PreservesFrontmatterTitleAndSearchMetadata()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-frontmatter-update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "frontmatter.md"),
+                "---\ntitle: Preserved Search Title\ndescription: retained description\ntags: retained-tag\n---\n# Original body\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(new(context));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var before = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+                new GetKnowledgeDocumentQuery("concept:frontmatter"));
+            Assert.True(before.IsSuccess, before.Error?.ToString());
+            var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    before.Value!.Id,
+                    before.Value.Revision,
+                    "# Updated body",
+                    new Dictionary<string, JsonElement>(),
+                    before.Value.ConceptType!,
+                    before.Value.Lifecycle,
+                    context with { Now = context.Now.AddMinutes(1) }));
+            Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+            var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("Preserved Search Title", KnowledgeSearchMode.Keyword));
+
+            Assert.True(search.IsSuccess, search.Error?.ToString());
+            var result = Assert.Single(search.Value!.Results);
+            Assert.Equal("Preserved Search Title", result.Title);
+            var descriptionSearch = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                new SearchKnowledgeQuery("retained description", KnowledgeSearchMode.Keyword));
+            Assert.True(descriptionSearch.IsSuccess, descriptionSearch.Error?.ToString());
+            Assert.Contains(descriptionSearch.Value!.Results, result =>
+                result.Reference == "concept:frontmatter"
+                && result.Title == "Preserved Search Title");
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportProjectsAnchorOnlyMarkdownLinksToTheCurrentDocument()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-anchor-only-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "anchor.md"),
+                "---\ntitle: Anchor\n---\n# Anchor\n[Jump to section](#section)\n## Section\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:anchor"));
+
+            Assert.True(relationships.IsSuccess, relationships.Error?.ToString());
+            var edge = Assert.Single(relationships.Value!.Items);
+            Assert.Equal("concept:anchor", edge.ToReference);
+            Assert.Equal("section", edge.Anchor);
+            Assert.True(edge.IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Import_WhenMissingTargetAppears_RefreshesIncomingEdgeResolution()
     {
         using var database = new SqliteTestDatabase();

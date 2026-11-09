@@ -1677,15 +1677,10 @@ internal sealed class SqliteKnowledgeCorpusStore(
     private static KnowledgeImportDocument ToImportDocument(KnowledgeDocument document)
     {
         var metadata = document.Metadata.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        var rawFrontmatter = new List<string>();
-        foreach (var (key, value) in metadata.OrderBy(item => item.Key, StringComparer.Ordinal))
-            rawFrontmatter.Add($"{key}: {value.GetRawText()}");
-        if (!metadata.ContainsKey("type") && document.ConceptType is not null)
-            rawFrontmatter.Add($"type: {JsonSerializer.Serialize(document.ConceptType)}");
-        if (!metadata.ContainsKey("lifecycle"))
-            rawFrontmatter.Add($"lifecycle: {document.Lifecycle}");
-
-        var frontmatter = string.Join('\n', rawFrontmatter);
+        var frontmatter = metadata.TryGetValue("rawFrontmatter", out var rawFrontmatterValue)
+            && rawFrontmatterValue.ValueKind == JsonValueKind.String
+                ? rawFrontmatterValue.GetString()!
+                : CreateFrontmatter(metadata, document);
         var metadataJson = JsonSerializer.Serialize(metadata);
         var contentHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(document.Markdown))).ToLowerInvariant();
@@ -1699,8 +1694,28 @@ internal sealed class SqliteKnowledgeCorpusStore(
             document.Lifecycle.ToString(),
             contentHash,
             MetadataText(metadata, "title") ?? ReadTitle(frontmatter, document.Reference.ToString()),
-            MetadataText(metadata, "description") ?? string.Empty,
-            MetadataText(metadata, "tags") ?? string.Empty);
+            MetadataText(metadata, "description") ?? ReadFrontmatterScalar(frontmatter, "description") ?? string.Empty,
+            MetadataText(metadata, "tags") ?? ReadFrontmatterScalar(frontmatter, "tags") ?? string.Empty);
+    }
+
+    private static string CreateFrontmatter(
+        IReadOnlyDictionary<string, JsonElement> metadata,
+        KnowledgeDocument document)
+    {
+        var lines = new List<string>();
+        foreach (var (key, value) in metadata.OrderBy(item => item.Key, StringComparer.Ordinal))
+            lines.Add($"{key}: {value.GetRawText()}");
+        if (!metadata.ContainsKey("type") && document.ConceptType is not null)
+            lines.Add($"type: {JsonSerializer.Serialize(document.ConceptType)}");
+        if (!metadata.ContainsKey("lifecycle"))
+            lines.Add($"lifecycle: {document.Lifecycle}");
+        return string.Join('\n', lines);
+    }
+
+    private static string? ReadFrontmatterScalar(string frontmatter, string name)
+    {
+        var match = Regex.Match(frontmatter, $@"(?m)^{Regex.Escape(name)}:\s*(.*?)\s*$");
+        return match.Success ? match.Groups[1].Value.Trim('"') : null;
     }
 
     private static string? MetadataText(

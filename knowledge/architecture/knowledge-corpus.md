@@ -47,6 +47,8 @@ The importer reads the configured local `knowledge/` bundle.
 It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
 The projections do not change ownership of those repository files.
 The importer validates frontmatter with YamlDotNet.
+It preserves the original frontmatter and stores title, description, and tags as searchable metadata.
+Anchor-only Markdown links point to the current document.
 Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
