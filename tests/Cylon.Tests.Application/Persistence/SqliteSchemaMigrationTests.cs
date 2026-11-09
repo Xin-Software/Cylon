@@ -16,6 +16,19 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
     public void Dispose() => _database.Dispose();
 
     [Fact]
+    public void FreshDatabase_CreatesKnowledgeSchema()
+    {
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_revisions'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents_fts'"));
+    }
+
+    [Fact]
     public async Task VersionOne_UpgradesWithoutChangingItemsOrAudit()
     {
         var context = new MutationContext(new WorkActorId(Guid.NewGuid()), DateTimeOffset.UtcNow);
@@ -33,6 +46,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
                 return await sp.GetRequiredService<IAuditLog>().AppendAsync(entry, ct);
             });
         }
+        DropKnowledgeSchema();
         Sql("""
             DROP TABLE work_reviews;
             DROP TABLE work_executions;
@@ -47,7 +61,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(3L, Sql("PRAGMA user_version"));
+        Assert.Equal(4L, Sql("PRAGMA user_version"));
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles')"));
     }
 
@@ -57,6 +71,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         Sql("""
             DROP TABLE work_reviews;
             CREATE TABLE work_reviews (id TEXT);
@@ -82,6 +97,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         Sql($"DROP TABLE work_reviews; DROP TABLE {table}; PRAGMA user_version = 2");
         var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
         using var reopened = Provider();
@@ -103,6 +119,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         Sql($"{corrupt}; PRAGMA user_version = {version}");
         var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
         using var reopened = Provider();
@@ -118,6 +135,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         var executionSchema = ((string)Sql("SELECT sql FROM sqlite_master WHERE name = 'work_executions'")!)
             .Replace(",\n    UNIQUE (work_item_id, attempt_number)", "");
         Assert.DoesNotContain("UNIQUE (work_item_id, attempt_number)", executionSchema);
@@ -144,6 +162,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         if (version < 3)
             Sql("DROP TABLE work_reviews");
         if (version < 2)
@@ -169,9 +188,10 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         var schema = ((string)Sql($"SELECT sql FROM sqlite_master WHERE name = '{table}'")!).Replace(check, "");
         var triggers = (string)Sql($"SELECT group_concat(sql, ';') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{table}'")!;
-        Sql($"DROP TABLE {table}; {schema}; {triggers}");
+        Sql($"DROP TABLE {table}; {schema}; {triggers}; PRAGMA user_version = 3");
         var before = Sql("SELECT group_concat(sql) FROM sqlite_master");
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
@@ -198,6 +218,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        DropKnowledgeSchema();
         Sql("""
             DROP TABLE work_reviews;
             DROP TABLE work_executions;
@@ -231,4 +252,17 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         command.CommandText = sql;
         return command.ExecuteScalar();
     }
+
+    private void DropKnowledgeSchema() => Sql("""
+        DROP TABLE knowledge_documents_fts;
+        DROP TABLE knowledge_indexing_jobs;
+        DROP TABLE knowledge_embeddings;
+        DROP TABLE knowledge_aliases;
+        DROP TABLE knowledge_source_documents;
+        DROP TABLE knowledge_revisions;
+        DROP TABLE knowledge_edges;
+        DROP TABLE knowledge_changes;
+        DROP TABLE knowledge_corpus_meta;
+        DROP TABLE knowledge_documents;
+        """);
 }
