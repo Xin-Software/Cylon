@@ -45,7 +45,11 @@ sources:
 It registers SQLite persistence and audit event handling.
 The API maps the work item, knowledge, and plan features explicitly.
 Each route has a separate endpoint file.
-OpenAPI remains available at `/openapi/v1.json`, including in Production.
+The host maps Scalar at `/scalar` in Development and Production, including CLI launches.
+Scalar loads the canonical document from `/openapi/v1.json`.
+The host maps `/openapi` and `/openapi/v1.json` through `MapOpenApi` outside environment checks.
+Both paths return status 200 with OpenAPI JSON directly.
+The `/openapi` mapping uses the framework's default `v1` document without a redirect or separate generator.
 The host serves the Blazor WebAssembly application from the same origin.
 An API-prefix fallback returns a normalized JSON 404 instead of the frontend shell.
 Known API paths with unsupported methods retain normalized JSON 405 responses.

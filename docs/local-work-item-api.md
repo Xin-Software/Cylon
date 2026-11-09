@@ -29,6 +29,15 @@ The default port and configured fixed-port behavior remain unchanged.
 The server rejects direct Kestrel endpoint overrides.
 The server does not redirect local HTTP to HTTPS.
 
+## API reference
+
+Open `/scalar` to view the Scalar API reference.
+Scalar loads the canonical OpenAPI document from `/openapi/v1.json`.
+Both `/openapi` and `/openapi/v1.json` return the OpenAPI JSON directly with status 200.
+These routes remain available in Development and Production, including when the CLI starts the API.
+Use the running API address for each path.
+The existing loopback checks and mutation requirements still apply.
+
 ## Optional lifecycle control
 
 Set a non-empty `Cylon__Api__ControlToken` value to expose the lifecycle routes.

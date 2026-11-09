@@ -7,3 +7,5 @@
 
 ## 2026-11-09
 * **Update**: The API host loads static web asset manifests in every environment. See [frontend](/architecture/frontend.md).
+* **Update**: The API exposes Scalar at `/scalar` and raw JSON at `/openapi` and `/openapi/v1.json` in every environment.
+  See [local HTTP API](/architecture/local-http-api.md).

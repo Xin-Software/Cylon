@@ -11,6 +11,7 @@ using Cylon.Infrastructure.Knowledge;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Json;
+using Scalar.AspNetCore;
 using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -78,6 +79,8 @@ try
     app.UseBlazorFrameworkFiles();
     app.UseStaticFiles();
     app.MapOpenApi();
+    app.MapOpenApi("/openapi");
+    app.MapScalarApiReference();
     app.MapWorkItemsEndpoints();
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
