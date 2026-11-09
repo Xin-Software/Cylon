@@ -123,23 +123,19 @@ Update further directly affected concepts only when their existing claims become
 
 - [x] Document plan rules, revised dependency boundaries, inherited identity, and persistence limitations.
 - [x] Record focused tests, complete solution tests, build results, and remaining limitations.
-- [x] Obtain independent PASS review in an isolated worktree before integration.
+- [ ] Obtain independent PASS review of the merged feature diff in an isolated worktree.
 
 Verification:
 
-- `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj`: passed, 539 tests.
-- `dotnet test Cylon.slnx`: passed, 705 tests across domain (539), application (146), and API (20).
-- `dotnet build Cylon.slnx`: succeeded with 0 warnings and 0 errors.
-- Independent code review: PASS at `4d4d4f9` in a separate, read-only review worktree.
-- The review worktree was removed. The implementation worktree remains.
-- Durable plan storage and linked work-item persistence remain outside this domain-only change.
+- [x] `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj`: passed, 539 tests.
+- [x] `dotnet test Cylon.slnx`: passed, 707 tests (539 domain, 148 application, 20 API).
+- [x] `dotnet build Cylon.slnx`: succeeded with 0 warnings and 0 errors.
+- [ ] Independent review reports PASS against the approved plan and current `main`.
 
-Verification:
-
-- [ ] `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj`
-- [ ] `dotnet test Cylon.slnx`
-- [ ] `dotnet build Cylon.slnx`
-- [ ] Independent review reports PASS against the approved plan.
+The feature branch merged `main` at `5922bff` without conflicts.
+The merge preserved all EF Core migration changes.
+The prior review covered the pre-merge diff and does not satisfy this review.
+Durable plan storage and linked work-item persistence remain outside this domain-only change.
 
 ## Final Checkpoint
 
