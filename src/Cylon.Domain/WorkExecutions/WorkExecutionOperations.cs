@@ -28,8 +28,9 @@ public static class WorkExecutionOperations
         if (supplied.Any(dependency => dependency is null)
             || supplied.Length != declared.Length
             || supplied.Select(dependency => dependency.Id).Distinct().Count() != supplied.Length
-            || supplied.Any(dependency => !declared.Contains(dependency.Id) || dependency.Status != WorkItemStatus.Done))
-            return Error.Validation("Every declared dependency must be supplied exactly once and must be done.")
+            || supplied.Any(dependency => !declared.Contains(dependency.Id)
+                || dependency.Status != WorkItemStatus.Done || dependency.PlanId != item.PlanId))
+            return Error.Validation("Every declared dependency must be supplied exactly once, be done, and belong to the same plan.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         if (item.AttemptCount == int.MaxValue)
             return Error.Validation("The attempt count cannot be increased further.")

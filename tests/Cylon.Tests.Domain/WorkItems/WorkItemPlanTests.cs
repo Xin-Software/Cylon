@@ -4,6 +4,7 @@ using Cylon.Domain.Plans;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
+using Cylon.Domain.WorkReviews;
 using Xin.Libs.Results;
 
 namespace Cylon.Tests.Domain.WorkItems;
@@ -107,9 +108,95 @@ public class WorkItemPlanTests
         Assert.Equal(before, JsonSerializer.Serialize(dependent));
     }
 
+    [Fact]
+    public void StartExecution_RejectsCrossPlanPrerequisiteSnapshotsAtomically()
+    {
+        var planA = PlanId(1);
+        var item = NewItem(1, planA, [ItemId(2)], WorkItemStatus.Ready);
+        var dependency = NewItem(2, PlanId(2), status: WorkItemStatus.Done);
+        var actor = WorkActor.New(Context.ActorId, WorkActorKind.Human, "Executor", null, 1, true)
+            .ToValueOrThrow();
+        var before = JsonSerializer.Serialize(item);
+
+        var result = item.StartExecution(actor, [dependency], null, null, Context);
+
+        Assert.True(result.IsFailure);
+        Assert.Null(result.Value.Item1);
+        Assert.Null(result.Value.Item2);
+        Assert.Null(result.Value.Item3);
+        Assert.Equal(before, JsonSerializer.Serialize(item));
+    }
+
+    [Fact]
+    public void Decompose_InheritsPlanIdentityIntoNestedChildrenAndEvents()
+    {
+        var parent = NewItem(1, PlanId(1));
+        var hierarchy = WorkItemHierarchySnapshot.Create([parent], [parent.Id]).ToValueOrThrow();
+        WorkItemChildSpecification[] children =
+        [
+            new(ItemId(2), parent.Id, "Child", "Description", WorkItemKind.General, [], []),
+            new(ItemId(3), ItemId(2), "Nested", "Description", WorkItemKind.General, [], [])
+        ];
+
+        var (_, created, events) = parent.Decompose(children, hierarchy, Context).ToValueOrThrow();
+
+        Assert.All(created, item => Assert.Equal(parent.PlanId, item.PlanId));
+        var decomposition = Assert.IsType<WorkItemDecomposed>(events[0]);
+        Assert.All(decomposition.Children, item => Assert.Equal(parent.PlanId, item.PlanId));
+        Assert.All(events.Skip(1).Cast<WorkItemCreated>(),
+            createdEvent => Assert.Equal(parent.PlanId, createdEvent.PlanId));
+    }
+
+    [Fact]
+    public void Decompose_RejectsHierarchyPlanMismatchWithoutChangingParent()
+    {
+        var parent = NewItem(1, PlanId(1));
+        var mismatched = NewItem(1, PlanId(2));
+        var hierarchy = WorkItemHierarchySnapshot.Create([mismatched], [mismatched.Id]).ToValueOrThrow();
+        var child = new WorkItemChildSpecification(
+            ItemId(2), parent.Id, "Child", "Description", WorkItemKind.General, [], []);
+        var before = JsonSerializer.Serialize(parent);
+
+        var result = parent.Decompose([child], hierarchy, Context);
+
+        Assert.True(result.IsFailure);
+        Assert.Null(result.Value.Item1);
+        Assert.Null(result.Value.Item2);
+        Assert.Null(result.Value.Item3);
+        Assert.Equal(before, JsonSerializer.Serialize(parent));
+    }
+
+    [Fact]
+    public void RecoveryDecomposition_InheritsPlanIdentityIntoChildrenAndAuditSnapshots()
+    {
+        var planId = PlanId(1);
+        var parent = WorkItem.New(ItemId(1), null, "Parent", "Description", 1,
+            WorkItemStatus.Ready, WorkItemKind.General, [], [], Context.Now.AddDays(-1), null, null, 0,
+            planId).ToValueOrThrow();
+        var actor = WorkActor.New(Context.ActorId, WorkActorKind.Human, "Reviewer", null, 1, true)
+            .ToValueOrThrow();
+        var (_, execution, _) = parent.StartExecution(actor, [], null, null,
+            Context with { Now = Context.Now.AddMinutes(-2) }).ToValueOrThrow();
+        parent.CompleteExecution(execution, actor, WorkExecutionOutcome.Failed, "Failure",
+            Context with { Now = Context.Now.AddMinutes(-1) }).ToValueOrThrow();
+        var hierarchy = WorkItemHierarchySnapshot.Create([parent], [parent.Id]).ToValueOrThrow();
+        var child = new WorkItemChildSpecification(
+            ItemId(2), parent.Id, "Repair", "Description", WorkItemKind.General, [], []);
+
+        var (_, _, children, events) = parent.ReviewFailedExecutionAndDecompose(
+            execution, actor, "Cause", "Repair the cause", "The repair is known", true,
+            [child], hierarchy, Context).ToValueOrThrow();
+
+        Assert.Equal(planId, Assert.Single(children).PlanId);
+        var decomposed = Assert.IsType<WorkItemDecomposed>(events[2]);
+        Assert.Equal(planId, Assert.Single(decomposed.Children).PlanId);
+        Assert.Equal(planId, Assert.IsType<WorkItemCreated>(events[3]).PlanId);
+    }
+
     private static WorkItem NewItem(
-        int id, PlanId? planId, WorkItemId[]? dependencies = null, WorkItemId? parentId = null) =>
-        WorkItem.New(ItemId(id), parentId, "Title", "Description", 1, WorkItemStatus.Backlog,
+        int id, PlanId? planId, WorkItemId[]? dependencies = null, WorkItemStatus status = WorkItemStatus.Backlog,
+        WorkItemId? parentId = null) =>
+        WorkItem.New(ItemId(id), parentId, "Title", "Description", 1, status,
             WorkItemKind.General, dependencies ?? [], [], Context.Now, null, null, 0, planId).ToValueOrThrow();
 
     private static PlanId PlanId(int value) => new(Guid.Parse(

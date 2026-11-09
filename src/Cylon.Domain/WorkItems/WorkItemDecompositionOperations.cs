@@ -31,7 +31,7 @@ public static class WorkItemDecompositionOperations
         {
             var result = WorkItem.New(child.Id, child.ParentId, child.Title, child.Description, 1,
                 WorkItemStatus.Backlog, child.Kind, child.Dependencies, child.VerificationCriteria,
-                context.Now, null, null, 0);
+                context.Now, null, null, 0, parent.PlanId);
             if (!result.IsSuccessGetValue(out var item))
                 return result.Error.ToFailureResult<(WorkItem, WorkItem[], Event[])>();
             created.Add(item);

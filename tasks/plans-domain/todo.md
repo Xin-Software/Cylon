@@ -96,11 +96,11 @@ Dependencies: Task 6a.
 
 Likely files: decomposition operations, child specifications, hierarchy validation, and decomposition tests.
 
-- [ ] Copy parent plan identity to every descendant created by decomposition.
-- [ ] Reject supplied hierarchy mismatches before any aggregate mutation.
-- [ ] Preserve valid same-plan dependencies and existing null-plan decomposition.
+- [x] Copy parent plan identity to every descendant created by decomposition.
+- [x] Reject supplied hierarchy mismatches before any aggregate mutation.
+- [x] Preserve valid same-plan dependencies and existing null-plan decomposition.
 
-Verification: Run focused decomposition and hierarchy tests.
+Verification: Focused decomposition and hierarchy tests passed within the 244-test graph, hierarchy, execution, and recovery run.
 
 ## Task 6c: Checking execution and recovery paths
 
@@ -108,11 +108,11 @@ Dependencies: Task 6b.
 
 Likely files: execution validation, recovery operations, execution tests, and recovery tests.
 
-- [ ] Reject cross-plan dependency snapshots during execution and recovery.
-- [ ] Inherit plan identity during automatic recovery decomposition.
-- [ ] Preserve atomic failure behavior and all existing execution and review lifecycle rules.
+- [x] Reject cross-plan dependency snapshots during execution and recovery.
+- [x] Inherit plan identity during automatic recovery decomposition.
+- [x] Preserve atomic failure behavior and all existing execution and review lifecycle rules.
 
-Verification: Run focused execution and recovery tests, then all domain tests.
+Verification: Focused graph, hierarchy, execution, and recovery tests passed, 244 passed. The full domain suite passed, 537 passed.
 
 ## Task 7: Documenting and reviewing the result
 
