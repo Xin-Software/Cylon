@@ -910,6 +910,161 @@ internal sealed class SqliteKnowledgeCorpusStore(
             hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null).ToResult());
     }
 
+    public Task<Result<KnowledgeRelationshipHistoryPage>> GetRelationshipHistoryAsync(
+        GetKnowledgeRelationshipHistoryQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsValidReference(query.Reference)
+            || !Enum.IsDefined(query.Direction)
+            || query.PageSize is < 1 or > 200)
+            return Task.FromResult(Error.Validation("Knowledge relationship history query values are invalid.")
+                .ToFailureResult<KnowledgeRelationshipHistoryPage>());
+
+        var snapshot = Snapshot();
+        var offset = 0;
+        if (query.ContinuationToken is not null)
+        {
+            if (!TryDecodeContinuation(query.ContinuationToken, out var tokenSnapshot, out offset))
+                return Task.FromResult(Error.Validation("The knowledge relationship history continuation token is invalid.")
+                    .ToFailureResult<KnowledgeRelationshipHistoryPage>());
+            if (tokenSnapshot != snapshot)
+                return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during relationship history enumeration.")
+                    .ToFailureResult<KnowledgeRelationshipHistoryPage>());
+        }
+
+        using var command = CreateCommand("""
+            SELECT edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                   evidence_location, context, anchor, original_target, resolved, archived_at
+            FROM knowledge_edge_history
+            WHERE (
+                ($direction = 'Outgoing' AND from_ref = $reference)
+                OR ($direction = 'Incoming' AND to_ref = $reference)
+                OR ($direction = 'Both' AND (from_ref = $reference OR to_ref = $reference))
+            )
+            AND ($relation IS NULL OR relation = $relation)
+            ORDER BY history_id DESC
+            LIMIT $limit OFFSET $offset
+            """);
+        command.Parameters.AddWithValue("$reference", query.Reference);
+        command.Parameters.AddWithValue("$direction", query.Direction.ToString());
+        command.Parameters.AddWithValue("$relation", (object?)query.Relation ?? DBNull.Value);
+        command.Parameters.AddWithValue("$limit", query.PageSize + 1);
+        command.Parameters.AddWithValue("$offset", offset);
+
+        var items = new List<KnowledgeRelationshipHistoryReadModel>();
+        var hasMore = false;
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                if (items.Count == query.PageSize)
+                {
+                    hasMore = true;
+                    break;
+                }
+                items.Add(new KnowledgeRelationshipHistoryReadModel(
+                    new KnowledgeRelationshipReadModel(
+                        Guid.Parse(reader.GetString(0)),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        reader.GetString(3),
+                        reader.GetString(4),
+                        reader.GetString(5),
+                        reader.GetInt32(6),
+                        reader.IsDBNull(7) ? null : reader.GetString(7),
+                        reader.GetString(8),
+                        reader.IsDBNull(9) ? null : reader.GetString(9),
+                        reader.IsDBNull(10) ? null : reader.GetString(10),
+                        reader.GetInt32(11) == 1),
+                    DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture)));
+            }
+        }
+        if (Snapshot() != snapshot)
+            return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during relationship history enumeration.")
+                .ToFailureResult<KnowledgeRelationshipHistoryPage>());
+
+        return Task.FromResult(new KnowledgeRelationshipHistoryPage(
+            items.ToArray(),
+            snapshot,
+            !hasMore,
+            hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null).ToResult());
+    }
+
+    public Task<Result<KnowledgeSourceImpactResponse>> GetSourceImpactAsync(
+        GetKnowledgeSourceImpactQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsValidReference(query.SourceReference)
+            || !query.SourceReference.StartsWith("source:", StringComparison.Ordinal)
+            || query.MaxDepth is < 0 or > 8)
+            return Task.FromResult(Error.Validation("Knowledge source-impact query values are invalid.")
+                .ToFailureResult<KnowledgeSourceImpactResponse>());
+
+        const int maxResults = 500;
+        var snapshot = Snapshot();
+        var complete = true;
+        var directEvidence = ReadEdgesToTarget(query.SourceReference, "derived_from", maxResults + 1);
+        if (directEvidence.Count > maxResults)
+        {
+            directEvidence.RemoveRange(maxResults, directEvidence.Count - maxResults);
+            complete = false;
+        }
+        directEvidence.RemoveAll(edge => !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal));
+
+        var visited = directEvidence.Select(edge => edge.FromReference).ToHashSet(StringComparer.Ordinal);
+        var frontier = directEvidence
+            .GroupBy(edge => edge.FromReference, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => new[] { group.First() }, StringComparer.Ordinal);
+        var candidates = new List<KnowledgeSourceImpactCandidate>();
+        for (var depth = 1; depth <= query.MaxDepth && frontier.Count > 0 && complete; depth++)
+        {
+            var nextFrontier = new Dictionary<string, KnowledgeRelationshipReadModel[]>(StringComparer.Ordinal);
+            foreach (var (affectedReference, sourcePath) in frontier.OrderBy(item => item.Key, StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var incomingEdges = ReadEdgesToTarget(affectedReference, relation: null, maxResults + 1);
+                if (incomingEdges.Count > maxResults)
+                {
+                    incomingEdges.RemoveRange(maxResults, incomingEdges.Count - maxResults);
+                    complete = false;
+                }
+                foreach (var edge in incomingEdges)
+                {
+                    if (!edge.IsResolved
+                        || !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal)
+                        || !visited.Add(edge.FromReference))
+                        continue;
+
+                    var evidencePath = new[] { edge }.Concat(sourcePath).ToArray();
+                    candidates.Add(new KnowledgeSourceImpactCandidate(edge.FromReference, depth, evidencePath));
+                    nextFrontier.Add(edge.FromReference, evidencePath);
+                    if (candidates.Count == maxResults)
+                    {
+                        complete = false;
+                        break;
+                    }
+                }
+                if (!complete)
+                    break;
+            }
+            frontier = nextFrontier;
+        }
+
+        if (Snapshot() != snapshot)
+            return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during source-impact enumeration.")
+                .ToFailureResult<KnowledgeSourceImpactResponse>());
+        return Task.FromResult(new KnowledgeSourceImpactResponse(
+            query.SourceReference,
+            directEvidence.ToArray(),
+            candidates.ToArray(),
+            query.MaxDepth,
+            snapshot,
+            complete).ToResult());
+    }
+
     public Task<Result<KnowledgeRevisionPage>> GetHistoryAsync(
         string reference,
         CancellationToken cancellationToken = default)
@@ -1893,6 +2048,44 @@ internal sealed class SqliteKnowledgeCorpusStore(
         command.Parameters.AddWithValue("$reference", reference);
         var value = command.ExecuteScalar() as string;
         return value is null ? null : Guid.Parse(value);
+    }
+
+    private List<KnowledgeRelationshipReadModel> ReadEdgesToTarget(
+        string targetReference,
+        string? relation,
+        int limit)
+    {
+        using var command = CreateCommand("""
+            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                   evidence_location, context, anchor, original_target, resolved
+            FROM knowledge_edges
+            WHERE to_ref = $reference
+              AND ($relation IS NULL OR relation = $relation)
+            ORDER BY from_ref COLLATE BINARY, id COLLATE BINARY
+            LIMIT $limit
+            """);
+        command.Parameters.AddWithValue("$reference", targetReference);
+        command.Parameters.AddWithValue("$relation", (object?)relation ?? DBNull.Value);
+        command.Parameters.AddWithValue("$limit", limit);
+        using var reader = command.ExecuteReader();
+        var edges = new List<KnowledgeRelationshipReadModel>();
+        while (reader.Read())
+        {
+            edges.Add(new KnowledgeRelationshipReadModel(
+                Guid.Parse(reader.GetString(0)),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetString(5),
+                reader.GetInt32(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetInt32(11) == 1));
+        }
+        return edges;
     }
 
     private string[] ReadKnownReferences()

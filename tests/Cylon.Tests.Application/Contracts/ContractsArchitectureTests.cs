@@ -68,7 +68,8 @@ public sealed class ContractsArchitectureTests
             typeof(RecordFailedWorkReviewAndDecomposeCommand),
             typeof(ImportKnowledgeCommand), typeof(GetKnowledgeDocumentQuery),
             typeof(ListKnowledgeDocumentsQuery), typeof(SearchKnowledgeQuery),
-            typeof(GetKnowledgeRelationshipsQuery), typeof(GetKnowledgeHistoryQuery),
+            typeof(GetKnowledgeRelationshipsQuery), typeof(GetKnowledgeRelationshipHistoryQuery),
+            typeof(GetKnowledgeSourceImpactQuery), typeof(GetKnowledgeHistoryQuery),
             typeof(GetKnowledgePathQuery), typeof(GetKnowledgeSharedSourcesQuery),
             typeof(CreateKnowledgeConceptCommand), typeof(UpdateKnowledgeConceptCommand),
             typeof(MoveKnowledgeConceptCommand)

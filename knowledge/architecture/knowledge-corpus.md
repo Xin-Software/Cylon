@@ -42,6 +42,7 @@ sources:
 # Storage and browsing
 
 SQLite is the authoritative store for imported knowledge documents, revisions, relationships, source projections, embeddings, and indexing jobs.
+It uses WAL mode and a 30-second busy timeout.
 The importer reads the configured local `knowledge/` bundle.
 It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
 The projections do not change ownership of those repository files.
@@ -59,6 +60,8 @@ Moves preserve prior references as aliases and update current edge references.
 Bundle imports ignore old paths that now resolve through move aliases.
 Changed links to aliased paths resolve to the current document reference.
 Historical document reads resolve through those aliases.
+Historical relationship snapshots are queryable by reference and direction.
+Source-impact queries return direct source evidence and bounded downstream paths.
 
 # Local semantic retrieval
 
@@ -91,7 +94,6 @@ Retrieval scores indicate similarity, not factual confidence.
 
 # Current implementation limits
 
-Historical relationship snapshots are stored in SQLite, but no API query exposes them.
 The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.

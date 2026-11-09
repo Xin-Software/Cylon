@@ -185,6 +185,63 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task SourceImpact_ReturnsDirectEvidenceAndBoundedDownstreamPaths()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-impact-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "direct.md"),
+                "---\ntitle: Direct\nresource: source:src/Example.cs\n---\n# Direct\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "candidate.md"),
+                "---\ntitle: Candidate\n---\n# Candidate\n[Direct](direct.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+            var incoming = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:direct", KnowledgeRelationshipDirection.Incoming));
+            Assert.Contains(incoming.Value!.Items, edge =>
+                edge.FromReference == "concept:candidate"
+                && edge.ToReference == "concept:direct"
+                && edge.IsResolved);
+            var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:direct"));
+            Assert.Contains(
+                outgoing.Value!.Items,
+                edge => edge.ToReference == "source:src/Example.cs" && edge.Relation == "derived_from");
+
+            var impact = await queries.GetAsync<GetKnowledgeSourceImpactQuery, KnowledgeSourceImpactResponse>(
+                new GetKnowledgeSourceImpactQuery("source:src/Example.cs", MaxDepth: 1));
+
+            Assert.True(impact.IsSuccess, impact.Error?.ToString());
+            Assert.Equal(
+                "concept:direct",
+                Assert.Single(impact.Value!.DirectEvidence).FromReference);
+            var candidate = Assert.Single(impact.Value.DownstreamCandidates);
+            Assert.Equal("concept:candidate", candidate.Reference);
+            Assert.Equal(1, candidate.Depth);
+            Assert.Equal(
+                ["concept:candidate", "concept:direct"],
+                candidate.EvidencePath.Select(edge => edge.FromReference));
+            Assert.Equal(
+                ["concept:direct", "source:src/Example.cs"],
+                candidate.EvidencePath.Select(edge => edge.ToReference));
+            Assert.True(impact.Value.IsComplete);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ConceptWrite_RollsBackDocumentHistoryAuditAndIndexingTogether()
     {
         using var database = new SqliteTestDatabase();
@@ -805,6 +862,33 @@ public sealed class KnowledgeCorpusTests
             Assert.Equal("concept:linker", incomingEdge.FromReference);
             Assert.Equal("concept:other/origin", incomingEdge.ToReference);
             Assert.True(incomingEdge.IsResolved);
+
+            var historyFirst = await queries.GetAsync<GetKnowledgeRelationshipHistoryQuery, KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1));
+            Assert.True(historyFirst.IsSuccess, historyFirst.Error?.ToString());
+            Assert.NotNull(historyFirst.Value!.ContinuationToken);
+            var historySecond = await queries.GetAsync<GetKnowledgeRelationshipHistoryQuery, KnowledgeRelationshipHistoryPage>(
+                new GetKnowledgeRelationshipHistoryQuery(
+                    "concept:nested/origin",
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 1,
+                    ContinuationToken: historyFirst.Value.ContinuationToken));
+            Assert.True(historySecond.IsSuccess, historySecond.Error?.ToString());
+            Assert.Equal(historyFirst.Value.Snapshot, historySecond.Value!.Snapshot);
+            var historicalEdges = historyFirst.Value.Items
+                .Concat(historySecond.Value.Items)
+                .Select(item => item.Relationship)
+                .ToArray();
+            Assert.Equal(2, historicalEdges.Length);
+            Assert.Contains(historicalEdges, item =>
+                item.FromReference == "concept:nested/origin"
+                && item.ToReference == "concept:nested/target");
+            Assert.Contains(historicalEdges, item =>
+                item.FromReference == "concept:linker"
+                && item.ToReference == "concept:nested/origin");
 
             using var connection = new SqliteConnection($"Data Source={database.Path}");
             connection.Open();

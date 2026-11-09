@@ -36,6 +36,8 @@ Agents can use browsing, literal search, or relationship queries when semantic i
 | Method and path | Purpose |
 |---|---|
 | `POST /api/knowledge/relationships/query` | Read incoming, outgoing, or bidirectional edges. |
+| `POST /api/knowledge/relationships/history` | Read archived relationship evidence by endpoint and direction. |
+| `POST /api/knowledge/relationships/source-impact` | Find direct source evidence and bounded downstream review candidates. |
 | `POST /api/knowledge/relationships/path` | Find a shortest evidence-bound path with a bounded depth. |
 | `POST /api/knowledge/relationships/shared-sources` | Find other concepts that cite the same source. |
 
@@ -43,6 +45,10 @@ The relationship query accepts `reference`, `direction`, `relation`, `pageSize`,
 The path query accepts `fromReference`, `toReference`, `direction`, `relation`, and `maxDepth`.
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
 Relationship responses preserve the supporting evidence reference and revision.
+Relationship-history pages include the archive time and use snapshot-bound continuation tokens.
+Source-impact queries accept a source reference and `maxDepth` from zero to eight.
+Source-impact responses separate direct evidence from downstream candidates and include each candidate's evidence path.
+They report partial results when traversal reaches its 500-result bound.
 
 ## Concept writes
 
@@ -80,4 +86,4 @@ Import and non-semantic retrieval remain available when the model is unavailable
 Knowledge concepts and approved Markdown source projections are searchable.
 Source-code references remain links to repository files, not copied source documents.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
-Historical relationship snapshots are stored, but the API does not expose a history query for them.
+Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.

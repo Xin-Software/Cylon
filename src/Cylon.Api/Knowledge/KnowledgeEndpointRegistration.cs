@@ -32,6 +32,12 @@ internal static class KnowledgeEndpointRegistration
         group.MapPost("/relationships/query", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipsAsync)
             .WithName("GetKnowledgeRelationships")
             .Produces<KnowledgeRelationshipPage>();
+        group.MapPost("/relationships/history", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipHistoryAsync)
+            .WithName("GetKnowledgeRelationshipHistory")
+            .Produces<KnowledgeRelationshipHistoryPage>();
+        group.MapPost("/relationships/source-impact", (Delegate)(Func<HttpContext, Task<IResult>>)SourceImpactAsync)
+            .WithName("GetKnowledgeSourceImpact")
+            .Produces<KnowledgeSourceImpactResponse>();
         group.MapPost("/relationships/path", (Delegate)(Func<HttpContext, Task<IResult>>)PathAsync)
             .WithName("GetKnowledgePath")
             .Produces<KnowledgePathResponse>();
@@ -193,6 +199,32 @@ internal static class KnowledgeEndpointRegistration
             return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON relationship query is required."));
         var result = await context.RequestServices.GetRequiredService<IQueryBus>()
             .GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(query, context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> RelationshipHistoryAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<GetKnowledgeRelationshipHistoryQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON relationship history query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeRelationshipHistoryQuery, KnowledgeRelationshipHistoryPage>(
+                query,
+                context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> SourceImpactAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<GetKnowledgeSourceImpactQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON source-impact query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeSourceImpactQuery, KnowledgeSourceImpactResponse>(query, context.RequestAborted);
         return result.IsSuccess
             ? TypedResults.Ok(result.Value)
             : KnowledgeApiProblems.FromError(context, result.Error);

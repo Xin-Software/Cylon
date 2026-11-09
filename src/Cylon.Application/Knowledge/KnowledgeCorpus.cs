@@ -95,6 +95,14 @@ public interface IKnowledgeCorpusStore
         GetKnowledgeRelationshipsQuery query,
         CancellationToken cancellationToken = default);
 
+    Task<Result<KnowledgeRelationshipHistoryPage>> GetRelationshipHistoryAsync(
+        GetKnowledgeRelationshipHistoryQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeSourceImpactResponse>> GetSourceImpactAsync(
+        GetKnowledgeSourceImpactQuery query,
+        CancellationToken cancellationToken = default);
+
     Task<Result<KnowledgePathResponse>> GetPathAsync(
         GetKnowledgePathQuery query,
         CancellationToken cancellationToken = default);

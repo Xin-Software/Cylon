@@ -110,6 +110,22 @@ public sealed class KnowledgeApiTests
         using var sharedSources = await client.SendAsync(sharedSourcesRequest);
         Assert.Equal(HttpStatusCode.OK, sharedSources.StatusCode);
 
+        using var relationshipHistoryRequest = AgentPost(
+            "/api/knowledge/relationships/history",
+            """{"reference":"concept:domain/work-item-versioning","direction":"both","pageSize":10}""");
+        using var relationshipHistory = await client.SendAsync(relationshipHistoryRequest);
+        Assert.Equal(HttpStatusCode.OK, relationshipHistory.StatusCode);
+
+        using var sourceImpactRequest = AgentPost(
+            "/api/knowledge/relationships/source-impact",
+            """{"sourceReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","maxDepth":0}""");
+        using var sourceImpact = await client.SendAsync(sourceImpactRequest);
+        Assert.Equal(HttpStatusCode.OK, sourceImpact.StatusCode);
+        using var sourceImpactJson = await JsonDocument.ParseAsync(await sourceImpact.Content.ReadAsStreamAsync());
+        Assert.Contains(
+            sourceImpactJson.RootElement.GetProperty("directEvidence").EnumerateArray(),
+            edge => edge.GetProperty("fromReference").GetString() == "concept:domain/work-item-versioning");
+
         using var historicalRead = await client.GetAsync(
             "/api/knowledge/documents/by-reference/revisions?reference=concept%3Adomain%2Fwork-item-versioning");
         Assert.Equal(HttpStatusCode.OK, historicalRead.StatusCode);

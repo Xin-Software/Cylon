@@ -36,6 +36,17 @@ public sealed record GetKnowledgeRelationshipsQuery(
     int PageSize = 50,
     string? ContinuationToken = null) : IQuery<KnowledgeRelationshipPage>;
 
+public sealed record GetKnowledgeRelationshipHistoryQuery(
+    string Reference,
+    KnowledgeRelationshipDirection Direction = KnowledgeRelationshipDirection.Both,
+    string? Relation = null,
+    int PageSize = 50,
+    string? ContinuationToken = null) : IQuery<KnowledgeRelationshipHistoryPage>;
+
+public sealed record GetKnowledgeSourceImpactQuery(
+    string SourceReference,
+    int MaxDepth = 0) : IQuery<KnowledgeSourceImpactResponse>;
+
 public sealed record GetKnowledgePathQuery(
     string FromReference,
     string ToReference,
@@ -172,6 +183,16 @@ public sealed record KnowledgeRelationshipPage(
     bool IsComplete,
     string? ContinuationToken);
 
+public sealed record KnowledgeRelationshipHistoryPage(
+    KnowledgeRelationshipHistoryReadModel[] Items,
+    long Snapshot,
+    bool IsComplete,
+    string? ContinuationToken);
+
+public sealed record KnowledgeRelationshipHistoryReadModel(
+    KnowledgeRelationshipReadModel Relationship,
+    DateTimeOffset ArchivedAt);
+
 public sealed record KnowledgeRelationshipReadModel(
     Guid Id,
     string FromReference,
@@ -185,6 +206,19 @@ public sealed record KnowledgeRelationshipReadModel(
     string? Anchor,
     string? OriginalTarget,
     bool IsResolved);
+
+public sealed record KnowledgeSourceImpactResponse(
+    string SourceReference,
+    KnowledgeRelationshipReadModel[] DirectEvidence,
+    KnowledgeSourceImpactCandidate[] DownstreamCandidates,
+    int MaxDepth,
+    long Snapshot,
+    bool IsComplete);
+
+public sealed record KnowledgeSourceImpactCandidate(
+    string Reference,
+    int Depth,
+    KnowledgeRelationshipReadModel[] EvidencePath);
 
 public sealed record KnowledgeRevisionPage(KnowledgeRevisionReadModel[] Items);
 
