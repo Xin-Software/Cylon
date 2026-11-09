@@ -33,6 +33,13 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         {
             throw;
         }
+        catch (BadHttpRequestException)
+        {
+            buffer.SetLength(0);
+            buffer.Position = 0;
+            context.Response.StatusCode = 400;
+            await WriteProblemAsync(context, 400, "invalid_request", "The request is invalid.");
+        }
         catch
         {
             buffer.SetLength(0);

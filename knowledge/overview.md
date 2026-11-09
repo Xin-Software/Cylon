@@ -32,12 +32,12 @@ The evidence is as follows:
 
 # Maturity
 
-* The repository has no commits on `main`.
-* Only `Cylon.Domain` and the two `libs/` projects contain real code.
-* `Cylon.Application` and `Cylon.Application.Contracts` contain only a template `Class1`.
-* `Cylon.Infrastructure` contains no source files.
+* `Cylon.Domain` contains work item, actor, and execution aggregates.
+* `Cylon.Application` and `Cylon.Infrastructure` implement work item commands, queries, SQLite persistence, and audit logging.
+* `Cylon.Api` exposes the local work item HTTP API.
+* `Cylon.Application.Contracts` remains a placeholder project.
 * `docs/` contains the [work item auditing contract](../docs/work-item-auditing.md).
-* One test project exists: `Cylon.Tests.Domain`.
+* `tests/` contains domain, application, and API test projects.
 
 # Layout
 

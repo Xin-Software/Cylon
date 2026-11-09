@@ -19,6 +19,12 @@ sources:
   - id: infrastructure-csproj
     resource: ../../src/Cylon.Infrastructure/Cylon.Infrastructure.csproj
     title: Cylon.Infrastructure project file
+  - id: api-csproj
+    resource: ../../src/Cylon.Api/Cylon.Api.csproj
+    title: Cylon.Api project file
+  - id: api-tests-csproj
+    resource: ../../tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj
+    title: Cylon.Tests.Api project file
 ---
 
 # Projects
@@ -34,8 +40,10 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Cylon.Application`            | `src/`   | Implemented  | Work item command handlers and audit contracts.          |
 | `Cylon.Application.Contracts`  | `src/`   | Placeholder  | Only a template `Class1`. Intended for DTOs and commands. |
 | `Cylon.Infrastructure`         | `src/`   | Implemented  | File-backed SQLite work item and audit persistence.        |
+| `Cylon.Api`                    | `src/`   | Implemented  | Loopback-only HTTP endpoints and OpenAPI.                 |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
+| `Cylon.Tests.Api`              | `tests/` | Implemented  | File-backed HTTP integration tests for the local API.     |
 
 The intended purpose of the placeholder projects is an inference from their names.
 
@@ -48,6 +56,8 @@ Cylon.Tests.Application ──► Cylon.Application ──► Cylon.Domain ─�
                                                            ├──────────────► Cylon.Domain
                                                            └──────────────► Xin.Libs.Framework
 Cylon.Tests.Domain ───────────────────────────────────────► Cylon.Domain
+Cylon.Api ──► Cylon.Application, Cylon.Domain, Cylon.Infrastructure, Xin.Libs.Framework
+Cylon.Tests.Api ──► Cylon.Api
 ```
 
 * `Cylon.Domain` references both libraries and the `FluentValidation` package.[^domain-csproj]
@@ -57,6 +67,8 @@ Cylon.Tests.Domain ────────────────────�
 * `Cylon.Infrastructure` references `Cylon.Application`, `Cylon.Domain`, and `Xin.Libs.Framework`.
 * `Cylon.Tests.Application` references the application, domain, and infrastructure projects.
 * The application tests reference `Microsoft.Extensions.DependencyInjection` to run the real framework command bus and middleware.
+* `Cylon.Api` registers application handlers, SQLite persistence, and explicit work item endpoints.
+* `Cylon.Tests.Api` uses `WebApplicationFactory` and isolated SQLite database files.
 
 # Global usings
 
@@ -66,3 +78,5 @@ Domain files do not need to import these namespaces.
 [^slnx]: Solution file
 [^domain-csproj]: Cylon.Domain project file
 [^framework-csproj]: Xin.Libs.Framework project file
+[^api-csproj]: Cylon.Api project file
+[^api-tests-csproj]: Cylon.Tests.Api project file

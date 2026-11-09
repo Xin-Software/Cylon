@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Http.Json;
 using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
-var ports = LocalApiConfiguration.GetPorts(builder.Configuration["urls"]);
+var ports = LocalApiConfiguration.GetPorts(builder.Configuration);
 builder.WebHost.ConfigureKestrel(options =>
 {
     foreach (var port in ports)

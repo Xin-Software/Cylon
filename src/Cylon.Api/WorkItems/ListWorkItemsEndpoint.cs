@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
 using Cylon.Application.WorkItems;
 using Cylon.Domain.WorkItems;
+using System.Text.Json.Nodes;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Contracts;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -15,38 +18,55 @@ internal static class ListWorkItemsEndpoint
             .Produces<PagedWorkItemsApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .WithOpenApi(operation =>
+            .AddOpenApiOperationTransformer((operation, _, _) =>
             {
-                operation.Parameters.Add(new Microsoft.OpenApi.Models.OpenApiParameter
+                operation.Parameters ??= [];
+                operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
                 {
                     Name = "page",
-                    In = Microsoft.OpenApi.Models.ParameterLocation.Query,
+                    In = Microsoft.OpenApi.ParameterLocation.Query,
                     Required = false,
-                    Schema = new Microsoft.OpenApi.Models.OpenApiSchema { Type = "integer", Default = 1 }
+                    Schema = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.Integer, Default = JsonNode.Parse("1") }
                 });
-                operation.Parameters.Add(new Microsoft.OpenApi.Models.OpenApiParameter
+                operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
                 {
                     Name = "pageSize",
-                    In = Microsoft.OpenApi.Models.ParameterLocation.Query,
+                    In = Microsoft.OpenApi.ParameterLocation.Query,
                     Required = false,
-                    Schema = new Microsoft.OpenApi.Models.OpenApiSchema { Type = "integer", Default = 25, Maximum = 100 }
+                    Schema = new Microsoft.OpenApi.OpenApiSchema
+                    {
+                        Type = Microsoft.OpenApi.JsonSchemaType.Integer,
+                        Default = JsonNode.Parse("25"),
+                        Maximum = "100"
+                    }
                 });
                 foreach (var filter in new[] { "status", "kind", "parentId" })
                 {
-                    operation.Parameters.Add(new Microsoft.OpenApi.Models.OpenApiParameter
+                    var schema = new Microsoft.OpenApi.OpenApiSchema
+                    {
+                        Type = Microsoft.OpenApi.JsonSchemaType.String
+                    };
+                    if (filter == "status")
+                        schema.Enum = Enum.GetNames<WorkItemStatus>()
+                            .Select(name => JsonValue.Create(JsonNamingPolicy.CamelCase.ConvertName(name))!)
+                            .ToArray();
+                    else if (filter == "kind")
+                        schema.Enum = Enum.GetNames<WorkItemKind>()
+                            .Select(name => JsonValue.Create(JsonNamingPolicy.CamelCase.ConvertName(name))!)
+                            .ToArray();
+                    else
+                        schema.Format = "uuid";
+
+                    operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
                     {
                         Name = filter,
-                        In = Microsoft.OpenApi.Models.ParameterLocation.Query,
+                        In = Microsoft.OpenApi.ParameterLocation.Query,
                         Required = false,
-                        Schema = new Microsoft.OpenApi.Models.OpenApiSchema
-                        {
-                            Type = filter == "parentId" ? "string" : "string",
-                            Format = filter == "parentId" ? "uuid" : null
-                        }
+                        Schema = schema
                     });
                 }
 
-                return operation;
+                return Task.CompletedTask;
             });
     }
 

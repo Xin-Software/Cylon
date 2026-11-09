@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Cylon.Application.Auditing;
-using Cylon.Domain.WorkActors;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cylon.Tests.Api;
@@ -162,7 +161,7 @@ public sealed class WorkItemApiTests
 
         using var scope = factory.Services.CreateScope();
         var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
-        Assert.Single(await auditLog.ReadAllAsync());
+        Assert.Equal(2, (await auditLog.ReadAllAsync()).Count);
     }
 
     [Fact]
@@ -224,6 +223,11 @@ public sealed class WorkItemApiTests
             "\"1\"");
         using var numericResponse = await client.SendAsync(numeric);
         await AssertProblemAsync(numericResponse, HttpStatusCode.BadRequest, "invalid_request");
+
+        using var nullCriterion = Mutation(HttpMethod.Put, $"{Root}/{id}/verification-criteria",
+            """{"verificationCriteria":[null]}""", "\"1\"");
+        using var nullCriterionResponse = await client.SendAsync(nullCriterion);
+        await AssertProblemAsync(nullCriterionResponse, HttpStatusCode.BadRequest, "invalid_request");
 
         using var set = Mutation(HttpMethod.Put, $"{Root}/{id}/verification-criteria",
             $$"""{"verificationCriteria":[{"id":"{{criterionId}}","description":"Check","verificationMethod":"manual"}]}""",
@@ -314,6 +318,26 @@ public sealed class WorkItemApiTests
         await AssertProblemAsync(formResponse, HttpStatusCode.UnsupportedMediaType, "json_required");
     }
 
+    [Theory]
+    [InlineData("ASPNETCORE_URLS", "http://0.0.0.0:5290", "HTTP loopback URLs")]
+    [InlineData("Kestrel__Endpoints__External__Url", "http://0.0.0.0:5291", "Kestrel endpoint overrides")]
+    public void HostConfiguration_RejectsNonLoopbackListeners(string key, string value, string error)
+    {
+        var oldValue = System.Environment.GetEnvironmentVariable(key);
+        try
+        {
+            System.Environment.SetEnvironmentVariable(key, value);
+            using var factory = new ApiFactory();
+            var exception = Record.Exception(() => factory.CreateClient());
+            Assert.NotNull(exception);
+            Assert.Contains(error, exception.ToString());
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(key, oldValue);
+        }
+    }
+
     [Fact]
     public async Task Requests_RejectUntrustedHostsMalformedJsonAndUnknownRoutes()
     {
@@ -366,16 +390,40 @@ public sealed class WorkItemApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         var routes = document.RootElement.GetProperty("paths");
-        var ready = routes.GetProperty($"{Root}/{{id}}").GetProperty("post");
+        var ready = routes.GetProperty($"{Root}/{{id}}/ready").GetProperty("post");
         var parameters = ready.GetProperty("parameters").EnumerateArray().ToArray();
-        Assert.Contains(parameters, parameter =>
+        var ifMatch = Assert.Single(parameters, parameter =>
             parameter.GetProperty("name").GetString() == "If-Match"
             && parameter.GetProperty("in").GetString() == "header"
             && parameter.GetProperty("required").GetBoolean());
+        Assert.Equal("^\\\"[1-9][0-9]*\\\"$", ifMatch.GetProperty("schema").GetProperty("pattern").GetString());
         var responses = ready.GetProperty("responses");
         Assert.True(responses.TryGetProperty("428", out _));
         Assert.True(responses.TryGetProperty("412", out _));
         Assert.True(responses.TryGetProperty("400", out _));
+        var problemSchema = responses.GetProperty("412")
+            .GetProperty("content")
+            .GetProperty("application/problem+json")
+            .GetProperty("schema")
+            .GetProperty("$ref")
+            .GetString()!;
+        var schemaName = problemSchema.Split('/')[^1];
+        var problemProperties = document.RootElement.GetProperty("components")
+            .GetProperty("schemas")
+            .GetProperty(schemaName)
+            .GetProperty("properties");
+        Assert.True(problemProperties.TryGetProperty("code", out _));
+        Assert.True(problemProperties.TryGetProperty("traceId", out _));
+        var listParameters = routes.GetProperty(Root).GetProperty("get")
+            .GetProperty("parameters").EnumerateArray().ToArray();
+        var pageSize = Assert.Single(listParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "pageSize");
+        Assert.Equal(100, pageSize.GetProperty("schema").GetProperty("maximum").GetInt32());
+        var status = Assert.Single(listParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "status");
+        Assert.Contains(
+            status.GetProperty("schema").GetProperty("enum").EnumerateArray(),
+            value => value.GetString() == "ready");
         Assert.True(routes.TryGetProperty(Root, out _));
         Assert.True(routes.TryGetProperty($"{Root}/{{id}}/ready", out _));
         Assert.True(routes.TryGetProperty($"{Root}/{{id}}/cancel", out _));
@@ -395,8 +443,8 @@ public sealed class WorkItemApiTests
             using (var firstClient = firstFactory.CreateClient())
             {
                 id = await CreateItemAsync(firstClient);
-                using var scope = firstFactory.Services.CreateScope();
-                var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
+                using var firstScope = firstFactory.Services.CreateScope();
+                var auditLog = firstScope.ServiceProvider.GetRequiredService<IAuditLog>();
                 Assert.Single(await auditLog.ReadAllAsync());
             }
 
@@ -404,8 +452,8 @@ public sealed class WorkItemApiTests
             using var reopenedClient = reopenedFactory.CreateClient();
             using var read = await reopenedClient.GetAsync($"{Root}/{id}");
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
-            using var scope = reopenedFactory.Services.CreateScope();
-            var reopenedAuditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
+            using var reopenedScope = reopenedFactory.Services.CreateScope();
+            var reopenedAuditLog = reopenedScope.ServiceProvider.GetRequiredService<IAuditLog>();
             Assert.Single(await reopenedAuditLog.ReadAllAsync());
         }
         finally

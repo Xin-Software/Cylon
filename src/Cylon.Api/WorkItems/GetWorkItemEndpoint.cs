@@ -1,6 +1,7 @@
 using Cylon.Application.WorkItems;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -14,18 +15,23 @@ internal static class GetWorkItemEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .WithOpenApi(operation =>
+            .AddOpenApiOperationTransformer((operation, _, _) =>
             {
-                operation.Responses["200"].Headers["ETag"] = new Microsoft.OpenApi.Models.OpenApiHeader
+                operation.Responses ??= [];
+                var response = operation.Responses.GetValueOrDefault("200") as Microsoft.OpenApi.OpenApiResponse
+                    ?? new Microsoft.OpenApi.OpenApiResponse { Description = "Success" };
+                response.Headers ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiHeader>();
+                operation.Responses["200"] = response;
+                response.Headers.Add("ETag", new Microsoft.OpenApi.OpenApiHeader
                 {
                     Description = "Quoted positive version of the returned work item.",
-                    Schema = new Microsoft.OpenApi.Models.OpenApiSchema
+                    Schema = new Microsoft.OpenApi.OpenApiSchema
                     {
-                        Type = "string",
+                        Type = Microsoft.OpenApi.JsonSchemaType.String,
                         Pattern = "^\\\"[1-9][0-9]*\\\"$"
                     }
-                };
-                return operation;
+                });
+                return Task.CompletedTask;
             });
     }
 

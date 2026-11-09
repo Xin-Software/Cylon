@@ -3,32 +3,37 @@ namespace Cylon.Api.WorkItems;
 internal static class IfMatchOpenApi
 {
     public static RouteHandlerBuilder DescribeIfMatch(this RouteHandlerBuilder endpoint) =>
-        endpoint.WithOpenApi(operation =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
         {
-            operation.Parameters.Add(new Microsoft.OpenApi.Models.OpenApiParameter
+            operation.Parameters ??= [];
+            operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
             {
                 Name = "If-Match",
-                In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+                In = Microsoft.OpenApi.ParameterLocation.Header,
                 Required = true,
                 Description = "One quoted, positive work item version.",
-                Schema = new Microsoft.OpenApi.Models.OpenApiSchema
+                Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
-                    Type = "string",
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
                     Pattern = "^\\\"[1-9][0-9]*\\\"$"
                 }
             });
-            operation.Parameters.Add(new Microsoft.OpenApi.Models.OpenApiParameter
+            operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
             {
                 Name = "X-Cylon-Client",
-                In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+                In = Microsoft.OpenApi.ParameterLocation.Header,
                 Required = true,
                 Description = "Selects local audit attribution, not an authenticated identity.",
-                Schema = new Microsoft.OpenApi.Models.OpenApiSchema
+                Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
-                    Type = "string",
-                    Enum = [System.Text.Json.JsonSerializer.SerializeToNode("browser"), System.Text.Json.JsonSerializer.SerializeToNode("agent")]
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Enum =
+                    [
+                        System.Text.Json.Nodes.JsonValue.Create("browser")!,
+                        System.Text.Json.Nodes.JsonValue.Create("agent")!
+                    ]
                 }
             });
-            return operation;
+            return Task.CompletedTask;
         });
 }

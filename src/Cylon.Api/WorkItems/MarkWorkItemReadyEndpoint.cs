@@ -2,6 +2,7 @@ using Cylon.Application.WorkItems;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -11,8 +12,10 @@ internal static class MarkWorkItemReadyEndpoint
     {
         group.MapPost("/{id}/ready", Handle)
             .WithName("MarkWorkItemReady")
+            .Accepts<ReadyWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
@@ -30,6 +33,8 @@ internal static class MarkWorkItemReadyEndpoint
             return problem;
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
+        if (await WorkItemEndpointSupport.ReadJsonAsync<ReadyWorkItemRequest>(context) is null)
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "An empty JSON object is required.");
 
         var command = new MarkWorkItemReadyCommand(
             new WorkItemId(id),
@@ -41,4 +46,6 @@ internal static class MarkWorkItemReadyEndpoint
 
         return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Value));
     }
+
+    private sealed record ReadyWorkItemRequest;
 }

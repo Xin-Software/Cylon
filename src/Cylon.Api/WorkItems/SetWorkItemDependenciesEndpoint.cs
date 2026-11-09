@@ -2,6 +2,7 @@ using Cylon.Application.WorkItems;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -14,6 +15,7 @@ internal static class SetWorkItemDependenciesEndpoint
             .Accepts<SetDependenciesRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")

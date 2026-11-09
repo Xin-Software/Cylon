@@ -13,8 +13,12 @@ internal static class LocalApiConfiguration
     private static readonly Guid DefaultAgentActorId =
         Guid.Parse("22222222-2222-4222-8222-222222222222");
 
-    public static int[] GetPorts(string? configuredUrls)
+    public static int[] GetPorts(IConfiguration configuration)
     {
+        if (configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
+            throw new InvalidOperationException("Kestrel endpoint overrides are not allowed.");
+
+        var configuredUrls = configuration["urls"];
         if (string.IsNullOrWhiteSpace(configuredUrls))
             return [5280];
 

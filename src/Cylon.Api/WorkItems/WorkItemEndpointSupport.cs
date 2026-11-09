@@ -97,13 +97,17 @@ internal static class WorkItemEndpointSupport
             && Enum.IsDefined(result);
     }
 
-    public static VerificationCriterion[] MapCriteria(VerificationCriterionRequest[] criteria) =>
-        criteria.Select(criterion => new VerificationCriterion
+    public static VerificationCriterion[] MapCriteria(VerificationCriterionRequest?[] criteria) =>
+        criteria.Select(criterion =>
         {
-            Id = new VerificationCriterionId(criterion.Id),
-            Description = criterion.Description ?? string.Empty,
-            VerificationMethod = criterion.VerificationMethod,
-            VerificationHint = criterion.VerificationHint
+            var value = criterion!;
+            return new VerificationCriterion
+            {
+                Id = new VerificationCriterionId(value.Id),
+                Description = value.Description ?? string.Empty,
+                VerificationMethod = value.VerificationMethod,
+                VerificationHint = value.VerificationHint
+            };
         }).ToArray();
 
     private static IResult InvalidPrecondition(HttpContext context) =>

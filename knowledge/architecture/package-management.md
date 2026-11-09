@@ -14,6 +14,9 @@ sources:
   - id: framework-csproj
     resource: ../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj
     title: Xin.Libs.Framework project file
+  - id: api-tests-csproj
+    resource: ../../tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj
+    title: Cylon.Tests.Api project file
 ---
 
 # Central package management
@@ -35,7 +38,7 @@ Library projects set explicit `Version` attributes on each package reference.[^f
 | `Microsoft.AspNetCore.Components.WebAssembly`      | 10.0.14 | No       |
 | `Microsoft.AspNetCore.Components.WebAssembly.Server` | 10.0.14 | No     |
 | `MudBlazor`                                        | 9.12.0  | No       |
-| `Microsoft.AspNetCore.OpenApi`                     | 10.0.14 | No       |
+| `Microsoft.AspNetCore.OpenApi`                     | 10.0.14 | Yes      |
 | `Scalar.AspNetCore`                                | 2.18.7  | No       |
 | `Microsoft.EntityFrameworkCore`                    | 10.0.14 | No       |
 | `Microsoft.EntityFrameworkCore.Sqlite`             | 10.0.14 | No       |
@@ -48,6 +51,7 @@ Library projects set explicit `Version` attributes on each package reference.[^f
 | `xunit`                      | 2.9.3   | Yes      |
 | `xunit.runner.visualstudio`  | 4.0.1   | Yes      |
 | `Microsoft.NET.Test.Sdk`     | 18.11.0 | Yes      |
+| `Microsoft.AspNetCore.Mvc.Testing` | 10.0.14 | Yes  |
 | `coverlet.collector`         | 10.1.0  | Yes      |
 | `Aspire.Hosting.Testing`     | 13.6.1  | No       |
 | `Microsoft.Playwright`       | 1.64.1  | No       |
@@ -56,16 +60,19 @@ Library projects set explicit `Version` attributes on each package reference.[^f
 | `Testcontainers`             | 4.14.0  | No       |
 | `Testcontainers.MsSql`       | 4.14.0  | No       |
 
-# Implied stack (inferred)
+# Confirmed and inferred stack
 
-The unused packages suggest a planned stack.
+The API uses built-in ASP.NET Core OpenAPI generation and file-backed SQLite.
+The test project uses `WebApplicationFactory` with xUnit.
+
+The following unused packages still suggest possible future work.
 This is an inference, not a documented decision.
 
-* A Blazor WebAssembly UI with MudBlazor components.
-* An ASP.NET Core API with OpenAPI and the Scalar API reference UI.
-* EF Core persistence with SQLite.
-* Aspire orchestration, Playwright end-to-end tests, and SQL Server Testcontainers.
+* Blazor WebAssembly with MudBlazor components.
+* Scalar API reference UI.
+* Aspire orchestration, Playwright browser tests, and SQL Server Testcontainers.
 
 [^src-props]: src/Directory.Packages.props
 [^tests-props]: tests/Directory.Packages.props
 [^framework-csproj]: Xin.Libs.Framework project file
+[^api-tests-csproj]: Cylon.Tests.Api project file

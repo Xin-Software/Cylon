@@ -19,6 +19,7 @@ It rejects wildcard, non-loopback, and DNS host names.
 The server reads `ASPNETCORE_URLS` and other URL overrides.
 Every configured URL must use HTTP and a loopback host.
 For example, `ASPNETCORE_URLS=http://localhost:5281` selects port 5281.
+The server rejects direct Kestrel endpoint overrides.
 The server does not redirect local HTTP to HTTPS.
 
 The default database path is `Data/work-items.sqlite`, relative to the process working directory.
@@ -54,7 +55,7 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 |---|---|---|
 | `POST /api/work-items` | Create an item. | 201, `{ "id": "..." }`, and a `Location` header. |
 | `GET /api/work-items/{id}` | Read one item. | 200 with the item and a quoted version `ETag`. |
-| `GET /api/work-items` | Read a page of items. | 200 with `Page`, `PageSize`, `TotalCount`, `UnfilteredTotalCount`, `TotalPages`, and `Items`. |
+| `GET /api/work-items` | Read a page of items. | 200 with `page`, `pageSize`, `totalCount`, `unfilteredTotalCount`, `totalPages`, and `items`. |
 | `POST /api/work-items/{id}/ready` | Mark an item ready. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/cancel` | Cancel an item. | 200, `{ "id": "..." }`. |
 | `PUT /api/work-items/{id}/dependencies` | Replace dependencies. | 200, `{ "id": "..." }`. |
@@ -77,8 +78,7 @@ Each child has a temporary `referenceId`, a `parentId`, a title, description, ki
 The server replaces each temporary child reference with a new item ID.
 Child parent and dependency references can point to the parent item or another child reference.
 
-The ready route has no request fields.
-Send an empty JSON object when the client requires a JSON body.
+The ready route accepts an empty JSON object.
 
 Example create request:
 

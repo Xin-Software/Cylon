@@ -1,0 +1,60 @@
+---
+type: Architecture Pattern
+title: Local HTTP API
+description: ASP.NET Core host, work item route registration, local request checks, and audit attribution.
+tags: [architecture, api, http, security, local]
+sources:
+  - id: program
+    resource: ../../src/Cylon.Api/Program.cs
+    title: API startup
+  - id: config
+    resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
+    title: Loopback binding and local configuration
+  - id: boundary
+    resource: ../../src/Cylon.Api/LocalApiBoundaryMiddleware.cs
+    title: Host, origin, content type, and error middleware
+  - id: routes
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
+    title: Explicit work item route registration
+  - id: docs
+    resource: ../../docs/local-work-item-api.md
+    title: Local API user documentation
+---
+
+# Host and routes
+
+`Cylon.Api` registers command and query handlers from `Cylon.Application`.
+It registers SQLite persistence and audit event handling.
+The API maps the work item feature explicitly.
+Each route has a separate endpoint file.
+OpenAPI remains available at `/openapi/v1.json`, including in Production.
+
+Kestrel listens on IPv4 and IPv6 loopback addresses.
+The host rejects configured URLs that do not use HTTP loopback hosts.
+It rejects direct Kestrel endpoint overrides.
+The request boundary accepts only `localhost` and literal loopback IP host names.
+It rejects non-loopback DNS names to prevent DNS rebinding through the `Host` header.
+
+# Mutation boundary
+
+Every mutation requires `X-Cylon-Client` with the exact value `browser` or `agent`.
+Every mutation requires a JSON content type.
+Browser mutations require a same-origin `Origin` header.
+Any supplied cross-origin header is rejected.
+The client label selects audit attribution and does not authenticate the caller.
+
+The server obtains mutation timestamps from `TimeProvider`.
+It chooses browser or agent actor IDs from configuration.
+The default IDs are stable and nonempty.
+The server does not seed actor records for these IDs.
+
+Existing-item mutation routes require one quoted positive integer `If-Match` value.
+The API maps missing, malformed, and stale preconditions to 428, 400, and 412.
+The command handler checks the version inside the transaction.
+
+# Error responses
+
+The API returns ProblemDetails with stable `code` and `traceId` fields.
+It maps typed validation, business-rule, missing-item, and concurrency errors.
+Unexpected exceptions return a generic 500 response without internal messages.
+Middleware normalizes binding errors and unmatched routes to the same ProblemDetails shape.

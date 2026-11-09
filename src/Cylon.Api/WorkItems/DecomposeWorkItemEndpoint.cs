@@ -2,6 +2,7 @@ using Cylon.Application.WorkItems;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -14,6 +15,7 @@ internal static class DecomposeWorkItemEndpoint
             .Accepts<DecomposeWorkItemRequest>("application/json")
             .Produces<WorkItemIdsApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
@@ -37,7 +39,8 @@ internal static class DecomposeWorkItemEndpoint
                 child is null
                 || child.ReferenceId == Guid.Empty
                 || child.Dependencies is null
-                || child.VerificationCriteria is null))
+                || child.VerificationCriteria is null
+                || child.VerificationCriteria.Any(criterion => criterion is null)))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "Complete child specifications are required.");
 
         var children = request.Children.Select(child => new WorkItemChildSpecification(
@@ -60,7 +63,7 @@ internal static class DecomposeWorkItemEndpoint
         return TypedResults.Ok(new WorkItemIdsApiResponse(ids.Select(childId => childId.Value).ToArray()));
     }
 
-    private sealed record DecomposeWorkItemRequest(ChildRequest?[]? Children);
+    private sealed record DecomposeWorkItemRequest(ChildRequest[]? Children);
 
     private sealed record ChildRequest(
         Guid ReferenceId,
@@ -69,5 +72,5 @@ internal static class DecomposeWorkItemEndpoint
         string? Description,
         WorkItemKind Kind,
         Guid[]? Dependencies,
-        VerificationCriterionRequest[]? VerificationCriteria);
+        VerificationCriterionRequest?[]? VerificationCriteria);
 }

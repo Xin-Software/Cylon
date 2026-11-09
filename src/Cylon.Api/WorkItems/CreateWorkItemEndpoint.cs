@@ -1,6 +1,7 @@
 using Cylon.Application.WorkItems;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -13,16 +14,22 @@ internal static class CreateWorkItemEndpoint
             .Accepts<CreateWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>(StatusCodes.Status201Created)
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .WithOpenApi(operation =>
+            .AddOpenApiOperationTransformer((operation, _, _) =>
             {
-                operation.Responses["201"].Headers["Location"] = new Microsoft.OpenApi.Models.OpenApiHeader
+                operation.Responses ??= [];
+                var response = operation.Responses.GetValueOrDefault("201") as Microsoft.OpenApi.OpenApiResponse
+                    ?? new Microsoft.OpenApi.OpenApiResponse { Description = "Created" };
+                response.Headers ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiHeader>();
+                operation.Responses["201"] = response;
+                response.Headers.Add("Location", new Microsoft.OpenApi.OpenApiHeader
                 {
                     Description = "Relative URI of the created work item.",
-                    Schema = new Microsoft.OpenApi.Models.OpenApiSchema { Type = "string", Format = "uri-reference" }
-                };
-                return operation;
+                    Schema = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.String, Format = "uri-reference" }
+                });
+                return Task.CompletedTask;
             });
     }
 

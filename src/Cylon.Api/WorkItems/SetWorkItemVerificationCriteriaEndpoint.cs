@@ -2,6 +2,7 @@ using Cylon.Application.WorkItems;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Api.WorkItems;
 
@@ -14,6 +15,7 @@ internal static class SetWorkItemVerificationCriteriaEndpoint
             .Accepts<SetVerificationCriteriaRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
@@ -33,7 +35,7 @@ internal static class SetWorkItemVerificationCriteriaEndpoint
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
 
         var request = await WorkItemEndpointSupport.ReadJsonAsync<SetVerificationCriteriaRequest>(context);
-        if (request?.VerificationCriteria is null)
+        if (request?.VerificationCriteria is null || request.VerificationCriteria.Any(criterion => criterion is null))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A verification criteria array is required.");
 
         var command = new SetWorkItemVerificationCriteriaCommand(
@@ -48,5 +50,5 @@ internal static class SetWorkItemVerificationCriteriaEndpoint
         return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Value));
     }
 
-    private sealed record SetVerificationCriteriaRequest(VerificationCriterionRequest[]? VerificationCriteria);
+    private sealed record SetVerificationCriteriaRequest(VerificationCriterionRequest?[]? VerificationCriteria);
 }
