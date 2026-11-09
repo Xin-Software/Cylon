@@ -10,7 +10,8 @@ internal static class LocalApiControlEndpoints
             return;
 
         app.MapGet("/_cylon/health", (HttpRequest request) =>
-            HasControlToken(request, controlToken) ? Results.Ok() : Results.Unauthorized());
+            HasControlToken(request, controlToken) ? Results.Ok() : Results.Unauthorized())
+            .ExcludeFromDescription();
         app.MapPost("/_cylon/shutdown", (
             HttpContext context,
             IHostApplicationLifetime applicationLifetime) =>
@@ -24,7 +25,7 @@ internal static class LocalApiControlEndpoints
                 return Task.CompletedTask;
             });
             return Results.Accepted();
-        });
+        }).ExcludeFromDescription();
     }
 
     private static bool HasControlToken(HttpRequest request, string controlToken)

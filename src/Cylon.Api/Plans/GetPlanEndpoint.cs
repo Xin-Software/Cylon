@@ -11,6 +11,8 @@ internal static class GetPlanEndpoint
     {
         group.MapGet("/{id}", Handle)
             .WithName("GetPlan")
+            .WithSummary("Get a plan")
+            .WithDescription("Read one plan by ID, including its checklist, status, content revision, and aggregate version. Use the returned ETag as If-Match for a later mutation.")
             .Produces<PlanApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")

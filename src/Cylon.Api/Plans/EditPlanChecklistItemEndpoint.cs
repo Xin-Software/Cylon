@@ -10,6 +10,8 @@ internal static class EditPlanChecklistItemEndpoint
     {
         group.MapPut("/{id}/checklist/{itemId}", Handle)
             .WithName("EditPlanChecklistItem")
+            .WithSummary("Edit a plan checklist item")
+            .WithDescription("Replace one checklist item's text at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<EditPlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }

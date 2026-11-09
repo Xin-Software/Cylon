@@ -10,6 +10,8 @@ internal static class SetPlanChecklistItemCheckedEndpoint
     {
         group.MapPut("/{id}/checklist/{itemId}/checked", Handle)
             .WithName("SetPlanChecklistItemChecked")
+            .WithSummary("Set a plan checklist item state")
+            .WithDescription("Set one checklist item's checked state at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<SetPlanChecklistItemCheckedRequest>("application/json")
             .DescribePlanMutation();
     }

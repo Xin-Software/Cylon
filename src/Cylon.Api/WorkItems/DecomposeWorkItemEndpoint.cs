@@ -10,6 +10,8 @@ internal static class DecomposeWorkItemEndpoint
     {
         group.MapPost("/{id}/decomposition", Handle)
             .WithName("DecomposeWorkItem")
+            .WithSummary("Decompose a work item")
+            .WithDescription("Create child work items from complete child specifications. Use temporary reference IDs for links between children, and supply the parent's current version in If-Match.")
             .Accepts<DecomposeWorkItemRequest>("application/json")
             .Produces<WorkItemIdsApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

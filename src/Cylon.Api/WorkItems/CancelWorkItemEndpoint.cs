@@ -10,6 +10,8 @@ internal static class CancelWorkItemEndpoint
     {
         group.MapPost("/{id}/cancel", Handle)
             .WithName("CancelWorkItem")
+            .WithSummary("Cancel a work item")
+            .WithDescription("Cancel a work item with the supplied reason. Supply its current version in If-Match to prevent a stale update.")
             .Accepts<CancelWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

@@ -10,6 +10,8 @@ internal static class SetWorkItemDependenciesEndpoint
     {
         group.MapPut("/{id}/dependencies", Handle)
             .WithName("SetWorkItemDependencies")
+            .WithSummary("Replace work item dependencies")
+            .WithDescription("Replace the work item's dependency IDs with the supplied array. Supply its current version in If-Match to prevent a stale update.")
             .Accepts<SetDependenciesRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

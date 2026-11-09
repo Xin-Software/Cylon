@@ -10,6 +10,8 @@ internal static class CreateWorkItemEndpoint
     {
         group.MapPost("/", Handle)
             .WithName("CreateWorkItem")
+            .WithSummary("Create a work item")
+            .WithDescription("Create a backlog work item from its title, description, and kind. The response includes the new ID and a Location header.")
             .Accepts<CreateWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>(StatusCodes.Status201Created)
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

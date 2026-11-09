@@ -10,6 +10,8 @@ internal static class SetPlanBodyEndpoint
     {
         group.MapPut("/{id}/body", Handle)
             .WithName("SetPlanBody")
+            .WithSummary("Set a plan body")
+            .WithDescription("Replace the plan body at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<SetPlanBodyRequest>("application/json")
             .DescribePlanMutation();
     }

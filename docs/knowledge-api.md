@@ -1,8 +1,10 @@
 # Knowledge API
 
 The local API exposes the SQLite knowledge corpus at `/api/knowledge`.
-Requests must pass the local API boundary and use an allowed client identity.
-The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
+The canonical OpenAPI document is available at `/openapi/v1.json`.
+It describes operation purpose, request and response schemas, query parameters, and ProblemDetails errors.
+Every POST or PUT request must include JSON content and `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+For audited writes, this header selects a configured actor; it does not authenticate the caller.
 
 ## Import and read
 
@@ -14,7 +16,13 @@ The `X-Cylon-Client` header selects a configured audit actor, but it does not au
 | `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
 
 The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
-It returns an `ETag` that contains the selected revision.
+`reference` is required.
+`revision`, `firstLine`, `lastLine`, and `continuationToken` are optional.
+The document list endpoint accepts optional `pathPrefix`, `pageSize`, and `continuationToken` query parameters.
+`pageSize` defaults to 50.
+The revision list endpoint requires the `reference` query parameter.
+`GET /api/knowledge/documents/by-reference` returns an `ETag` for the selected revision.
+The revision-list endpoint does not return this ETag.
 The response marks whether the returned Markdown is complete.
 Range responses include a continuation token bound to the document ID and revision.
 Pass `continuationToken` to read the next range from the same revision.
@@ -22,6 +30,8 @@ Pass `continuationToken` to read the next range from the same revision.
 ## Search and relationships
 
 `POST /api/knowledge/search` accepts a `SearchKnowledgeQuery` JSON body.
+The import endpoint requires a JSON object with an optional `confirm` field.
+The current import handler does not use the `confirm` value.
 `literal` mode searches exact text without embedding inference.
 `keyword` mode uses SQLite FTS5 and BM25 without embedding inference.
 `semantic` and `hybrid` modes use the configured local embedding model.

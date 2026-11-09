@@ -10,6 +10,8 @@ internal static class AgreePlanEndpoint
     {
         group.MapPost("/{id}/agreement", Handle)
             .WithName("AgreePlan")
+            .WithSummary("Agree to a plan")
+            .WithDescription("Record agreement to the supplied current content revision. The configured actor must exist, and If-Match must contain the current aggregate version.")
             .Accepts<AgreePlanRequest>("application/json")
             .DescribePlanMutation();
     }

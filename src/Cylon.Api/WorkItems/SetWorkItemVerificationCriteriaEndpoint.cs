@@ -10,6 +10,8 @@ internal static class SetWorkItemVerificationCriteriaEndpoint
     {
         group.MapPut("/{id}/verification-criteria", Handle)
             .WithName("SetWorkItemVerificationCriteria")
+            .WithSummary("Replace verification criteria")
+            .WithDescription("Replace all verification criteria for a work item. Supply its current version in If-Match to prevent a stale update.")
             .Accepts<SetVerificationCriteriaRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

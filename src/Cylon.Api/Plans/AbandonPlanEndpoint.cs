@@ -10,6 +10,8 @@ internal static class AbandonPlanEndpoint
     {
         group.MapPost("/{id}/abandon", Handle)
             .WithName("AbandonPlan")
+            .WithSummary("Abandon a plan")
+            .WithDescription("Abandon a plan at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<AbandonPlanRequest>("application/json")
             .DescribePlanMutation();
     }

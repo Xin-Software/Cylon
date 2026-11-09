@@ -10,6 +10,8 @@ internal static class ClosePlanEndpoint
     {
         group.MapPost("/{id}/close", Handle)
             .WithName("ClosePlan")
+            .WithSummary("Close a plan")
+            .WithDescription("Close a plan at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<ClosePlanRequest>("application/json")
             .DescribePlanMutation();
     }

@@ -14,6 +14,8 @@ internal static class ListWorkItemsEndpoint
     {
         group.MapGet("/", Handle)
             .WithName("ListWorkItems")
+            .WithSummary("List work items")
+            .WithDescription("Read a page of work items. Optional status, kind, and parentId filters narrow the results; page defaults to 1 and pageSize defaults to 25, with a maximum of 100.")
             .Produces<PagedWorkItemsApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")

@@ -85,7 +85,7 @@ try
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapLocalApiControlEndpoints(controlToken);
-    app.MapGet("/api/{**path}", () => Results.NotFound());
+    app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
     app.MapFallbackToFile("/plans", "index.html");

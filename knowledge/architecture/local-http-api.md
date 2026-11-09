@@ -45,6 +45,9 @@ sources:
 It registers SQLite persistence and audit event handling.
 The API maps the work item, knowledge, and plan features explicitly.
 Each route has a separate endpoint file.
+OpenAPI metadata describes each business operation's purpose, inputs, success response, and relevant ProblemDetails errors.
+The document excludes the optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
+This exclusion changes documentation only; it does not change route availability or behavior.
 The host maps Scalar at `/scalar` in Development and Production, including CLI launches.
 Scalar loads the canonical document from `/openapi/v1.json`.
 The host maps `/openapi` and `/openapi/v1.json` through `MapOpenApi` outside environment checks.
