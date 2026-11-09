@@ -43,10 +43,15 @@ The Plans page uses API page controls and a status filter.
 Only the latest page request can update plans, totals, errors, or loading state.
 Selecting a row loads its authoritative detail and quoted ETag.
 Only the current detail selection can update the editor, and Back invalidates pending detail loads.
+Read timeouts show an explicit error and retain the retry control.
+Page handlers do not request cancellation; generation guards ignore failures from superseded requests.
 Title, body, and checklist mutations send `X-Cylon-Client: browser`, `If-Match`, and `expectedRevision`.
 Each successful mutation reloads authoritative plan state and its ETag.
 Failed mutations retain current drafts.
 Stale-version failures require an explicit reload before users can retry.
 Closed and abandoned plans disable all mutation controls.
 Conflicts disable mutation controls until a successful explicit reload.
+Mutation timeouts and connection failures leave the outcome unknown and require a successful explicit reload.
+Failed post-mutation refreshes also lock mutations until an explicit reload succeeds.
+These failures retain drafts and clear the busy state, including when a reload times out.
 Page headings use semantic `h1` elements for navigation focus.

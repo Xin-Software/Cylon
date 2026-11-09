@@ -135,6 +135,11 @@
             _loads.TryApply(request, () =>
                 _error = "The API could not be reached. Check the local server and retry.");
         }
+        catch (OperationCanceledException)
+        {
+            _loads.TryApply(request, () =>
+                _error = "The API request timed out. Please retry.");
+        }
         finally
         {
             _loads.TryApply(request, () => _loading = false);

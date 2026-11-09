@@ -20,6 +20,12 @@ Plan changes use the current quoted ETag and content revision.
 The frontend reloads server state after each successful mutation.
 Failed requests preserve the current drafts.
 Stale-version conflicts require an explicit reload.
+Read timeouts show an error and a retry control.
+Save timeouts and connection failures can leave the change outcome unknown.
+These failures preserve drafts and disable further changes until an explicit reload succeeds.
+Failed refreshes after successful changes also require an explicit reload.
+Failed reloads preserve drafts and keep changes disabled.
+Successful explicit reloads replace drafts with the latest server values.
 
 Run the application with:
 

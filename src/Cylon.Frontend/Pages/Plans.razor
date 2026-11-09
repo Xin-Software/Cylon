@@ -186,6 +186,11 @@ else
             _listLoads.TryApply(request, () =>
                 _listError = "The API could not be reached. Check the local server and retry.");
         }
+        catch (OperationCanceledException)
+        {
+            _listLoads.TryApply(request, () =>
+                _listError = "The API request timed out. Please retry.");
+        }
         finally
         {
             _listLoads.TryApply(request, () => _loading = false);
@@ -235,6 +240,11 @@ else
         {
             _detailLoads.TryApply(request, () =>
                 _detailError = "The API could not be reached. Check the local server and retry.");
+        }
+        catch (OperationCanceledException)
+        {
+            _detailLoads.TryApply(request, () =>
+                _detailError = "The API request timed out. Please retry.");
         }
         finally
         {

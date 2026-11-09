@@ -219,26 +219,14 @@
         _error = null;
         _conflict = false;
         _success = null;
+        var mutationSucceeded = false;
 
         try
         {
             await mutation();
-        }
-        catch (CylonApiException exception)
-        {
-            ShowMutationError(exception);
-            _saving = false;
-            return;
-        }
-        catch (HttpRequestException)
-        {
-            _error = "The API could not be reached. Your unsaved input remains unchanged.";
-            _saving = false;
-            return;
-        }
+            mutationSucceeded = true;
+            _refreshRequired = true;
 
-        try
-        {
             var latest = await Api.GetPlanAsync(previousPlan.Id);
             _plan = latest.Value;
             _etag = latest.ETag;
@@ -254,18 +242,35 @@
             if (removedChecklistItemId is not null)
                 _checklistDrafts.Remove(removedChecklistItemId.Value);
 
+            _refreshRequired = false;
             _success = "Changes saved. The latest plan version is loaded.";
             await OnPlanUpdated.InvokeAsync(_plan);
         }
         catch (CylonApiException exception)
         {
-            _refreshRequired = true;
-            _error = $"The change succeeded, but the latest plan could not be loaded. Reload before editing again. {FormatError(exception)}";
+            if (mutationSucceeded)
+            {
+                _refreshRequired = true;
+                _error = $"The change succeeded, but the latest plan could not be loaded. Reload before editing again. {FormatError(exception)}";
+            }
+            else
+            {
+                ShowMutationError(exception);
+            }
         }
         catch (HttpRequestException)
         {
             _refreshRequired = true;
-            _error = "The change succeeded, but the latest plan could not be loaded. Reload before editing again.";
+            _error = mutationSucceeded
+                ? "The change succeeded, but the latest plan could not be loaded. Reload before editing again."
+                : "The connection failed. The change outcome is unknown. Your unsaved input remains unchanged. Reload before editing again.";
+        }
+        catch (OperationCanceledException)
+        {
+            _refreshRequired = true;
+            _error = mutationSucceeded
+                ? "The change succeeded, but loading the latest plan timed out. Your input remains unchanged. Reload before editing again."
+                : "The save request timed out. The change outcome is unknown. Your unsaved input remains unchanged. Reload before editing again.";
         }
         finally
         {
@@ -319,6 +324,10 @@
         catch (HttpRequestException)
         {
             _error = "The API could not be reached. Your current input remains unchanged.";
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Loading the latest plan timed out. Your current input remains unchanged. Retry the reload before editing again.";
         }
         finally
         {
