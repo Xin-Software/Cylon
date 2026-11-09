@@ -2,9 +2,83 @@
 
 ## Status
 
-The CLI currently implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
-The CLI is not packaged as a .NET tool.
+The CLI implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+The `Cylon.Cli` .NET tool package contains the CLI and the published API with its frontend.
 The API exposes optional token-verified readiness and shutdown routes when configured.
+
+## Requirements and platforms
+
+The tool requires the .NET 10 runtime with the ASP.NET Core shared framework.
+The package is framework-dependent and does not contain a runtime.
+The package does not target one runtime identifier.
+Git must be available on the `PATH`.
+
+The tool supports Linux and Windows.
+The Linux workflow was tested on 2026-11-09.
+The Windows workflow is not tested yet.
+
+## Installation
+
+The package is not published to a public feed.
+Build the package from the repository root:
+
+```sh
+dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg
+```
+
+Register the package folder as a NuGet source one time if it is not registered:
+
+```sh
+dotnet nuget add source ~/.nupkg --name local-nupkg
+```
+
+Install the tool for the current user:
+
+```sh
+dotnet tool install --global Cylon.Cli --version 0.1.0 --add-source ~/.nupkg
+```
+
+The tool command is `cylon`.
+To install a rebuilt package with the same version, uninstall the tool first.
+Then remove the `cylon.cli` folder from the NuGet global packages folder, and install again.
+The global packages folder is `~/.nuget/packages` by default.
+
+```sh
+dotnet tool uninstall --global Cylon.Cli
+```
+
+The tool runs outside the Cylon source checkout.
+The package contains the API in the `api/` folder beside the CLI.
+The API serves the frontend from its published `wwwroot` folder.
+
+## Storage and backup
+
+The database is `.cylon/work-items.sqlite` in the main checkout.
+Linked worktrees use the database of their main checkout.
+The `.cylon/` folder also contains the API state file and the start lock file.
+
+To make a backup, stop the API first:
+
+```sh
+cylon stop
+```
+
+Then copy `.cylon/work-items.sqlite` to a location outside the main checkout.
+Do not copy the database while the API runs.
+To restore a backup, stop the API and replace `.cylon/work-items.sqlite` with the copy.
+
+Removing the main checkout also removes the database.
+Make a backup before you remove or reclone the main checkout.
+
+## Security limits
+
+The API listens only on the IPv4 loopback address.
+The API has no caller authentication.
+All processes on the local machine can send requests to the API.
+The random control token protects only the health and shutdown routes.
+It does not authenticate work-item callers.
+Each API serves one repository for one OS user.
+Multi-user access and OS service management are out of scope.
 
 ## Repository scope
 
@@ -22,9 +96,9 @@ It lives in `.cylon/` in the main checkout.
 The `init` command adds `/.cylon/` to the repository's local Git exclude file.
 Git must not track the database or its SQLite sidecar files.
 The `init` command checks that Git ignores the database and sidecars.
-Agents in linked worktrees will access the database through the API.
+Agents in linked worktrees access the database through the API.
 Removing the main checkout also removes the database.
-The backup procedure remains an open decision.
+See [Storage and backup](#storage-and-backup) for the backup procedure.
 
 The API has no caller authentication.
 Other processes on the local machine can access it.
@@ -33,9 +107,8 @@ See [Local work item HTTP API](local-work-item-api.md) for the current security 
 
 ## Command status
 
-The CLI runs from build output and requires the .NET runtime.
-The API companion runs beside the CLI build output.
-The .NET tool package is not available yet.
+The installed tool starts the API from the `api/` folder in the tool package.
+A CLI build from source copies the API build output to the `api/` folder beside the CLI.
 The API control routes are implemented when `Cylon:Api:ControlToken` is non-empty.
 
 ```sh

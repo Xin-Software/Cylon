@@ -9,3 +9,5 @@
 * **Update**: The API host loads static web asset manifests in every environment. See [frontend](/architecture/frontend.md).
 * **Update**: The API exposes Scalar at `/scalar` and raw JSON at `/openapi` and `/openapi/v1.json` in every environment.
   See [local HTTP API](/architecture/local-http-api.md).
+* **Update**: `Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the published API under `tools/net10.0/any/api/`.
+  The frontend project fixes hosted publish placeholders. See [repository-local CLI](/architecture/repository-local-cli.md).

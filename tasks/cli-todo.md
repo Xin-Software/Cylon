@@ -73,7 +73,7 @@ Verify the work item API through the reported address.
 - `dotnet test Cylon.slnx` — passed, 792 tests: 539 Domain, 183 Application, 35 API, and 35 CLI.
 - The stop timeout process-level test runs on Linux only.
 
-The CLI and API still run from build output. .NET tool packaging remains Task 4 work.
+At Task 3 completion, the CLI and API ran from build output. Task 4 adds .NET tool packaging.
 
 **Dependencies:** Task 2.
 
@@ -82,12 +82,29 @@ The CLI and API still run from build output. .NET tool packaging remains Task 4 
 **Description:** Provide a supported installation path and complete user documentation.
 
 **Acceptance criteria:**
-- [ ] The CLI and API are packaged as a .NET tool for Linux and Windows. The tool requires the .NET runtime.
-- [ ] Users can run the CLI and its API outside the Cylon source checkout.
-- [ ] Documentation states platform, installation, storage, backup, and security limits.
-- [ ] A real multi-worktree workflow preserves data across API restarts.
+- [x] The CLI and API are packaged as a .NET tool for Linux and Windows. The tool requires the .NET runtime.
+- [x] Users can run the CLI and its API outside the Cylon source checkout.
+- [x] Documentation states platform, installation, storage, backup, and security limits.
+- [x] A real multi-worktree workflow preserves data across API restarts.
 
 **Verification:** Test installation and the documented workflow in a temporary repository.
 Run the complete solution test suite.
+
+**Verification evidence:**
+- `dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg` — created `Cylon.Cli.0.1.0.nupkg`.
+- The package contains `tools/net10.0/any/api/Cylon.Api.dll` and `api/wwwroot` with 165 `_framework` files.
+- The package has no apphost and no runtime-specific tool folder. `DotnetToolSettings.xml` uses the `dotnet` runner.
+- Hosted publish first kept `#[.{fingerprint}]` placeholders in `index.html`. A frontend project target fixes this.
+- `dotnet tool install Cylon.Cli --tool-path <temp>/tools --add-source ~/.nupkg --version 0.1.0` — passed.
+- A temporary Git repository outside the checkout had one commit and one linked worktree.
+- `cylon init` and `cylon start` passed in the main checkout. The API ran from the tool store `api/` folder.
+- `POST /api/work-items` with `X-Cylon-Client: agent` and JSON returned 201. Without the header, it returned 400.
+- `cylon status` in the linked worktree reported the same address.
+- `/`, `css/app.css`, and every script and style that `index.html` references returned 200.
+- A browser loaded `/work-items` and showed the created work item.
+- `cylon stop` in the linked worktree passed. `cylon start` again published a new address.
+- After the restart, the API listed the same work item. `cylon stop` passed, and no verification API process remained.
+- `dotnet test Cylon.slnx` — passed, 880 tests: 542 Domain, 220 Application, 54 API, 35 CLI, and 29 Frontend.
+- Windows was not tested.
 
 **Dependencies:** Tasks 1–3. The distribution design is approved.

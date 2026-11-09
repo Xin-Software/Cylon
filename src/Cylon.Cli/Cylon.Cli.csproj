@@ -5,11 +5,18 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>cylon</ToolCommandName>
+    <PackageId>Cylon.Cli</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Cylon contributors</Authors>
+    <Description>Repository-local Cylon CLI. It manages one shared work-item database and local API for each Git repository. Requires the .NET 10 runtime with ASP.NET Core.</Description>
+    <PackageTags>cylon;cli;git;work-items</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
-    <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <Target Name="CopyApiCompanion" AfterTargets="Build">
@@ -21,6 +28,14 @@
       SourceFiles="@(ApiCompanionFiles)"
       DestinationFiles="@(ApiCompanionFiles->'$(OutDir)api/%(RecursiveDir)%(Filename)%(Extension)')"
       SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- Build output uses source-tree static web assets, so the tool package needs the published API. -->
+  <Target Name="PublishApiCompanion" AfterTargets="Publish">
+    <MSBuild
+      Projects="../Cylon.Api/Cylon.Api.csproj"
+      Targets="Publish"
+      Properties="Configuration=$(Configuration);UseAppHost=false;PublishDir=$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(PublishDir), 'api'))" />
   </Target>
 
 </Project>

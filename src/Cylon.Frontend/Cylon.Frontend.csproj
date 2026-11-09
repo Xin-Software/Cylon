@@ -16,4 +16,19 @@
     <ProjectReference Include="../Cylon.Application.Contracts/Cylon.Application.Contracts.csproj" />
   </ItemGroup>
 
+  <!-- Hosted publish loads the build manifest, which hides the source HTML from the publish placeholder step. -->
+  <Target Name="CaptureHtmlAssetsForHostedPublish" AfterTargets="ResolveProjectStaticWebAssets">
+    <ItemGroup>
+      <_CylonSourceHtmlStaticWebAssets Include="@(StaticWebAsset)" Condition="'%(AssetKind)' != 'Build' and '%(Extension)' == '.html'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="IncludeHtmlAssetsForHostedPublish"
+          BeforeTargets="GenerateHtmlAssetPlaceholdersPublishStaticWebAssets"
+          Condition="'@(_HtmlStaticWebAssets)' == ''">
+    <ItemGroup>
+      <_HtmlStaticWebAssets Include="@(_CylonSourceHtmlStaticWebAssets)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -31,6 +31,15 @@ sources:
   - id: api-host
     resource: ../../src/Cylon.Api/Program.cs
     title: Local API host
+  - id: cli-project
+    resource: ../../src/Cylon.Cli/Cylon.Cli.csproj
+    title: CLI tool package and API companion targets
+  - id: frontend-project
+    resource: ../../src/Cylon.Frontend/Cylon.Frontend.csproj
+    title: Frontend hosted-publish placeholder fix
+  - id: user-guide
+    resource: ../../docs/repository-local-use.md
+    title: Repository-local use and installation
 ---
 
 # Implemented commands
@@ -84,10 +93,31 @@ It removes state only after confirming process exit or a changed process start t
 It preserves state when health, ownership, shutdown, or exit confirmation is uncertain.
 It preserves the shared database when the API stops.
 
-# Deferred commands and distribution
+# Tool distribution
 
-The CLI and API do not have .NET tool package metadata.
-The CLI currently runs from build output with its API companion.
+`Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the `cylon` command.[^cli-project]
+The package is framework-dependent and RID-agnostic under `tools/net10.0/any/`.
+It requires the .NET 10 runtime with ASP.NET Core.
+The `PublishApiCompanion` target runs after the CLI `Publish` target.
+It publishes `Cylon.Api` into `api/` in the CLI publish folder without an apphost.
+Tool packing globs the publish folder, so the package contains `tools/net10.0/any/api/`.
+The published API contains `wwwroot` with `_framework`, so it does not need the source tree.
+`ApiStarter` launches `api/Cylon.Api.dll` from `AppContext.BaseDirectory` with the API folder as the working directory.
+
+API build output is not packed.
+Its static web assets manifest points into the source tree.
+`dotnet build` still copies the API build output to `$(OutDir)api` through `CopyApiCompanion`.
+The CLI project reference to the API uses `Private="false"`.
+This keeps API content files out of the CLI output root.
+
+Hosted publish of `Cylon.Frontend` loads its build manifest in a separate project instance.[^frontend-project]
+That instance does not have the source HTML list for placeholder replacement.
+The frontend project captures source HTML assets after `ResolveProjectStaticWebAssets`.
+It supplies them to the publish placeholder step when the SDK list is empty.
+Without this, published `index.html` keeps `#[.{fingerprint}]` placeholders and the WebAssembly app does not start.
+
+Linux installation and the multi-worktree workflow were verified on 2026-11-09.
+Windows was not tested.
 
 ## Optional API control routes
 
@@ -101,3 +131,6 @@ Without a configured token, neither route is exposed.
 The control token manages lifecycle only. It does not authenticate work-item callers.
 
 Multi-user access and OS service management are out of scope.
+
+[^cli-project]: CLI tool package and API companion targets
+[^frontend-project]: Frontend hosted-publish placeholder fix

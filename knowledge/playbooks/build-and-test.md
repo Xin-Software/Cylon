@@ -38,9 +38,17 @@ Run all commands from the repository root.
    dotnet test Cylon.slnx --filter "FullyQualifiedName~WorkItemMutationTests"
    ```
 
+4. Pack the CLI as a .NET tool:
+
+   ```bash
+   dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg
+   ```
+
+   The package contains the published API under `tools/net10.0/any/api/`.
+
 # Expected result
 
-On 2026-11-09, `dotnet test Cylon.slnx` passed 761 tests across all test projects.
+On 2026-11-09, `dotnet test Cylon.slnx` passed 880 tests across all test projects.
 
 # Related
 
