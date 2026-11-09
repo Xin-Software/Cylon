@@ -21,13 +21,6 @@ internal sealed class SqliteDatabase
         }.ToString();
 
         using var connection = Open();
-        using (var journalModeCommand = connection.CreateCommand())
-        {
-            journalModeCommand.CommandText = "PRAGMA journal_mode = WAL";
-            var journalMode = Convert.ToString(journalModeCommand.ExecuteScalar());
-            if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The SQLite database must use WAL mode.");
-        }
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -277,6 +270,11 @@ internal sealed class SqliteDatabase
                 throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
+        using var journalModeCommand = connection.CreateCommand();
+        journalModeCommand.CommandText = "PRAGMA journal_mode = WAL";
+        var journalMode = Convert.ToString(journalModeCommand.ExecuteScalar());
+        if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The SQLite database must use WAL mode.");
     }
 
     internal string ConnectionString => _connectionString;
