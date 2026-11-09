@@ -1,0 +1,138 @@
+# Tasks: Plans Domain
+
+See [plan.md](./plan.md) for the approved design and implementation decisions.
+Keep tasks ordered by their explicit dependencies.
+Record exact verification results after each slice.
+
+## Task 1: Establishing plan creation
+
+Dependencies: None.
+
+Likely files: plan aggregate, typed identities, status, creation events, and creation tests.
+Keep this slice focused on creation and rehydration.
+
+- [x] Create valid draft plans with typed identities and deterministic timestamps.
+- [x] Validate state, agreement consistency, identity, revisions, and checklist integrity during rehydration.
+- [x] Emit a complete creation snapshot using `WorkDomainEvent`.
+
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanCreationTests` passed, 6 passed.
+
+## Task 2: Editing plan content
+
+Dependencies: Task 1.
+
+Likely files: plan state, content mutations, content events, and content tests.
+
+- [ ] Implement title and markdown body edits with expected-revision checks.
+- [ ] Increase content revision on changes; preserve no-op state and events.
+- [ ] Preserve event snapshots, deterministic timestamps, failure atomicity, and existing aggregate version conventions.
+
+Verification: Test stale revisions, invalid values, no-ops, repeated edits, and rehydrated edits.
+
+## Checkpoint: Content foundation
+
+- [ ] Focused creation and content tests pass.
+- [ ] The domain project builds without new warnings.
+
+## Task 3: Editing the ordered checklist
+
+Dependencies: Task 2.
+
+Likely files: checklist entry, checklist mutations, checklist events, and checklist tests.
+
+- [ ] Support adding, editing, removing, reordering, checking, and unchecking entries.
+- [ ] Permit human and agent contexts; reject missing, duplicate, or malformed entry IDs.
+- [ ] Enforce revision checks, immutable snapshots, no-op behavior, and atomic validation.
+
+Verification: Test every operation, invalid reorder permutations, stale revisions, and collection ownership.
+
+## Task 4: Controlling the plan lifecycle
+
+Dependencies: Tasks 2 and 3.
+
+Likely files: lifecycle mutations, lifecycle events, plan validation, and lifecycle tests.
+
+- [ ] Support human agreement, reagreement, and withdrawal with matching active actor identity.
+- [ ] Preserve agreement during content edits; clear agreement fields on withdrawal and retain audited history.
+- [ ] Support closure with unchecked entries and abandonment; reject every mutation after terminal status.
+
+Verification: Test the lifecycle matrix, agent and inactive actor rejection, stale revisions, and terminal no-ops.
+
+## Checkpoint: Plan aggregate
+
+- [ ] All plan tests pass.
+- [ ] Audit events contain identity, actor, time, aggregate version, and relevant old and new values.
+- [ ] Content revision remains distinct from aggregate version and lifecycle changes.
+
+## Task 5: Linking work items to plans
+
+Dependencies: Task 1.
+
+Likely files: work item aggregate, creation mutations, creation events, snapshots, and identity tests.
+
+- [ ] Add immutable optional `PlanId` and validate supplied IDs without loading plans.
+- [ ] Preserve identity through rehydration and creation event snapshots.
+- [ ] Keep existing null-plan callers source-compatible and behavior-compatible.
+
+Verification: Test linked and unlinked creation, rehydration, invalid IDs, and event snapshots.
+
+## Task 6a: Enforcing dependency boundaries
+
+Dependencies: Task 5.
+
+Likely files: dependency graph, hierarchy graph, creation and dependency mutation entry points, and graph tests.
+
+- [ ] Require equal plan IDs on every validated dependency edge, including transitive edges.
+- [ ] Accept cross-tree same-plan edges and existing null-plan edges.
+- [ ] Preserve cycle, missing-target, and completion-deadlock checks without partial mutations.
+
+Verification: Run focused graph, hierarchy, and dependency mutation tests.
+
+## Task 6b: Preserving plan identity during decomposition
+
+Dependencies: Task 6a.
+
+Likely files: decomposition operations, child specifications, hierarchy validation, and decomposition tests.
+
+- [ ] Copy parent plan identity to every descendant created by decomposition.
+- [ ] Reject supplied hierarchy mismatches before any aggregate mutation.
+- [ ] Preserve valid same-plan dependencies and existing null-plan decomposition.
+
+Verification: Run focused decomposition and hierarchy tests.
+
+## Task 6c: Checking execution and recovery paths
+
+Dependencies: Task 6b.
+
+Likely files: execution validation, recovery operations, execution tests, and recovery tests.
+
+- [ ] Reject cross-plan dependency snapshots during execution and recovery.
+- [ ] Inherit plan identity during automatic recovery decomposition.
+- [ ] Preserve atomic failure behavior and all existing execution and review lifecycle rules.
+
+Verification: Run focused execution and recovery tests, then all domain tests.
+
+## Task 7: Documenting and reviewing the result
+
+Dependencies: Tasks 4, 6a, 6b, and 6c.
+
+Likely files: human plan documentation, domain knowledge, domain index, dependency documentation, and decomposition documentation.
+Update further directly affected concepts only when their existing claims become incorrect.
+
+- [ ] Document plan rules, revised dependency boundaries, inherited identity, and persistence limitations.
+- [ ] Record focused tests, complete solution tests, build results, and remaining limitations.
+- [ ] Obtain independent PASS review in an isolated worktree before integration.
+
+Verification:
+
+- [ ] `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj`
+- [ ] `dotnet test Cylon.slnx`
+- [ ] `dotnet build Cylon.slnx`
+- [ ] Independent review reports PASS against the approved plan.
+
+## Final Checkpoint
+
+- [ ] All acceptance criteria pass without disabled tests or weaker validation.
+- [ ] The coordinator integrates only reviewed changes.
+- [ ] Existing plans and unrelated working-tree changes remain unchanged.
+- [ ] Clean temporary worktrees are removed after integration.
