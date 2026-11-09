@@ -53,6 +53,9 @@ builder.Services
     .AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly)
     .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
 builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+builder.Services.AddScoped<KnowledgeIndexingProcessor>();
+if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
+    builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
 builder.Services.AddOpenApi("v1");
 
 var app = builder.Build();

@@ -31,7 +31,40 @@ public sealed record GetKnowledgeRelationshipsQuery(
     string Reference,
     KnowledgeRelationshipDirection Direction = KnowledgeRelationshipDirection.Outgoing,
     string? Relation = null,
-    int PageSize = 50) : IQuery<KnowledgeRelationshipPage>;
+    int PageSize = 50,
+    string? ContinuationToken = null) : IQuery<KnowledgeRelationshipPage>;
+
+public sealed record GetKnowledgePathQuery(
+    string FromReference,
+    string ToReference,
+    KnowledgeRelationshipDirection Direction = KnowledgeRelationshipDirection.Outgoing,
+    string? Relation = null,
+    int MaxDepth = 5) : IQuery<KnowledgePathResponse>;
+
+public sealed record KnowledgePathResponse(
+    string[] References,
+    KnowledgeRelationshipReadModel[] Edges,
+    int MaxDepth,
+    long Snapshot,
+    bool IsComplete);
+
+public sealed record GetKnowledgeSharedSourcesQuery(
+    string Reference,
+    int PageSize = 50,
+    string? ContinuationToken = null) : IQuery<KnowledgeSharedSourcePage>;
+
+public sealed record KnowledgeSharedSourcePage(
+    KnowledgeSharedSourceReadModel[] Items,
+    long Snapshot,
+    bool IsComplete,
+    string? ContinuationToken);
+
+public sealed record KnowledgeSharedSourceReadModel(
+    string SourceReference,
+    string RelatedReference,
+    string EvidenceReference,
+    int EvidenceRevision,
+    string Context);
 
 public sealed record GetKnowledgeHistoryQuery(string Reference)
     : IQuery<KnowledgeRevisionPage>;
@@ -104,6 +137,8 @@ public sealed record KnowledgeSearchResponse(
     KnowledgeSearchResult[] Results,
     int Page,
     int PageSize,
+    int TotalCount,
+    int TotalPages,
     long Snapshot,
     KnowledgeSearchDiagnostics Diagnostics);
 
@@ -113,6 +148,8 @@ public sealed record KnowledgeSearchResult(
     string Title,
     string Match,
     int Revision,
+    KnowledgeLifecycle Lifecycle,
+    string Ownership,
     double? Score,
     KnowledgeSearchMode Mode,
     string[] Sources,
@@ -129,7 +166,8 @@ public sealed record KnowledgeSearchDiagnostics(
 public sealed record KnowledgeRelationshipPage(
     KnowledgeRelationshipReadModel[] Items,
     long Snapshot,
-    bool IsComplete);
+    bool IsComplete,
+    string? ContinuationToken);
 
 public sealed record KnowledgeRelationshipReadModel(
     Guid Id,

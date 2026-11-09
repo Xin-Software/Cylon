@@ -37,7 +37,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();
         services.AddScoped<IKnowledgeBundleReader, KnowledgeBundleReader>();
-        services.AddScoped<IKnowledgeCorpusStore, SqliteKnowledgeCorpusStore>();
+        services.AddScoped<SqliteKnowledgeCorpusStore>();
+        services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
+        services.AddScoped<IKnowledgeIndexingJobStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         return services;
     }
 }

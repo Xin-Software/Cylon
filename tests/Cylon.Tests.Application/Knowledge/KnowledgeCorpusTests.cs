@@ -3,6 +3,7 @@ using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -65,7 +66,322 @@ public sealed class KnowledgeCorpusTests
         Assert.NotEqual(first.Value.Items[0].Reference, second.Value.Items[0].Reference);
     }
 
-    private static ServiceProvider CreateProvider(string databasePath)
+    [Fact]
+    public async Task LiteralSearchAndRelationships_PreservePunctuationAndSourceEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("_baseVersion", KnowledgeSearchMode.Literal));
+        Assert.True(search.IsSuccess);
+        var result = Assert.Single(search.Value!.Results);
+        Assert.Equal("concept:domain/work-item-versioning", result.Reference);
+        Assert.Contains("_baseVersion", result.Match);
+        Assert.False(result.IsComplete);
+
+        var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new GetKnowledgeRelationshipsQuery(
+                "concept:domain/work-item-versioning",
+                Relation: "derived_from"));
+        Assert.True(relationships.IsSuccess);
+        Assert.Contains(
+            relationships.Value!.Items,
+            item => item.ToReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
+                && item.EvidenceRevision == result.Revision);
+
+        var source = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("source:tasks/plan.md"));
+        Assert.True(source.IsSuccess);
+        Assert.Equal(KnowledgeDocumentType.Source, source.Value!.Kind);
+        Assert.Contains("# Implementation Plan: Cylon Work Tracking", source.Value.Markdown);
+    }
+
+    [Fact]
+    public async Task IndexingJobs_ClaimPublishAndUpdateTheCurrentDocumentAtomically()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobStore = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var claimed = await jobStore.ClaimNextAsync();
+        Assert.True(claimed.IsSuccess);
+        Assert.NotNull(claimed.Value);
+        Assert.NotEmpty(claimed.Value!.Markdown);
+
+        var zeroVector = await jobStore.PublishAsync(claimed.Value, "test-model", [0f, 0f]);
+        Assert.True(zeroVector.IsFailure);
+
+        var stalePublish = await jobStore.PublishAsync(
+            claimed.Value with { Attempt = 0 },
+            "test-model",
+            [0.25f, -0.5f, 0.75f]);
+        Assert.True(stalePublish.IsFailure);
+
+        var published = await jobStore.PublishAsync(
+            claimed.Value,
+            "test-model",
+            [0.25f, -0.5f, 0.75f]);
+        Assert.True(published.IsSuccess);
+
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT d.embedding_state, e.dimensions, j.state
+            FROM knowledge_documents d
+            JOIN knowledge_embeddings e ON e.document_id = d.id AND e.revision = d.revision
+            JOIN knowledge_indexing_jobs j ON j.id = $job_id
+            WHERE d.id = $document_id
+            """;
+        command.Parameters.AddWithValue("$job_id", claimed.Value.Id.ToString("D"));
+        command.Parameters.AddWithValue("$document_id", claimed.Value.DocumentId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("ready", reader.GetString(0));
+        Assert.Equal(3, reader.GetInt32(1));
+        Assert.Equal("completed", reader.GetString(2));
+    }
+
+    [Fact]
+    public async Task FailedIndexing_RetriesTwiceThenMarksTheDocumentUnavailableToSemanticSearch()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobStore = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var claim = (await jobStore.ClaimNextAsync()).Value!;
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_indexing_jobs SET state = 'stale'
+                WHERE id <> $id AND state = 'pending'
+                """;
+            command.Parameters.AddWithValue("$id", claim.Id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            Assert.Equal(attempt, claim.Attempt);
+            var failed = await jobStore.FailAsync(claim, "Local model unavailable.");
+            Assert.True(failed.IsSuccess);
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT j.state, d.embedding_state
+                FROM knowledge_indexing_jobs j
+                JOIN knowledge_documents d ON d.id = j.document_id
+                WHERE j.id = $id
+                """;
+            command.Parameters.AddWithValue("$id", claim.Id.ToString("D"));
+            using var reader = command.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(attempt < 3 ? "pending" : "failed", reader.GetString(0));
+            Assert.Equal(attempt < 3 ? "pending" : "failed", reader.GetString(1));
+            reader.Close();
+            connection.Close();
+            if (attempt < 3)
+                claim = (await jobStore.ClaimNextAsync()).Value!;
+        }
+    }
+
+    [Fact]
+    public async Task AbandonedIndexingJob_ExhaustsItsRetryLimitAfterHostInterruption()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var abandoned = (await jobs.ClaimNextAsync()).Value!;
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_indexing_jobs
+                SET attempts = 3, started_at = '2000-01-01T00:00:00.0000000+00:00'
+                WHERE id = $id
+                """;
+            command.Parameters.AddWithValue("$id", abandoned.Id.ToString("D"));
+            command.ExecuteNonQuery();
+        }
+
+        await jobs.ClaimNextAsync();
+
+        using var verification = new SqliteConnection($"Data Source={database.Path}");
+        verification.Open();
+        using var check = verification.CreateCommand();
+        check.CommandText = """
+            SELECT j.state, d.embedding_state
+            FROM knowledge_indexing_jobs j
+            JOIN knowledge_documents d ON d.id = j.document_id
+            WHERE j.id = $id
+            """;
+        check.Parameters.AddWithValue("$id", abandoned.Id.ToString("D"));
+        using var reader = check.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("failed", reader.GetString(0));
+        Assert.Equal("failed", reader.GetString(1));
+    }
+
+    [Fact]
+    public async Task SemanticSearch_RanksCurrentEmbeddingsAndReportsTheirCoverage()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([0.25f, 0.75f]));
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var job = (await jobs.ClaimNextAsync()).Value!;
+        await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("version changes once per work unit", KnowledgeSearchMode.Semantic));
+
+        Assert.True(search.IsSuccess);
+        var result = Assert.Single(search.Value!.Results);
+        Assert.Equal(job.DocumentId, ReadDocumentId(database.Path, result.Reference));
+        Assert.Equal(KnowledgeSearchMode.Semantic, result.Mode);
+        Assert.Equal(1d, result.Score!.Value, precision: 6);
+        Assert.Equal(1, search.Value.Diagnostics.EmbeddingIndexedDocuments);
+    }
+
+    [Fact]
+    public async Task HybridSearch_FusesKeywordAndSemanticRanks()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([0.25f, 0.75f]));
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var job = (await jobs.ClaimNextAsync()).Value!;
+        await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("title", KnowledgeSearchMode.Hybrid));
+
+        Assert.True(search.IsSuccess);
+        Assert.Contains(search.Value!.Results, result => result.Reference == ReadDocumentReference(
+            database.Path, job.DocumentId));
+        Assert.All(search.Value.Results, result => Assert.Equal(KnowledgeSearchMode.Hybrid, result.Mode));
+        Assert.Equal(
+            [KnowledgeSearchMode.Keyword, KnowledgeSearchMode.Semantic],
+            search.Value.Diagnostics.ActiveModes);
+    }
+
+    [Fact]
+    public async Task SemanticSearch_DoesNotFallBackWhenTheLocalModelFails()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FailingEmbeddingService());
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("_baseVersion", KnowledgeSearchMode.Semantic));
+
+        Assert.True(search.IsFailure);
+    }
+
+    [Fact]
+    public async Task RelationshipPath_FindsTheShortestEvidenceBoundPath()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new GetKnowledgePathQuery(
+                "concept:domain/work-item-versioning",
+                "source:src/Cylon.Domain/WorkItems/WorkItem.cs",
+                Relation: "derived_from"));
+
+        Assert.True(path.IsSuccess);
+        Assert.Equal(
+            ["concept:domain/work-item-versioning", "source:src/Cylon.Domain/WorkItems/WorkItem.cs"],
+            path.Value!.References);
+        Assert.Single(path.Value.Edges);
+        Assert.True(path.Value.IsComplete);
+    }
+
+    [Fact]
+    public async Task SharedSourceDiscovery_FindsConceptsThatCiteTheSameEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+        var related = await queries.GetAsync<GetKnowledgeSharedSourcesQuery, KnowledgeSharedSourcePage>(
+            new GetKnowledgeSharedSourcesQuery("concept:domain/work-item-versioning"));
+
+        Assert.True(related.IsSuccess);
+        Assert.Contains(
+            related.Value!.Items,
+            item => item.SourceReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
+                && item.RelatedReference == "concept:domain/work-item");
+    }
+
+    private static Guid ReadDocumentId(string databasePath, string reference)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id FROM knowledge_documents WHERE reference = $reference";
+        command.Parameters.AddWithValue("$reference", reference);
+        return Guid.Parse((string)command.ExecuteScalar()!);
+    }
+
+    private static string ReadDocumentReference(string databasePath, Guid documentId)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT reference FROM knowledge_documents WHERE id = $id";
+        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
+        return (string)command.ExecuteScalar()!;
+    }
+
+    private static ServiceProvider CreateProvider(
+        string databasePath,
+        IKnowledgeEmbeddingService? embeddingService = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -76,10 +392,34 @@ public sealed class KnowledgeCorpusTests
             .AddQueryHandlersFromAssembly(typeof(GetKnowledgeDocumentHandler).Assembly)
             .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+        if (embeddingService is not null)
+            services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
         services.AddSingleton(new KnowledgeCorpusOptions(
             Path.Combine(RepositoryRoot(), "knowledge")));
         services.AddSqlitePersistence(databasePath);
         return services.BuildServiceProvider();
+    }
+
+    private sealed class FixedEmbeddingService(float[] vector) : IKnowledgeEmbeddingService
+    {
+        public string Model => "test-model";
+
+        public Task<Result<float[]>> EmbedAsync(
+            string text,
+            KnowledgeEmbeddingPurpose purpose,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(vector.ToResult());
+    }
+
+    private sealed class FailingEmbeddingService : IKnowledgeEmbeddingService
+    {
+        public string Model => "test-model";
+
+        public Task<Result<float[]>> EmbedAsync(
+            string text,
+            KnowledgeEmbeddingPurpose purpose,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Error.System("Model unavailable.").ToFailureResult<float[]>());
     }
 
     private static string RepositoryRoot() =>

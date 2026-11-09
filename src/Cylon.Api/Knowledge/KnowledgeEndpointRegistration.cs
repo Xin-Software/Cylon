@@ -1,6 +1,8 @@
 using System.Globalization;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Api.WorkItems;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.Options;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -22,6 +24,22 @@ internal static class KnowledgeEndpointRegistration
             .WithName("GetKnowledgeDocument")
             .Produces<KnowledgeDocumentReadModel>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+        group.MapPost("/search", (Delegate)(Func<HttpContext, Task<IResult>>)SearchAsync)
+            .WithName("SearchKnowledge")
+            .Produces<KnowledgeSearchResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+        group.MapPost("/relationships/query", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipsAsync)
+            .WithName("GetKnowledgeRelationships")
+            .Produces<KnowledgeRelationshipPage>();
+        group.MapPost("/relationships/path", (Delegate)(Func<HttpContext, Task<IResult>>)PathAsync)
+            .WithName("GetKnowledgePath")
+            .Produces<KnowledgePathResponse>();
+        group.MapPost("/relationships/shared-sources", (Delegate)(Func<HttpContext, Task<IResult>>)SharedSourcesAsync)
+            .WithName("GetKnowledgeSharedSources")
+            .Produces<KnowledgeSharedSourcePage>();
+        group.MapGet("/documents/by-reference/revisions", (Delegate)(Func<HttpContext, Task<IResult>>)HistoryAsync)
+            .WithName("GetKnowledgeHistory")
+            .Produces<KnowledgeRevisionPage>();
         return group;
     }
 
@@ -66,6 +84,85 @@ internal static class KnowledgeEndpointRegistration
             return KnowledgeApiProblems.FromError(context, result.Error);
         context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
         return TypedResults.Ok(result.Value);
+    }
+
+    private static async Task<IResult> SearchAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<SearchKnowledgeQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON knowledge search query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(query, context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> RelationshipsAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<GetKnowledgeRelationshipsQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON relationship query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(query, context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> PathAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<GetKnowledgePathQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON knowledge path query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(query, context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> SharedSourcesAsync(HttpContext context)
+    {
+        var query = await ReadJsonAsync<GetKnowledgeSharedSourcesQuery>(context);
+        if (query is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON shared-source query is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeSharedSourcesQuery, KnowledgeSharedSourcePage>(query, context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> HistoryAsync(HttpContext context)
+    {
+        if (!TryQuery(context, "reference", out var reference) || string.IsNullOrWhiteSpace(reference))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge reference is required."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+                new GetKnowledgeHistoryQuery(reference),
+                context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<T?> ReadJsonAsync<T>(HttpContext context)
+    {
+        try
+        {
+            return await context.Request.ReadFromJsonAsync<T>(
+                context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions,
+                context.RequestAborted);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return default;
+        }
+        catch (BadHttpRequestException)
+        {
+            return default;
+        }
     }
 
     private static async Task<bool> HasJsonBodyAsync(HttpContext context)

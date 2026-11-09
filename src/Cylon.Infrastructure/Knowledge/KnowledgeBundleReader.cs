@@ -79,14 +79,53 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
                     Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
                     ReadScalar(rawFrontmatter, "title") ?? Path.GetFileNameWithoutExtension(relativePath),
                     ReadScalar(rawFrontmatter, "description") ?? string.Empty,
-                    ReadScalar(rawFrontmatter, "tags") ?? string.Empty);
+                    ReadScalar(rawFrontmatter, "tags") ?? string.Empty,
+                    SourcePath: null);
                 documents.Add((document, filePath));
             }
 
-            var known = documents.ToDictionary(
-                item => item.Document.Reference["concept:".Length..],
-                item => item.Document,
-                StringComparer.Ordinal);
+            var repositoryRoot = Directory.GetParent(root)?.FullName ?? root;
+            foreach (var directory in new[] { "docs", "tasks" })
+            {
+                var sourceDirectory = Path.Combine(repositoryRoot, directory);
+                if (!Directory.Exists(sourceDirectory))
+                    continue;
+                foreach (var filePath in Directory.EnumerateFiles(sourceDirectory, "*.md", SearchOption.AllDirectories)
+                             .OrderBy(path => path, StringComparer.Ordinal))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if ((File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
+                        return Task.FromResult(Error.Validation("Approved source documents cannot be symbolic links.")
+                            .ToFailureResult<KnowledgeImportBatch>());
+                    var bytes = File.ReadAllBytes(filePath);
+                    var markdown = new UTF8Encoding(false, true).GetString(bytes);
+                    var sourcePath = Path.GetRelativePath(repositoryRoot, filePath).Replace('\\', '/');
+                    var sourceReference = KnowledgeReference.RepositorySource(sourcePath);
+                    if (!sourceReference.IsSuccessGetValue(out var reference))
+                        return Task.FromResult(sourceReference.Error.ToFailureResult<KnowledgeImportBatch>());
+                    if (!TryReadFrontmatter(markdown, out var rawFrontmatter) || !IsValidFrontmatter(rawFrontmatter))
+                        return Task.FromResult(Error.Validation($"Approved source document '{sourcePath}' has malformed frontmatter.")
+                            .ToFailureResult<KnowledgeImportBatch>());
+                    var metadata = JsonSerializer.Serialize(new { rawFrontmatter, owner = "source", sourcePath });
+                    var document = new KnowledgeImportDocument(
+                        reference.ToString(),
+                        KnowledgeDocumentKind.Source.ToString(),
+                        markdown,
+                        metadata,
+                        rawFrontmatter,
+                        null,
+                        "Stable",
+                        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+                        ReadScalar(rawFrontmatter, "title") ?? Path.GetFileNameWithoutExtension(sourcePath),
+                        ReadScalar(rawFrontmatter, "description") ?? string.Empty,
+                        ReadScalar(rawFrontmatter, "tags") ?? string.Empty,
+                        "source",
+                        sourcePath);
+                    documents.Add((document, filePath));
+                }
+            }
+
+            var known = documents.ToDictionary(item => item.Document.Reference, item => item.Document, StringComparer.Ordinal);
             var edges = new List<KnowledgeImportEdge>();
             foreach (var (document, filePath) in documents)
             {
@@ -119,11 +158,13 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
                         edges.Add(sourceEdge);
                 }
 
+                if (document.Owner == "source")
+                    continue;
                 var parent = Path.GetDirectoryName(document.Reference["concept:".Length..])?.Replace('\\', '/');
                 while (!string.IsNullOrEmpty(parent))
                 {
                     var parentReference = $"concept:{parent}/index";
-                    if (known.ContainsKey(parent + "/index"))
+                    if (known.ContainsKey(parentReference))
                         edges.Add(new KnowledgeImportEdge(
                             document.Reference,
                             parentReference,
@@ -190,6 +231,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
         if (target.StartsWith("source:", StringComparison.Ordinal))
         {
             toReference = target;
+            resolved = known.ContainsKey(toReference);
         }
         else if (Uri.TryCreate(target, UriKind.Absolute, out uri))
         {
@@ -201,7 +243,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
             if (normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 normalized = normalized[..^3];
             toReference = $"concept:{normalized}";
-            resolved = known.ContainsKey(normalized);
+            resolved = known.ContainsKey(toReference);
         }
 
         edge = new KnowledgeImportEdge(

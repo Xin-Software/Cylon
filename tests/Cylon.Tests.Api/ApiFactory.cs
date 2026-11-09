@@ -8,6 +8,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly bool _deleteDatabaseOnDispose;
     private readonly string? _previousDatabasePath;
     private readonly string? _previousKnowledgePath;
+    private readonly string? _previousEmbeddingWorker;
 
     public ApiFactory(
         string? databasePath = null,
@@ -22,10 +23,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         _deleteDatabaseOnDispose = deleteDatabaseOnDispose;
         _previousDatabasePath = System.Environment.GetEnvironmentVariable("Cylon__Api__DatabasePath");
         _previousKnowledgePath = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__CorpusPath");
+        _previousEmbeddingWorker = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker");
         System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", DatabasePath);
         System.Environment.SetEnvironmentVariable(
             "Cylon__Knowledge__CorpusPath",
             knowledgePath ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", "knowledge")));
+        System.Environment.SetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker", "false");
     }
 
     public string DatabasePath { get; }
@@ -43,6 +46,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         {
             System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", _previousDatabasePath);
             System.Environment.SetEnvironmentVariable("Cylon__Knowledge__CorpusPath", _previousKnowledgePath);
+            System.Environment.SetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker", _previousEmbeddingWorker);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
         }

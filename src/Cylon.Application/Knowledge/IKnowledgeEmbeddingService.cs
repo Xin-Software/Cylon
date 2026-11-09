@@ -10,6 +10,8 @@ public enum KnowledgeEmbeddingPurpose
 
 public interface IKnowledgeEmbeddingService
 {
+    string Model { get; }
+
     Task<Result<float[]>> EmbedAsync(
         string text,
         KnowledgeEmbeddingPurpose purpose,

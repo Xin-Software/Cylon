@@ -20,6 +20,8 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
         _model = model;
     }
 
+    public string Model => _model;
+
     public async Task<Result<float[]>> EmbedAsync(
         string text,
         KnowledgeEmbeddingPurpose purpose,

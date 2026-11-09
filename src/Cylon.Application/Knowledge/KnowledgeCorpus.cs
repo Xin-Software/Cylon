@@ -21,7 +21,9 @@ public sealed record KnowledgeImportDocument(
     string ContentHash,
     string Title,
     string Description,
-    string Tags);
+    string Tags,
+    string Owner = "concept",
+    string? SourcePath = null);
 
 public sealed record KnowledgeImportEdge(
     string FromReference,
@@ -59,5 +61,51 @@ public interface IKnowledgeCorpusStore
         string? pathPrefix,
         int pageSize,
         string? continuationToken,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeSearchResponse>> SearchAsync(
+        SearchKnowledgeQuery query,
+        float[]? queryVector = null,
+        string? embeddingModel = null,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeRelationshipPage>> GetRelationshipsAsync(
+        GetKnowledgeRelationshipsQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgePathResponse>> GetPathAsync(
+        GetKnowledgePathQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeSharedSourcePage>> GetSharedSourcesAsync(
+        GetKnowledgeSharedSourcesQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeRevisionPage>> GetHistoryAsync(
+        string reference,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record KnowledgeIndexingJob(
+    Guid Id,
+    Guid DocumentId,
+    int Revision,
+    int Attempt,
+    string ContentHash,
+    string Markdown);
+
+public interface IKnowledgeIndexingJobStore
+{
+    Task<Result<KnowledgeIndexingJob?>> ClaimNextAsync(CancellationToken cancellationToken = default);
+
+    Task<Result<Unit>> PublishAsync(
+        KnowledgeIndexingJob job,
+        string model,
+        float[] vector,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<Unit>> FailAsync(
+        KnowledgeIndexingJob job,
+        string error,
         CancellationToken cancellationToken = default);
 }
