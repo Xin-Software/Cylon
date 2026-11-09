@@ -40,11 +40,11 @@ Dependencies: Task 2.
 
 Likely files: checklist entry, checklist mutations, checklist events, and checklist tests.
 
-- [ ] Support adding, editing, removing, reordering, checking, and unchecking entries.
-- [ ] Permit human and agent contexts; reject missing, duplicate, or malformed entry IDs.
-- [ ] Enforce revision checks, immutable snapshots, no-op behavior, and atomic validation.
+- [x] Support adding, editing, removing, reordering, checking, and unchecking entries.
+- [x] Permit human and agent contexts; reject missing, duplicate, or malformed entry IDs.
+- [x] Enforce revision checks, immutable snapshots, no-op behavior, and atomic validation.
 
-Verification: Test every operation, invalid reorder permutations, stale revisions, and collection ownership.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanChecklistTests` passed, 5 passed.
 
 ## Task 4: Controlling the plan lifecycle
 

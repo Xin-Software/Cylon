@@ -83,6 +83,124 @@ public static class PlanMutations
         return (plan, events).ToResult();
     }
 
+    public static Result<(Plan, Event[])> AddChecklistItem(
+        this Plan plan, int expectedRevision, PlanChecklistItemId id, string text, MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (id.Value == Guid.Empty || string.IsNullOrWhiteSpace(text))
+            return Error.Validation("A checklist item requires a nonempty ID and nonblank text.")
+                .ToFailureResult<(Plan, Event[])>();
+        if (plan.Checklist.Any(item => item.Id == id))
+            return Error.Validation("Checklist item IDs must be unique.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var added = new PlanChecklistItem(id, text, false);
+        var oldChecklist = plan.Checklist;
+        var nextChecklist = oldChecklist.Append(added).ToArray();
+        return CommitChecklist(plan, nextChecklist, context,
+            () => new PlanChecklistItemAdded(plan, oldChecklist, added, context));
+    }
+
+    public static Result<(Plan, Event[])> EditChecklistItem(
+        this Plan plan, int expectedRevision, PlanChecklistItemId id, string text, MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (id.Value == Guid.Empty || string.IsNullOrWhiteSpace(text))
+            return Error.Validation("A checklist item requires a nonempty ID and nonblank text.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var oldChecklist = plan.Checklist;
+        var index = Array.FindIndex(oldChecklist, item => item.Id == id);
+        if (index < 0)
+            return Error.Validation("The checklist item does not exist.")
+                .ToFailureResult<(Plan, Event[])>();
+        var oldItem = oldChecklist[index];
+        if (string.Equals(oldItem.Text, text, StringComparison.Ordinal))
+            return (plan, Array.Empty<Event>()).ToResult();
+        var newItem = oldItem with { Text = text };
+        var nextChecklist = oldChecklist.ToArray();
+        nextChecklist[index] = newItem;
+        return CommitChecklist(plan, nextChecklist, context,
+            () => new PlanChecklistItemEdited(plan, oldChecklist, oldItem, newItem, context));
+    }
+
+    public static Result<(Plan, Event[])> RemoveChecklistItem(
+        this Plan plan, int expectedRevision, PlanChecklistItemId id, MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (id.Value == Guid.Empty)
+            return Error.Validation("A checklist item ID must not be empty.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var oldChecklist = plan.Checklist;
+        var index = Array.FindIndex(oldChecklist, item => item.Id == id);
+        if (index < 0)
+            return Error.Validation("The checklist item does not exist.")
+                .ToFailureResult<(Plan, Event[])>();
+        var removed = oldChecklist[index];
+        var nextChecklist = oldChecklist.Where(item => item.Id != id).ToArray();
+        return CommitChecklist(plan, nextChecklist, context,
+            () => new PlanChecklistItemRemoved(plan, oldChecklist, removed, context));
+    }
+
+    public static Result<(Plan, Event[])> ReorderChecklist(
+        this Plan plan,
+        int expectedRevision,
+        IEnumerable<PlanChecklistItemId> orderedIds,
+        MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (orderedIds is null)
+            return Error.Validation("A complete checklist order is required.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var ids = orderedIds.ToArray();
+        var oldChecklist = plan.Checklist;
+        if (ids.Any(id => id.Value == Guid.Empty)
+            || ids.Length != oldChecklist.Length
+            || ids.Distinct().Count() != ids.Length
+            || !ids.ToHashSet().SetEquals(oldChecklist.Select(item => item.Id)))
+            return Error.Validation("The checklist order must contain every item ID exactly once.")
+                .ToFailureResult<(Plan, Event[])>();
+        var itemsById = oldChecklist.ToDictionary(item => item.Id);
+        var nextChecklist = ids.Select(id => itemsById[id]).ToArray();
+        return CommitChecklist(plan, nextChecklist, context,
+            () => new PlanChecklistReordered(plan, oldChecklist, nextChecklist, context));
+    }
+
+    public static Result<(Plan, Event[])> SetChecklistItemChecked(
+        this Plan plan, int expectedRevision, PlanChecklistItemId id, bool isChecked, MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (id.Value == Guid.Empty)
+            return Error.Validation("A checklist item ID must not be empty.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var oldChecklist = plan.Checklist;
+        var index = Array.FindIndex(oldChecklist, item => item.Id == id);
+        if (index < 0)
+            return Error.Validation("The checklist item does not exist.")
+                .ToFailureResult<(Plan, Event[])>();
+        var oldItem = oldChecklist[index];
+        if (oldItem.IsChecked == isChecked)
+            return (plan, Array.Empty<Event>()).ToResult();
+        var newItem = oldItem with { IsChecked = isChecked };
+        var nextChecklist = oldChecklist.ToArray();
+        nextChecklist[index] = newItem;
+        return CommitChecklist(plan, nextChecklist, context,
+            () => new PlanChecklistItemCheckChanged(plan, oldChecklist, oldItem, newItem, context));
+    }
+
     internal static ValidationError? ValidateContext(MutationContext? context, Plan? plan = null)
     {
         if (context is null)
@@ -96,6 +214,34 @@ public static class PlanMutations
         if (plan?.Status is PlanStatus.Closed or PlanStatus.Abandoned)
             return Error.Validation($"Cannot edit a {plan.Status} plan.");
         return null;
+    }
+
+    private static ValidationError? ValidateMutation(
+        Plan plan, int expectedRevision, MutationContext context)
+    {
+        var contextError = ValidateContext(context, plan);
+        return contextError ?? ValidateRevision(plan, expectedRevision);
+    }
+
+    private static Result<(Plan, Event[])> CommitChecklist(
+        Plan plan, PlanChecklistItem[] nextChecklist, MutationContext context, Func<Event> createEvent)
+    {
+        if (plan.Checklist.SequenceEqual(nextChecklist))
+            return (plan, Array.Empty<Event>()).ToResult();
+        if (plan.Revision == int.MaxValue)
+            return Error.Validation("The plan revision cannot be increased further.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var commit = plan.CommitState(plan.CurrentState with
+        {
+            Checklist = nextChecklist,
+            Revision = plan.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+        Event[] events = [createEvent()];
+        return (plan, events).ToResult();
     }
 
     private static ValidationError? ValidateRevision(Plan plan, int expectedRevision) =>
