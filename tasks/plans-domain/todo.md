@@ -15,7 +15,7 @@ Keep this slice focused on creation and rehydration.
 - [x] Validate state, agreement consistency, identity, revisions, and checklist integrity during rehydration.
 - [x] Emit a complete creation snapshot using `WorkDomainEvent`.
 
-Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanCreationTests` passed, 6 passed.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanCreationTests` passed, 7 passed.
 
 ## Task 2: Editing plan content
 
@@ -27,7 +27,7 @@ Likely files: plan state, content mutations, content events, and content tests.
 - [x] Increase content revision on changes; preserve no-op state and events.
 - [x] Preserve event snapshots, deterministic timestamps, failure atomicity, and existing aggregate version conventions.
 
-Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanMutationTests` passed, 5 passed.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanMutationTests` passed, 6 passed.
 
 ## Checkpoint: Content foundation
 
@@ -64,7 +64,7 @@ Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --
 - [x] Audit events contain identity, actor, time, aggregate version, and relevant old and new values.
 - [x] Content revision remains distinct from aggregate version and lifecycle changes.
 
-Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~Cylon.Tests.Domain.Plans` passed, 21 passed.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~Cylon.Tests.Domain.Plans` passed, 23 passed.
 
 ## Task 5: Linking work items to plans
 
@@ -76,7 +76,7 @@ Likely files: work item aggregate, creation mutations, creation events, snapshot
 - [x] Preserve identity through rehydration and creation event snapshots.
 - [x] Keep existing null-plan callers source-compatible and behavior-compatible.
 
-Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 5 passed.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 10 passed.
 
 ## Task 6a: Enforcing dependency boundaries
 
@@ -88,7 +88,7 @@ Likely files: dependency graph, hierarchy graph, creation and dependency mutatio
 - [x] Accept cross-tree same-plan edges and existing null-plan edges.
 - [x] Preserve cycle, missing-target, and completion-deadlock checks without partial mutations.
 
-Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 6 passed.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~WorkItemPlanTests` passed, 10 passed.
 
 ## Task 6b: Preserving plan identity during decomposition
 

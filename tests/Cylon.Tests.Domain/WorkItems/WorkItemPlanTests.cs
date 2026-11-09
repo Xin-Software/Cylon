@@ -31,12 +31,11 @@ public class WorkItemPlanTests
             item.CurrentExecutionId, item.AttemptCount, item.PlanId).ToValueOrThrow();
         Assert.Equal(planId, rehydrated.PlanId);
 
-        var unplanned = WorkItemMutations.Create(null, "Legacy", "Description", WorkItemKind.General,
-            [], [], new WorkItemDependencyGraph([]), Context).ToValueOrThrow().Item1;
+        var (unplanned, unplannedEvents) = WorkItemMutations.Create(null, "Legacy", "Description",
+            WorkItemKind.General, [], [], new WorkItemDependencyGraph([]), Context).ToValueOrThrow();
         Assert.Null(unplanned.PlanId);
         Assert.Null(Assert.IsType<WorkItemCreated>(
-            Assert.Single(WorkItemMutations.Create(null, "Legacy 2", "Description", WorkItemKind.General,
-                [], [], new WorkItemDependencyGraph([]), Context).ToValueOrThrow().Item2)).PlanId);
+            Assert.Single(unplannedEvents)).PlanId);
     }
 
     [Fact]

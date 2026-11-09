@@ -25,10 +25,18 @@ public class PlanMutationTests
         Assert.Equal("New title", titleEvent.NewTitle);
         Assert.Equal(1, titleEvent.PreviousRevision);
         Assert.Equal(2, titleEvent.Revision);
+        Assert.Equal(plan.Id, titleEvent.PlanId);
+        Assert.Equal(2, titleEvent.Version);
+        Assert.Equal(Context.ActorId, titleEvent.ActorId);
+        Assert.Equal(Context.Now, titleEvent.OccurredAtUtc);
         Assert.Equal("Original body", bodyEvent.OldBody);
         Assert.Equal("New body", bodyEvent.NewBody);
         Assert.Equal(2, bodyEvent.PreviousRevision);
         Assert.Equal(3, bodyEvent.Revision);
+        Assert.Equal(plan.Id, bodyEvent.PlanId);
+        Assert.Equal(2, bodyEvent.Version);
+        Assert.Equal(Context.ActorId, bodyEvent.ActorId);
+        Assert.Equal(Context.Now, bodyEvent.OccurredAtUtc);
         Assert.Equal("New title", plan.Title);
         Assert.Equal("New body", plan.Body);
         Assert.Equal(3, plan.Revision);
@@ -88,6 +96,17 @@ public class PlanMutationTests
 
         Assert.True(plan.SetTitle(1, " ", Context).IsFailure);
         Assert.True(plan.SetBody(1, null!, Context).IsFailure);
+        Assert.Equal(before, JsonSerializer.Serialize(plan));
+    }
+
+    [Fact]
+    public void ContentEdits_WithInvalidContextOrBackwardsTimeFailAtomically()
+    {
+        var plan = NewPlan();
+        var before = JsonSerializer.Serialize(plan);
+
+        Assert.True(plan.SetTitle(1, "Changed", Context with { ActorId = default }).IsFailure);
+        Assert.True(plan.SetBody(1, "Changed", Context with { Now = plan.CreatedAt.AddTicks(-1) }).IsFailure);
         Assert.Equal(before, JsonSerializer.Serialize(plan));
     }
 

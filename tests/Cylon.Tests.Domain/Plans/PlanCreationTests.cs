@@ -86,6 +86,29 @@ public class PlanCreationTests
             null, null, null, Context.Now, Context.Now.AddTicks(-1)).IsFailure);
     }
 
+    [Fact]
+    public void New_RejectsMalformedChecklistAndInconsistentAgreementSnapshots()
+    {
+        var first = new PlanChecklistItem(ChecklistId(1), "First", false);
+        Assert.True(Plan.New(Id(1), "Title", "", [new(default, "Missing ID", false)],
+            PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
+        Assert.True(Plan.New(Id(1), "Title", "", [first, first],
+            PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
+        Assert.True(Plan.New(Id(1), "Title", "", [first with { Text = " " }],
+            PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
+        Assert.True(Plan.New(Id(1), "Title", "", [], PlanStatus.Agreed, 0, 2,
+            3, new WorkActorId(Guid.NewGuid()), Context.Now, Context.Now, Context.Now).IsFailure);
+        Assert.True(Plan.New(Id(1), "Title", "", [], PlanStatus.Agreed, 0, 2,
+            1, new WorkActorId(Guid.Empty), Context.Now, Context.Now, Context.Now).IsFailure);
+
+        var agreed = Plan.New(Id(2), "Title", "", [], PlanStatus.Agreed, 0, 2,
+            1, new WorkActorId(Guid.NewGuid()), Context.Now, Context.Now, Context.Now);
+        Assert.True(agreed.IsSuccess);
+    }
+
     private static PlanId Id(int value) => new(Guid.Parse(
         $"00000000-0000-0000-0000-{value:000000000000}"));
+
+    private static PlanChecklistItemId ChecklistId(int value) => new(Guid.Parse(
+        $"00000000-0000-0000-0000-{value + 100:000000000000}"));
 }

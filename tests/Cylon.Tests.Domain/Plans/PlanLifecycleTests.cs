@@ -28,6 +28,13 @@ public class PlanLifecycleTests
         Assert.Equal(2, plan.Version);
         Assert.Equal(PlanStatus.Draft, agreementEvent.OldStatus);
         Assert.Equal(PlanStatus.Agreed, agreementEvent.NewStatus);
+        Assert.Equal(plan.Id, agreementEvent.PlanId);
+        Assert.Equal(2, agreementEvent.Version);
+        Assert.Equal(human.Id, agreementEvent.ActorId);
+        Assert.Equal(Context.Now, agreementEvent.OccurredAtUtc);
+        Assert.Equal(1, agreementEvent.AgreedRevision);
+        Assert.Equal(human.Id, agreementEvent.AgreedBy);
+        Assert.Equal(Context.Now, agreementEvent.AgreedAt);
 
         var unchanged = plan.Agree(1, human, Context).ToValueOrThrow();
         Assert.Empty(unchanged.Item2);
@@ -55,6 +62,12 @@ public class PlanLifecycleTests
         Assert.Equal(2, withdrawalEvent.PreviousAgreedRevision);
         Assert.Equal(human.Id, withdrawalEvent.PreviousAgreedBy);
         Assert.Equal(Context.Now.AddMinutes(2), withdrawalEvent.PreviousAgreedAt);
+        Assert.Equal(PlanStatus.Agreed, withdrawalEvent.OldStatus);
+        Assert.Equal(PlanStatus.Draft, withdrawalEvent.NewStatus);
+        Assert.Equal(plan.Id, withdrawalEvent.PlanId);
+        Assert.Equal(plan.Version, withdrawalEvent.Version);
+        Assert.Equal(Context.ActorId, withdrawalEvent.ActorId);
+        Assert.Equal(editContext.Now.AddMinutes(2), withdrawalEvent.OccurredAtUtc);
         Assert.Equal(2, plan.Revision);
     }
 
