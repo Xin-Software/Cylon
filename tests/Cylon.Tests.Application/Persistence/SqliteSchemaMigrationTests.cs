@@ -27,6 +27,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_revisions'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents_fts'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
+        Assert.Equal("wal", Sql("PRAGMA journal_mode")?.ToString());
     }
 
     [Fact]
