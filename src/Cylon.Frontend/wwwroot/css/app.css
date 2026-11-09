@@ -1,0 +1,28 @@
+.mud-nav-link,
+.brand,
+.app-context,
+.page-heading {
+    font-family: "Chakra Petch", sans-serif;
+}
+
+.technical-value {
+    font-family: "JetBrains Mono", monospace;
+}
+
+.status-accent {
+    border-inline-start: 0.2rem solid var(--status-accent);
+}
+
+.corner-cut {
+    clip-path: polygon(0.75rem 0, 100% 0, 100% calc(100% - 0.75rem), calc(100% - 0.75rem) 100%, 0 100%, 0 0.75rem);
+}
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1000;
+    padding: 1rem;
+    background: #222930;
+    color: #E7E9EB;
+}

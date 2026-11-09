@@ -9,6 +9,7 @@
     <Project Path="src/Cylon.Application.Contracts/Cylon.Application.Contracts.csproj" />
     <Project Path="src/Cylon.Application/Cylon.Application.csproj" />
     <Project Path="src/Cylon.Domain/Cylon.Domain.csproj" />
+    <Project Path="src/Cylon.Frontend/Cylon.Frontend.csproj" />
     <Project Path="src/Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -16,5 +17,6 @@
     <Project Path="tests/Cylon.Tests.Application/Cylon.Tests.Application.csproj" />
     <Project Path="tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj" />
     <Project Path="tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj" />
+    <Project Path="tests/Cylon.Tests.Frontend/Cylon.Tests.Frontend.csproj" />
   </Folder>
 </Solution>

@@ -9,17 +9,25 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context)
     {
+        if (!LocalApiConfiguration.IsLoopbackHost(context.Request.Host.Host))
+        {
+            await WriteProblemAsync(context, 400, "invalid_host", "The host is not allowed.");
+            return;
+        }
+
+        if (IsStaticAssetRequest(context.Request))
+        {
+            await next(context);
+            return;
+        }
+
         await using var buffer = new MemoryStream();
         var originalBody = context.Response.Body;
         context.Response.Body = buffer;
 
         try
         {
-            if (!LocalApiConfiguration.IsLoopbackHost(context.Request.Host.Host))
-            {
-                await WriteProblemAsync(context, 400, "invalid_host", "The host is not allowed.");
-            }
-            else if (IsMutation(context.Request.Method))
+            if (IsMutation(context.Request.Method))
             {
                 if (await ValidateMutationAsync(context))
                     await next(context);
@@ -82,6 +90,14 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         buffer.Position = 0;
         await buffer.CopyToAsync(originalBody, context.RequestAborted);
     }
+
+    private static bool IsStaticAssetRequest(HttpRequest request) =>
+        (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
+        && !request.Path.StartsWithSegments("/api")
+        && !request.Path.StartsWithSegments("/_cylon")
+        && (request.Path.StartsWithSegments("/_framework")
+            || request.Path.StartsWithSegments("/_content")
+            || Path.HasExtension(request.Path.Value));
 
     private static async Task<bool> ValidateMutationAsync(HttpContext context)
     {

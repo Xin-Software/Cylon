@@ -1,0 +1,185 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Cylon.Application.Contracts.Plans;
+using Cylon.Application.Contracts.WorkItems;
+
+namespace Cylon.Frontend.Api;
+
+public sealed class CylonApiClient(HttpClient httpClient)
+{
+    private const int PageSize = 100;
+    private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    public async Task<ApiPage<WorkItemReadModel>> ListWorkItemsAsync(
+        WorkItemStatus? status,
+        WorkItemKind? kind,
+        int page,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={PageSize}" };
+        if (status is not null)
+            query.Add($"status={EnumName(status.Value)}");
+        if (kind is not null)
+            query.Add($"kind={EnumName(kind.Value)}");
+        return await GetAsync<ApiPage<WorkItemReadModel>>(
+            $"api/work-items?{string.Join("&", query)}", cancellationToken);
+    }
+
+    public Task<ApiPage<PlanReadModel>> ListPlansAsync(
+        PlanStatus? status,
+        int page,
+        int pageSize = 25,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+        if (status is not null)
+            query.Add($"status={EnumName(status.Value)}");
+        return GetAsync<ApiPage<PlanReadModel>>($"api/plans?{string.Join("&", query)}", cancellationToken);
+    }
+
+    public Task<Versioned<WorkItemReadModel>> GetWorkItemAsync(
+        Guid id,
+        CancellationToken cancellationToken = default) =>
+        GetVersionedAsync<WorkItemReadModel>($"api/work-items/{id:D}", cancellationToken);
+
+    public Task<Versioned<PlanReadModel>> GetPlanAsync(
+        Guid id,
+        CancellationToken cancellationToken = default) =>
+        GetVersionedAsync<PlanReadModel>($"api/plans/{id:D}", cancellationToken);
+
+    public Task SetPlanTitleAsync(
+        Guid id, string title, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/title",
+            new { title, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task SetPlanBodyAsync(
+        Guid id, string body, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/body",
+            new { body, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task AddPlanChecklistItemAsync(
+        Guid id, string text, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/checklist",
+            new { text, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task EditPlanChecklistItemAsync(
+        Guid id, Guid itemId, string text, int revision, string etag,
+        CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}",
+            new { text, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task RemovePlanChecklistItemAsync(
+        Guid id, Guid itemId, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Delete, $"api/plans/{id:D}/checklist/{itemId:D}",
+            new { expectedRevision = revision }, etag, cancellationToken);
+
+    public Task ReorderPlanChecklistAsync(
+        Guid id, Guid[] itemIds, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/order",
+            new { itemIds, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task SetPlanChecklistItemCheckedAsync(
+        Guid id, Guid itemId, bool isChecked, int revision, string etag,
+        CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}/checked",
+            new { isChecked, expectedRevision = revision }, etag, cancellationToken);
+
+    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(path, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty response.");
+    }
+
+    private async Task<Versioned<T>> GetVersionedAsync<T>(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(path, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var value = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty response.");
+        var etag = response.Headers.ETag?.ToString()
+            ?? throw new InvalidOperationException("The API response did not include an ETag.");
+        return new Versioned<T>(value, etag);
+    }
+
+    private async Task MutatePlanAsync(
+        HttpMethod method,
+        string path,
+        object payload,
+        string etag,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path)
+        {
+            Content = JsonContent.Create(payload, options: JsonOptions)
+        };
+        request.Headers.Add("X-Cylon-Client", "browser");
+        request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        ApiProblem? problem = null;
+        try
+        {
+            problem = await response.Content.ReadFromJsonAsync<ApiProblem>(JsonOptions, cancellationToken);
+        }
+        catch (JsonException)
+        {
+        }
+
+        throw new CylonApiException(
+            response.StatusCode,
+            problem?.Code ?? "request_failed",
+            problem?.Title ?? response.ReasonPhrase ?? "The API request failed.",
+            problem?.Detail,
+            problem?.TraceId);
+    }
+
+    private static string EnumName<TEnum>(TEnum value) where TEnum : struct, Enum =>
+        JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        return options;
+    }
+}
+
+public sealed record ApiPage<T>(
+    int Page,
+    int PageSize,
+    int TotalCount,
+    int TotalPages,
+    IReadOnlyList<T> Items,
+    int? UnfilteredTotalCount = null);
+
+public sealed record Versioned<T>(T Value, string ETag);
+
+public sealed class CylonApiException(
+    HttpStatusCode statusCode,
+    string code,
+    string title,
+    string? detail,
+    string? traceId) : Exception(title)
+{
+    public HttpStatusCode StatusCode { get; } = statusCode;
+    public string Code { get; } = code;
+    public string? Detail { get; } = detail;
+    public string? TraceId { get; } = traceId;
+}
+
+internal sealed record ApiProblem(string? Title, string? Detail, string? Code, string? TraceId);

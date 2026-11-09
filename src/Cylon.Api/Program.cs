@@ -56,10 +56,14 @@ try
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
+    app.UseBlazorFrameworkFiles();
+    app.UseStaticFiles();
     app.MapOpenApi();
     app.MapWorkItemsEndpoints();
     app.MapPlansEndpoints();
     app.MapLocalApiControlEndpoints(controlToken);
+    app.MapGet("/api/{**path}", () => Results.NotFound());
+    app.MapFallbackToFile("index.html");
 
     if (addressFile is null)
     {
