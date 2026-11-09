@@ -52,17 +52,19 @@ Dependencies: Tasks 2 and 3.
 
 Likely files: lifecycle mutations, lifecycle events, plan validation, and lifecycle tests.
 
-- [ ] Support human agreement, reagreement, and withdrawal with matching active actor identity.
-- [ ] Preserve agreement during content edits; clear agreement fields on withdrawal and retain audited history.
-- [ ] Support closure with unchecked entries and abandonment; reject every mutation after terminal status.
+- [x] Support human agreement, reagreement, and withdrawal with matching active actor identity.
+- [x] Preserve agreement during content edits; clear agreement fields on withdrawal and retain audited history.
+- [x] Support closure with unchecked entries and abandonment; reject every mutation after terminal status.
 
-Verification: Test the lifecycle matrix, agent and inactive actor rejection, stale revisions, and terminal no-ops.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanLifecycleTests` passed, 5 passed.
 
 ## Checkpoint: Plan aggregate
 
-- [ ] All plan tests pass.
-- [ ] Audit events contain identity, actor, time, aggregate version, and relevant old and new values.
-- [ ] Content revision remains distinct from aggregate version and lifecycle changes.
+- [x] All plan tests pass.
+- [x] Audit events contain identity, actor, time, aggregate version, and relevant old and new values.
+- [x] Content revision remains distinct from aggregate version and lifecycle changes.
+
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~Cylon.Tests.Domain.Plans` passed, 21 passed.
 
 ## Task 5: Linking work items to plans
 

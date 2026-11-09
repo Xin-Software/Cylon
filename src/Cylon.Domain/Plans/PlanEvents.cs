@@ -161,3 +161,104 @@ public sealed record PlanChecklistItemCheckChanged : PlanChecklistChanged
     public PlanChecklistItem OldItem { get; }
     public PlanChecklistItem NewItem { get; }
 }
+
+public sealed record PlanAgreed : WorkDomainEvent
+{
+    public PlanAgreed(
+        Plan plan,
+        PlanStatus oldStatus,
+        int? previousAgreedRevision,
+        WorkActorId? previousAgreedBy,
+        DateTimeOffset? previousAgreedAt,
+        MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        OldStatus = oldStatus;
+        NewStatus = plan.Status;
+        PreviousAgreedRevision = previousAgreedRevision;
+        PreviousAgreedBy = previousAgreedBy;
+        PreviousAgreedAt = previousAgreedAt;
+        AgreedRevision = plan.AgreedRevision!.Value;
+        AgreedBy = plan.AgreedBy!.Value;
+        AgreedAt = plan.AgreedAt!.Value;
+    }
+
+    public PlanId PlanId { get; }
+    public PlanStatus OldStatus { get; }
+    public PlanStatus NewStatus { get; }
+    public int? PreviousAgreedRevision { get; }
+    public WorkActorId? PreviousAgreedBy { get; }
+    public DateTimeOffset? PreviousAgreedAt { get; }
+    public int AgreedRevision { get; }
+    public WorkActorId AgreedBy { get; }
+    public DateTimeOffset AgreedAt { get; }
+}
+
+public sealed record PlanAgreementWithdrawn : WorkDomainEvent
+{
+    public PlanAgreementWithdrawn(
+        Plan plan,
+        int previousAgreedRevision,
+        WorkActorId previousAgreedBy,
+        DateTimeOffset previousAgreedAt,
+        MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        OldStatus = PlanStatus.Agreed;
+        NewStatus = plan.Status;
+        PreviousAgreedRevision = previousAgreedRevision;
+        PreviousAgreedBy = previousAgreedBy;
+        PreviousAgreedAt = previousAgreedAt;
+    }
+
+    public PlanId PlanId { get; }
+    public PlanStatus OldStatus { get; }
+    public PlanStatus NewStatus { get; }
+    public int PreviousAgreedRevision { get; }
+    public WorkActorId PreviousAgreedBy { get; }
+    public DateTimeOffset PreviousAgreedAt { get; }
+}
+
+public sealed record PlanClosed : WorkDomainEvent
+{
+    public PlanClosed(Plan plan, PlanStatus oldStatus, MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        OldStatus = oldStatus;
+        NewStatus = plan.Status;
+        AgreedRevision = plan.AgreedRevision;
+        AgreedBy = plan.AgreedBy;
+        AgreedAt = plan.AgreedAt;
+    }
+
+    public PlanId PlanId { get; }
+    public PlanStatus OldStatus { get; }
+    public PlanStatus NewStatus { get; }
+    public int? AgreedRevision { get; }
+    public WorkActorId? AgreedBy { get; }
+    public DateTimeOffset? AgreedAt { get; }
+}
+
+public sealed record PlanAbandoned : WorkDomainEvent
+{
+    public PlanAbandoned(Plan plan, PlanStatus oldStatus, MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        OldStatus = oldStatus;
+        NewStatus = plan.Status;
+        AgreedRevision = plan.AgreedRevision;
+        AgreedBy = plan.AgreedBy;
+        AgreedAt = plan.AgreedAt;
+    }
+
+    public PlanId PlanId { get; }
+    public PlanStatus OldStatus { get; }
+    public PlanStatus NewStatus { get; }
+    public int? AgreedRevision { get; }
+    public WorkActorId? AgreedBy { get; }
+    public DateTimeOffset? AgreedAt { get; }
+}

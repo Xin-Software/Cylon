@@ -152,7 +152,30 @@ public sealed class Plan
                 || UpdatedAt < current.UpdatedAt)
                 return Error.Validation("Plan versions, revisions, and timestamps cannot move backwards.")
                     .ToFailureResult<Unit>();
+            if (current.Status is PlanStatus.Closed or PlanStatus.Abandoned
+                || !IsValidNextStatus(current.Status, Status))
+                return Error.Validation($"Cannot change plan status from {current.Status} to {Status}.")
+                    .ToFailureResult<Unit>();
+
+            var contentChanged = !string.Equals(Title, current.Title, StringComparison.Ordinal)
+                || !string.Equals(Body, current.Body, StringComparison.Ordinal)
+                || !Checklist.SequenceEqual(current.Checklist);
+            if ((contentChanged && Revision != current.Revision + 1)
+                || (!contentChanged && Revision != current.Revision)
+                || (this != current && !UpdatedAt.HasValue))
+                return Error.Validation("Plan content revisions and update timestamps must match state changes.")
+                    .ToFailureResult<Unit>();
             return Result<Unit>.Success();
         }
+
+        private static bool IsValidNextStatus(PlanStatus current, PlanStatus next) =>
+            current switch
+            {
+                PlanStatus.Draft => next is PlanStatus.Draft or PlanStatus.Agreed
+                    or PlanStatus.Closed or PlanStatus.Abandoned,
+                PlanStatus.Agreed => next is PlanStatus.Agreed or PlanStatus.Draft
+                    or PlanStatus.Closed or PlanStatus.Abandoned,
+                _ => false
+            };
     }
 }

@@ -201,6 +201,76 @@ public static class PlanMutations
             () => new PlanChecklistItemCheckChanged(plan, oldChecklist, oldItem, newItem, context));
     }
 
+    public static Result<(Plan, Event[])> Agree(
+        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
+    {
+        var error = ValidateHumanMutation(plan, expectedRevision, actor, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (plan.Status == PlanStatus.Agreed && plan.AgreedRevision == plan.Revision)
+            return (plan, Array.Empty<Event>()).ToResult();
+
+        var oldStatus = plan.Status;
+        var oldAgreedRevision = plan.AgreedRevision;
+        var oldAgreedBy = plan.AgreedBy;
+        var oldAgreedAt = plan.AgreedAt;
+        var commit = plan.CommitState(plan.CurrentState with
+        {
+            Status = PlanStatus.Agreed,
+            AgreedRevision = plan.Revision,
+            AgreedBy = actor.Id,
+            AgreedAt = context.Now,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+
+        Event[] events =
+        [
+            new PlanAgreed(plan, oldStatus, oldAgreedRevision, oldAgreedBy, oldAgreedAt, context)
+        ];
+        return (plan, events).ToResult();
+    }
+
+    public static Result<(Plan, Event[])> WithdrawAgreement(
+        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
+    {
+        var error = ValidateHumanMutation(plan, expectedRevision, actor, context);
+        if (error is not null)
+            return error.ToFailureResult<(Plan, Event[])>();
+        if (plan.Status != PlanStatus.Agreed)
+            return Error.Validation("Only an agreed plan can withdraw agreement.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var previousRevision = plan.AgreedRevision!.Value;
+        var previousActor = plan.AgreedBy!.Value;
+        var previousAt = plan.AgreedAt!.Value;
+        var commit = plan.CommitState(plan.CurrentState with
+        {
+            Status = PlanStatus.Draft,
+            AgreedRevision = null,
+            AgreedBy = null,
+            AgreedAt = null,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+
+        Event[] events =
+        [
+            new PlanAgreementWithdrawn(plan, previousRevision, previousActor, previousAt, context)
+        ];
+        return (plan, events).ToResult();
+    }
+
+    public static Result<(Plan, Event[])> Close(
+        this Plan plan, int expectedRevision, MutationContext context) =>
+        ChangeTerminalStatus(plan, expectedRevision, PlanStatus.Closed, context);
+
+    public static Result<(Plan, Event[])> Abandon(
+        this Plan plan, int expectedRevision, MutationContext context) =>
+        ChangeTerminalStatus(plan, expectedRevision, PlanStatus.Abandoned, context);
+
     internal static ValidationError? ValidateContext(MutationContext? context, Plan? plan = null)
     {
         if (context is null)
@@ -221,6 +291,40 @@ public static class PlanMutations
     {
         var contextError = ValidateContext(context, plan);
         return contextError ?? ValidateRevision(plan, expectedRevision);
+    }
+
+    private static ValidationError? ValidateHumanMutation(
+        Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
+    {
+        var error = ValidateMutation(plan, expectedRevision, context);
+        if (error is not null)
+            return error;
+        if (actor is null || actor.Kind != WorkActorKind.Human || !actor.IsActive)
+            return Error.Validation("An active human actor is required.");
+        if (actor.Id != context.ActorId)
+            return Error.Validation("The human actor must match the mutation actor.");
+        return null;
+    }
+
+    private static Result<(Plan, Event[])> ChangeTerminalStatus(
+        Plan plan, int expectedRevision, PlanStatus status, MutationContext context)
+    {
+        var contextError = ValidateContext(context, plan);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(Plan, Event[])>();
+        var revisionError = ValidateRevision(plan, expectedRevision);
+        if (revisionError is not null)
+            return revisionError.ToFailureResult<(Plan, Event[])>();
+
+        var oldStatus = plan.Status;
+        var commit = plan.CommitState(plan.CurrentState with { Status = status, UpdatedAt = context.Now });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+
+        Event[] events = status == PlanStatus.Closed
+            ? [new PlanClosed(plan, oldStatus, context)]
+            : [new PlanAbandoned(plan, oldStatus, context)];
+        return (plan, events).ToResult();
     }
 
     private static Result<(Plan, Event[])> CommitChecklist(
