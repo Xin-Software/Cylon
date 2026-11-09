@@ -16,18 +16,26 @@ sources:
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
+  - id: knowledge-routes
+    resource: ../../src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.cs
+    title: Explicit knowledge route registration
   - id: docs
     resource: ../../docs/local-work-item-api.md
     title: Local API user documentation
+  - id: knowledge-docs
+    resource: ../../docs/knowledge-api.md
+    title: Knowledge API documentation
 ---
 
 # Host and routes
 
 `Cylon.Api` registers command and query handlers from `Cylon.Application`.
 It registers SQLite persistence and audit event handling.
-The API maps the work item feature explicitly.
+The API maps the work item and knowledge features explicitly.
 Each route has a separate endpoint file.
 OpenAPI remains available at `/openapi/v1.json`, including in Production.
+
+Knowledge route behavior and local inference limits are described in [Knowledge API](../../docs/knowledge-api.md).
 
 Endpoints import messages, supporting DTOs, and enums from `Cylon.Application.Contracts.WorkItems`.
 Their definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
