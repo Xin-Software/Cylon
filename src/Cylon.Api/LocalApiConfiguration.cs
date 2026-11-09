@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using Cylon.Domain.WorkActors;
 using Microsoft.Extensions.Configuration;
 
@@ -32,7 +33,9 @@ internal static class LocalApiConfiguration
                 || !string.IsNullOrEmpty(uri.Query)
                 || !string.IsNullOrEmpty(uri.Fragment)
                 || !IsLoopbackHost(uri.Host)
-                || uri.Port is < 1 or > 65535)
+                || uri.Port < 0
+                || uri.Port > 65535
+                || (uri.Port == 0 && !IsIpv4LoopbackHost(uri.Host)))
                 throw new InvalidOperationException("The API can listen only on HTTP loopback URLs.");
 
             ports.Add(uri.Port);
@@ -42,6 +45,12 @@ internal static class LocalApiConfiguration
             throw new InvalidOperationException("At least one HTTP loopback URL is required.");
 
         return ports.ToArray();
+    }
+
+    public static string? GetControlToken(IConfiguration configuration)
+    {
+        var token = configuration["Cylon:Api:ControlToken"];
+        return string.IsNullOrEmpty(token) ? null : token;
     }
 
     public static string GetDatabasePath(IConfiguration configuration)
@@ -67,6 +76,11 @@ internal static class LocalApiConfiguration
 
         return IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
     }
+
+    private static bool IsIpv4LoopbackHost(string host) =>
+        IPAddress.TryParse(host, out var address)
+        && address.AddressFamily == AddressFamily.InterNetwork
+        && IPAddress.IsLoopback(address);
 
     private static Guid GetActorId(string? configuredValue, Guid defaultValue)
     {

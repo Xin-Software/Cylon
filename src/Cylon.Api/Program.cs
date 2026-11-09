@@ -10,12 +10,14 @@ using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
 var ports = LocalApiConfiguration.GetPorts(builder.Configuration);
+var controlToken = LocalApiConfiguration.GetControlToken(builder.Configuration);
 builder.WebHost.ConfigureKestrel(options =>
 {
     foreach (var port in ports)
     {
         options.Listen(IPAddress.Loopback, port);
-        options.Listen(IPAddress.IPv6Loopback, port);
+        if (port != 0)
+            options.Listen(IPAddress.IPv6Loopback, port);
     }
 });
 
@@ -46,6 +48,7 @@ app.UseMiddleware<LocalApiBoundaryMiddleware>();
 app.MapOpenApi();
 app.MapWorkItemsEndpoints();
 app.MapPlansEndpoints();
+app.MapLocalApiControlEndpoints(controlToken);
 app.Run();
 
 public partial class Program { }

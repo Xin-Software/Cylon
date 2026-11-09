@@ -4,7 +4,8 @@
 
 The CLI currently implements `cylon init` only.
 The CLI is not packaged as a standalone `cylon` command.
-The `start`, `status`, and `stop` examples describe planned commands.
+The `start`, `status`, and `stop` commands remain future work.
+The API exposes optional token-verified readiness and shutdown routes when configured.
 
 ## Repository scope
 
@@ -28,12 +29,15 @@ The backup procedure remains an open decision.
 
 The API has no caller authentication.
 Other processes on the local machine can access it.
+The control token manages lifecycle only and does not authenticate work-item callers.
 See [Local work item HTTP API](local-work-item-api.md) for the current security boundary.
 
 ## Command status
 
 The examples below show the intended command names.
 Only `init` is implemented, and standalone CLI packaging remains future work.
+The CLI process commands and distribution are not implemented yet.
+The API control routes are implemented when `Cylon:Api:ControlToken` is non-empty.
 
 ```sh
 # From any worktree of the repository:
@@ -50,26 +54,30 @@ It creates or validates the repository's shared database.
 Repeated initialization preserves existing work and audit history.
 The command reports an incompatible or invalid database rather than replacing it.
 
-`cylon start` is planned to start the repository's API against the shared database.
-If that API is already running, the command should report its address.
-Starting it from another linked worktree must not start a second repository API.
+`cylon start` is planned to start one detached API per repository and OS user against the shared database.
+The API will use an OS-assigned ephemeral loopback port, and start will wait for token-verified health.
+The API exposes token-verified health and graceful shutdown routes when configured.
+Linked worktrees will discover the same address and database.
+State under `.cylon/` will record the PID, process start time, address, and random control token.
+If a possibly live API fails health checks, start will report an error and will not launch a second API.
+The control token will manage lifecycle only. It will not authenticate work-item callers.
 
 `cylon status` is planned to report whether the repository is initialized and whether its API is running.
 When the API is running, it reports the address that clients should use.
+Status will verify process ownership.
 
 `cylon stop` is planned to stop the shared API for the repository.
 Stopping it affects agents in every linked worktree.
+It will request graceful shutdown and will never force-kill.
+It will remove state only when the process is confirmed gone or its start time changed.
 Stopping it must not delete the database.
 When no API is running, the command should report that state.
 
 The implemented `init` command identifies the repository through Git.
 It rejects calls outside a Git working tree.
-Future process commands must distinguish a Cylon API from unrelated processes.
-They must report startup failures and address conflicts clearly.
-
-Different repositories need distinct local API addresses when their APIs run at the same time.
-The port allocation and API discovery mechanisms remain open decisions.
-Process ownership, stale process records, and concurrent start behavior also need a detailed design.
+The API request protections remain unchanged.
+The CLI and API will be distributed together as a .NET tool for Linux and Windows. The .NET runtime will be required.
+Multi-user access and OS service management are out of scope.
 
 ## Current behavior
 

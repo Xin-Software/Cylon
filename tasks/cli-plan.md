@@ -21,17 +21,13 @@ The current API startup remains available while the CLI is developed.
 
 ## Implementation stages
 
-1. **Initialize:** Discover the main checkout and initialize its SQLite database.
-   Verify repeated initialization preserves data and linked worktrees resolve the same database.
-2. **Start and discover:** Launch one API for a repository and report its address.
-   Verify concurrent starts, multiple repositories, readiness, failures, and worktree access.
-3. **Status and stop:** Report repository and API state and safely stop the owned API.
-   Verify stale records, unrelated processes, repeated stops, and preserved data.
-4. **Distribution and documentation:** Make the CLI and API available outside the Cylon source checkout.
-   Verify installation, upgrades, supported platforms, and the complete workflow.
+1. **API binding and control contract:** Add dynamic IPv4 loopback binding and token-verified readiness and lifecycle control. Preserve the existing default and fixed-port behavior.
+2. **Detached start and discovery:** Launch one API per repository and OS user. Share it across linked worktrees. Wait for token-verified health, and publish state atomically under `.cylon/`.
+3. **Status and graceful stop:** Verify process ownership using the PID and process start time. Request graceful shutdown without force-killing. Remove state only when the process is confirmed gone or its start time changed.
+4. **Tool distribution:** Package the CLI and API together as a .NET tool for Linux and Windows. Require the .NET runtime and verify the workflow outside the source checkout.
 
+Each slice requires focused tests, independent review, and integration.
 The detailed tasks and their acceptance criteria are in [cli-todo.md](cli-todo.md).
-Each stage requires focused tests and a review before integration.
 
 ## Design constraints
 
@@ -47,14 +43,19 @@ Each stage requires focused tests and a review before integration.
 - Do not stop a process unless its repository ownership is verified.
 - Surface startup, permission, Git, schema, and process errors to the caller.
 
-## Decisions needed before later stages
+## Approved design
 
-- Choose how the CLI installs or locates an API executable outside the Cylon checkout.
-- Define process ownership, readiness, port selection, and stale-record recovery.
-- Define supported operating systems and shutdown behavior.
-- Decide how existing databases from direct API use can be adopted without data loss.
+- Distribute the CLI and API together as a .NET tool for Linux and Windows. Require the .NET runtime.
+- Run one detached API per repository and OS user. Linked worktrees share that API.
+- Let the operating system assign an ephemeral loopback port. The start command waits for token-verified health.
+- Store the PID, process start time, address, and random control token under `.cylon/`.
+- Verify ownership for status and stop. Request graceful shutdown, and never force-kill.
+- Remove state only after confirming the process is gone or its start time changed.
+- If a possibly live process fails health checks, report an error and do not start a second API.
+- Preserve current API request protections. The control token manages lifecycle only; it does not authenticate work-item callers.
+- Multi-user access and OS service management are out of scope.
 
-Do not implement process management until these decisions have a testable design.
+The approved design is not implemented yet, except for the API's explicit ephemeral IPv4 loopback binding support in stage 1.
 
 ## Verification
 

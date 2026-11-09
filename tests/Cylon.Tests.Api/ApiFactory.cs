@@ -7,8 +7,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly bool _deleteDatabaseOnDispose;
     private readonly string? _previousDatabasePath;
+    private readonly string? _previousControlToken;
 
-    public ApiFactory(string? databasePath = null, string environment = "Development", bool deleteDatabaseOnDispose = true)
+    public ApiFactory(
+        string? databasePath = null,
+        string environment = "Development",
+        bool deleteDatabaseOnDispose = true,
+        string? controlToken = null)
     {
         DatabasePath = databasePath ?? Path.Combine(
             AppContext.BaseDirectory,
@@ -16,7 +21,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         Environment = environment;
         _deleteDatabaseOnDispose = deleteDatabaseOnDispose;
         _previousDatabasePath = System.Environment.GetEnvironmentVariable("Cylon__Api__DatabasePath");
+        _previousControlToken = System.Environment.GetEnvironmentVariable("Cylon__Api__ControlToken");
         System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", DatabasePath);
+        System.Environment.SetEnvironmentVariable("Cylon__Api__ControlToken", controlToken);
     }
 
     public string DatabasePath { get; }
@@ -33,6 +40,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         if (disposing)
         {
             System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", _previousDatabasePath);
+            System.Environment.SetEnvironmentVariable("Cylon__Api__ControlToken", _previousControlToken);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
         }
