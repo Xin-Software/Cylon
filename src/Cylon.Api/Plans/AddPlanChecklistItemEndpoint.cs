@@ -10,6 +10,8 @@ internal static class AddPlanChecklistItemEndpoint
     {
         group.MapPost("/{id}/checklist", Handle)
             .WithName("AddPlanChecklistItem")
+            .WithSummary("Add a plan checklist item")
+            .WithDescription("Append a checklist item with the supplied text at the expected content revision. The server creates the item ID; send the current aggregate version in If-Match.")
             .Accepts<AddPlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }

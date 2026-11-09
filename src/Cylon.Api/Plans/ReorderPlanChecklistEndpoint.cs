@@ -10,6 +10,8 @@ internal static class ReorderPlanChecklistEndpoint
     {
         group.MapPut("/{id}/checklist/order", Handle)
             .WithName("ReorderPlanChecklist")
+            .WithSummary("Reorder a plan checklist")
+            .WithDescription("Set the checklist order from the supplied item ID array at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<ReorderPlanChecklistRequest>("application/json")
             .DescribePlanMutation();
     }

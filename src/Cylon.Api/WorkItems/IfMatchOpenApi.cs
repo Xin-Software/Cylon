@@ -14,7 +14,7 @@ internal static class IfMatchOpenApi
                 Name = "X-Cylon-Client",
                 In = Microsoft.OpenApi.ParameterLocation.Header,
                 Required = true,
-                Description = "Selects local audit attribution, not an authenticated identity.",
+                Description = "Labels a request as browser or agent. This does not authenticate the caller; audited writes use the value to select an actor.",
                 Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
                     Type = Microsoft.OpenApi.JsonSchemaType.String,
@@ -23,6 +23,18 @@ internal static class IfMatchOpenApi
                         System.Text.Json.Nodes.JsonValue.Create("browser")!,
                         System.Text.Json.Nodes.JsonValue.Create("agent")!
                     ]
+                }
+            });
+            operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
+            {
+                Name = "Origin",
+                In = Microsoft.OpenApi.ParameterLocation.Header,
+                Required = false,
+                Description = "Required for browser requests. Any supplied Origin must match the API origin; agent requests can omit it.",
+                Schema = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Format = "uri"
                 }
             });
             return Task.CompletedTask;

@@ -11,6 +11,8 @@ internal static class CreatePlanEndpoint
     {
         group.MapPost("/", Handle)
             .WithName("CreatePlan")
+            .WithSummary("Create a plan")
+            .WithDescription("Create a plan from its title and body. The response includes the new plan ID and a Location header.")
             .Accepts<CreatePlanRequest>("application/json")
             .Produces<PlanIdApiResponse>(StatusCodes.Status201Created)
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

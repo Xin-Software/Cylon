@@ -3,6 +3,7 @@
 The loopback API stores plans and audit events in SQLite.
 It exposes plans at `/api/plans`.
 For host, origin, and request-boundary rules, see [Local work item HTTP API](local-work-item-api.md).
+The OpenAPI document at `/openapi/v1.json` describes each plan operation, its JSON contract, and its ProblemDetails errors.
 
 ## Routes
 

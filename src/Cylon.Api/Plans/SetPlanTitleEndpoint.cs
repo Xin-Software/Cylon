@@ -10,6 +10,8 @@ internal static class SetPlanTitleEndpoint
     {
         group.MapPut("/{id}/title", Handle)
             .WithName("SetPlanTitle")
+            .WithSummary("Set a plan title")
+            .WithDescription("Replace the plan title at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<SetPlanTitleRequest>("application/json")
             .DescribePlanMutation();
     }

@@ -4,6 +4,7 @@ using Cylon.Application.Contracts.Knowledge;
 using Cylon.Api.WorkItems;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -16,56 +17,191 @@ internal static class KnowledgeEndpointRegistration
         var group = endpoints.MapGroup("/api/knowledge").WithTags("Knowledge");
         group.MapPost("/imports", (Delegate)(Func<HttpContext, Task<IResult>>)ImportAsync)
             .WithName("ImportKnowledge")
+            .WithSummary("Import the configured knowledge bundle")
+            .WithDescription("Import the configured local knowledge bundle and approved Markdown projections into the SQLite corpus. Send a JSON object; the optional confirm field does not change import behavior.")
+            .Accepts<ImportKnowledgeRequest>("application/json")
             .Produces<KnowledgeImportResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapGet("/documents", (Delegate)(Func<HttpContext, Task<IResult>>)ListAsync)
             .WithName("ListKnowledgeDocuments")
-            .Produces<KnowledgeDocumentPage>();
+            .WithSummary("List knowledge documents")
+            .WithDescription("Browse the local corpus by optional path prefix. Use the snapshot-bound continuation token for the next page; pageSize defaults to 50.")
+            .Produces<KnowledgeDocumentPage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status500InternalServerError)
+            .DescribeQueryParameters(
+                StringQueryParameter("pathPrefix", false, "Limit results to references under this path prefix."),
+                IntegerQueryParameter("pageSize", false, "Maximum number of documents to return.", 50),
+                StringQueryParameter("continuationToken", false, "Continue from a previous page in the same corpus snapshot."));
         group.MapGet("/documents/by-reference", (Delegate)(Func<HttpContext, Task<IResult>>)GetAsync)
             .WithName("GetKnowledgeDocument")
+            .WithSummary("Read a knowledge document")
+            .WithDescription("Read the current or requested revision of a document. Optional line bounds return a range; pass its continuation token to read the next range from the same revision.")
             .Produces<KnowledgeDocumentReadModel>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status500InternalServerError)
+            .DescribeKnowledgeETag("200")
+            .DescribeQueryParameters(
+                StringQueryParameter("reference", true, "Document reference to read."),
+                IntegerQueryParameter("revision", false, "Specific stored revision; omit to read the current revision."),
+                IntegerQueryParameter("firstLine", false, "First line in an optional one-based line range."),
+                IntegerQueryParameter("lastLine", false, "Last line in an optional one-based line range."),
+                StringQueryParameter("continuationToken", false, "Continue a range read from the same document revision."));
         group.MapPost("/search", (Delegate)(Func<HttpContext, Task<IResult>>)SearchAsync)
             .WithName("SearchKnowledge")
+            .WithSummary("Search knowledge")
+            .WithDescription("Search the local corpus using the supplied query. Literal and keyword modes do not require embeddings; semantic and hybrid modes use the configured local embedding model.")
+            .Accepts<SearchKnowledgeQuery>("application/json")
             .Produces<KnowledgeSearchResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapPost("/relationships/query", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipsAsync)
             .WithName("GetKnowledgeRelationships")
-            .Produces<KnowledgeRelationshipPage>();
+            .WithSummary("Query knowledge relationships")
+            .WithDescription("Read incoming, outgoing, or bidirectional relationship evidence for a reference. Use the continuation token to read the next page from the same snapshot.")
+            .Accepts<GetKnowledgeRelationshipsQuery>("application/json")
+            .Produces<KnowledgeRelationshipPage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapPost("/relationships/history", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipHistoryAsync)
             .WithName("GetKnowledgeRelationshipHistory")
-            .Produces<KnowledgeRelationshipHistoryPage>();
+            .WithSummary("Read relationship history")
+            .WithDescription("Read archived relationship evidence for a reference and direction. Use the continuation token to read the next page from the same snapshot.")
+            .Accepts<GetKnowledgeRelationshipHistoryQuery>("application/json")
+            .Produces<KnowledgeRelationshipHistoryPage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapPost("/relationships/source-impact", (Delegate)(Func<HttpContext, Task<IResult>>)SourceImpactAsync)
             .WithName("GetKnowledgeSourceImpact")
-            .Produces<KnowledgeSourceImpactResponse>();
+            .WithSummary("Trace source impact")
+            .WithDescription("Find direct relationship evidence for a source and bounded downstream review candidates. MaxDepth accepts values from zero through eight.")
+            .Accepts<GetKnowledgeSourceImpactQuery>("application/json")
+            .Produces<KnowledgeSourceImpactResponse>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapPost("/relationships/path", (Delegate)(Func<HttpContext, Task<IResult>>)PathAsync)
             .WithName("GetKnowledgePath")
-            .Produces<KnowledgePathResponse>();
+            .WithSummary("Find a knowledge relationship path")
+            .WithDescription("Find a shortest evidence-bound path between two references. Direction, relation, and maximum depth constrain the search.")
+            .Accepts<GetKnowledgePathQuery>("application/json")
+            .Produces<KnowledgePathResponse>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapPost("/relationships/shared-sources", (Delegate)(Func<HttpContext, Task<IResult>>)SharedSourcesAsync)
             .WithName("GetKnowledgeSharedSources")
-            .Produces<KnowledgeSharedSourcePage>();
+            .WithSummary("Find concepts with shared sources")
+            .WithDescription("Find other concepts that cite the same source as the supplied reference. Use the continuation token to read the next page from the same snapshot.")
+            .Accepts<GetKnowledgeSharedSourcesQuery>("application/json")
+            .Produces<KnowledgeSharedSourcePage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
         group.MapGet("/documents/by-reference/revisions", (Delegate)(Func<HttpContext, Task<IResult>>)HistoryAsync)
             .WithName("GetKnowledgeHistory")
-            .Produces<KnowledgeRevisionPage>();
+            .WithSummary("List knowledge document revisions")
+            .WithDescription("List stored revisions and their audit metadata for a document reference.")
+            .Produces<KnowledgeRevisionPage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status500InternalServerError)
+            .DescribeQueryParameters(StringQueryParameter("reference", true, "Document reference whose revisions to list."));
         group.MapPost("/concepts", (Func<HttpContext, Task<IResult>>)CreateConceptAsync)
             .WithName("CreateKnowledgeConcept")
+            .WithSummary("Create a knowledge concept")
+            .WithDescription("Create a concept from its reference, Markdown, concept type, lifecycle, and optional metadata. The response includes the new document location and revision ETag.")
+            .Accepts<CreateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader()
+            .DescribeKnowledgeETag("201", includeLocation: true);
         group.MapPut("/concepts/{id:guid}", (Func<Guid, HttpContext, Task<IResult>>)UpdateConceptAsync)
             .WithName("UpdateKnowledgeConcept")
+            .WithSummary("Update a knowledge concept")
+            .WithDescription("Update concept Markdown, type, lifecycle, and supplied metadata at the expected document revision. Metadata keys omitted from the request are retained. Send the quoted current revision in If-Match.")
+            .Accepts<UpdateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
+            .DescribeIfMatch("knowledge revision")
+            .DescribeKnowledgeETag("200");
         group.MapPost("/concepts/{id:guid}/move", (Func<Guid, HttpContext, Task<IResult>>)MoveConceptAsync)
             .WithName("MoveKnowledgeConcept")
+            .WithSummary("Move a knowledge concept")
+            .WithDescription("Move a concept to a new reference while retaining its previous reference as an alias. Send the quoted current revision in If-Match.")
+            .Accepts<MoveConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
+            .DescribeIfMatch("knowledge revision")
+            .DescribeKnowledgeETag("200");
         return group;
     }
+
+    private static RouteHandlerBuilder DescribeErrors(this RouteHandlerBuilder endpoint, params int[] statusCodes)
+    {
+        foreach (var statusCode in statusCodes)
+            endpoint.Produces<ApiProblemDetails>(statusCode, "application/problem+json");
+        return endpoint;
+    }
+
+    private static RouteHandlerBuilder DescribeQueryParameters(
+        this RouteHandlerBuilder endpoint,
+        params OpenApiParameter[] parameters) =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Parameters ??= [];
+            foreach (var parameter in parameters)
+                operation.Parameters.Add(parameter);
+            return Task.CompletedTask;
+        });
+
+    private static OpenApiParameter StringQueryParameter(string name, bool required, string description) =>
+        new()
+        {
+            Name = name,
+            In = ParameterLocation.Query,
+            Required = required,
+            Description = description,
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+        };
+
+    private static OpenApiParameter IntegerQueryParameter(
+        string name,
+        bool required,
+        string description,
+        int? defaultValue = null) =>
+        new()
+        {
+            Name = name,
+            In = ParameterLocation.Query,
+            Required = required,
+            Description = description,
+            Schema = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Integer,
+                Format = "int32",
+                Default = defaultValue is null ? null : System.Text.Json.Nodes.JsonValue.Create(defaultValue.Value)
+            }
+        };
+
+    private static RouteHandlerBuilder DescribeKnowledgeETag(
+        this RouteHandlerBuilder endpoint,
+        string successStatus,
+        bool includeLocation = false) =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Responses ??= [];
+            var response = operation.Responses.GetValueOrDefault(successStatus) as OpenApiResponse
+                ?? new OpenApiResponse { Description = "Success" };
+            response.Headers ??= new Dictionary<string, IOpenApiHeader>();
+            operation.Responses[successStatus] = response;
+            response.Headers.Add("ETag", new OpenApiHeader
+            {
+                Description = "Quoted positive revision of the returned knowledge document.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String, Pattern = "^\\\"[1-9][0-9]*\\\"$" }
+            });
+            if (includeLocation)
+                response.Headers.Add("Location", new OpenApiHeader
+                {
+                    Description = "Relative URI of the created knowledge document.",
+                    Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uri-reference" }
+                });
+            return Task.CompletedTask;
+        });
 
     private static async Task<IResult> CreateConceptAsync(HttpContext context)
     {
@@ -325,7 +461,7 @@ internal static class KnowledgeEndpointRegistration
         return true;
     }
 
-    private sealed record ImportKnowledgeRequest(bool? Confirm);
+    private sealed record ImportKnowledgeRequest(bool? Confirm = null);
     private sealed record CreateConceptRequest(
         string? Reference,
         string? Markdown,

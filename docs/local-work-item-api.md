@@ -37,6 +37,9 @@ Both `/openapi` and `/openapi/v1.json` return the OpenAPI JSON directly with sta
 These routes remain available in Development and Production, including when the CLI starts the API.
 Use the running API address for each path.
 The existing loopback checks and mutation requirements still apply.
+The OpenAPI document describes the work item, plan, and knowledge operations.
+It excludes optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
+These routes retain their runtime behavior.
 
 ## Optional lifecycle control
 

@@ -10,6 +10,8 @@ internal static class WithdrawPlanAgreementEndpoint
     {
         group.MapPost("/{id}/withdrawal", Handle)
             .WithName("WithdrawPlanAgreement")
+            .WithSummary("Withdraw plan agreement")
+            .WithDescription("Withdraw the configured actor's agreement at the supplied content revision. The configured actor must exist, and If-Match must contain the current aggregate version.")
             .Accepts<WithdrawPlanAgreementRequest>("application/json")
             .DescribePlanMutation();
     }

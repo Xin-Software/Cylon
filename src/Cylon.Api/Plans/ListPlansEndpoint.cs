@@ -15,6 +15,8 @@ internal static class ListPlansEndpoint
     {
         group.MapGet("/", Handle)
             .WithName("ListPlans")
+            .WithSummary("List plans")
+            .WithDescription("Read a page of plans, optionally filtered by status. Page defaults to 1 and pageSize defaults to 25, with a maximum of 100.")
             .Produces<PagedPlansApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")

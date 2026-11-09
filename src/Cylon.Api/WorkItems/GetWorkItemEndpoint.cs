@@ -10,6 +10,8 @@ internal static class GetWorkItemEndpoint
     {
         group.MapGet("/{id}", Handle)
             .WithName("GetWorkItem")
+            .WithSummary("Get a work item")
+            .WithDescription("Read one work item by ID, including its current version and verification details. Use the returned ETag as If-Match for a later mutation.")
             .Produces<WorkItemApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")

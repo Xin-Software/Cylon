@@ -10,6 +10,8 @@ internal static class RemovePlanChecklistItemEndpoint
     {
         group.MapDelete("/{id}/checklist/{itemId}", Handle)
             .WithName("RemovePlanChecklistItem")
+            .WithSummary("Remove a plan checklist item")
+            .WithDescription("Remove one checklist item at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<RemovePlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
