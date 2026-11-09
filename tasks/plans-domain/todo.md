@@ -23,16 +23,16 @@ Dependencies: Task 1.
 
 Likely files: plan state, content mutations, content events, and content tests.
 
-- [ ] Implement title and markdown body edits with expected-revision checks.
-- [ ] Increase content revision on changes; preserve no-op state and events.
-- [ ] Preserve event snapshots, deterministic timestamps, failure atomicity, and existing aggregate version conventions.
+- [x] Implement title and markdown body edits with expected-revision checks.
+- [x] Increase content revision on changes; preserve no-op state and events.
+- [x] Preserve event snapshots, deterministic timestamps, failure atomicity, and existing aggregate version conventions.
 
-Verification: Test stale revisions, invalid values, no-ops, repeated edits, and rehydrated edits.
+Verification: `dotnet test tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj --filter FullyQualifiedName~PlanMutationTests` passed, 5 passed.
 
 ## Checkpoint: Content foundation
 
-- [ ] Focused creation and content tests pass.
-- [ ] The domain project builds without new warnings.
+- [x] Focused creation and content tests pass.
+- [x] The domain project builds without new warnings.
 
 ## Task 3: Editing the ordered checklist
 

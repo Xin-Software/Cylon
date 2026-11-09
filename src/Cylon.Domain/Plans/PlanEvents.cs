@@ -34,3 +34,41 @@ public sealed record PlanCreated : WorkDomainEvent
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset? UpdatedAt { get; }
 }
+
+public sealed record PlanTitleChanged : WorkDomainEvent
+{
+    public PlanTitleChanged(Plan plan, string oldTitle, MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        PreviousRevision = plan.Revision - 1;
+        Revision = plan.Revision;
+        OldTitle = oldTitle;
+        NewTitle = plan.Title;
+    }
+
+    public PlanId PlanId { get; }
+    public int PreviousRevision { get; }
+    public int Revision { get; }
+    public string OldTitle { get; }
+    public string NewTitle { get; }
+}
+
+public sealed record PlanBodyChanged : WorkDomainEvent
+{
+    public PlanBodyChanged(Plan plan, string oldBody, MutationContext context)
+        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+    {
+        PlanId = plan.Id;
+        PreviousRevision = plan.Revision - 1;
+        Revision = plan.Revision;
+        OldBody = oldBody;
+        NewBody = plan.Body;
+    }
+
+    public PlanId PlanId { get; }
+    public int PreviousRevision { get; }
+    public int Revision { get; }
+    public string OldBody { get; }
+    public string NewBody { get; }
+}

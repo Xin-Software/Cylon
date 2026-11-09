@@ -19,6 +19,70 @@ public static class PlanMutations
         return (plan, events).ToResult();
     }
 
+    public static Result<(Plan, Event[])> SetTitle(
+        this Plan plan, int expectedRevision, string title, MutationContext context)
+    {
+        var contextError = ValidateContext(context, plan);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(Plan, Event[])>();
+        var revisionError = ValidateRevision(plan, expectedRevision);
+        if (revisionError is not null)
+            return revisionError.ToFailureResult<(Plan, Event[])>();
+        if (string.IsNullOrWhiteSpace(title))
+            return Error.Validation("A plan title must not be blank.")
+                .ToFailureResult<(Plan, Event[])>();
+        if (string.Equals(plan.Title, title, StringComparison.Ordinal))
+            return (plan, Array.Empty<Event>()).ToResult();
+        if (plan.Revision == int.MaxValue)
+            return Error.Validation("The plan revision cannot be increased further.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var previousTitle = plan.Title;
+        var commit = plan.CommitState(plan.CurrentState with
+        {
+            Title = title,
+            Revision = plan.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+
+        Event[] events = [new PlanTitleChanged(plan, previousTitle, context)];
+        return (plan, events).ToResult();
+    }
+
+    public static Result<(Plan, Event[])> SetBody(
+        this Plan plan, int expectedRevision, string body, MutationContext context)
+    {
+        var contextError = ValidateContext(context, plan);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(Plan, Event[])>();
+        var revisionError = ValidateRevision(plan, expectedRevision);
+        if (revisionError is not null)
+            return revisionError.ToFailureResult<(Plan, Event[])>();
+        if (body is null)
+            return Error.Validation("A plan body is required.")
+                .ToFailureResult<(Plan, Event[])>();
+        if (string.Equals(plan.Body, body, StringComparison.Ordinal))
+            return (plan, Array.Empty<Event>()).ToResult();
+        if (plan.Revision == int.MaxValue)
+            return Error.Validation("The plan revision cannot be increased further.")
+                .ToFailureResult<(Plan, Event[])>();
+
+        var previousBody = plan.Body;
+        var commit = plan.CommitState(plan.CurrentState with
+        {
+            Body = body,
+            Revision = plan.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(Plan, Event[])>();
+
+        Event[] events = [new PlanBodyChanged(plan, previousBody, context)];
+        return (plan, events).ToResult();
+    }
+
     internal static ValidationError? ValidateContext(MutationContext? context, Plan? plan = null)
     {
         if (context is null)
@@ -33,4 +97,10 @@ public static class PlanMutations
             return Error.Validation($"Cannot edit a {plan.Status} plan.");
         return null;
     }
+
+    private static ValidationError? ValidateRevision(Plan plan, int expectedRevision) =>
+        expectedRevision == plan.Revision
+            ? null
+            : Error.Validation(
+                $"Plan revision conflict: expected {expectedRevision}, current {plan.Revision}.");
 }
