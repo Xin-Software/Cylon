@@ -10,4 +10,11 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../Cylon.Application/Cylon.Application.csproj" />
+    <ProjectReference Include="../Cylon.Domain/Cylon.Domain.csproj" />
+    <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
+    <ProjectReference Include="../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj" />
+  </ItemGroup>
+
 </Project>

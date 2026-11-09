@@ -1,0 +1,77 @@
+using System.Net;
+using Cylon.Domain.WorkActors;
+using Microsoft.Extensions.Configuration;
+
+namespace Cylon.Api;
+
+internal sealed record LocalActorIds(WorkActorId Browser, WorkActorId Agent);
+
+internal static class LocalApiConfiguration
+{
+    private static readonly Guid DefaultBrowserActorId =
+        Guid.Parse("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid DefaultAgentActorId =
+        Guid.Parse("22222222-2222-4222-8222-222222222222");
+
+    public static int[] GetPorts(string? configuredUrls)
+    {
+        if (string.IsNullOrWhiteSpace(configuredUrls))
+            return [5280];
+
+        var ports = new HashSet<int>();
+        foreach (var configuredUrl in configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!Uri.TryCreate(configuredUrl, UriKind.Absolute, out var uri)
+                || !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || uri.AbsolutePath != "/"
+                || !string.IsNullOrEmpty(uri.Query)
+                || !string.IsNullOrEmpty(uri.Fragment)
+                || !IsLoopbackHost(uri.Host)
+                || uri.Port is < 1 or > 65535)
+                throw new InvalidOperationException("The API can listen only on HTTP loopback URLs.");
+
+            ports.Add(uri.Port);
+        }
+
+        if (ports.Count == 0)
+            throw new InvalidOperationException("At least one HTTP loopback URL is required.");
+
+        return ports.ToArray();
+    }
+
+    public static string GetDatabasePath(IConfiguration configuration)
+    {
+        var path = configuration["Cylon:Api:DatabasePath"];
+        return string.IsNullOrWhiteSpace(path)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Cylon",
+                "work-items.sqlite")
+            : path;
+    }
+
+    public static LocalActorIds GetActors(IConfiguration configuration) =>
+        new(
+            new WorkActorId(GetActorId(configuration["Cylon:Api:BrowserActorId"], DefaultBrowserActorId)),
+            new WorkActorId(GetActorId(configuration["Cylon:Api:AgentActorId"], DefaultAgentActorId)));
+
+    public static bool IsLoopbackHost(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
+    }
+
+    private static Guid GetActorId(string? configuredValue, Guid defaultValue)
+    {
+        if (configuredValue is null)
+            return defaultValue;
+
+        if (!Guid.TryParse(configuredValue, out var actorId) || actorId == Guid.Empty)
+            throw new InvalidOperationException("Configured local actor IDs must be nonempty GUIDs.");
+
+        return actorId;
+    }
+}

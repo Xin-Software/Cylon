@@ -1,0 +1,125 @@
+# Local work item HTTP API
+
+The API exposes work items over loopback HTTP. It stores work items and audit events in SQLite.
+It does not provide authentication, retries, or idempotency keys.
+
+## Run the API
+
+Run the API from the repository root:
+
+```sh
+dotnet run --project src/Cylon.Api/Cylon.Api.csproj
+```
+
+The default launch profile listens on `http://localhost:5280`.
+The server binds the IPv4 and IPv6 loopback addresses.
+The host accepts only `localhost` and literal loopback IP addresses.
+It rejects wildcard, non-loopback, and DNS host names.
+
+The server reads `ASPNETCORE_URLS` and other URL overrides.
+Every configured URL must use HTTP and a loopback host.
+For example, `ASPNETCORE_URLS=http://localhost:5281` selects port 5281.
+The server does not redirect local HTTP to HTTPS.
+
+The default database path is `Data/work-items.sqlite`, relative to the process working directory.
+Set `Cylon__Api__DatabasePath` to use another file.
+The server creates the containing directory when required.
+
+## Audit attribution
+
+Every mutation requires `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+The server selects the actor ID from its configuration.
+It does not accept an actor ID from the request body.
+
+The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
+The default agent actor ID is `22222222-2222-4222-8222-222222222222`.
+Set `Cylon__Api__BrowserActorId` or `Cylon__Api__AgentActorId` to override either value.
+Each configured value must be a nonempty GUID.
+These stable IDs provide local audit attribution only.
+They do not identify or authenticate a caller.
+The API does not seed actor records for these IDs.
+
+Browser mutations must include a same-origin `Origin` header.
+The server rejects cross-origin mutations.
+Mutations also require a JSON content type and the custom client header.
+These requirements block ordinary cross-site form submissions.
+They do not replace authentication or protect against code already running on the local machine.
+
+## Routes
+
+All routes use `/api/work-items`.
+The JSON contract uses camel-case property names, GUID strings, and string-only enum values.
+
+| Method and route | Purpose | Success |
+|---|---|---|
+| `POST /api/work-items` | Create an item. | 201, `{ "id": "..." }`, and a `Location` header. |
+| `GET /api/work-items/{id}` | Read one item. | 200 with the item and a quoted version `ETag`. |
+| `GET /api/work-items` | Read a page of items. | 200 with `Page`, `PageSize`, `TotalCount`, `UnfilteredTotalCount`, `TotalPages`, and `Items`. |
+| `POST /api/work-items/{id}/ready` | Mark an item ready. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/cancel` | Cancel an item. | 200, `{ "id": "..." }`. |
+| `PUT /api/work-items/{id}/dependencies` | Replace dependencies. | 200, `{ "id": "..." }`. |
+| `PUT /api/work-items/{id}/verification-criteria` | Replace verification criteria. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/decomposition` | Create child items. | 200, `{ "ids": ["..."] }`. |
+
+List queries accept `page`, `pageSize`, `status`, `kind`, and `parentId`.
+`page` defaults to 1.
+`pageSize` defaults to 25 and cannot exceed 100.
+Invalid values return 400 instead of being clamped.
+The list order uses creation time descending, then ID descending.
+Filters use enum names such as `status=backlog` and `kind=general`.
+
+The create request uses `title`, `description`, and `kind`.
+The cancel request uses `reason`.
+The dependencies request uses `dependencies`, an array of GUIDs.
+The criteria request uses `verificationCriteria`, an array of objects with `id`, `description`, `verificationMethod`, and optional `verificationHint`.
+The decomposition request uses a `children` array.
+Each child has a temporary `referenceId`, a `parentId`, a title, description, kind, dependencies, and verification criteria.
+The server replaces each temporary child reference with a new item ID.
+Child parent and dependency references can point to the parent item or another child reference.
+
+The ready route has no request fields.
+Send an empty JSON object when the client requires a JSON body.
+
+Example create request:
+
+```sh
+curl -i http://localhost:5280/api/work-items \
+  -H 'Content-Type: application/json' \
+  -H 'X-Cylon-Client: agent' \
+  -d '{"title":"Review API","description":"Review the local API","kind":"general"}'
+```
+
+Example conditional mutation:
+
+```sh
+curl -i -X POST http://localhost:5280/api/work-items/ITEM_ID/ready \
+  -H 'Content-Type: application/json' \
+  -H 'X-Cylon-Client: agent' \
+  -H 'If-Match: "1"' \
+  -d '{}'
+```
+
+## Preconditions and errors
+
+Every mutation to an existing item requires one quoted positive integer in `If-Match`.
+Use the version from the detail response `ETag`.
+The server does not perform a read after a successful mutation.
+Therefore, a successful mutation returns an identifier without a new `ETag`.
+
+| Condition | Status | Problem code |
+|---|---:|---|
+| Missing `If-Match` | 428 | `precondition_required` |
+| Malformed, weak, wildcard, or multiple `If-Match` values | 400 | `invalid_precondition` |
+| Stale item version | 412 | `stale_version` |
+| Invalid input or domain validation | 400 | `invalid_request` |
+| Business rule violation | 409 | `business_rule_violation` |
+| Missing item or route | 404 | `not_found` |
+| Unsupported request content type | 415 | `json_required` |
+| Unexpected server error | 500 | `internal_error` |
+
+Every error uses ProblemDetails with `code` and `traceId` fields.
+Unexpected errors do not expose internal messages.
+The production OpenAPI document is available at `/openapi/v1.json`.
+
+The API does not make creation idempotent.
+If a client loses a create response, it should inspect the list before repeating the request.

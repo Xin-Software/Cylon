@@ -1,41 +1,49 @@
-var builder = WebApplication.CreateBuilder(args);
+using System.Net;
+using Cylon.Application.Auditing;
+using Cylon.Application.WorkItems;
+using Cylon.Api;
+using Cylon.Api.WorkItems;
+using Cylon.Infrastructure;
+using Microsoft.AspNetCore.Http.Json;
+using Xin.Libs.Framework;
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+var builder = WebApplication.CreateBuilder(args);
+var ports = LocalApiConfiguration.GetPorts(builder.Configuration["urls"]);
+builder.WebHost.ConfigureKestrel(options =>
+{
+    foreach (var port in ports)
+    {
+        options.Listen(IPAddress.Loopback, port);
+        options.Listen(IPAddress.IPv6Loopback, port);
+    }
+});
+
+var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+var actors = LocalApiConfiguration.GetActors(builder.Configuration);
+
+builder.Services.Configure<JsonOptions>(options =>
+{
+    options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(
+        System.Text.Json.JsonNamingPolicy.CamelCase,
+        allowIntegerValues: false));
+});
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton(actors);
+builder.Services.AddSqlitePersistence(databasePath);
+builder.Services
+    .AddApplicationFrameworkServices()
+    .AddApplicationFrameworkMiddleware()
+    .AddCommandHandlersFromAssembly(typeof(CreateWorkItemCommand).Assembly)
+    .AddQueryHandlersFromAssembly(typeof(CreateWorkItemCommand).Assembly)
+    .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
+builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+builder.Services.AddOpenApi("v1");
 
 var app = builder.Build();
-
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-app.UseHttpsRedirection();
-
-var summaries = new[]
-{
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
-
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
-
+app.UseMiddleware<LocalApiBoundaryMiddleware>();
+app.MapOpenApi();
+app.MapWorkItemsEndpoints();
 app.Run();
 
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
+public partial class Program { }

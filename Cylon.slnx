@@ -13,5 +13,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj" />
     <Project Path="tests/Cylon.Tests.Application/Cylon.Tests.Application.csproj" />
+    <Project Path="tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj" />
   </Folder>
 </Solution>
