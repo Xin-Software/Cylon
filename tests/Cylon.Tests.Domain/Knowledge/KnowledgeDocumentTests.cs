@@ -324,6 +324,24 @@ public class KnowledgeDocumentTests
     }
 
     [Fact]
+    public void UpdateAndMove_WithStaleRevisionReportConflictBeforeTimestampValidation()
+    {
+        var document = NewConcept();
+        KnowledgeDocumentOperations.Update(
+            document, 1, "Changed", Context with { Now = Context.Now.AddMinutes(2) }).ToValueOrThrow();
+
+        var update = KnowledgeDocumentOperations.Update(document, 1, "Stale", Context);
+        var move = KnowledgeDocumentOperations.Move(
+            document,
+            1,
+            KnowledgeReference.Concept("concepts/stale-move").ToValueOrThrow(),
+            Context);
+
+        Assert.IsType<ConcurrencyError>(update.Error);
+        Assert.IsType<ConcurrencyError>(move.Error);
+    }
+
+    [Fact]
     public void Update_WithInvalidContextOrBackwardsTimePreservesState()
     {
         var document = NewConcept();

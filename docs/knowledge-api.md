@@ -2,6 +2,7 @@
 
 The local API exposes the SQLite knowledge corpus at `/api/knowledge`.
 Requests must pass the local API boundary and use an allowed client identity.
+The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
 
 ## Import and read
 
@@ -57,6 +58,8 @@ They do not require a work item or an available embedding model.
 Changed Markdown removes its top-level `verified` metadata value.
 Updates retain metadata keys that the request omits.
 Moves keep prior references readable and update current relationship projections.
+Later bundle imports ignore old paths that resolve through move aliases.
+Changed links to an old path resolve to the current document reference.
 
 ## Local indexing
 
@@ -75,4 +78,4 @@ Import and non-semantic retrieval remain available when the model is unavailable
 Knowledge concepts and approved Markdown source projections are searchable.
 Source-code references remain links to repository files, not copied source documents.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
-Historical relationship edges do not have a separate revision query.
+Historical relationship snapshots are stored, but the API does not expose a history query for them.

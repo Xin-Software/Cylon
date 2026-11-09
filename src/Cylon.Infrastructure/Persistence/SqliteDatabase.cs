@@ -238,8 +238,36 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 4;
         }
-        else if (version != 4)
-            throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
+        if (version == 4)
+        {
+                ValidateSchema(command, 4);
+                command.CommandText = """
+                    CREATE TABLE knowledge_edge_history (
+                        history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        edge_id TEXT NOT NULL,
+                        from_ref TEXT NOT NULL,
+                        to_ref TEXT NOT NULL,
+                        relation TEXT NOT NULL,
+                        origin TEXT NOT NULL,
+                        evidence_ref TEXT NOT NULL,
+                        evidence_revision INTEGER NOT NULL CHECK (evidence_revision > 0),
+                        evidence_location TEXT,
+                        context TEXT NOT NULL,
+                        anchor TEXT,
+                        original_target TEXT,
+                        resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
+                        created_at TEXT NOT NULL,
+                        archived_at TEXT NOT NULL
+                    );
+                    CREATE INDEX knowledge_edge_history_evidence
+                        ON knowledge_edge_history(evidence_ref, evidence_revision);
+                    PRAGMA user_version = 5;
+                    """;
+                command.ExecuteNonQuery();
+                version = 5;
+        }
+        else if (version != 5)
+                throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
     }
@@ -288,6 +316,8 @@ internal sealed class SqliteDatabase
                 "knowledge_documents_fts"
             ]);
         }
+        if (version >= 5)
+            tables.Add("knowledge_edge_history");
         foreach (var table in tables)
         {
             command.Parameters.Clear();
@@ -428,6 +458,25 @@ internal sealed class SqliteDatabase
                 original_target TEXT,
                 resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
                 created_at TEXT NOT NULL
+            )
+            """,
+        "knowledge_edge_history" => """
+            CREATE TABLE knowledge_edge_history (
+                history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                edge_id TEXT NOT NULL,
+                from_ref TEXT NOT NULL,
+                to_ref TEXT NOT NULL,
+                relation TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                evidence_ref TEXT NOT NULL,
+                evidence_revision INTEGER NOT NULL CHECK (evidence_revision > 0),
+                evidence_location TEXT,
+                context TEXT NOT NULL,
+                anchor TEXT,
+                original_target TEXT,
+                resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
+                created_at TEXT NOT NULL,
+                archived_at TEXT NOT NULL
             )
             """,
         "knowledge_source_documents" => """

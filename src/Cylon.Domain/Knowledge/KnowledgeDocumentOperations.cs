@@ -62,13 +62,16 @@ public static class KnowledgeDocumentOperations
         KnowledgeDocumentLifecycle lifecycle,
         KnowledgeMutationContext context)
     {
-        var contextError = ValidateContext(context, document);
+        var contextError = ValidateContext(context);
         if (contextError is not null)
             return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
         if (expectedRevision != document.Revision)
             return new ConcurrencyError(
                     $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
+        contextError = ValidateContext(context, document);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
         if (document.Kind == KnowledgeDocumentKind.Source)
             return Error.Validation("Repository source documents are read-only projections.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
@@ -128,13 +131,16 @@ public static class KnowledgeDocumentOperations
         KnowledgeReference newReference,
         KnowledgeMutationContext context)
     {
-        var contextError = ValidateContext(context, document);
+        var contextError = ValidateContext(context);
         if (contextError is not null)
             return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
         if (expectedRevision != document.Revision)
             return new ConcurrencyError(
                     $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
+        contextError = ValidateContext(context, document);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
         if (document.Kind == KnowledgeDocumentKind.Source)
             return Error.Validation("Repository source documents are read-only projections.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();

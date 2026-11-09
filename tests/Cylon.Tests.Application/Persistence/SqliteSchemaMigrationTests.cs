@@ -22,10 +22,27 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope = provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(5L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_revisions'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents_fts'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
+    }
+
+    [Fact]
+    public void VersionFour_UpgradeAddsRelationshipHistory()
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql("DROP TABLE knowledge_edge_history; PRAGMA user_version = 4");
+
+        using var reopened = Provider();
+        using var scope2 = reopened.CreateScope();
+        scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        Assert.Equal(5L, Sql("PRAGMA user_version"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
     }
 
     [Fact]
@@ -61,7 +78,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(5L, Sql("PRAGMA user_version"));
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles')"));
     }
 
@@ -254,6 +271,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
     }
 
     private void DropKnowledgeSchema() => Sql("""
+        DROP TABLE knowledge_edge_history;
         DROP TABLE knowledge_documents_fts;
         DROP TABLE knowledge_indexing_jobs;
         DROP TABLE knowledge_embeddings;

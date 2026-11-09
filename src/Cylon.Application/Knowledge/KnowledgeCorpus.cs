@@ -41,6 +41,11 @@ public interface IKnowledgeBundleReader
     Task<Result<KnowledgeImportBatch>> ReadAsync(
         string bundlePath,
         CancellationToken cancellationToken = default);
+
+    Result<KnowledgeImportEdge[]> ProjectEdges(
+        string bundlePath,
+        KnowledgeImportDocument document,
+        IReadOnlyCollection<string> knownReferences);
 }
 
 public interface IKnowledgeCorpusStore

@@ -116,6 +116,12 @@ public sealed class KnowledgeApiTests
         using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
         var id = createdJson.RootElement.GetProperty("id").GetGuid();
 
+        using var duplicateRequest = AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/write-flow","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""");
+        using var duplicate = await client.SendAsync(duplicateRequest);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
         using var updateRequest = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
             """{"markdown":"# Updated","metadata":{"title":"Updated"},"conceptType":"guidance","lifecycle":"stable"}""",
@@ -145,6 +151,39 @@ public sealed class KnowledgeApiTests
             "\"2\"");
         using var stale = await client.SendAsync(staleRequest);
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConcurrentConceptUpdates_RejectOneStaleRevision()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var createRequest = AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/concurrent-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""");
+        using var created = await client.SendAsync(createRequest);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
+        var id = createdJson.RootElement.GetProperty("id").GetGuid();
+
+        using var firstRequest = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# First","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            "\"1\"");
+        using var secondRequest = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# Second","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            "\"1\"");
+        var updates = await Task.WhenAll(client.SendAsync(firstRequest), client.SendAsync(secondRequest));
+        var responses = await Task.WhenAll(updates.Select(async response =>
+            (response.StatusCode, Body: await response.Content.ReadAsStringAsync())));
+
+        Assert.Single(updates, response => response.StatusCode == HttpStatusCode.OK);
+        Assert.True(
+            updates.Count(response => response.StatusCode == HttpStatusCode.PreconditionFailed) == 1,
+            string.Join(Environment.NewLine, responses.Select(response => $"{response.StatusCode}: {response.Body}")));
+        foreach (var response in updates)
+            response.Dispose();
     }
 
     private static async Task<HttpResponseMessage> ImportAsync(HttpClient client)

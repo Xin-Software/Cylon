@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 using Cylon.Application.Knowledge;
 using Cylon.Domain.Knowledge;
 using Xin.Libs.Results;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 
 namespace Cylon.Infrastructure.Knowledge;
 
@@ -200,6 +202,78 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
         }
     }
 
+    public Result<KnowledgeImportEdge[]> ProjectEdges(
+        string bundlePath,
+        KnowledgeImportDocument document,
+        IReadOnlyCollection<string> knownReferences)
+    {
+        if (string.IsNullOrWhiteSpace(bundlePath) || document.Owner != "concept"
+            || !document.Reference.StartsWith("concept:", StringComparison.Ordinal))
+            return Error.Validation("Relationship projection requires a local concept document.")
+                .ToFailureResult<KnowledgeImportEdge[]>();
+
+        var root = Path.GetFullPath(bundlePath);
+        var relativePath = document.Reference["concept:".Length..].Replace('/', Path.DirectorySeparatorChar) + ".md";
+        var filePath = Path.GetFullPath(Path.Combine(root, relativePath));
+        if (!IsWithin(root, filePath))
+            return Error.Validation("A concept reference is outside the configured knowledge bundle.")
+                .ToFailureResult<KnowledgeImportEdge[]>();
+
+        var known = knownReferences
+            .Append(document.Reference)
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(reference => reference, _ => document, StringComparer.Ordinal);
+        var edges = new List<KnowledgeImportEdge>();
+        var lines = document.Markdown.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            foreach (Match match in MarkdownLink.Matches(lines[index]))
+            {
+                var target = match.Groups[2].Value.Split(' ', 2)[0];
+                if (TryMakeEdge(root, filePath, document, lines[index].Trim(), target,
+                        index + 1, known, "links_to", "MarkdownLink", out var edge))
+                    edges.Add(edge);
+            }
+
+            var source = FootnoteSource.Match(lines[index]);
+            if (source.Success
+                && TryMakeEdge(root, filePath, document, lines[index].Trim(), source.Groups[1].Value,
+                    index + 1, known, "derived_from", "Provenance", out var sourceEdge))
+                edges.Add(sourceEdge);
+        }
+
+        var frontmatterLines = document.RawFrontmatter.Split('\n');
+        for (var index = 0; index < frontmatterLines.Length; index++)
+        {
+            var source = ResourceSource.Match(frontmatterLines[index]);
+            if (source.Success
+                && TryMakeEdge(root, filePath, document, "Source resource declared in frontmatter.",
+                    source.Groups[1].Value, index + 1, known, "derived_from", "Provenance",
+                    out var sourceEdge))
+                edges.Add(sourceEdge);
+        }
+
+        var parent = Path.GetDirectoryName(document.Reference["concept:".Length..])?.Replace('\\', '/');
+        while (!string.IsNullOrEmpty(parent))
+        {
+            var parentReference = $"concept:{parent}/index";
+            if (known.ContainsKey(parentReference))
+                edges.Add(new KnowledgeImportEdge(
+                    document.Reference,
+                    parentReference,
+                    "contained_in",
+                    "DirectoryContainment",
+                    $"The document is stored under '{parent}'.",
+                    null,
+                    null,
+                    parentReference,
+                    true));
+            parent = Path.GetDirectoryName(parent)?.Replace('\\', '/');
+        }
+
+        return edges.ToArray().ToResult();
+    }
+
     private static bool TryMakeEdge(
         string root,
         string filePath,
@@ -300,67 +374,17 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
 
     private static bool IsValidFrontmatter(string frontmatter)
     {
-        var flowDelimiters = new Stack<char>();
-        var quote = '\0';
-        var escaped = false;
-        foreach (var line in frontmatter.Split('\n'))
+        try
         {
-            var value = line.Trim();
-            if (value.Length == 0 || value.StartsWith('#') || value.StartsWith('-'))
-                continue;
-            var separator = line.IndexOf(':');
-            if (separator <= 0 || string.IsNullOrWhiteSpace(line[..separator]))
-                return false;
-
-            for (var index = 0; index < line.Length; index++)
-            {
-                var character = line[index];
-                if (quote == '"')
-                {
-                    if (escaped)
-                    {
-                        escaped = false;
-                        continue;
-                    }
-                    if (character == '\\')
-                    {
-                        escaped = true;
-                        continue;
-                    }
-                    if (character == '"')
-                        quote = '\0';
-                    continue;
-                }
-                if (quote == '\'')
-                {
-                    if (character == '\'' && index + 1 < line.Length && line[index + 1] == '\'')
-                    {
-                        index++;
-                        continue;
-                    }
-                    if (character == '\'')
-                        quote = '\0';
-                    continue;
-                }
-
-                if (character == '#' && (index == 0 || char.IsWhiteSpace(line[index - 1])))
-                    break;
-                if (character is '"' or '\'')
-                {
-                    quote = character;
-                    continue;
-                }
-                if (character is '[' or '{')
-                    flowDelimiters.Push(character);
-                else if (character is ']' or '}')
-                {
-                    var expected = character == ']' ? '[' : '{';
-                    if (!flowDelimiters.TryPop(out var open) || open != expected)
-                        return false;
-                }
-            }
+            var yaml = new YamlStream();
+            using var reader = new StringReader(frontmatter);
+            yaml.Load(reader);
+            return true;
         }
-        return quote == '\0' && flowDelimiters.Count == 0 && !escaped;
+        catch (YamlException)
+        {
+            return false;
+        }
     }
 
     private static string? ReadScalar(string frontmatter, string name)

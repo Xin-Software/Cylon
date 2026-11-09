@@ -115,6 +115,52 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task ConceptWrite_RollsBackDocumentHistoryAuditAndIndexingTogether()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var create = new CreateKnowledgeConceptCommand(
+            "concept:custom/rolled-back",
+            "# Must roll back",
+            new Dictionary<string, JsonElement>(),
+            "guidance",
+            KnowledgeLifecycle.Stable,
+            new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow));
+
+        var transaction = await unitOfWork.ExecuteAsync(async cancellationToken =>
+        {
+            var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                create,
+                cancellationToken);
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+            return Error.Validation("Force transaction rollback.").ToFailureResult<Unit>();
+        });
+
+        Assert.True(transaction.IsFailure);
+        using var connection = new SqliteConnection($"Data Source={database.Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM knowledge_documents WHERE reference = 'concept:custom/rolled-back'),
+                (SELECT COUNT(*) FROM knowledge_revisions),
+                (SELECT COUNT(*) FROM knowledge_changes),
+                (SELECT COUNT(*) FROM knowledge_indexing_jobs),
+                (SELECT COUNT(*) FROM audit_entries WHERE aggregate_type = 'KnowledgeDocument')
+            """;
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(0, reader.GetInt32(0));
+        Assert.Equal(0, reader.GetInt32(1));
+        Assert.Equal(0, reader.GetInt32(2));
+        Assert.Equal(0, reader.GetInt32(3));
+        Assert.Equal(0, reader.GetInt32(4));
+    }
+
+    [Fact]
     public async Task ImportAndRead_PreservesDocumentTextAndSkipsIdenticalReimports()
     {
         using var database = new SqliteTestDatabase();
@@ -465,6 +511,29 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task BundleReader_AcceptsYamlBlockScalars()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-block-scalar-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "block.md"),
+                "---\ntitle: Block scalar\ndescription: |\n  This is valid YAML text.\n  This line has no mapping separator.\n---\n# Body\n");
+            var result = await provider.GetRequiredService<IKnowledgeBundleReader>().ReadAsync(bundlePath);
+
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+            Assert.Single(result.Value!.Documents);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Import_WhenMissingTargetAppears_RefreshesIncomingEdgeResolution()
     {
         using var database = new SqliteTestDatabase();
@@ -494,6 +563,187 @@ public sealed class KnowledgeCorpusTests
             var resolved = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
                 new GetKnowledgeRelationshipsQuery("concept:origin"));
             Assert.True(Assert.Single(resolved.Value!.Items).IsResolved);
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Import_WhenChangedDocumentRemovesAllLinks_DeletesStaleEdgesAndArchivesThem()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-removed-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        var originPath = Path.Combine(bundlePath, "origin.md");
+        try
+        {
+            await File.WriteAllTextAsync(originPath, "# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "target.md"), "# Target\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            await File.WriteAllTextAsync(originPath, "# Origin without links\n");
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+
+            var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Empty(relationships.Value!.Items);
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT(*) FROM knowledge_edge_history
+                WHERE evidence_ref = 'concept:origin' AND to_ref = 'concept:target'
+                """;
+            Assert.Equal(1L, command.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Update_ReprojectsRelationshipsAndPreservesPreviousEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-write-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundlePath);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "target.md"),
+                "---\ntitle: Target\n---\n# Target\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            var before = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Equal("concept:target", Assert.Single(before.Value!.Items).ToReference);
+
+            var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    ReadDocumentId(database.Path, "concept:origin"),
+                    1,
+                    "# Origin without a link\n",
+                    new Dictionary<string, JsonElement>(),
+                    "Concept",
+                    KnowledgeLifecycle.Stable,
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+            var after = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:origin"));
+            Assert.Empty(after.Value!.Items);
+
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var historyCommand = connection.CreateCommand();
+            historyCommand.CommandText = """
+                SELECT to_ref, evidence_revision
+                FROM knowledge_edge_history
+                WHERE evidence_ref = 'concept:origin'
+                """;
+            using var historyReader = historyCommand.ExecuteReader();
+            Assert.True(historyReader.Read());
+            Assert.Equal("concept:target", historyReader.GetString(0));
+            Assert.Equal(1, historyReader.GetInt32(1));
+            Assert.False(historyReader.Read());
+        }
+        finally
+        {
+            Directory.Delete(bundlePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Move_RefreshesRelativeAndIncomingEdgesAndArchivesPriorEvidence()
+    {
+        using var database = new SqliteTestDatabase();
+        var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-move-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(bundlePath, "nested"));
+        Directory.CreateDirectory(Path.Combine(bundlePath, "other"));
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "origin.md"),
+                "---\ntitle: Origin\n---\n# Origin\n[Target](target.md)\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "target.md"),
+                "---\ntitle: Nested target\n---\n# Nested target\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "other", "target.md"),
+                "---\ntitle: Other target\n---\n# Other target\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "linker.md"),
+                "---\ntitle: Linker\n---\n# Linker\n[Origin](nested/origin.md)\n");
+            using var provider = CreateProvider(database.Path, knowledgePath: bundlePath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+            var now = DateTimeOffset.UtcNow;
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now)));
+
+            var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    ReadDocumentId(database.Path, "concept:nested/origin"),
+                    1,
+                    "concept:other/origin",
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            Assert.True(moved.IsSuccess, moved.Error?.ToString());
+
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "nested", "origin.md"),
+                "---\ntitle: Stale source\n---\n# Stale source\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "linker.md"),
+                "---\ntitle: Linker\n---\n# Linker updated\n[Origin](nested/origin.md)\n");
+            var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), now.AddMinutes(2))));
+            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+
+            var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+                new GetKnowledgeDocumentQuery("concept:other/origin"));
+            Assert.Contains("# Origin\n[Target](target.md)", current.Value!.Markdown);
+            Assert.DoesNotContain("Stale source", current.Value.Markdown);
+
+            var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery("concept:other/origin"));
+            Assert.Equal("concept:other/target", Assert.Single(outgoing.Value!.Items).ToReference);
+            var incoming = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new GetKnowledgeRelationshipsQuery(
+                    "concept:other/origin",
+                    KnowledgeRelationshipDirection.Incoming));
+            var incomingEdge = Assert.Single(incoming.Value!.Items);
+            Assert.Equal("concept:linker", incomingEdge.FromReference);
+            Assert.Equal("concept:other/origin", incomingEdge.ToReference);
+            Assert.True(incomingEdge.IsResolved);
+
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var historyCommand = connection.CreateCommand();
+            historyCommand.CommandText = """
+                SELECT COUNT(*) FROM knowledge_edge_history
+                WHERE from_ref = 'concept:nested/origin' OR to_ref = 'concept:nested/origin'
+                """;
+            Assert.Equal(2L, historyCommand.ExecuteScalar());
         }
         finally
         {

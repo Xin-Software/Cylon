@@ -45,6 +45,8 @@ SQLite is the authoritative store for imported knowledge documents, revisions, r
 The importer reads the configured local `knowledge/` bundle.
 It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
 The projections do not change ownership of those repository files.
+The importer validates frontmatter with YamlDotNet.
+Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, complete reads, revision reads, literal search, and FTS5 keyword search.
 Relationship reads preserve evidence references and revisions.
@@ -54,6 +56,8 @@ Concept create, update, and move commands use domain validation and expected rev
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
 Concept writes do not require work records or a running embedding model.
 Moves preserve prior references as aliases and update current edge references.
+Bundle imports ignore old paths that now resolve through move aliases.
+Changed links to aliased paths resolve to the current document reference.
 Historical document reads resolve through those aliases.
 
 # Local semantic retrieval
@@ -87,7 +91,8 @@ Retrieval scores indicate similarity, not factual confidence.
 
 # Current implementation limits
 
-Historical relationship edges do not have a separate revision query.
+Historical relationship snapshots are stored in SQLite, but no API query exposes them.
+The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.

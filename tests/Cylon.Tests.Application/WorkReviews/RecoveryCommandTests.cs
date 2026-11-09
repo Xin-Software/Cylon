@@ -178,7 +178,7 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(DomainWorkItemStatus.Done, (await items.LoadAsync(parentId)).Value!.Status);
         Assert.Equal(2, (await items.LoadAsync(parentId)).Value!.AttemptCount);
         Assert.Equal(childIds, (await reviews.LoadAsync(reviewId)).Value!.RecoveryChildIds);
-        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(5L, Sql("PRAGMA user_version"));
     }
 
     [Theory]
@@ -447,7 +447,7 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal("Legacy cause", legacy.Cause);
         Assert.Equal(DomainRecoveryDecision.Retry, legacy.RecoveryDecision);
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await reviews.LoadAsync(malformedId));
-        Assert.Equal(4L, Sql("PRAGMA user_version"));
+        Assert.Equal(5L, Sql("PRAGMA user_version"));
     }
 
     [Fact]

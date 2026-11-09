@@ -16,7 +16,10 @@ using SqliteDbTransaction = Microsoft.Data.Sqlite.SqliteTransaction;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
+internal sealed class SqliteKnowledgeCorpusStore(
+    SqliteTransaction transaction,
+    IKnowledgeBundleReader bundleReader,
+    KnowledgeCorpusOptions corpusOptions)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
@@ -79,18 +82,33 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             return Task.FromResult(Error.Validation("Only knowledge concepts can be created through this operation.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         if (ReadDocument(document.Reference.ToString()) is not null)
-            return Task.FromResult(new ConcurrencyError(
+            return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge document already uses reference '{document.Reference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var importDocument = ToImportDocument(document);
-        InsertDocument(
-            document.Id.Value,
+        var projectedEdges = bundleReader.ProjectEdges(
+            corpusOptions.BundlePath,
             importDocument,
-            document.Revision,
-            document.CreatedAt,
-            document.UpdatedAt,
-            RequiresEmbedding(importDocument) ? "pending" : "not_applicable");
+            ReadKnownReferences());
+        if (!projectedEdges.IsSuccessGetValue(out var edges))
+            return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        try
+        {
+            InsertDocument(
+                document.Id.Value,
+                importDocument,
+                document.Revision,
+                document.CreatedAt,
+                document.UpdatedAt,
+                RequiresEmbedding(importDocument) ? "pending" : "not_applicable");
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            return Task.FromResult(new BusinessRuleViolationError(
+                    $"A knowledge document already uses reference '{document.Reference}'.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        }
         InsertRevision(
             document.Id.Value,
             importDocument,
@@ -101,6 +119,10 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
         QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.CreatedAt);
         RefreshFts(importDocument);
+        Execute("UPDATE knowledge_edges SET resolved = 1 WHERE to_ref = $reference",
+            ("$reference", document.Reference.ToString()));
+        foreach (var edge in edges)
+            InsertEdge(edge, document.CreatedAt);
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
     }
 
@@ -143,16 +165,25 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         var nextReference = document.Reference.ToString();
         var resolved = ReadDocument(nextReference);
         if (resolved is not null && resolved.Id != document.Id.Value)
-            return Task.FromResult(new ConcurrencyError(
+            return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge document already uses reference '{nextReference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         if (ReadAliasDocumentId(nextReference) is { } aliasDocumentId && aliasDocumentId != document.Id.Value)
-            return Task.FromResult(new ConcurrencyError(
+            return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge alias already uses reference '{nextReference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var importDocument = ToImportDocument(document);
-        var changedRows = ExecuteWithResult("""
+        var projectedEdges = bundleReader.ProjectEdges(
+            corpusOptions.BundlePath,
+            importDocument,
+            ReadKnownReferences());
+        if (!projectedEdges.IsSuccessGetValue(out var edges))
+            return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        int changedRows;
+        try
+        {
+            changedRows = ExecuteWithResult("""
             UPDATE knowledge_documents SET
                 reference = $reference,
                 markdown = $markdown,
@@ -178,11 +209,21 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             ("$state", RequiresEmbedding(importDocument) ? "pending" : "not_applicable"),
             ("$id", document.Id.Value.ToString("D")),
             ("$expected_revision", expectedRevision));
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
+        {
+            return Task.FromResult(new ConcurrencyError(
+                    $"Knowledge document revision {expectedRevision} is no longer current.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        }
         if (changedRows != 1)
             return Task.FromResult(new ConcurrencyError(
                     $"Knowledge document revision {expectedRevision} is no longer current.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
+        ArchiveEdges(previousReference, document.UpdatedAt.Value, includeIncoming: previousReference != nextReference);
+        Execute("DELETE FROM knowledge_edges WHERE evidence_ref = $reference",
+            ("$reference", previousReference));
         if (!string.Equals(previousReference, nextReference, StringComparison.Ordinal))
         {
             Execute("""
@@ -207,6 +248,10 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
                 ("$old_reference", previousReference));
             AddChange("moved", previousReference, document.Revision, "reference", document.UpdatedAt.Value);
         }
+        Execute("UPDATE knowledge_edges SET resolved = 1 WHERE to_ref = $reference",
+            ("$reference", nextReference));
+        foreach (var edge in edges)
+            InsertEdge(edge, document.UpdatedAt.Value);
 
         InsertRevision(
             document.Id.Value,
@@ -247,6 +292,12 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var existing = ReadDocument(document.Reference);
+            if (existing is not null
+                && !string.Equals(existing.Reference, document.Reference, StringComparison.Ordinal))
+            {
+                unchanged++;
+                continue;
+            }
             if (existing is null)
             {
                 var id = GuidFactory.New();
@@ -288,17 +339,21 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             .Where(edge => changedReferences.Contains(edge.FromReference)
                 || changedReferences.Contains(edge.ToReference))
             .Select(edge => edge.FromReference)
+            .Concat(changedReferences)
             .ToHashSet(StringComparer.Ordinal);
         foreach (var reference in affectedEdgeSources)
+        {
+            ArchiveEdges(reference, context.Now);
             Execute("DELETE FROM knowledge_edges WHERE evidence_ref = $reference", ("$reference", reference));
+        }
 
         var unresolved = 0;
         var relationships = 0;
         foreach (var edge in batch.Edges.Where(edge => affectedEdgeSources.Contains(edge.FromReference)))
         {
-            InsertEdge(edge, context.Now);
+            var insertedEdge = InsertEdge(edge, context.Now);
             relationships++;
-            if (!edge.IsResolved)
+            if (!insertedEdge.IsResolved)
                 unresolved++;
         }
 
@@ -1527,7 +1582,11 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             ("$changed_at", Format(changedAt)),
             ("$operation", operation));
 
-    private void InsertEdge(KnowledgeImportEdge edge, DateTimeOffset createdAt) =>
+    private KnowledgeImportEdge InsertEdge(KnowledgeImportEdge edge, DateTimeOffset createdAt)
+    {
+        if (ReadAliasDocumentId(edge.ToReference) is { } aliasedDocumentId)
+            edge = edge with { ToReference = ReadReference(aliasedDocumentId), IsResolved = true };
+
         Execute("""
             INSERT INTO knowledge_edges (
                 id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
@@ -1550,6 +1609,8 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
             ("$target", (object?)edge.OriginalTarget ?? DBNull.Value),
             ("$resolved", edge.IsResolved ? 1 : 0),
             ("$created_at", Format(createdAt)));
+        return edge;
+    }
 
     private void AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now) =>
         Execute("""
@@ -1808,6 +1869,37 @@ internal sealed class SqliteKnowledgeCorpusStore(SqliteTransaction transaction)
         command.Parameters.AddWithValue("$reference", reference);
         var value = command.ExecuteScalar() as string;
         return value is null ? null : Guid.Parse(value);
+    }
+
+    private string[] ReadKnownReferences()
+    {
+        using var command = CreateCommand("""
+            SELECT reference FROM knowledge_documents
+            UNION
+            SELECT old_reference FROM knowledge_aliases
+            """);
+        using var reader = command.ExecuteReader();
+        var references = new List<string>();
+        while (reader.Read())
+            references.Add(reader.GetString(0));
+        return references.ToArray();
+    }
+
+    private void ArchiveEdges(string reference, DateTimeOffset changedAt, bool includeIncoming = false)
+    {
+        var incomingClause = includeIncoming ? " OR to_ref = $reference" : string.Empty;
+        Execute($"""
+            INSERT INTO knowledge_edge_history(
+                edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                evidence_location, context, anchor, original_target, resolved, created_at, archived_at
+            )
+            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                   evidence_location, context, anchor, original_target, resolved, created_at, $archived_at
+            FROM knowledge_edges
+            WHERE evidence_ref = $reference OR from_ref = $reference{incomingClause}
+            """,
+            ("$reference", reference),
+            ("$archived_at", Format(changedAt)));
     }
 
     private StoredDocument? ReadRevision(Guid id, int revision)
