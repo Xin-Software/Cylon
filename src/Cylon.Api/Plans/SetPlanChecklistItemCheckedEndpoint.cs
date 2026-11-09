@@ -10,7 +10,7 @@ internal static class SetPlanChecklistItemCheckedEndpoint
     {
         group.MapPut("/{id}/checklist/{itemId}/checked", Handle)
             .WithName("SetPlanChecklistItemChecked")
-            .Accepts<Request>("application/json")
+            .Accepts<SetPlanChecklistItemCheckedRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -22,7 +22,7 @@ internal static class SetPlanChecklistItemCheckedEndpoint
         if (itemId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checklist item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetPlanChecklistItemCheckedRequest>(context);
         if (request?.IsChecked is null
             || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
@@ -32,5 +32,5 @@ internal static class SetPlanChecklistItemCheckedEndpoint
                 WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
     }
 
-    private sealed record Request(bool? IsChecked, int? ExpectedRevision);
+    private sealed record SetPlanChecklistItemCheckedRequest(bool? IsChecked, int? ExpectedRevision);
 }

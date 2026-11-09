@@ -10,7 +10,7 @@ internal static class RemovePlanChecklistItemEndpoint
     {
         group.MapDelete("/{id}/checklist/{itemId}", Handle)
             .WithName("RemovePlanChecklistItem")
-            .Accepts<Request>("application/json")
+            .Accepts<RemovePlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -22,7 +22,7 @@ internal static class RemovePlanChecklistItemEndpoint
         if (itemId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checklist item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<RemovePlanChecklistItemRequest>(context);
         if (request is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A positive expected revision is required.");
@@ -31,5 +31,5 @@ internal static class RemovePlanChecklistItemEndpoint
                 WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
     }
 
-    private sealed record Request(int? ExpectedRevision);
+    private sealed record RemovePlanChecklistItemRequest(int? ExpectedRevision);
 }

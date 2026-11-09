@@ -10,7 +10,7 @@ internal static class SetPlanTitleEndpoint
     {
         group.MapPut("/{id}/title", Handle)
             .WithName("SetPlanTitle")
-            .Accepts<Request>("application/json")
+            .Accepts<SetPlanTitleRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -19,7 +19,7 @@ internal static class SetPlanTitleEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetPlanTitleRequest>(context);
         if (request?.Title is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A title and positive expected revision are required.");
@@ -28,5 +28,5 @@ internal static class SetPlanTitleEndpoint
                 WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
     }
 
-    private sealed record Request(string? Title, int? ExpectedRevision);
+    private sealed record SetPlanTitleRequest(string? Title, int? ExpectedRevision);
 }

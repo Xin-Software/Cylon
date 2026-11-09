@@ -10,7 +10,7 @@ internal static class AddPlanChecklistItemEndpoint
     {
         group.MapPost("/{id}/checklist", Handle)
             .WithName("AddPlanChecklistItem")
-            .Accepts<Request>("application/json")
+            .Accepts<AddPlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -19,7 +19,7 @@ internal static class AddPlanChecklistItemEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<AddPlanChecklistItemRequest>(context);
         if (request?.Text is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "Checklist text and positive expected revision are required.");
@@ -28,5 +28,5 @@ internal static class AddPlanChecklistItemEndpoint
                 WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
     }
 
-    private sealed record Request(string? Text, int? ExpectedRevision);
+    private sealed record AddPlanChecklistItemRequest(string? Text, int? ExpectedRevision);
 }

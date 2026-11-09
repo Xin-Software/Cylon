@@ -10,7 +10,7 @@ internal static class AgreePlanEndpoint
     {
         group.MapPost("/{id}/agreement", Handle)
             .WithName("AgreePlan")
-            .Accepts<Request>("application/json")
+            .Accepts<AgreePlanRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -19,7 +19,7 @@ internal static class AgreePlanEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<AgreePlanRequest>(context);
         if (request is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A positive expected revision is required.");
@@ -28,5 +28,5 @@ internal static class AgreePlanEndpoint
             context, commandBus);
     }
 
-    private sealed record Request(int? ExpectedRevision);
+    private sealed record AgreePlanRequest(int? ExpectedRevision);
 }

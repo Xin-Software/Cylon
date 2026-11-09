@@ -10,7 +10,7 @@ internal static class AbandonPlanEndpoint
     {
         group.MapPost("/{id}/abandon", Handle)
             .WithName("AbandonPlan")
-            .Accepts<Request>("application/json")
+            .Accepts<AbandonPlanRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -19,7 +19,7 @@ internal static class AbandonPlanEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<AbandonPlanRequest>(context);
         if (request is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A positive expected revision is required.");
@@ -28,5 +28,5 @@ internal static class AbandonPlanEndpoint
             context, commandBus);
     }
 
-    private sealed record Request(int? ExpectedRevision);
+    private sealed record AbandonPlanRequest(int? ExpectedRevision);
 }

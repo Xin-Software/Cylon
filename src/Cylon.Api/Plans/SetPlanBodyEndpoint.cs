@@ -10,7 +10,7 @@ internal static class SetPlanBodyEndpoint
     {
         group.MapPut("/{id}/body", Handle)
             .WithName("SetPlanBody")
-            .Accepts<Request>("application/json")
+            .Accepts<SetPlanBodyRequest>("application/json")
             .DescribePlanMutation();
     }
 
@@ -19,7 +19,7 @@ internal static class SetPlanBodyEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<Request>(context);
+        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetPlanBodyRequest>(context);
         if (request?.Body is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A body and positive expected revision are required.");
@@ -28,5 +28,5 @@ internal static class SetPlanBodyEndpoint
                 WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
     }
 
-    private sealed record Request(string? Body, int? ExpectedRevision);
+    private sealed record SetPlanBodyRequest(string? Body, int? ExpectedRevision);
 }

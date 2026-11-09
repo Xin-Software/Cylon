@@ -215,6 +215,45 @@ public sealed class PlansApiTests
         Assert.True(updateResponses.TryGetProperty("412", out _));
     }
 
+    [Fact]
+    public async Task OpenApi_DescribesEachPlanMutationRequestBody()
+    {
+        using var factory = new ApiFactory(environment: "Production");
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        var root = document.RootElement;
+        var cases = new (string Path, string Method, string[] Properties)[]
+        {
+            ($"{Root}/{{id}}/title", "put", ["title", "expectedRevision"]),
+            ($"{Root}/{{id}}/body", "put", ["body", "expectedRevision"]),
+            ($"{Root}/{{id}}/checklist", "post", ["text", "expectedRevision"]),
+            ($"{Root}/{{id}}/checklist/{{itemId}}", "put", ["text", "expectedRevision"]),
+            ($"{Root}/{{id}}/checklist/{{itemId}}", "delete", ["expectedRevision"]),
+            ($"{Root}/{{id}}/checklist/order", "put", ["itemIds", "expectedRevision"]),
+            ($"{Root}/{{id}}/checklist/{{itemId}}/checked", "put", ["isChecked", "expectedRevision"]),
+            ($"{Root}/{{id}}/agreement", "post", ["expectedRevision"]),
+            ($"{Root}/{{id}}/withdrawal", "post", ["expectedRevision"]),
+            ($"{Root}/{{id}}/close", "post", ["expectedRevision"]),
+            ($"{Root}/{{id}}/abandon", "post", ["expectedRevision"])
+        };
+        var schemaNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (path, method, properties) in cases)
+        {
+            var operation = root.GetProperty("paths").GetProperty(path).GetProperty(method);
+            var schemaRef = operation.GetProperty("requestBody").GetProperty("content")
+                .GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+            var schemaName = schemaRef.Split('/').Last();
+            Assert.True(schemaNames.Add(schemaName), $"OpenAPI request schema '{schemaName}' is reused.");
+            var actualProperties = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(schemaName).GetProperty("properties").EnumerateObject()
+                .Select(property => property.Name).Order(StringComparer.Ordinal).ToArray();
+            Assert.Equal(properties.Order(StringComparer.Ordinal), actualProperties);
+        }
+    }
+
     private static async Task<Guid> CreatePlanAsync(HttpClient client)
     {
         using var request = Mutation(HttpMethod.Post, Root, """{"title":"Plan","body":""}""");
