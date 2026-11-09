@@ -15,7 +15,7 @@
     <MudPaper Outlined="true" Elevation="0" Class="pa-4">
         <MudStack Spacing="2">
             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                <MudText Typo="Typo.h4" Class="page-heading">@_plan.Title</MudText>
+                <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">@_plan.Title</MudText>
                 <MudChip T="string" Size="Size.Small" Color="@StatusColor(_plan.Status)" Variant="Variant.Outlined">
                     @StatusLabel(_plan.Status)
                 </MudChip>
@@ -117,7 +117,7 @@
     protected override void OnInitialized() => SetPlan(InitialPlan, true);
 
     private bool IsTerminal => _plan.Status is PlanStatus.Closed or PlanStatus.Abandoned;
-    private bool CanEdit => !IsTerminal && !_refreshRequired;
+    private bool CanEdit => PlanEditingPolicy.CanEdit(IsTerminal, _conflict, _refreshRequired);
     private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
     private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
 
@@ -207,6 +207,9 @@
         Guid? savedChecklistItemId = null,
         Guid? removedChecklistItemId = null)
     {
+        if (!CanEdit || _saving)
+            return;
+
         var previousPlan = _plan;
         var titleBefore = _titleDraft;
         var bodyBefore = _bodyDraft;

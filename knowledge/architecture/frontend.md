@@ -32,6 +32,7 @@ The shell uses one dark `MudTheme` for palette and typography.
 
 The Work Items page filters status and kind through `/api/work-items`.
 The typed client requests every API page before the board displays results.
+Only the latest status or kind filter request can update results, errors, or loading state.
 The board groups items by status in the domain's lifecycle order.
 Selecting an item expands its description, dependencies, verification criteria, and record values.
 The page does not expose work-item mutations.
@@ -39,9 +40,13 @@ The page does not expose work-item mutations.
 # Plans
 
 The Plans page uses API page controls and a status filter.
+Only the latest page request can update plans, totals, errors, or loading state.
 Selecting a row loads its authoritative detail and quoted ETag.
+Only the current detail selection can update the editor, and Back invalidates pending detail loads.
 Title, body, and checklist mutations send `X-Cylon-Client: browser`, `If-Match`, and `expectedRevision`.
 Each successful mutation reloads authoritative plan state and its ETag.
 Failed mutations retain current drafts.
 Stale-version failures require an explicit reload before users can retry.
 Closed and abandoned plans disable all mutation controls.
+Conflicts disable mutation controls until a successful explicit reload.
+Page headings use semantic `h1` elements for navigation focus.

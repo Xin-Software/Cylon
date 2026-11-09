@@ -9,7 +9,7 @@
 
 <MudStack Spacing="3">
     <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-        <MudText Typo="Typo.h4" Class="page-heading">WORK ITEMS</MudText>
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">WORK ITEMS</MudText>
         @if (!_loading && _error is null)
         {
             <MudText Typo="Typo.caption" Color="Color.Secondary">
@@ -97,6 +97,7 @@
         WorkItemStatus.Cancelled
     ];
 
+    private readonly LatestRequest _loads = new();
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
@@ -110,28 +111,33 @@
 
     private async Task LoadAsync()
     {
+        var request = _loads.Begin();
         _loading = true;
         _error = null;
         try
         {
             var result = await Api.ListAllWorkItemsAsync(_statusFilter, _kindFilter);
-            _items = result.Items;
-            _totalCount = result.TotalCount;
-            _unfilteredTotalCount = result.UnfilteredTotalCount;
-            if (_selectedItemId is not null && !_items.Any(item => item.Id == _selectedItemId))
-                _selectedItemId = null;
+            _loads.TryApply(request, () =>
+            {
+                _items = result.Items;
+                _totalCount = result.TotalCount;
+                _unfilteredTotalCount = result.UnfilteredTotalCount;
+                if (_selectedItemId is not null && !_items.Any(item => item.Id == _selectedItemId))
+                    _selectedItemId = null;
+            });
         }
         catch (CylonApiException exception)
         {
-            _error = FormatError(exception);
+            _loads.TryApply(request, () => _error = FormatError(exception));
         }
         catch (HttpRequestException)
         {
-            _error = "The API could not be reached. Check the local server and retry.";
+            _loads.TryApply(request, () =>
+                _error = "The API could not be reached. Check the local server and retry.");
         }
         finally
         {
-            _loading = false;
+            _loads.TryApply(request, () => _loading = false);
         }
     }
 

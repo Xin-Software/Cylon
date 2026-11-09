@@ -41,7 +41,7 @@ else
 {
     <MudStack Spacing="3">
         <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-            <MudText Typo="Typo.h4" Class="page-heading">PLANS</MudText>
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">PLANS</MudText>
             @if (!_loading && _listError is null)
             {
                 <MudText Typo="Typo.caption" Color="Color.Secondary">@_totalCount PLANS</MudText>
@@ -147,6 +147,8 @@ else
     private const int PageSize = 25;
 
     private IReadOnlyList<PlanReadModel> _plans = [];
+    private readonly LatestRequest _listLoads = new();
+    private readonly LatestRequest _detailLoads = new();
     private Versioned<PlanReadModel>? _selectedPlan;
     private Guid? _selectedId;
     private PlanStatus? _statusFilter;
@@ -162,26 +164,31 @@ else
 
     private async Task LoadPageAsync()
     {
+        var request = _listLoads.Begin();
         _loading = true;
         _listError = null;
         try
         {
             var result = await Api.ListPlansAsync(_statusFilter, _page, PageSize);
-            _plans = result.Items;
-            _totalCount = result.TotalCount;
-            _totalPages = Math.Max(1, result.TotalPages);
+            _listLoads.TryApply(request, () =>
+            {
+                _plans = result.Items;
+                _totalCount = result.TotalCount;
+                _totalPages = Math.Max(1, result.TotalPages);
+            });
         }
         catch (CylonApiException exception)
         {
-            _listError = FormatError(exception);
+            _listLoads.TryApply(request, () => _listError = FormatError(exception));
         }
         catch (HttpRequestException)
         {
-            _listError = "The API could not be reached. Check the local server and retry.";
+            _listLoads.TryApply(request, () =>
+                _listError = "The API could not be reached. Check the local server and retry.");
         }
         finally
         {
-            _loading = false;
+            _listLoads.TryApply(request, () => _loading = false);
         }
     }
 
@@ -210,25 +217,28 @@ else
 
     private async Task SelectPlanAsync(Guid id)
     {
+        var request = _detailLoads.Begin();
         _selectedId = id;
         _selectedPlan = null;
         _detailLoading = true;
         _detailError = null;
         try
         {
-            _selectedPlan = await Api.GetPlanAsync(id);
+            var plan = await Api.GetPlanAsync(id);
+            _detailLoads.TryApply(request, () => _selectedPlan = plan);
         }
         catch (CylonApiException exception)
         {
-            _detailError = FormatError(exception);
+            _detailLoads.TryApply(request, () => _detailError = FormatError(exception));
         }
         catch (HttpRequestException)
         {
-            _detailError = "The API could not be reached. Check the local server and retry.";
+            _detailLoads.TryApply(request, () =>
+                _detailError = "The API could not be reached. Check the local server and retry.");
         }
         finally
         {
-            _detailLoading = false;
+            _detailLoads.TryApply(request, () => _detailLoading = false);
         }
     }
 
@@ -248,8 +258,10 @@ else
 
     private Task BackToList()
     {
+        _detailLoads.Invalidate();
         _selectedId = null;
         _selectedPlan = null;
+        _detailLoading = false;
         _detailError = null;
         return Task.CompletedTask;
     }
