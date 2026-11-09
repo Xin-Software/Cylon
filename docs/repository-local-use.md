@@ -2,9 +2,8 @@
 
 ## Status
 
-The CLI currently implements `cylon init`, `cylon start`, and `cylon status`.
+The CLI currently implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
 The CLI is not packaged as a .NET tool.
-The `stop` command remains future work.
 The API exposes optional token-verified readiness and shutdown routes when configured.
 
 ## Repository scope
@@ -44,6 +43,7 @@ The API control routes are implemented when `Cylon:Api:ControlToken` is non-empt
 cylon init
 cylon start
 cylon status
+cylon stop
 ```
 
 `cylon init` resolves the main checkout from the current directory or linked worktree.
@@ -75,8 +75,15 @@ If a live process fails ownership or health checks, the command reports an error
 The command removes stale state only after confirming process exit or a changed process start time.
 It shares the start lock while it reads or cleans up API state.
 
-`cylon stop` is not implemented.
-The planned `stop` command will request graceful shutdown and will never force-kill.
+`cylon stop` reports an error if the repository is not initialized.
+If the API is already stopped, the command succeeds and preserves the database.
+Before shutdown, the command verifies process identity and token-protected health.
+It requests graceful shutdown through the token-protected API control route.
+The request includes the required client and JSON headers.
+The command waits up to five seconds and never force-kills a process.
+It reports an error and preserves state if shutdown times out or ownership is uncertain.
+It removes stale state only after confirming process exit or a changed process start time.
+The command shares the start lock with `start` and `status`.
 
 All implemented commands identify the repository through Git.
 They reject calls outside a Git working tree.

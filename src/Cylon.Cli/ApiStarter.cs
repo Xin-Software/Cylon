@@ -10,6 +10,7 @@ internal static class ApiStarter
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static string Start(string workingDirectory)
@@ -98,6 +99,103 @@ internal static class ApiStarter
         }
 
         return state.Address;
+    }
+
+    public static bool Stop(string workingDirectory)
+    {
+        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
+        var stateDirectory = Path.GetDirectoryName(databasePath)!;
+        if (!Directory.Exists(stateDirectory))
+            throw NotInitialized();
+
+        using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
+        if (!File.Exists(databasePath))
+            throw NotInitialized();
+
+        var statePath = Path.Combine(stateDirectory, "api-state.json");
+        var state = ReadStateIfPresent(statePath);
+        if (state is null)
+            return false;
+
+        if (!IsSameLiveProcess(state))
+        {
+            DeleteState(statePath);
+            return false;
+        }
+
+        if (!IsHealthy(state))
+        {
+            if (!IsSameLiveProcess(state))
+            {
+                DeleteState(statePath);
+                return false;
+            }
+
+            throw new ApiStartException(
+                "A Cylon API process is still running but failed token-verified health.");
+        }
+
+        if (!IsSameLiveProcess(state))
+        {
+            DeleteState(statePath);
+            return false;
+        }
+
+        using var client = CreateControlClient(state);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            new Uri(new Uri(state.Address!), "/_cylon/shutdown"))
+        {
+            Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-Cylon-Client", "agent");
+
+        try
+        {
+            using var response = client.SendAsync(request)
+                .WaitAsync(HealthTimeout).GetAwaiter().GetResult();
+            if (response.StatusCode != HttpStatusCode.Accepted)
+            {
+                if (!IsSameLiveProcess(state))
+                {
+                    DeleteState(statePath);
+                    return false;
+                }
+
+                throw new ApiStartException(
+                    $"The Cylon API rejected the graceful shutdown request with HTTP {(int)response.StatusCode}.");
+            }
+        }
+        catch (ApiStartException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or TaskCanceledException or TimeoutException)
+        {
+            if (!IsSameLiveProcess(state))
+            {
+                DeleteState(statePath);
+                return false;
+            }
+
+            throw new ApiStartException(
+                $"Could not request graceful shutdown of the Cylon API: {exception.Message}");
+        }
+
+        var exited = WaitForExit(state, ShutdownTimeout);
+        if (!IsSameLiveProcess(state))
+        {
+            DeleteState(statePath);
+            return true;
+        }
+
+        if (exited)
+            throw new ApiStartException(
+                "The Cylon API process exit could not be confirmed. Its process state was retained.");
+
+        throw new ApiStartException(
+            "The Cylon API did not stop within five seconds. Its process state was retained.");
     }
 
     private static InitializationException NotInitialized() =>
@@ -474,6 +572,28 @@ internal static class ApiStarter
         catch (InvalidOperationException)
         {
             return true;
+        }
+    }
+
+    private static bool WaitForExit(ApiState state, TimeSpan timeout)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(state.ProcessId);
+            if (process.HasExited || GetProcessStartTime(process) != state.ProcessStartTime)
+                return true;
+
+            return WaitForExit(process, timeout);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException
+            or System.ComponentModel.Win32Exception)
+        {
+            throw new ApiStartException(
+                $"Could not verify process {state.ProcessId} during API shutdown: {exception.Message}");
         }
     }
 

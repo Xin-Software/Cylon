@@ -7,9 +7,9 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
-        if (args.Length != 1 || args[0] is not ("init" or "start" or "status"))
+        if (args.Length != 1 || args[0] is not ("init" or "start" or "status" or "stop"))
         {
-            error.WriteLine("Usage: cylon init|start|status");
+            error.WriteLine("Usage: cylon init|start|status|stop");
             return 2;
         }
 
@@ -28,6 +28,15 @@ internal static class Program
                 output.WriteLine(statusAddress is null
                     ? "Cylon repository is initialized; API is not running."
                     : $"Cylon repository is initialized; API is running at '{statusAddress}'.");
+                return 0;
+            }
+
+            if (args[0] == "stop")
+            {
+                var wasRunning = ApiStarter.Stop(workingDirectory);
+                output.WriteLine(wasRunning
+                    ? "Cylon API stopped."
+                    : "Cylon repository is initialized; API is not running.");
                 return 0;
             }
 

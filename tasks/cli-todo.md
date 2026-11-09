@@ -53,24 +53,27 @@ Verify the work item API through the reported address.
 
 **Acceptance criteria:**
 - [x] `status` reports initialization and API state. It reports the address only for a live process with matching start time and token-verified health.
-- [x] `status` reports an error when the repository is not initialized. `stop` must also report an error.
-- [x] `status` succeeds when the repository is initialized but the API is stopped. It reports an error and preserves state when a live process is unresponsive or ownership is uncertain.
-- [ ] `stop` succeeds when the API is already stopped. It preserves the database.
-- [ ] `stop` verifies process identity and token health before requesting graceful shutdown. It never force-kills.
-- [ ] `stop` waits up to five seconds. It reports an error and preserves state if the process remains alive.
+- [x] `status` and `stop` report an error when the repository is not initialized.
+- [x] `status` and `stop` succeed when the repository is initialized but the API is stopped. They preserve the database.
+- [x] `status` and `stop` report an error and preserve state when a live process is unresponsive or ownership is uncertain.
+- [x] `stop` verifies process identity and token health before requesting graceful shutdown. It never force-kills.
+- [x] `stop` waits up to five seconds. It reports an error and preserves state if the process remains alive.
 - [x] `status` removes stale state only after confirming process exit or a changed process start time.
-- [ ] `stop` removes stale state only after confirming process exit or a changed process start time.
+- [x] `stop` removes stale state only after confirming process exit or a changed process start time.
 
-**Implementation order:** Add and review `status` first. Then add and review `stop`.
+**Implementation order:** Implement `status` first. Implement `stop` as the second slice.
 
-**Status slice verification evidence:**
-- RED: Five new process-level status tests failed before implementation (0 passed, 5 failed).
-- GREEN: The focused status tests passed (5 tests).
-- `dotnet test tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj` — passed, 27 tests.
+**Task 3 verification evidence:**
+- Status RED: Five process-level status tests failed before implementation (0 passed, 5 failed).
+- Status GREEN: The focused status tests passed (5 tests).
+- Stop RED: Eight process-level stop tests failed before implementation (0 passed, 8 failed).
+- Stop GREEN: The focused stop tests passed (8 tests).
+- `dotnet test tests/Cylon.Tests.Cli/Cylon.Tests.Cli.csproj` — passed, 35 tests.
 - `dotnet test tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj` — passed, 35 tests.
-- `dotnet test Cylon.slnx` — passed, 784 tests: 539 Domain, 183 Application, 35 API, and 27 CLI.
+- `dotnet test Cylon.slnx` — passed, 792 tests: 539 Domain, 183 Application, 35 API, and 35 CLI.
+- The stop timeout process-level test runs on Linux only.
 
-**Remaining verification:** Test `stop` from main and linked worktrees, including stopped, stale, timeout, and unrelated-process cases. Verify that `stop` preserves the database.
+The CLI and API still run from build output. .NET tool packaging remains Task 4 work.
 
 **Dependencies:** Task 2.
 

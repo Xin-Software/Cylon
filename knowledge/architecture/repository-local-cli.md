@@ -35,8 +35,8 @@ sources:
 
 # Implemented commands
 
-`Cylon.Cli` implements `cylon init` and `cylon start`.
-Both commands reject calls outside a Git working tree.
+`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+All four commands reject calls outside a Git working tree.
 Git lists the worktrees, and the first listed path supplies the main checkout.
 The CLI checks tracked `.cylon` paths in existing worktrees before initialization.
 
@@ -76,9 +76,16 @@ It reports the API address only after process-start-time and token-health checks
 It removes stale state only after confirming process exit or a changed process start time.
 It reports uncertain or unhealthy live state as an error and preserves that state.
 
+`stop` requires the shared database and uses the same lock as `start` and `status`.
+It verifies process start time and token-protected health before requesting shutdown.
+It sends `POST /_cylon/shutdown` with the stored token and required mutation headers.
+It waits up to five seconds and never force-kills a process.
+It removes state only after confirming process exit or a changed process start time.
+It preserves state when health, ownership, shutdown, or exit confirmation is uncertain.
+It preserves the shared database when the API stops.
+
 # Deferred commands and distribution
 
-`stop` is not implemented.
 The CLI and API do not have .NET tool package metadata.
 The CLI currently runs from build output with its API companion.
 

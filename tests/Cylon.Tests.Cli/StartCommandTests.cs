@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Cylon.Cli;
@@ -395,6 +396,263 @@ public sealed class StartCommandTests
         }
     }
 
+    [Fact]
+    public void Stop_UninitializedRepository_ReportsErrorWithoutCreatingDatabase()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var result = RunCli(repository, command: "stop");
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("not initialized", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Stop_InitializedRepositoryWithoutApi_ReportsStoppedAndPreservesDatabase()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var initResult = RunCli(repository, command: "init");
+            var stopResult = RunCli(repository, command: "stop");
+
+            Assert.Equal(0, initResult.ExitCode);
+            Assert.Equal(0, stopResult.ExitCode);
+            Assert.Contains("not running", stopResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_LiveHealthyApi_GracefullyStopsProcessAndPreservesDatabase()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            using var apiProcess = Process.GetProcessById(state.ProcessId);
+
+            var stopResult = RunCli(repository, command: "stop");
+
+            Assert.Equal(0, startResult.ExitCode);
+            Assert.Equal(0, stopResult.ExitCode);
+            Assert.True(apiProcess.WaitForExit(10_000), "The API did not exit after graceful shutdown.");
+            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+        }
+        finally
+        {
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_FromLinkedWorktree_StopsSharedApi()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        var linkedWorktree = Path.Combine(testDirectory, "linked");
+        CreateRepository(repository);
+        try
+        {
+            RunGit(repository, "worktree", "add", "--quiet", linkedWorktree, "--detach");
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            using var apiProcess = Process.GetProcessById(state.ProcessId);
+
+            var stopResult = RunCli(linkedWorktree, command: "stop");
+
+            Assert.Equal(0, startResult.ExitCode);
+            Assert.Equal(0, stopResult.ExitCode);
+            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
+            Assert.True(apiProcess.WaitForExit(10_000), "The shared API did not exit.");
+        }
+        finally
+        {
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Stop_ChangedProcessStartTime_RemovesStaleStateWithoutTouchingOtherProcess()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            Assert.Equal(0, RunCli(repository, command: "init").ExitCode);
+            using var unrelatedProcess = Process.GetCurrentProcess();
+            var originalStartTime = GetProcessStartTime(unrelatedProcess);
+            var changedStartTime = GetChangedProcessStartTime(originalStartTime);
+            WriteState(repository, new ApiState(
+                unrelatedProcess.Id,
+                changedStartTime,
+                "http://127.0.0.1:1/",
+                new string('a', 64)),
+                "http://127.0.0.1:1/");
+
+            var result = RunCli(repository, command: "stop");
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains("not running", result.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.False(unrelatedProcess.HasExited);
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_LiveProcessWithoutTokenHealth_ReportsErrorAndPreservesState()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        ApiState? originalState = null;
+        try
+        {
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            originalState = state;
+            Assert.Equal(0, startResult.ExitCode);
+            WriteState(repository, state with { ControlToken = new string('a', 64) }, state.Address);
+            var stateContents = File.ReadAllText(GetStatePath(repository));
+
+            var stopResult = RunCli(repository, command: "stop");
+
+            Assert.NotEqual(0, stopResult.ExitCode);
+            Assert.Contains("health", stopResult.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
+            await AssertHealthyAsync(state);
+        }
+        finally
+        {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                WriteState(repository, originalState, originalState.Address);
+
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_LiveProcessWithoutHealthyEndpoint_ReportsErrorAndPreservesState()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        ApiState? originalState = null;
+        try
+        {
+            var startResult = RunCli(repository);
+            var state = ReadState(repository);
+            originalState = state;
+            Assert.Equal(0, startResult.ExitCode);
+            WriteState(repository, state, "http://127.0.0.1:1/");
+            var stateContents = File.ReadAllText(GetStatePath(repository));
+
+            var stopResult = RunCli(repository, command: "stop");
+
+            Assert.NotEqual(0, stopResult.ExitCode);
+            Assert.Contains("health", stopResult.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
+            await AssertHealthyAsync(state);
+        }
+        finally
+        {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                WriteState(repository, originalState, originalState.Address);
+
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_WhenShutdownDoesNotExitProcess_ReportsTimeoutAndPreservesState()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            Assert.Equal(0, RunCli(repository, command: "init").ExitCode);
+            var controlToken = new string('b', 64);
+            var address = $"http://127.0.0.1:{GetFreeLoopbackPort()}/";
+            using var listener = new HttpListener();
+            listener.Prefixes.Add(address);
+            listener.Start();
+            var serverTask = ServeStopControlRequestsAsync(listener, controlToken);
+            using var process = Process.GetCurrentProcess();
+            WriteState(repository, new ApiState(
+                process.Id,
+                GetProcessStartTime(process),
+                address,
+                controlToken),
+                address);
+            var stateContents = File.ReadAllText(GetStatePath(repository));
+
+            try
+            {
+                var result = RunCli(repository, command: "stop");
+
+                Assert.NotEqual(0, result.ExitCode);
+                Assert.Contains("within five seconds", result.Error, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
+                Assert.False(Process.GetProcessById(process.Id).HasExited);
+                Assert.Equal(
+                    new[] { "/_cylon/health", "/_cylon/shutdown" },
+                    await serverTask.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+            finally
+            {
+                listener.Close();
+                try
+                {
+                    await serverTask;
+                }
+                catch (HttpListenerException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
     private static string CreateTestDirectory()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "cli-tests", Guid.NewGuid().ToString("N"));
@@ -481,6 +739,51 @@ public sealed class StartCommandTests
             address,
             controlToken = state.ControlToken
         }));
+
+    private static string GetChangedProcessStartTime(string processStartTime)
+    {
+        var separator = processStartTime.IndexOf(':');
+        var startTime = long.Parse(processStartTime[(separator + 1)..]);
+        return $"{processStartTime[..separator]}:{startTime + 1}";
+    }
+
+    private static int GetFreeLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task<IReadOnlyList<string>> ServeStopControlRequestsAsync(
+        HttpListener listener,
+        string controlToken)
+    {
+        var paths = new List<string>();
+        for (var index = 0; index < 2; index++)
+        {
+            var context = await listener.GetContextAsync();
+            var path = context.Request.Url?.AbsolutePath ?? string.Empty;
+            paths.Add(path);
+            var hasToken = context.Request.Headers["X-Cylon-Control-Token"] == controlToken;
+            var validRequest = path switch
+            {
+                "/_cylon/health" => hasToken,
+                "/_cylon/shutdown" => hasToken
+                    && context.Request.HttpMethod == "POST"
+                    && context.Request.Headers["X-Cylon-Client"] == "agent"
+                    && context.Request.ContentType?.StartsWith(
+                        "application/json",
+                        StringComparison.OrdinalIgnoreCase) == true,
+                _ => false
+            };
+            context.Response.StatusCode = validRequest
+                ? path == "/_cylon/health" ? (int)HttpStatusCode.OK : (int)HttpStatusCode.Accepted
+                : (int)HttpStatusCode.BadRequest;
+            context.Response.Close();
+        }
+
+        return paths;
+    }
 
     private static IReadOnlyList<int> FindApiProcessesForDatabase(string databasePath) =>
         Directory.GetDirectories("/proc")
