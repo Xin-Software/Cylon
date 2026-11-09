@@ -40,7 +40,7 @@ Run all commands from the repository root.
 
 # Expected result
 
-On 2026-11-08, `dotnet test Cylon.slnx` passed 143 of 143 tests in `Cylon.Tests.Domain`.
+On 2026-11-09, `dotnet test Cylon.slnx` passed 761 tests across all test projects.
 
 # Related
 

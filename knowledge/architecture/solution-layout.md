@@ -43,10 +43,10 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Xin.Libs.Results`             | `libs/`  | Implemented  | [Result, Error, Decision, and Unit types](/results/index.md). |
 | `Xin.Libs.Framework`           | `libs/`  | Implemented  | [CQRS buses, middleware, events, unit of work](/framework/index.md). |
 | `Cylon.Domain`                 | `src/`   | Partial      | [Domain aggregates](/domain/index.md).                    |
-| `Cylon.Application`            | `src/`   | Implemented  | Work item command handlers and audit contracts.          |
+| `Cylon.Application`           | `src/`   | Implemented  | Work item and plan handlers, plus audit contracts.       |
 | `Cylon.Application.Contracts`  | `src/`   | Implemented  | Public messages, responses, DTOs, context, and independent enums. |
-| `Cylon.Infrastructure`         | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema.     |
-| `Cylon.Api`                    | `src/`   | Implemented  | Loopback-only HTTP endpoints and OpenAPI.                 |
+| `Cylon.Infrastructure`        | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema, including plan snapshots. |
+| `Cylon.Api`                   | `src/`   | Implemented  | Loopback-only work item and plan HTTP endpoints with OpenAPI. |
 | `Cylon.Cli`                    | `src/`   | Implemented  | Repository-local `init` command.                          |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |

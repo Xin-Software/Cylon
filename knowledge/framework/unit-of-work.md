@@ -49,11 +49,13 @@ Task<Result<T>> ExecuteAsync<T>(
 Register it with `services.AddSqlitePersistence(databasePath)`.
 The provider rejects blank paths and `:memory:`.
 
-On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades through versions 1, 2, and 3 transactionally.
+On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades through versions 1, 2, 3, and 4 transactionally.
 It rejects version 0 files with existing tables because they lack metadata.
 Version 1 upgrades without changing item, dependency, or audit rows.
 Version 2 upgrades without changing existing items, dependencies, executions, actors, profiles, or audit rows.
-Version 3 opens unchanged.
+Version 3 adds immutable work review storage.
+Version 4 adds plan snapshot storage.
+Databases already at version 4 open unchanged.
 Other versions fail.
 The initializer compares normalized table and safety trigger SQL against exact supported definitions before migration and initialization commit.
 The known definitions include required columns, keys, uniqueness, foreign keys, and `CHECK` constraints.
@@ -65,16 +67,16 @@ It supports known generated schema layouts, not arbitrary equivalent SQL definit
 It uses direct SQL only for schema creation, migration, validation, PRAGMA commands, and safety triggers.
 The persistence context never calls `EnsureCreated`, `EnsureDeleted`, or EF migrations.
 
-The scoped `SqlitePersistenceContext` maps seven infrastructure models.
+The scoped `SqlitePersistenceContext` maps eight infrastructure models.
 Each model and its EF configuration share one file under `Cylon.Infrastructure.Persistence.Models`.
 Runtime aggregate, audit, and query reads and writes use EF Core.
 The stores flush writes when they need immediate visibility or constraint failures.
 They retain lowercase GUID text and round-trip timestamp text in existing columns and JSON payloads.
-The work item reader translates JSON filters, totals, chronological ordering, and paging into SQLite queries.
+The work item and plan readers translate JSON filters, totals, chronological ordering, and paging into SQLite queries.
 It orders creation times with SQLite `julianday` and breaks ties by descending binary ID.
 
 The outer call starts a SQLite transaction.
-Work items, executions, reviews, actors, agent profiles, and audit entries share that transaction.
+Plans, work items, executions, reviews, actors, agent profiles, and audit entries share that transaction.
 The unit of work commits only after the operation succeeds.
 Committed rows remain in the database file after the process stops.
 Failure results, exceptions, and cancellation leave it uncommitted, so disposing it rolls back the writes.
@@ -111,10 +113,13 @@ The basic failure-review command still rejects `Decompose`.
 The dispatcher appends every recovery event in domain order.
 Review payloads preserve immutable `RecoveryChildIds`; schema 3 needs no additional structural migration.
 Legacy non-decomposition payloads without child IDs hydrate an empty array.
+The plan store checks loaded-instance provenance, identity, version, and payload through compare-and-swap updates.
+It returns `ConcurrencyError` when the expected version or snapshot is stale.
 The execution store checks loaded-instance provenance, identity, version, and payload through compare-and-swap updates.
 It permits only completion changes and treats repeated unchanged saves as no-ops.
 SQLite triggers prevent completed execution updates and all execution deletes or replacements.
 Schema version 3 adds immutable review rows, unique execution links, and review mutation prevention triggers.
+Schema version 4 adds the plan snapshot table without changing existing rows.
 Saved snapshot caches clear at transaction end, including rollback.
 
 The SQLite connection sets `DefaultTimeout` to 30 seconds.

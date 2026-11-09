@@ -15,6 +15,7 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<WorkExecutionModel> WorkExecutions => Set<WorkExecutionModel>();
     public DbSet<WorkReviewModel> WorkReviews => Set<WorkReviewModel>();
     public DbSet<AuditEntryModel> AuditEntries => Set<AuditEntryModel>();
+    public DbSet<PlanModel> Plans => Set<PlanModel>();
 
     public override int SaveChanges()
     {

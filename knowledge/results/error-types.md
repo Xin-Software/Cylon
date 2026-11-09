@@ -36,7 +36,7 @@ The factories are static members in a C# 14 `extension(Error)` block.[^error-ext
 
 * Validation failures use `ValidationError`. See [aggregate state pattern](/domain/aggregate-state-pattern.md).
 * A denied [Decision](/results/decision.md) converts to `BusinessRuleViolationError`.
-* Stale work-item versions and stale work-item saves use `ConcurrencyError`.
+* Stale work-item and plan versions or snapshots use `ConcurrencyError`.
 * The [command bus](/framework/command-bus.md) replaces a `null` error with `UnknownError`.
 
 [^error]: Error.cs

@@ -2,9 +2,9 @@
 
 ## Status
 
-The CLI currently implements `cylon init` only.
-The CLI is not packaged as a standalone `cylon` command.
-The `start`, `status`, and `stop` examples describe planned commands.
+The CLI currently implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+The CLI is not packaged as a .NET tool.
+The API exposes optional token-verified readiness and shutdown routes when configured.
 
 ## Repository scope
 
@@ -28,20 +28,21 @@ The backup procedure remains an open decision.
 
 The API has no caller authentication.
 Other processes on the local machine can access it.
+The control token manages lifecycle only and does not authenticate work-item callers.
 See [Local work item HTTP API](local-work-item-api.md) for the current security boundary.
 
 ## Command status
 
-The examples below show the intended command names.
-Only `init` is implemented, and standalone CLI packaging remains future work.
+The CLI runs from build output and requires the .NET runtime.
+The API companion runs beside the CLI build output.
+The .NET tool package is not available yet.
+The API control routes are implemented when `Cylon:Api:ControlToken` is non-empty.
 
 ```sh
 # From any worktree of the repository:
 cylon init
 cylon start
 cylon status
-
-# After agents finish their work:
 cylon stop
 ```
 
@@ -50,34 +51,52 @@ It creates or validates the repository's shared database.
 Repeated initialization preserves existing work and audit history.
 The command reports an incompatible or invalid database rather than replacing it.
 
-`cylon start` is planned to start the repository's API against the shared database.
-If that API is already running, the command should report its address.
-Starting it from another linked worktree must not start a second repository API.
+`cylon start` launches one detached API for the repository and current OS user.
+It resolves the shared database from the main checkout.
+Linked worktrees reuse the same database and API address.
+The API binds an OS-assigned IPv4 loopback port.
+The CLI discovers the address through a startup file.
+It reports success only after token-protected health succeeds.
+The Linux API process creates a new session before it binds.
+The Windows API process starts without a console window.
+The `.cylon/api-state.json` file records the PID, process start time, address, and random control token.
+Pending state records the startup filename so a later start can recover a live API's published address.
+An exclusive file lock serializes concurrent start commands.
+The CLI reuses a live API only after token-protected health succeeds.
+It removes stale state only after the process exits or its start time changes.
+If a live API fails health checks, the CLI reports an error and does not start another API.
+The control token manages lifecycle only. It does not authenticate work-item callers.
 
-`cylon status` is planned to report whether the repository is initialized and whether its API is running.
-When the API is running, it reports the address that clients should use.
+`cylon status` reports whether the repository is initialized and whether its API is running.
+It reports the API address only after process identity and token-protected health checks pass.
+If the repository is not initialized, the command reports an error without creating a database.
+If the API is stopped, the command succeeds and reports that it is not running.
+If a live process fails ownership or health checks, the command reports an error and preserves state.
+The command removes stale state only after confirming process exit or a changed process start time.
+It shares the start lock while it reads or cleans up API state.
 
-`cylon stop` is planned to stop the shared API for the repository.
-Stopping it affects agents in every linked worktree.
-Stopping it must not delete the database.
-When no API is running, the command should report that state.
+`cylon stop` reports an error if the repository is not initialized.
+If the API is already stopped, the command succeeds and preserves the database.
+Before shutdown, the command verifies process identity and token-protected health.
+It requests graceful shutdown through the token-protected API control route.
+The request includes the required client and JSON headers.
+The command waits up to five seconds and never force-kills a process.
+It reports an error and preserves state if shutdown times out or ownership is uncertain.
+It removes stale state only after confirming process exit or a changed process start time.
+The command shares the start lock with `start` and `status`.
 
-The implemented `init` command identifies the repository through Git.
-It rejects calls outside a Git working tree.
-Future process commands must distinguish a Cylon API from unrelated processes.
-They must report startup failures and address conflicts clearly.
-
-Different repositories need distinct local API addresses when their APIs run at the same time.
-The port allocation and API discovery mechanisms remain open decisions.
-Process ownership, stale process records, and concurrent start behavior also need a detailed design.
+All implemented commands identify the repository through Git.
+They reject calls outside a Git working tree.
+The API request protections remain unchanged.
+Multi-user access and OS service management are out of scope.
 
 ## Current behavior
 
 Today, the API can run directly with `dotnet run`.
 Its configured database path is relative to the process working directory.
-The current API does not discover a repository or coordinate linked worktrees.
-Starting the API independently in different worktrees does not provide the intended shared workflow.
+The API does not discover a repository by itself.
+The CLI coordinates API startup and linked worktrees.
 
 The CLI `init` command uses SQLite persistence to create new databases and upgrade supported schemas.
-It does not start or coordinate an API process.
+The CLI `start` command launches the bundled API companion against that database.
 See [Local work item HTTP API](local-work-item-api.md) for the current run command and configuration.

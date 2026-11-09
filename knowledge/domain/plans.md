@@ -17,6 +17,18 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/Plans/
     title: Plan domain tests
+  - id: contracts
+    resource: ../../src/Cylon.Application.Contracts/Plans/PlanContracts.cs
+    title: Plans application contracts
+  - id: handlers
+    resource: ../../src/Cylon.Application/Plans/PlanHandlers.cs
+    title: Plans handlers and mappings
+  - id: persistence
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
+    title: SQLite plan persistence
+  - id: endpoints
+    resource: ../../src/Cylon.Api/Plans/
+    title: Plans HTTP endpoints
 ---
 
 # State
@@ -75,6 +87,25 @@ They record plan identity, actor identity, aggregate version, and occurrence tim
 Mutation events preserve old and new values.
 Checklist events return defensive copies of both ordered snapshots.
 
+# Application boundary
+
+`Cylon.Application.Contracts.Plans` defines plan messages, read models, and its own `PlanStatus` enum.
+Contracts expose GUID values and do not reference domain types.
+Application handlers convert contract values, load aggregates through `IStore<Plan, PlanId>`, and add events only after saves succeed.
+Plan reads use `PlanReadModel` and paged query contracts.
+
+# Persistence and HTTP
+
+Infrastructure stores plan snapshots in the versioned SQLite `plans` table.
+The SQLite store checks aggregate version and snapshot payload in the active transaction.
+The schema initializer upgrades prior schema versions without changing existing work item or audit data.
+The HTTP API maps plans under `/api/plans`.
+Existing-plan mutation routes require one quoted positive `If-Match` aggregate version.
+Every existing-plan mutation body must include a positive `expectedRevision`.
+Agreement and withdrawal load the configured context actor from persistence.
+The domain accepts agreement changes only from an active human actor that matches the server context.
+The server does not create actor records.
+
 # Work item boundary
 
 `WorkItem.PlanId` is optional and immutable.
@@ -87,7 +118,7 @@ Hierarchy snapshots also require parent and child plan IDs to match.
 Execution prerequisites require the same plan ID.
 Domain operations do not check plan existence or status.
 
-Durable plan storage and linked work-item persistence are outside this domain implementation.
+Work-item linking to plans remains outside the current application and API implementation.
 
 [^plan]: Plan.cs
 [^mutations]: PlanMutations.cs

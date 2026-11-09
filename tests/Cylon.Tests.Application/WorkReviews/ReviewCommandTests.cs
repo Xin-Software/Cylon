@@ -516,13 +516,14 @@ public sealed class ReviewCommandTests : IDisposable
             DROP TABLE knowledge_revisions;
             DROP TABLE knowledge_documents;
             DROP TABLE work_reviews;
+            DROP TABLE plans;
             PRAGMA user_version = 2
             """);
         using var reopened = Provider();
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(5L, Sql("PRAGMA user_version"));
+        Assert.Equal(6L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

@@ -133,40 +133,27 @@ internal sealed class SqliteDatabase
         if (version == 3)
         {
             ValidateSchema(command, 3);
+            command.CommandText = KnowledgeSchemaSql + PlanSchemaSql + "PRAGMA user_version = 4;";
+            command.ExecuteNonQuery();
+            version = 4;
+        }
+        if (version == 4)
+        {
+            ValidateSchema(command, 4);
+            if (!HasTable(command, "knowledge_documents"))
+            {
+                command.CommandText = KnowledgeSchemaSql;
+                command.ExecuteNonQuery();
+            }
+            if (!HasTable(command, "plans"))
+            {
+                command.CommandText = PlanSchemaSql;
+                command.ExecuteNonQuery();
+            }
             command.CommandText = """
-                CREATE TABLE knowledge_documents (
-                    id TEXT PRIMARY KEY NOT NULL,
-                    reference TEXT NOT NULL UNIQUE,
-                    kind TEXT NOT NULL,
-                    markdown TEXT NOT NULL,
-                    metadata TEXT NOT NULL,
-                    raw_frontmatter TEXT NOT NULL,
-                    concept_type TEXT,
-                    lifecycle TEXT NOT NULL,
-                    revision INTEGER NOT NULL CHECK (revision > 0),
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT,
-                    content_hash TEXT NOT NULL,
-                    owner TEXT NOT NULL CHECK (owner IN ('concept', 'source')),
-                    embedding_state TEXT NOT NULL
-                );
-                CREATE TABLE knowledge_revisions (
-                    document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
-                    revision INTEGER NOT NULL CHECK (revision > 0),
-                    reference TEXT NOT NULL,
-                    markdown TEXT NOT NULL,
-                    metadata TEXT NOT NULL,
-                    raw_frontmatter TEXT NOT NULL,
-                    concept_type TEXT,
-                    lifecycle TEXT NOT NULL,
-                    content_hash TEXT NOT NULL,
-                    actor TEXT NOT NULL,
-                    changed_at TEXT NOT NULL,
-                    operation TEXT NOT NULL,
-                    PRIMARY KEY (document_id, revision)
-                );
-                CREATE TABLE knowledge_edges (
-                    id TEXT PRIMARY KEY NOT NULL,
+                CREATE TABLE knowledge_edge_history (
+                    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    edge_id TEXT NOT NULL,
                     from_ref TEXT NOT NULL,
                     to_ref TEXT NOT NULL,
                     relation TEXT NOT NULL,
@@ -178,96 +165,30 @@ internal sealed class SqliteDatabase
                     anchor TEXT,
                     original_target TEXT,
                     resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE knowledge_source_documents (
-                    document_id TEXT PRIMARY KEY NOT NULL REFERENCES knowledge_documents(id),
-                    source_path TEXT NOT NULL UNIQUE,
-                    source_hash TEXT NOT NULL,
-                    refreshed_at TEXT NOT NULL,
-                    state TEXT NOT NULL
-                );
-                CREATE TABLE knowledge_aliases (
-                    old_reference TEXT PRIMARY KEY NOT NULL,
-                    document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE knowledge_embeddings (
-                    document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
-                    revision INTEGER NOT NULL CHECK (revision > 0),
-                    model TEXT NOT NULL,
-                    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
-                    vector BLOB NOT NULL,
-                    content_hash TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    PRIMARY KEY (document_id, revision, model)
+                    archived_at TEXT NOT NULL
                 );
-                CREATE TABLE knowledge_indexing_jobs (
-                    id TEXT PRIMARY KEY NOT NULL,
-                    document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
-                    revision INTEGER NOT NULL CHECK (revision > 0),
-                    content_hash TEXT NOT NULL,
-                    state TEXT NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    error TEXT,
-                    requested_at TEXT NOT NULL,
-                    started_at TEXT,
-                    completed_at TEXT
-                );
-                CREATE TABLE knowledge_changes (
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-                    operation TEXT NOT NULL,
-                    reference TEXT NOT NULL,
-                    revision INTEGER,
-                    change_kind TEXT NOT NULL,
-                    changed_at TEXT NOT NULL
-                );
-                CREATE TABLE knowledge_corpus_meta (
-                    key TEXT PRIMARY KEY NOT NULL,
-                    value TEXT NOT NULL
-                );
-                CREATE VIRTUAL TABLE knowledge_documents_fts USING fts5(
-                    document_id UNINDEXED, reference, title, description, tags, content, metadata
-                );
-                CREATE INDEX knowledge_edges_from ON knowledge_edges(from_ref, relation);
-                CREATE INDEX knowledge_edges_to ON knowledge_edges(to_ref, relation);
-                CREATE INDEX knowledge_jobs_state ON knowledge_indexing_jobs(state, requested_at);
-                CREATE INDEX knowledge_changes_reference ON knowledge_changes(reference, sequence);
-                PRAGMA user_version = 4;
+                CREATE INDEX knowledge_edge_history_evidence
+                    ON knowledge_edge_history(evidence_ref, evidence_revision);
+                PRAGMA user_version = 5;
                 """;
             command.ExecuteNonQuery();
-            version = 4;
+            version = 5;
         }
-        if (version == 4)
+        if (version == 5)
         {
-                ValidateSchema(command, 4);
-                command.CommandText = """
-                    CREATE TABLE knowledge_edge_history (
-                        history_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        edge_id TEXT NOT NULL,
-                        from_ref TEXT NOT NULL,
-                        to_ref TEXT NOT NULL,
-                        relation TEXT NOT NULL,
-                        origin TEXT NOT NULL,
-                        evidence_ref TEXT NOT NULL,
-                        evidence_revision INTEGER NOT NULL CHECK (evidence_revision > 0),
-                        evidence_location TEXT,
-                        context TEXT NOT NULL,
-                        anchor TEXT,
-                        original_target TEXT,
-                        resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
-                        created_at TEXT NOT NULL,
-                        archived_at TEXT NOT NULL
-                    );
-                    CREATE INDEX knowledge_edge_history_evidence
-                        ON knowledge_edge_history(evidence_ref, evidence_revision);
-                    PRAGMA user_version = 5;
-                    """;
+            ValidateSchema(command, 5);
+            if (!HasTable(command, "plans"))
+            {
+                command.CommandText = PlanSchemaSql;
                 command.ExecuteNonQuery();
-                version = 5;
+            }
+            command.CommandText = "PRAGMA user_version = 6;";
+            command.ExecuteNonQuery();
+            version = 6;
         }
-        else if (version != 5)
-                throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
+        else if (version != 6)
+            throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
         using var journalModeCommand = connection.CreateCommand();
@@ -308,21 +229,30 @@ internal sealed class SqliteDatabase
         }
         if (version >= 4)
         {
-            tables.AddRange([
-                "knowledge_documents",
-                "knowledge_revisions",
-                "knowledge_edges",
-                "knowledge_source_documents",
-                "knowledge_aliases",
-                "knowledge_embeddings",
-                "knowledge_indexing_jobs",
-                "knowledge_changes",
-                "knowledge_corpus_meta",
-                "knowledge_documents_fts"
-            ]);
+            var hasKnowledgeSchema = HasTable(command, "knowledge_documents");
+            var hasPlansSchema = HasTable(command, "plans");
+            if (version == 4 && !hasKnowledgeSchema && !hasPlansSchema)
+                throw new InvalidOperationException("SQLite schema version 4 has no recognized feature schema.");
+            if (version >= 5 || hasKnowledgeSchema)
+            {
+                tables.AddRange([
+                    "knowledge_documents",
+                    "knowledge_revisions",
+                    "knowledge_edges",
+                    "knowledge_source_documents",
+                    "knowledge_aliases",
+                    "knowledge_embeddings",
+                    "knowledge_indexing_jobs",
+                    "knowledge_changes",
+                    "knowledge_corpus_meta",
+                    "knowledge_documents_fts"
+                ]);
+            }
+            if (version >= 5)
+                tables.Add("knowledge_edge_history");
+            if (version >= 6 || hasPlansSchema)
+                tables.Add("plans");
         }
-        if (version >= 5)
-            tables.Add("knowledge_edge_history");
         foreach (var table in tables)
         {
             command.Parameters.Clear();
@@ -547,11 +477,136 @@ internal sealed class SqliteDatabase
                 document_id UNINDEXED, reference, title, description, tags, content, metadata
             )
             """,
+        "plans" => """
+            CREATE TABLE plans (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """,
         _ => throw new InvalidOperationException($"Unknown table: {name}.")
     };
 
     private static string NormalizeSql(string sql) =>
         string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd(';').ToUpperInvariant();
+
+    private static bool HasTable(SqliteCommand command, string table)
+    {
+        command.Parameters.Clear();
+        command.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $table)";
+        command.Parameters.AddWithValue("$table", table);
+        return Convert.ToInt32(command.ExecuteScalar()) == 1;
+    }
+
+    private const string PlanSchemaSql = """
+        CREATE TABLE plans (
+            id TEXT PRIMARY KEY NOT NULL,
+            version INTEGER NOT NULL,
+            payload TEXT NOT NULL
+        );
+        """;
+
+    private const string KnowledgeSchemaSql = """
+        CREATE TABLE knowledge_documents (
+            id TEXT PRIMARY KEY NOT NULL,
+            reference TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            markdown TEXT NOT NULL,
+            metadata TEXT NOT NULL,
+            raw_frontmatter TEXT NOT NULL,
+            concept_type TEXT,
+            lifecycle TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            content_hash TEXT NOT NULL,
+            owner TEXT NOT NULL CHECK (owner IN ('concept', 'source')),
+            embedding_state TEXT NOT NULL
+        );
+        CREATE TABLE knowledge_revisions (
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            reference TEXT NOT NULL,
+            markdown TEXT NOT NULL,
+            metadata TEXT NOT NULL,
+            raw_frontmatter TEXT NOT NULL,
+            concept_type TEXT,
+            lifecycle TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            changed_at TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            PRIMARY KEY (document_id, revision)
+        );
+        CREATE TABLE knowledge_edges (
+            id TEXT PRIMARY KEY NOT NULL,
+            from_ref TEXT NOT NULL,
+            to_ref TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            evidence_ref TEXT NOT NULL,
+            evidence_revision INTEGER NOT NULL CHECK (evidence_revision > 0),
+            evidence_location TEXT,
+            context TEXT NOT NULL,
+            anchor TEXT,
+            original_target TEXT,
+            resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE knowledge_source_documents (
+            document_id TEXT PRIMARY KEY NOT NULL REFERENCES knowledge_documents(id),
+            source_path TEXT NOT NULL UNIQUE,
+            source_hash TEXT NOT NULL,
+            refreshed_at TEXT NOT NULL,
+            state TEXT NOT NULL
+        );
+        CREATE TABLE knowledge_aliases (
+            old_reference TEXT PRIMARY KEY NOT NULL,
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE knowledge_embeddings (
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            model TEXT NOT NULL,
+            dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+            vector BLOB NOT NULL,
+            content_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (document_id, revision, model)
+        );
+        CREATE TABLE knowledge_indexing_jobs (
+            id TEXT PRIMARY KEY NOT NULL,
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            content_hash TEXT NOT NULL,
+            state TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            requested_at TEXT NOT NULL,
+            started_at TEXT,
+            completed_at TEXT
+        );
+        CREATE TABLE knowledge_changes (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            operation TEXT NOT NULL,
+            reference TEXT NOT NULL,
+            revision INTEGER,
+            change_kind TEXT NOT NULL,
+            changed_at TEXT NOT NULL
+        );
+        CREATE TABLE knowledge_corpus_meta (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE knowledge_documents_fts USING fts5(
+            document_id UNINDEXED, reference, title, description, tags, content, metadata
+        );
+        CREATE INDEX knowledge_edges_from ON knowledge_edges(from_ref, relation);
+        CREATE INDEX knowledge_edges_to ON knowledge_edges(to_ref, relation);
+        CREATE INDEX knowledge_jobs_state ON knowledge_indexing_jobs(state, requested_at);
+        CREATE INDEX knowledge_changes_reference ON knowledge_changes(reference, sequence);
+        """;
 
     private static string ExpectedTriggerSql(string name) => name switch
     {

@@ -4,65 +4,131 @@ using Cylon.Application.Knowledge;
 using Cylon.Application.WorkItems;
 using Cylon.Api;
 using Cylon.Api.Knowledge;
+using Cylon.Api.Plans;
 using Cylon.Api.WorkItems;
 using Cylon.Infrastructure;
 using Cylon.Infrastructure.Knowledge;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Json;
 using Xin.Libs.Framework;
 
 var builder = WebApplication.CreateBuilder(args);
-var ports = LocalApiConfiguration.GetPorts(builder.Configuration);
-builder.WebHost.ConfigureKestrel(options =>
+var addressFile = LocalApiConfiguration.GetAddressFile(builder.Configuration);
+try
 {
-    foreach (var port in ports)
+    if (addressFile is not null)
     {
-        options.Listen(IPAddress.Loopback, port);
-        options.Listen(IPAddress.IPv6Loopback, port);
+        builder.Logging.ClearProviders();
+        ApiProcessLifetime.Detach();
     }
-});
 
-var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
-Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-var actors = LocalApiConfiguration.GetActors(builder.Configuration);
-var knowledgePath = builder.Configuration["Cylon:Knowledge:CorpusPath"] ?? Path.GetFullPath("knowledge");
-var embeddingEndpoint = new Uri(
-    builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
-    UriKind.Absolute);
-var embeddingModel = builder.Configuration["Cylon:Knowledge:EmbeddingModel"] ?? "nomic-embed-text:latest";
+    var ports = LocalApiConfiguration.GetPorts(builder.Configuration);
+    var controlToken = LocalApiConfiguration.GetControlToken(builder.Configuration);
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        foreach (var port in ports)
+        {
+            options.Listen(IPAddress.Loopback, port);
+            if (port != 0)
+                options.Listen(IPAddress.IPv6Loopback, port);
+        }
+    });
 
-builder.Services.Configure<JsonOptions>(options =>
+    var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+    var actors = LocalApiConfiguration.GetActors(builder.Configuration);
+    var knowledgePath = builder.Configuration["Cylon:Knowledge:CorpusPath"] ?? Path.GetFullPath("knowledge");
+    var embeddingEndpoint = new Uri(
+        builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
+        UriKind.Absolute);
+    var embeddingModel = builder.Configuration["Cylon:Knowledge:EmbeddingModel"] ?? "nomic-embed-text:latest";
+
+    builder.Services.Configure<JsonOptions>(options =>
+    {
+        options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(
+            System.Text.Json.JsonNamingPolicy.CamelCase,
+            allowIntegerValues: false));
+    });
+    builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+    builder.Services.AddSingleton(actors);
+    builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
+    builder.Services.AddHttpClient("KnowledgeEmbedding");
+    builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
+        new OllamaKnowledgeEmbeddingService(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
+            embeddingEndpoint,
+            embeddingModel));
+    builder.Services.AddSqlitePersistence(databasePath);
+    builder.Services
+        .AddApplicationFrameworkServices()
+        .AddApplicationFrameworkMiddleware()
+        .AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly)
+        .AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly)
+        .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
+    builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+    builder.Services.AddScoped<KnowledgeIndexingProcessor>();
+    if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
+        builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
+    builder.Services.AddOpenApi("v1");
+
+    await using var app = builder.Build();
+    app.UseMiddleware<LocalApiBoundaryMiddleware>();
+    app.MapOpenApi();
+    app.MapWorkItemsEndpoints();
+    app.MapKnowledgeEndpoints();
+    app.MapPlansEndpoints();
+    app.MapLocalApiControlEndpoints(controlToken);
+
+    if (addressFile is null)
+    {
+        app.Run();
+    }
+    else
+    {
+        await app.StartAsync();
+        var addresses = app.Services.GetRequiredService<IServer>()
+            .Features.Get<IServerAddressesFeature>()?.Addresses;
+        var address = addresses?.SingleOrDefault(value =>
+            Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttp
+            && uri.Host == "127.0.0.1"
+            && uri.Port is > 0 and <= 65535);
+        if (address is null)
+            throw new InvalidOperationException("Kestrel did not report its bound IPv4 loopback address.");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(addressFile))!);
+        var temporaryAddressFile = $"{addressFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporaryAddressFile, address);
+            File.Move(temporaryAddressFile, addressFile, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporaryAddressFile);
+        }
+
+        await app.WaitForShutdownAsync();
+        await app.StopAsync();
+    }
+}
+catch (Exception exception) when (addressFile is not null)
 {
-    options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(
-        System.Text.Json.JsonNamingPolicy.CamelCase,
-        allowIntegerValues: false));
-});
-builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-builder.Services.AddSingleton(actors);
-builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
-builder.Services.AddHttpClient("KnowledgeEmbedding");
-builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
-    new OllamaKnowledgeEmbeddingService(
-        provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
-        embeddingEndpoint,
-        embeddingModel));
-builder.Services.AddSqlitePersistence(databasePath);
-builder.Services
-    .AddApplicationFrameworkServices()
-    .AddApplicationFrameworkMiddleware()
-    .AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly)
-    .AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly)
-    .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
-builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
-builder.Services.AddScoped<KnowledgeIndexingProcessor>();
-if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
-    builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
-builder.Services.AddOpenApi("v1");
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(addressFile))!);
+    var errorFile = $"{addressFile}.error";
+    var temporaryErrorFile = $"{errorFile}.{Guid.NewGuid():N}.tmp";
+    try
+    {
+        await File.WriteAllTextAsync(temporaryErrorFile, exception.Message);
+        File.Move(temporaryErrorFile, errorFile, overwrite: true);
+    }
+    finally
+    {
+        File.Delete(temporaryErrorFile);
+    }
 
-var app = builder.Build();
-app.UseMiddleware<LocalApiBoundaryMiddleware>();
-app.MapOpenApi();
-app.MapWorkItemsEndpoints();
-app.MapKnowledgeEndpoints();
-app.Run();
+    Environment.ExitCode = 1;
+}
 
 public partial class Program { }
