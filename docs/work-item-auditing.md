@@ -107,11 +107,14 @@ The complete snapshot costs one full item scan at the current application scale.
 The application never accepts a caller-selected child subset for parent approval.
 
 `DecomposeWorkItemCommand(WorkItemId, Children, Context)` accepts flat `WorkItemChildSpecification` values.
+Import both types from `Cylon.Application.Contracts.WorkItems`.
+The command accepts GUID identities and `Cylon.Application.Contracts.MutationContext`.
+It accepts an optional final `int? ExpectedVersion = null`.
 Child IDs act as temporary references within the command.
 The handler assigns fresh IDs with `GuidFactory.New`.
 It remaps child parent references and child dependencies to those new IDs.
 External parent and dependency IDs retain their stored identities.
-The result contains the actual child IDs in specification order.
+The `WorkItemIdsResponse.Ids` array contains the actual child GUIDs in specification order.
 
 The domain validates the complete proposed hierarchy before changing the parent.
 `AddRange` validates all existing and proposed items before it inserts them.
@@ -123,10 +126,12 @@ The basic failure-review command rejects `Decompose` because it cannot create th
 
 ## Atomic failure recovery
 
-Import `Cylon.Application.WorkReviews` for `RecordFailedWorkReviewAndDecomposeCommand`.
+Import `Cylon.Application.Contracts.WorkReviews` for `RecordFailedWorkReviewAndDecomposeCommand`.
 The command receives `WorkItemId`, `ExecutionId`, `Cause`, `Recommendation`, `RecoveryReason`, `ResolutionIsClear`, `Children`, and `Context`.
-The command returns the new `WorkReviewId`.
-Load that review to obtain the generated `RecoveryChildIds` in specification order.
+Item and execution IDs are GUIDs, and `Context` uses `Cylon.Application.Contracts.MutationContext`.
+`Children` contains contract `WorkItemChildSpecification` values from `Cylon.Application.Contracts.WorkItems`.
+The command returns `WorkReviewIdResponse` with the new review GUID in `Id`.
+Use that GUID to load the review and obtain its generated `RecoveryChildIds` in specification order.
 These IDs replace each temporary child reference in the submitted specifications.
 Recovery accepts only direct children of the reviewed item.
 

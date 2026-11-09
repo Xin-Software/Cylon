@@ -29,6 +29,13 @@ The API maps the work item feature explicitly.
 Each route has a separate endpoint file.
 OpenAPI remains available at `/openapi/v1.json`, including in Production.
 
+Endpoints import messages, supporting DTOs, and enums from `Cylon.Application.Contracts.WorkItems`.
+Their definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
+Endpoint processing sends GUID identities rather than constructing domain identities.
+Mutation commands return named `WorkItemIdResponse` or `WorkItemIdsResponse` contract records.
+API response wrappers remain in `src/Cylon.Api/WorkItems/WorkItemApiResponses.cs` to preserve HTTP and OpenAPI shapes.
+Startup discovers handlers from their Application assembly, not from the Contracts message assembly.
+
 Kestrel listens on IPv4 and IPv6 loopback addresses.
 The host rejects configured URLs that do not use HTTP loopback hosts.
 It rejects direct Kestrel endpoint overrides.
@@ -45,6 +52,8 @@ The client label selects audit attribution and does not authenticate the caller.
 
 The server obtains mutation timestamps from `TimeProvider`.
 It chooses browser or agent actor IDs from configuration.
+It creates `Cylon.Application.Contracts.MutationContext` with the selected GUID and timestamp.
+Application converts that context into its domain counterpart.
 The default IDs are stable and nonempty.
 The server does not seed actor records for these IDs.
 

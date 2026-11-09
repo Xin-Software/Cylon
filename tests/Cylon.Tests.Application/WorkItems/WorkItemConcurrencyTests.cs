@@ -1,8 +1,10 @@
 using Cylon.Application.Auditing;
 using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkActors;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkItems;
+using WorkItem = Cylon.Domain.WorkItems.WorkItem;
+using WorkItemId = Cylon.Domain.WorkItems.WorkItemId;
+using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
 using Cylon.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +18,7 @@ public sealed class WorkItemConcurrencyTests : IDisposable
 {
     private readonly SqliteTestDatabase _database = new();
     private static readonly MutationContext Context = new(
-        new WorkActorId(Guid.Parse("00000000-0000-0000-0000-000000000001")),
+        Guid.Parse("00000000-0000-0000-0000-000000000001"),
         new DateTimeOffset(2026, 11, 9, 1, 0, 0, TimeSpan.Zero));
 
     public void Dispose() => _database.Dispose();
@@ -92,9 +94,9 @@ public sealed class WorkItemConcurrencyTests : IDisposable
             .LoadAsync(itemId)).Value!;
         Assert.Equal(initial.Version + 1, updated.Version);
         if (operation == "ready")
-            Assert.Equal(WorkItemStatus.Ready, updated.Status);
+            Assert.Equal(DomainWorkItemStatus.Ready, updated.Status);
         if (operation == "cancel")
-            Assert.Equal(WorkItemStatus.Cancelled, updated.Status);
+            Assert.Equal(DomainWorkItemStatus.Cancelled, updated.Status);
         if (operation == "dependencies")
             Assert.Equal([dependencyId], updated.Dependencies);
         if (operation == "criteria")
@@ -181,16 +183,97 @@ public sealed class WorkItemConcurrencyTests : IDisposable
         Assert.Equal(audit, await auditLog.ReadAllAsync());
     }
 
+    [Theory]
+    [InlineData("null-criteria")]
+    [InlineData("null-criterion")]
+    [InlineData("empty-criterion-id")]
+    [InlineData("empty-description")]
+    [InlineData("invalid-method")]
+    [InlineData("null-children")]
+    [InlineData("null-child")]
+    [InlineData("null-child-dependencies")]
+    [InlineData("null-child-criteria")]
+    [InlineData("null-child-criterion")]
+    [InlineData("invalid-child-kind")]
+    [InlineData("invalid-child-method")]
+    [InlineData("empty-child-title")]
+    [InlineData("empty-dependency")]
+    [InlineData("null-context")]
+    [InlineData("empty-actor")]
+    [InlineData("default-time")]
+    public async Task SendAsync_InvalidContractInput_ReturnsValidationWithoutPersisting(string input)
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var (itemId, _) = await Seed(services);
+        var bus = services.GetRequiredService<ICommandBus>();
+        var before = WorkItemState();
+        var auditLog = services.GetRequiredService<IAuditLog>();
+        var audit = await auditLog.ReadAllAsync();
+        var criterion = NewCriterion();
+        var child = new WorkItemChildSpecification(
+            Guid.NewGuid(), itemId.Value, "Child", "Description", WorkItemKind.General, [], [criterion]);
+        Error? error;
+
+        if (input.Contains("child", StringComparison.Ordinal))
+        {
+            child = input switch
+            {
+                "null-child-dependencies" => child with { Dependencies = null! },
+                "null-child-criteria" => child with { VerificationCriteria = null! },
+                "null-child-criterion" => child with { VerificationCriteria = [null!] },
+                "invalid-child-kind" => child with { Kind = (WorkItemKind)999 },
+                "invalid-child-method" => child with
+                {
+                    VerificationCriteria = [criterion with { VerificationMethod = (VerificationMethod)999 }]
+                },
+                "empty-child-title" => child with { Title = "" },
+                _ => child
+            };
+            var children = input == "null-children" ? null! : input == "null-child" ? [null!] : new[] { child };
+            error = (await bus.SendAsync<DecomposeWorkItemCommand, WorkItemIdsResponse>(
+                new(itemId.Value, children, Context))).Error;
+        }
+        else if (input == "empty-dependency")
+            error = (await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(
+                new(itemId.Value, [Guid.Empty], Context))).Error;
+        else
+        {
+            criterion = input switch
+            {
+                "empty-criterion-id" => criterion with { Id = Guid.Empty },
+                "empty-description" => criterion with { Description = "" },
+                "invalid-method" => criterion with { VerificationMethod = (VerificationMethod)999 },
+                _ => criterion
+            };
+            var criteria = input == "null-criteria" ? null! : input == "null-criterion" ? [null!] : new[] { criterion };
+            var context = input switch
+            {
+                "null-context" => null!,
+                "empty-actor" => Context with { ActorId = Guid.Empty },
+                "default-time" => Context with { Now = default },
+                _ => Context
+            };
+            error = (await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>(
+                new(itemId.Value, criteria, context))).Error;
+        }
+
+        Assert.IsType<ValidationError>(error);
+        Assert.Equal(before, WorkItemState());
+        Assert.Equal(audit, await auditLog.ReadAllAsync());
+    }
+
     private async Task<(WorkItemId Item, WorkItemId Dependency)> Seed(IServiceProvider services)
     {
         var bus = services.GetRequiredService<ICommandBus>();
-        var item = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(
+        var item = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
             new("Parent", "Parent description", WorkItemKind.General, Context));
-        var dependency = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(
+        var dependency = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
             new("Dependency", "Dependency description", WorkItemKind.General, Context));
         Assert.True(item.IsSuccess, item.Error?.ToString());
         Assert.True(dependency.IsSuccess, dependency.Error?.ToString());
-        return (item.Value, dependency.Value);
+        return (new WorkItemId(item.Value!.Id), new WorkItemId(dependency.Value!.Id));
     }
 
     private static async Task<Error?> Send(
@@ -205,26 +288,26 @@ public sealed class WorkItemConcurrencyTests : IDisposable
         switch (operation)
         {
             case "ready":
-                return (await bus.SendAsync<MarkWorkItemReadyCommand, WorkItemId>(
-                    new(itemId, context, expectedVersion))).Error;
+                return (await bus.SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(
+                    new(itemId.Value, context, expectedVersion))).Error;
             case "cancel":
-                return (await bus.SendAsync<CancelWorkItemCommand, WorkItemId>(
-                    new(itemId, "No longer needed", context, expectedVersion))).Error;
+                return (await bus.SendAsync<CancelWorkItemCommand, WorkItemIdResponse>(
+                    new(itemId.Value, "No longer needed", context, expectedVersion))).Error;
             case "dependencies":
-                return (await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemId>(
-                    new(itemId, noOp ? [] : [dependencyId], context, expectedVersion))).Error;
+                return (await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(
+                    new(itemId.Value, noOp ? [] : [dependencyId.Value], context, expectedVersion))).Error;
             case "criteria":
                 VerificationCriterion[] criteria = noOp ? [] : [NewCriterion()];
-                return (await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemId>(
-                    new(itemId, criteria, context, expectedVersion))).Error;
+                return (await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>(
+                    new(itemId.Value, criteria, context, expectedVersion))).Error;
             case "decompose":
                 WorkItemChildSpecification[] children =
                 [
-                    new(new WorkItemId(Guid.NewGuid()), itemId, "Child", "Child description",
+                    new(Guid.NewGuid(), itemId.Value, "Child", "Child description",
                         WorkItemKind.General, [], [])
                 ];
-                return (await bus.SendAsync<DecomposeWorkItemCommand, WorkItemId[]>(
-                    new(itemId, children, context, expectedVersion))).Error;
+                return (await bus.SendAsync<DecomposeWorkItemCommand, WorkItemIdsResponse>(
+                    new(itemId.Value, children, context, expectedVersion))).Error;
             default:
                 throw new ArgumentOutOfRangeException(nameof(operation), operation, null);
         }
@@ -276,7 +359,7 @@ public sealed class WorkItemConcurrencyTests : IDisposable
 
     private static VerificationCriterion NewCriterion() => new()
     {
-        Id = new VerificationCriterionId(Guid.NewGuid()),
+        Id = Guid.NewGuid(),
         Description = "Check result",
         VerificationMethod = VerificationMethod.Manual
     };

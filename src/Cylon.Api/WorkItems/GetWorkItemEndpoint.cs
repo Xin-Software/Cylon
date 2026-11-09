@@ -1,5 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -43,7 +42,7 @@ internal static class GetWorkItemEndpoint
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
 
-        var query = new GetWorkItemQuery(new WorkItemId(id));
+        var query = new GetWorkItemQuery(id);
         var result = await queryBus.GetAsync<GetWorkItemQuery, WorkItemReadModel>(query, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var item))
             return ApiProblems.FromError(context, result.Error);

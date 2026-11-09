@@ -1,10 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using Cylon.Api;
-using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkActors;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkItems;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -37,7 +35,7 @@ internal static class WorkItemEndpointSupport
         var actors = context.RequestServices.GetRequiredService<LocalActorIds>();
         var actor = client == "browser" ? actors.Browser : actors.Agent;
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        return new MutationContext(actor, now);
+        return new MutationContext(actor.Value, now);
     }
 
     public static IResult? ValidateIfMatch(HttpContext context, out int expectedVersion)
@@ -104,7 +102,7 @@ internal static class WorkItemEndpointSupport
             var value = criterion!;
             return new VerificationCriterion
             {
-                Id = new VerificationCriterionId(value.Id),
+                Id = value.Id,
                 Description = value.Description ?? string.Empty,
                 VerificationMethod = value.VerificationMethod,
                 VerificationHint = value.VerificationHint

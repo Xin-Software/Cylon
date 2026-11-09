@@ -1,3 +1,4 @@
+using Cylon.Application.Contracts.WorkItems;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Contracts;
@@ -24,7 +25,7 @@ public sealed class ListWorkItemsHandler(IWorkItemReadStore workItemReadStore)
             return Error.Validation("Status is invalid.").ToFailureResult<PagedResponse<WorkItemReadModel>>();
         if (query.Kind.HasValue && !Enum.IsDefined(query.Kind.Value))
             return Error.Validation("Kind is invalid.").ToFailureResult<PagedResponse<WorkItemReadModel>>();
-        if (query.ParentId?.Value == Guid.Empty)
+        if (query.ParentId == Guid.Empty)
             return Error.Validation("Parent ID must not be empty.").ToFailureResult<PagedResponse<WorkItemReadModel>>();
 
         var offset = ((long)query.Page - 1) * query.PageSize;
@@ -35,9 +36,9 @@ public sealed class ListWorkItemsHandler(IWorkItemReadStore workItemReadStore)
         var readResult = await workItemReadStore.ReadPageAsync(
             (int)offset,
             query.PageSize,
-            query.Status,
-            query.Kind,
-            query.ParentId,
+            query.Status?.ToDomain(),
+            query.Kind?.ToDomain(),
+            query.ParentId.HasValue ? new WorkItemId(query.ParentId.Value) : null,
             cancellationToken
         ).ConfigureAwait(false);
         if (!readResult.IsSuccessGetValue(out var readPage))

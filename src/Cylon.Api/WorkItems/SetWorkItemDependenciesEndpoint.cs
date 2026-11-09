@@ -1,6 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -39,15 +37,15 @@ internal static class SetWorkItemDependenciesEndpoint
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A dependency ID array is required.");
 
         var command = new SetWorkItemDependenciesCommand(
-            new WorkItemId(id),
-            request.Dependencies.Select(dependency => new WorkItemId(dependency)).ToArray(),
+            id,
+            request.Dependencies,
             WorkItemEndpointSupport.CreateMutationContext(context),
             expectedVersion);
-        var result = await commandBus.SendAsync<SetWorkItemDependenciesCommand, WorkItemId>(command, context.RequestAborted);
+        var result = await commandBus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var changedId))
             return ApiProblems.FromError(context, result.Error);
 
-        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Value));
+        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
     }
 
     private sealed record SetDependenciesRequest(Guid[]? Dependencies);

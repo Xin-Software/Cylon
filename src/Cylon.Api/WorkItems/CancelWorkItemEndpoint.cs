@@ -1,6 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -39,15 +37,15 @@ internal static class CancelWorkItemEndpoint
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
 
         var command = new CancelWorkItemCommand(
-            new WorkItemId(id),
+            id,
             request.Reason ?? string.Empty,
             WorkItemEndpointSupport.CreateMutationContext(context),
             expectedVersion);
-        var result = await commandBus.SendAsync<CancelWorkItemCommand, WorkItemId>(command, context.RequestAborted);
+        var result = await commandBus.SendAsync<CancelWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var changedId))
             return ApiProblems.FromError(context, result.Error);
 
-        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Value));
+        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
     }
 
     private sealed record CancelWorkItemRequest(string? Reason);

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using System.Text.Json.Nodes;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Contracts;
@@ -109,12 +108,12 @@ internal static class ListWorkItemsEndpoint
             kind = parsed;
         }
 
-        WorkItemId? parentId = null;
+        Guid? parentId = null;
         if (parentIdText is not null)
         {
             if (!Guid.TryParse(parentIdText, out var value) || value == Guid.Empty)
                 return InvalidQuery(context);
-            parentId = new WorkItemId(value);
+            parentId = value;
         }
 
         var query = new ListWorkItemsQuery(page, pageSize, status, kind, parentId);

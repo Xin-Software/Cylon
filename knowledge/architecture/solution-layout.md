@@ -38,14 +38,12 @@ All projects target `net10.0` with `ImplicitUsings` and `Nullable` enabled.
 | `Xin.Libs.Framework`           | `libs/`  | Implemented  | [CQRS buses, middleware, events, unit of work](/framework/index.md). |
 | `Cylon.Domain`                 | `src/`   | Partial      | [Domain aggregates](/domain/index.md).                    |
 | `Cylon.Application`            | `src/`   | Implemented  | Work item command handlers and audit contracts.          |
-| `Cylon.Application.Contracts`  | `src/`   | Placeholder  | Only a template `Class1`. Intended for DTOs and commands. |
+| `Cylon.Application.Contracts`  | `src/`   | Implemented  | Public messages, responses, DTOs, context, and independent enums. |
 | `Cylon.Infrastructure`         | `src/`   | Implemented  | EF Core persistence over the versioned SQLite schema.     |
 | `Cylon.Api`                    | `src/`   | Implemented  | Loopback-only HTTP endpoints and OpenAPI.                 |
 | `Cylon.Tests.Domain`           | `tests/` | Implemented  | xUnit tests for work item mutations.                      |
 | `Cylon.Tests.Application`      | `tests/` | Implemented  | xUnit application and SQLite persistence integration tests. |
 | `Cylon.Tests.Api`              | `tests/` | Implemented  | File-backed HTTP integration tests for the local API.     |
-
-The intended purpose of the placeholder projects is an inference from their names.
 
 # Project references
 
@@ -56,6 +54,7 @@ Cylon.Tests.Application ──► Cylon.Application ──► Cylon.Domain ─�
                                                            ├──────────────► Cylon.Domain
                                                            └──────────────► Xin.Libs.Framework
 Cylon.Tests.Domain ───────────────────────────────────────► Cylon.Domain
+Cylon.Application ──► Cylon.Application.Contracts ──► Xin.Libs.Framework
 Cylon.Api ──► Cylon.Application, Cylon.Domain, Cylon.Infrastructure, Xin.Libs.Framework
 Cylon.Tests.Api ──► Cylon.Api
 ```
@@ -63,12 +62,25 @@ Cylon.Tests.Api ──► Cylon.Api
 * `Cylon.Domain` references both libraries and the `FluentValidation` package.[^domain-csproj]
 * `Xin.Libs.Framework` references `Xin.Libs.Results`.[^framework-csproj]
 * `Xin.Libs.Framework` also references `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Logging.Abstractions` version 10.0.14.
-* `Cylon.Application` references `Cylon.Domain` and `Xin.Libs.Framework`.
+* `Cylon.Application` references `Cylon.Application.Contracts`, `Cylon.Domain`, and `Xin.Libs.Framework`.
+* `Cylon.Application.Contracts` references only `Xin.Libs.Framework`.
+* Contracts have no direct or transitive dependency on Domain, Application, or Infrastructure.
 * `Cylon.Infrastructure` references `Cylon.Application`, `Cylon.Domain`, and `Xin.Libs.Framework`.
 * `Cylon.Tests.Application` references the application, domain, and infrastructure projects.
 * The application tests reference `Microsoft.Extensions.DependencyInjection` to run the real framework command bus and middleware.
 * `Cylon.Api` registers application handlers, SQLite persistence, and explicit work item endpoints.
 * `Cylon.Tests.Api` uses `WebApplicationFactory` and isolated SQLite database files.
+
+# Work item boundary
+
+`src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs` defines messages and DTOs in `Cylon.Application.Contracts.WorkItems`.
+Import that namespace instead of `Cylon.Application.WorkItems` for commands, queries, and read models.
+Commands accept GUID identities and return `WorkItemIdResponse` or `WorkItemIdsResponse`.
+`src/Cylon.Application.Contracts/MutationContext.cs` defines `Cylon.Application.Contracts.MutationContext`.
+`src/Cylon.Application/ContractMappings.cs` converts boundary values into domain values without replacing domain validation.
+It also projects domain items into contract read models for both get and list queries.
+Application retains handlers and internal persistence ports under `src/Cylon.Application/WorkItems/`.
+Infrastructure retains domain IDs and enums in its serialized SQLite payloads.
 
 # Global usings
 

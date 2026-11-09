@@ -35,7 +35,7 @@ The evidence is as follows:
 * `Cylon.Domain` contains work item, actor, and execution aggregates.
 * `Cylon.Application` and `Cylon.Infrastructure` implement work item commands, queries, SQLite persistence, and audit logging.
 * `Cylon.Api` exposes the local work item HTTP API.
-* `Cylon.Application.Contracts` remains a placeholder project.
+* `Cylon.Application.Contracts` defines public messages, responses, supporting DTOs, context, and independent enums.
 * `docs/` contains the [work item auditing contract](../docs/work-item-auditing.md).
 * `tests/` contains domain, application, and API test projects.
 

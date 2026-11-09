@@ -157,7 +157,7 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         item.Dependencies, item.VerificationCriteria, item.CreatedAt, item.UpdatedAt,
         item.CurrentExecutionId, item.AttemptCount));
 
-    private static WorkItem Deserialize(string payload)
+    internal static WorkItem Deserialize(string payload)
     {
         var data = JsonSerializer.Deserialize<StoredWorkItem>(payload)
             ?? throw new InvalidOperationException("The stored work item is invalid.");

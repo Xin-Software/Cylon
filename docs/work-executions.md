@@ -88,13 +88,21 @@ Register `UnitOfWorkMiddleware<,>` before `DispatchEventsMiddleware<,>`.
 These commands require this pipeline for atomic state and audit writes.
 
 ```csharp
-await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkExecutions;
+
+var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
+
+await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
     new(itemId, actualProvider, actualModel, context));
-await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
+await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
     new(itemId, executionId, outcome, summary, context));
 ```
 
-Import `Cylon.Application.WorkExecutions` for these commands.
+Import `Cylon.Application.Contracts.WorkExecutions` for these commands, `WorkExecutionOutcome`, and `WorkExecutionIdResponse`.
+`itemId`, `executionId`, and `actorId` are GUIDs for stored records.
+Use the successful start response's `Id` as `executionId` when completing that attempt.
+Import `Cylon.Application.Contracts` for the application `MutationContext`, which accepts an actor GUID and timestamp.
 Both commands load the authoritative item and actor identified by `context.ActorId`.
 Start loads every declared dependency from the item store.
 It requires an active actor and completed dependencies.
@@ -107,7 +115,9 @@ Human starts require null provider and model.
 
 `CreateAgentProfileCommand(Name, Provider, Model, Context)` provisions an immutable profile.
 `CreateWorkActorCommand(DisplayName, ProfileId, Context)` provisions an active actor.
-Import `Cylon.Application.WorkActors` for these provisioning commands.
+Import `Cylon.Application.Contracts.WorkActors` for these provisioning commands.
+`ProfileId` accepts a nullable GUID.
+The commands return `AgentProfileIdResponse` and `WorkActorIdResponse`, respectively.
 A null profile creates a human actor.
 An existing profile creates an agent actor.
 Both commands persist their aggregate and factory event within one transaction.
@@ -137,15 +147,18 @@ It validates the declared source schema before each upgrade.
 Execution, item, and audit changes roll back together on failure, exception, cancellation, or later event-handler failure.
 Direct store writes remain a trusted boundary and do not create audit entries automatically.
 
-Import `Cylon.Application.WorkReviews` for the review commands.
+Import `Cylon.Application.Contracts.WorkReviews` for review commands, responses, criterion inputs, and recovery enums.
 
 ```csharp
-await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewId>(
+await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
     new(itemId, executionId, criterionResults, context));
-await bus.SendAsync<RecordFailedWorkReviewCommand, WorkReviewId>(
+await bus.SendAsync<RecordFailedWorkReviewCommand, WorkReviewIdResponse>(
     new(itemId, executionId, recovery, cause, recommendation, reason, context));
 ```
 
+The item, execution, and criterion IDs are GUIDs.
+`criterionResults` contains contract `WorkReviewCriterionInput` values.
+`recovery` uses the contract `WorkRecoveryDecision` enum.
 Both handlers load the exact stored item, execution, and reviewer identified by `context.ActorId`.
 The domain requires an active reviewer and determines the verdict from the criterion results.
 The success handler loads the complete authoritative hierarchy inside the transaction.
@@ -157,22 +170,27 @@ The basic failure-review command rejects `Decompose`.
 Use the combined recovery command when the resolution needs new child prerequisites:
 
 ```csharp
-await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
+await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
     new(itemId, executionId, cause, recommendation, reason, true, childSpecifications, context));
 ```
 
 The handler loads the authoritative item, failed or abandoned execution, active reviewer, and complete hierarchy.
 It generates new child IDs and invokes `ReviewFailedExecutionAndDecompose`.
 The transaction inserts children, saves parent prerequisites, inserts the review, and appends all domain events.
-Load the returned review to read its immutable `RecoveryChildIds`.
+Use the successful response's `Id` to load the review and read its immutable `RecoveryChildIds`.
+`childSpecifications` contains contract `WorkItemChildSpecification` values from `Cylon.Application.Contracts.WorkItems`.
+Each child specification uses GUID identities, contract enums, and contract verification criteria.
 Unfinished child prerequisites block parent execution until each child receives an approved review and reaches `Done`.
 See [work item auditing](work-item-auditing.md) for persistence ordering, legacy payload handling, and rollback guarantees.
 
-Import `Cylon.Application.WorkItems` for the item path commands.
+Import `Cylon.Application.Contracts.WorkItems` for the item path commands and their supporting DTOs and enums.
 `MarkWorkItemReadyCommand(WorkItemId, Context)` moves a new item from `Backlog` to `Ready`.
 `SetWorkItemVerificationCriteriaCommand(WorkItemId, VerificationCriteria, Context)` records criteria through the domain intent.
 `SetWorkItemDependenciesCommand(WorkItemId, Dependencies, Context)` validates dependencies against the complete stored hierarchy.
 `CancelWorkItemCommand(WorkItemId, Reason, Context)` cancels an item without an active execution or pending review.
+These commands accept GUID item IDs and the contract mutation context.
+Dependencies use GUID arrays, and verification criteria use contract `VerificationCriterion` arrays.
+Each command accepts an optional final `int? ExpectedVersion = null` and returns `WorkItemIdResponse`.
 These handlers save the loaded item and publish its domain events within the transaction.
 See [work item auditing](work-item-auditing.md) for atomic decomposition and hierarchy storage contracts.
 

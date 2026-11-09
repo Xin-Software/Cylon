@@ -1,7 +1,19 @@
 using Cylon.Application.Auditing;
+using Cylon.Application;
 using Cylon.Application.WorkActors;
 using Cylon.Application.WorkExecutions;
 using Cylon.Application.WorkItems;
+using CreateAgentProfileCommand = Cylon.Application.Contracts.WorkActors.CreateAgentProfileCommand;
+using CreateWorkActorCommand = Cylon.Application.Contracts.WorkActors.CreateWorkActorCommand;
+using CompleteWorkExecutionCommand = Cylon.Application.Contracts.WorkExecutions.CompleteWorkExecutionCommand;
+using ContractMutationContext = Cylon.Application.Contracts.MutationContext;
+using DomainMutationContext = Cylon.Domain.MutationContext;
+using DomainWorkExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
+using ContractWorkExecutionOutcome = Cylon.Application.Contracts.WorkExecutions.WorkExecutionOutcome;
+using StartWorkExecutionCommand = Cylon.Application.Contracts.WorkExecutions.StartWorkExecutionCommand;
+using AgentProfileIdResponse = Cylon.Application.Contracts.WorkActors.AgentProfileIdResponse;
+using WorkActorIdResponse = Cylon.Application.Contracts.WorkActors.WorkActorIdResponse;
+using WorkExecutionIdResponse = Cylon.Application.Contracts.WorkExecutions.WorkExecutionIdResponse;
 using Cylon.Domain;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
@@ -18,7 +30,7 @@ namespace Cylon.Tests.Application.WorkExecutions;
 public sealed class ExecutionCommandTests : IDisposable
 {
     private readonly SqliteTestDatabase _database = new();
-    private static readonly MutationContext Provisioning = new(
+    private static readonly DomainMutationContext Provisioning = new(
         new WorkActorId(Guid.NewGuid()), new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero));
 
     public void Dispose() => _database.Dispose();
@@ -36,12 +48,13 @@ public sealed class ExecutionCommandTests : IDisposable
             (itemId, actorId) = await Seed(services);
             var bus = services.GetRequiredService<ICommandBus>();
             var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
-            var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-                new(itemId, " actual provider ", " actual model ", context));
+            var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, " actual provider ", " actual model ", ContractContext(context)));
             Assert.True(start.IsSuccess, start.Error?.ToString());
-            executionId = start.Value;
-            var complete = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-                new(itemId, executionId, WorkExecutionOutcome.Failed, "Summary", context with { Now = context.Now.AddMinutes(1) }));
+            executionId = new WorkExecutionId(start.ToValueOrThrow().Id);
+            var complete = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, executionId.Value, DomainWorkExecutionOutcome.Failed.ToContract(), "Summary",
+                    ContractContext(context with { Now = context.Now.AddMinutes(1) })));
             Assert.True(complete.IsSuccess, complete.Error?.ToString());
         }
 
@@ -53,7 +66,7 @@ public sealed class ExecutionCommandTests : IDisposable
         Assert.Equal(" actual provider ", execution.Provider);
         Assert.Equal(" actual model ", execution.Model);
         Assert.Equal(actorId, execution.ExecutorId);
-        Assert.Equal(WorkExecutionOutcome.Failed, execution.Outcome);
+        Assert.Equal(DomainWorkExecutionOutcome.Failed, execution.Outcome);
         Assert.Equal(2, execution.Version);
         Assert.Equal(WorkItemStatus.AwaitingReview, item.Status);
         Assert.Equal(executionId, item.CurrentExecutionId);
@@ -88,9 +101,38 @@ public sealed class ExecutionCommandTests : IDisposable
         using var scope = provider.CreateScope();
         var (itemId, _) = await Seed(scope.ServiceProvider);
         var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
-            .SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", Provisioning));
+            .SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(Provisioning)));
         Assert.True(result.IsFailure);
         Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAsync(itemId.Value));
+    }
+
+    [Fact]
+    public async Task Completion_InvalidContractOutcome_PreservesExecutionAndAudit()
+    {
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        var (itemId, actorId) = await Seed(sp);
+        var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
+        var bus = sp.GetRequiredService<ICommandBus>();
+        var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, "provider", "model", ContractContext(context)));
+        Assert.True(start.IsSuccess);
+        var executionId = new WorkExecutionId(start.ToValueOrThrow().Id);
+        var audit = sp.GetRequiredService<IAuditLog>();
+        var before = await audit.ReadAllAsync();
+
+        var complete = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, executionId.Value, (ContractWorkExecutionOutcome)100, "Summary",
+                ContractContext(context with { Now = context.Now.AddMinutes(1) })));
+
+        Assert.True(complete.IsFailure);
+        Assert.Equal(before, await audit.ReadAllAsync());
+        Assert.False((await sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>()
+            .LoadAsync(executionId)).Value!.IsCompleted);
+        Assert.Equal(WorkItemStatus.InProgress,
+            (await sp.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(itemId)).Value!.Status);
     }
 
     [Theory]
@@ -113,9 +155,10 @@ public sealed class ExecutionCommandTests : IDisposable
         WorkExecutionId executionId = default;
         if (complete)
         {
-            var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context));
+            var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(context)));
             Assert.True(start.IsSuccess);
-            executionId = start.Value;
+            executionId = new WorkExecutionId(start.ToValueOrThrow().Id);
             context = context with { Now = context.Now.AddMinutes(1) };
         }
         var audit = sp.GetRequiredService<IAuditLog>();
@@ -128,10 +171,12 @@ public sealed class ExecutionCommandTests : IDisposable
                 WHEN NEW.event_type LIKE '%WorkItemExecution%'
                 BEGIN SELECT RAISE(ABORT, 'Injected append failure'); END;
                 """);
-        async Task<Result<WorkExecutionId>> Send() => complete
-            ? await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-                new(itemId, executionId, WorkExecutionOutcome.Succeeded, "Completed", context))
-            : await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context));
+        async Task<Result<WorkExecutionIdResponse>> Send() => complete
+            ? await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, executionId.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Completed",
+                    ContractContext(context)))
+            : await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(context)));
 
         if (appendFailure)
             await Assert.ThrowsAsync<SqliteException>(async () => await Send());
@@ -164,7 +209,8 @@ public sealed class ExecutionCommandTests : IDisposable
         var bus = sp.GetRequiredService<ICommandBus>();
         var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
         var executionId = complete
-            ? (await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context))).Value
+            ? new WorkExecutionId((await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(context)))).ToValueOrThrow().Id)
             : default;
         var actors = sp.GetRequiredService<IStore<WorkActor, WorkActorId>>();
         Assert.True((await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(async ct =>
@@ -174,9 +220,11 @@ public sealed class ExecutionCommandTests : IDisposable
             return await actors.SaveAsync(actor, ct);
         })).IsSuccess);
         var result = complete
-            ? await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(new(itemId, executionId,
-                WorkExecutionOutcome.Succeeded, "Summary", context))
-            : await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context));
+            ? await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, executionId.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Summary",
+                    ContractContext(context)))
+            : await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(context)));
         Assert.Equal(complete, result.IsSuccess);
     }
 
@@ -189,8 +237,8 @@ public sealed class ExecutionCommandTests : IDisposable
         var (itemId, actorId) = await Seed(sp);
         var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
         var bus = sp.GetRequiredService<ICommandBus>();
-        var id = (await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, "provider", "model", context))).Value;
+        var id = new WorkExecutionId((await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, "provider", "model", ContractContext(context)))).ToValueOrThrow().Id);
         var store = sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>();
         var execution = (await store.LoadAsync(id)).Value!;
         var stale = (await store.LoadAsync(id)).Value!;
@@ -220,8 +268,9 @@ public sealed class ExecutionCommandTests : IDisposable
                 return Result<Unit>.Success();
             });
         }
-        var complete = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, id, WorkExecutionOutcome.Succeeded, "Summary", context with { Now = context.Now.AddMinutes(1) }));
+        var complete = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, id.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Summary",
+                ContractContext(context with { Now = context.Now.AddMinutes(1) })));
         Assert.True(complete.IsSuccess);
         await unit.ExecuteAsync(async ct =>
         {
@@ -243,9 +292,11 @@ public sealed class ExecutionCommandTests : IDisposable
         var (itemId, actorId) = await Seed(sp);
         var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
         var bus = sp.GetRequiredService<ICommandBus>();
-        var id = (await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context))).Value;
-        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, id, WorkExecutionOutcome.Succeeded, "Summary", context))).IsSuccess);
+        var id = new WorkExecutionId((await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, "provider", "model", ContractContext(context)))).ToValueOrThrow().Id);
+        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, id.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Summary",
+                ContractContext(context)))).IsSuccess);
         Assert.Throws<SqliteException>(() => Sql("UPDATE work_executions SET payload = '{}'"));
         Assert.Throws<SqliteException>(() => Sql("UPDATE work_executions SET completed = 0"));
         Assert.Throws<SqliteException>(() => Sql("DELETE FROM work_executions"));
@@ -258,8 +309,9 @@ public sealed class ExecutionCommandTests : IDisposable
             FROM work_executions
             """));
         Assert.Equal("Summary", (await sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>().LoadAsync(id)).Value!.Summary);
-        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, id, WorkExecutionOutcome.Failed, "Changed", context))).IsFailure);
+        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, id.Value, DomainWorkExecutionOutcome.Failed.ToContract(), "Changed",
+                ContractContext(context)))).IsFailure);
     }
 
     [Fact]
@@ -270,8 +322,9 @@ public sealed class ExecutionCommandTests : IDisposable
         var sp = scope.ServiceProvider;
         var (itemId, actorId) = await Seed(sp);
         var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
-        var id = (await sp.GetRequiredService<ICommandBus>().SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, "provider", "model", context))).Value;
+        var id = new WorkExecutionId((await sp.GetRequiredService<ICommandBus>()
+            .SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId.Value, "provider", "model", ContractContext(context)))).ToValueOrThrow().Id);
         var executions = sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>();
         var items = sp.GetRequiredService<IStore<WorkItem, WorkItemId>>();
         var execution = (await executions.LoadAsync(id)).Value!;
@@ -280,7 +333,7 @@ public sealed class ExecutionCommandTests : IDisposable
         var unit = sp.GetRequiredService<IUnitOfWork>();
         var result = await unit.ExecuteAsync(async ct =>
         {
-            Assert.True(item.CompleteExecution(execution, actor, WorkExecutionOutcome.Failed, "Failed", context).IsSuccess);
+            Assert.True(item.CompleteExecution(execution, actor, DomainWorkExecutionOutcome.Failed, "Failed", context).IsSuccess);
             Assert.True((await items.SaveAsync(item, ct)).IsSuccess);
             Assert.True((await executions.SaveAsync(execution, ct)).IsSuccess);
             Assert.True((await executions.SaveAsync(execution, ct)).IsSuccess);
@@ -321,8 +374,8 @@ public sealed class ExecutionCommandTests : IDisposable
             Assert.True(loaded.MarkReady(Provisioning).IsSuccess);
             return await store.SaveAsync(loaded, ct);
         });
-        var result = await sp.GetRequiredService<ICommandBus>().SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-            new(item.Id, "provider", "model", Provisioning with { ActorId = actorId }));
+        var result = await sp.GetRequiredService<ICommandBus>().SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(item.Id.Value, "provider", "model", ContractContext(Provisioning with { ActorId = actorId })));
         Assert.True(result.IsFailure);
         Assert.Equal(WorkItemStatus.Ready, (await store.LoadAsync(item.Id)).Value!.Status);
         Assert.Empty(await sp.GetRequiredService<IAuditLog>().ReadAsync(item.Id.Value));
@@ -336,16 +389,22 @@ public sealed class ExecutionCommandTests : IDisposable
         var sp = scope.ServiceProvider;
         var (itemId, otherActorId) = await Seed(sp);
         var bus = sp.GetRequiredService<ICommandBus>();
-        var actorId = (await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(new("Human", null, Provisioning))).Value;
+        var actorId = new WorkActorId((await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new("Human", null, ContractContext(Provisioning)))).ToValueOrThrow().Id);
         var context = Provisioning with { ActorId = actorId, Now = Provisioning.Now.AddMinutes(1) };
-        Assert.True((await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, "provider", "model", context))).IsFailure);
-        var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(itemId, null, null, context));
+        Assert.True((await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, "provider", "model", ContractContext(context)))).IsFailure);
+        var start = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, null, null, ContractContext(context)));
         Assert.True(start.IsSuccess);
-        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, start.Value, WorkExecutionOutcome.Succeeded, "Summary", context with { ActorId = otherActorId }))).IsFailure);
-        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(itemId, start.Value, WorkExecutionOutcome.Succeeded, "Summary", context))).IsSuccess);
-        var execution = (await sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>().LoadAsync(start.Value)).Value!;
+        var executionId = new WorkExecutionId(start.ToValueOrThrow().Id);
+        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, executionId.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Summary",
+                ContractContext(context with { ActorId = otherActorId })))).IsFailure);
+        Assert.True((await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(itemId.Value, executionId.Value, DomainWorkExecutionOutcome.Succeeded.ToContract(), "Summary",
+                ContractContext(context)))).IsSuccess);
+        var execution = (await sp.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>().LoadAsync(executionId)).Value!;
         Assert.Equal(WorkActorKind.Human, execution.ExecutorKind);
         Assert.Null(execution.Provider);
         Assert.Null(execution.Model);
@@ -364,22 +423,25 @@ public sealed class ExecutionCommandTests : IDisposable
         var bus = sp.GetRequiredService<ICommandBus>();
         var state = sp.GetRequiredService<FailureState>();
         state.Enabled = true;
-        Assert.True((await bus.SendAsync<CreateAgentProfileCommand, AgentProfileId>(
-            new("Profile", "provider", "model", Provisioning))).IsFailure);
+        Assert.True((await bus.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
+            new("Profile", "provider", "model", ContractContext(Provisioning)))).IsFailure);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM agent_profiles"));
         Assert.Empty(await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
         state.Enabled = false;
-        var profile = await bus.SendAsync<CreateAgentProfileCommand, AgentProfileId>(
-            new("Profile", "provider", "model", Provisioning));
+        var profile = await bus.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
+            new("Profile", "provider", "model", ContractContext(Provisioning)));
         Assert.True(profile.IsSuccess);
+        Assert.NotEqual(Guid.Empty, profile.ToValueOrThrow().Id);
         state.Enabled = true;
-        Assert.True((await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(
-            new("Actor", profile.Value, Provisioning))).IsFailure);
+        Assert.True((await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new("Actor", profile.ToValueOrThrow().Id, ContractContext(Provisioning)))).IsFailure);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_actors"));
         Assert.Single(await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
         state.Enabled = false;
-        Assert.True((await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(
-            new("Actor", profile.Value, Provisioning))).IsSuccess);
+        var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new("Actor", profile.ToValueOrThrow().Id, ContractContext(Provisioning)));
+        Assert.True(actor.IsSuccess);
+        Assert.NotEqual(Guid.Empty, actor.ToValueOrThrow().Id);
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM work_actors"));
         Assert.Equal(2, (await sp.GetRequiredService<IAuditLog>().ReadAllAsync()).Count);
     }
@@ -422,10 +484,11 @@ public sealed class ExecutionCommandTests : IDisposable
     private static async Task<(WorkItemId, WorkActorId)> Seed(IServiceProvider services)
     {
         var bus = services.GetRequiredService<ICommandBus>();
-        var profile = await bus.SendAsync<CreateAgentProfileCommand, AgentProfileId>(
-            new("Agent", "default-provider", "default-model", Provisioning));
+        var profile = await bus.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
+            new("Agent", "default-provider", "default-model", ContractContext(Provisioning)));
         Assert.True(profile.IsSuccess);
-        var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(new("Executor", profile.Value, Provisioning));
+        var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new("Executor", profile.ToValueOrThrow().Id, ContractContext(Provisioning)));
         Assert.True(actor.IsSuccess);
         var item = WorkItemMutations.Create(null, "Title", "Description", WorkItemKind.General,
             [], [], new WorkItemDependencyGraph([]), Provisioning).Value!.Item1;
@@ -442,6 +505,9 @@ public sealed class ExecutionCommandTests : IDisposable
             Assert.True(ready.IsSuccess);
             return await store.SaveAsync(loaded, ct);
         });
-        return (item.Id, actor.Value);
+        return (item.Id, new WorkActorId(actor.ToValueOrThrow().Id));
     }
+
+    private static ContractMutationContext ContractContext(DomainMutationContext context) =>
+        new(context.ActorId.Value, context.Now);
 }

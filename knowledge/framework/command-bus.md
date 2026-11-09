@@ -38,16 +38,22 @@ sources:
 # Examples
 
 ```csharp
-public sealed record RenameWorkItem(WorkItemId Id, string Title) : ICommand<Unit>;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkItems;
 
-var result = await commandBus.SendAsync<RenameWorkItem, Unit>(new(id, "New title"), ct);
+var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
+var result = await commandBus.SendAsync<CancelWorkItemCommand, WorkItemIdResponse>(
+    new(itemId, "No longer needed", context), ct);
 ```
 
+`itemId` and `actorId` are GUIDs for stored records.
+The successful response exposes the item GUID through `result.Value.Id`.
 The caller must give both generic arguments. C# cannot infer `TOut` from the command.
 
 # Notes
 
-* No command or handler exists in `src/` yet.
+* Public messages and named responses reside in `src/Cylon.Application.Contracts/`.
+* Handlers reside in `src/Cylon.Application/`; discover handlers from that assembly, not from the Contracts assembly.
 * Register handlers with [handler registration](/framework/handler-registration.md).
 
 [^bus]: ICommandBus.cs

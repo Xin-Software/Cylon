@@ -1,4 +1,4 @@
-using Cylon.Application.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Cylon.Api.WorkItems;
@@ -9,8 +9,8 @@ public sealed record WorkItemApiResponse(
     string Title,
     string Description,
     int Version,
-    Cylon.Domain.WorkItems.WorkItemStatus Status,
-    Cylon.Domain.WorkItems.WorkItemKind Kind,
+    WorkItemStatus Status,
+    WorkItemKind Kind,
     Guid[] Dependencies,
     VerificationCriterionApiResponse[] VerificationCriteria,
     DateTimeOffset CreatedAt,
@@ -38,7 +38,7 @@ public sealed record WorkItemApiResponse(
 public sealed record VerificationCriterionApiResponse(
     Guid Id,
     string Description,
-    Cylon.Domain.WorkItems.VerificationMethod VerificationMethod,
+    VerificationMethod VerificationMethod,
     string? VerificationHint)
 {
     public static VerificationCriterionApiResponse From(VerificationCriterionReadModel criterion) =>

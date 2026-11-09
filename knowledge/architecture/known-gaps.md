@@ -11,7 +11,6 @@ stale_after: 2027-02-08T00:00:00Z
 
 | Gap                                                       | Concept                                         |
 |-----------------------------------------------------------|-------------------------------------------------|
-| `Cylon.Application.Contracts` contains only a template `Class1`. | [Solution layout](/architecture/solution-layout.md) |
 | `WorkExecution` has no types.                             | [Work execution](/domain/work-execution.md)     |
 | `AgentWorkActor` has no factory, constructor, or `CommitState`. | [Work actors](/domain/work-actors.md)     |
 

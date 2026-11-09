@@ -4,6 +4,7 @@ using Cylon.Application.WorkActors;
 using Cylon.Application.WorkExecutions;
 using Cylon.Application.WorkItems;
 using Cylon.Application.WorkReviews;
+using Cylon.Application;
 using Cylon.Domain;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
@@ -15,21 +16,48 @@ using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Middleware;
 using Xin.Libs.Results;
+using CompleteWorkExecutionCommand = Cylon.Application.Contracts.WorkExecutions.CompleteWorkExecutionCommand;
+using ContractMutationContext = Cylon.Application.Contracts.MutationContext;
+using ContractRecoveryDecision = Cylon.Application.Contracts.WorkReviews.WorkRecoveryDecision;
+using CreateWorkActorCommand = Cylon.Application.Contracts.WorkActors.CreateWorkActorCommand;
+using CreateWorkItemCommand = Cylon.Application.Contracts.WorkItems.CreateWorkItemCommand;
+using DomainMutationContext = Cylon.Domain.MutationContext;
+using DomainRecoveryDecision = Cylon.Domain.WorkReviews.WorkRecoveryDecision;
+using DomainWorkExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
+using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpecification;
+using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
+using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
+using ContractVerificationCriterion = Cylon.Application.Contracts.WorkItems.VerificationCriterion;
+using ContractWorkItemChildSpecification = Cylon.Application.Contracts.WorkItems.WorkItemChildSpecification;
+using ContractReviewCriterionInput = Cylon.Application.Contracts.WorkReviews.WorkReviewCriterionInput;
+using WorkItemIdsResponse = Cylon.Application.Contracts.WorkItems.WorkItemIdsResponse;
+using MarkWorkItemReadyCommand = Cylon.Application.Contracts.WorkItems.MarkWorkItemReadyCommand;
+using RecordFailedWorkReviewAndDecomposeCommand =
+    Cylon.Application.Contracts.WorkReviews.RecordFailedWorkReviewAndDecomposeCommand;
+using RecordFailedWorkReviewCommand = Cylon.Application.Contracts.WorkReviews.RecordFailedWorkReviewCommand;
+using RecordSuccessfulWorkReviewCommand = Cylon.Application.Contracts.WorkReviews.RecordSuccessfulWorkReviewCommand;
+using SetWorkItemDependenciesCommand = Cylon.Application.Contracts.WorkItems.SetWorkItemDependenciesCommand;
+using SetWorkItemVerificationCriteriaCommand = Cylon.Application.Contracts.WorkItems.SetWorkItemVerificationCriteriaCommand;
+using StartWorkExecutionCommand = Cylon.Application.Contracts.WorkExecutions.StartWorkExecutionCommand;
+using WorkActorIdResponse = Cylon.Application.Contracts.WorkActors.WorkActorIdResponse;
+using WorkExecutionIdResponse = Cylon.Application.Contracts.WorkExecutions.WorkExecutionIdResponse;
+using WorkItemIdResponse = Cylon.Application.Contracts.WorkItems.WorkItemIdResponse;
+using WorkReviewIdResponse = Cylon.Application.Contracts.WorkReviews.WorkReviewIdResponse;
 
 namespace Cylon.Tests.Application.WorkReviews;
 
 public sealed class RecoveryCommandTests : IDisposable
 {
     private readonly SqliteTestDatabase _database = new();
-    private static readonly MutationContext Provisioning = new(new WorkActorId(Guid.NewGuid()),
+    private static readonly DomainMutationContext Provisioning = new(new WorkActorId(Guid.NewGuid()),
         new DateTimeOffset(2026, 11, 9, 1, 0, 0, TimeSpan.Zero));
     public void Dispose() => _database.Dispose();
 
     [Theory]
-    [InlineData(WorkExecutionOutcome.Failed, true)]
-    [InlineData(WorkExecutionOutcome.Abandoned, false)]
+    [InlineData(DomainWorkExecutionOutcome.Failed, true)]
+    [InlineData(DomainWorkExecutionOutcome.Abandoned, false)]
     public async Task Recovery_ReopensExactReviewChildrenDependenciesAndAudit_ThenGatesRetry(
-        WorkExecutionOutcome outcome, bool selfReview)
+        DomainWorkExecutionOutcome outcome, bool selfReview)
     {
         WorkItemId parentId;
         WorkExecutionId failedExecutionId;
@@ -48,15 +76,23 @@ public sealed class RecoveryCommandTests : IDisposable
             failedExecutionId = failedExecution;
             criterion = parentCriterion;
             var bus = sp.GetRequiredService<ICommandBus>();
-            reviewerId = selfReview ? executor
-                : (await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(new("Reviewer", null, Provisioning))).Value;
+            if (selfReview)
+                reviewerId = executor;
+            else
+            {
+                var reviewer = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+                    new("Reviewer", null, ContractContext(Provisioning)));
+                Assert.True(reviewer.IsSuccessGetValue(out var reviewerResponse), reviewer.Error?.ToString());
+                reviewerId = new WorkActorId(reviewerResponse.Id);
+            }
             var context = Provisioning with { ActorId = reviewerId, Now = Provisioning.Now.AddMinutes(1) };
             var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
             var references = Children(parent);
-            var result = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
-                new(parent, failedExecution, "Exact cause", "Exact recommendation", "Exact reason", true, references, context));
-            Assert.True(result.IsSuccess, result.Error?.ToString());
-            reviewId = result.Value;
+            var result = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
+                new(parent.Value, failedExecution.Value, "Exact cause", "Exact recommendation", "Exact reason", true,
+                    ContractChildren(references), ContractContext(context)));
+            Assert.True(result.IsSuccessGetValue(out var reviewResponse), result.Error?.ToString());
+            reviewId = new WorkReviewId(reviewResponse.Id);
             var review = (await sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>().LoadAsync(reviewId)).Value!;
             childIds = review.RecoveryChildIds;
             Assert.Equal(2, childIds.Length);
@@ -102,7 +138,7 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(reviewerId, durableReview.ReviewerId);
         Assert.Equal(selfReview, durableReview.IsSelfReview);
         Assert.Equal(outcome, durableReview.ExecutionOutcome);
-        Assert.Equal(WorkRecoveryDecision.Decompose, durableReview.RecoveryDecision);
+        Assert.Equal(DomainRecoveryDecision.Decompose, durableReview.RecoveryDecision);
         Assert.Equal("Exact cause", durableReview.Cause);
         Assert.Equal("Exact recommendation", durableReview.Recommendation);
         Assert.Equal("Exact reason", durableReview.RecoveryReason);
@@ -110,7 +146,7 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(criterion.Description, durableReview.CriterionResults.Single().Description);
         var items = services.GetRequiredService<IStore<WorkItem, WorkItemId>>();
         var parentAfter = (await items.LoadAsync(parentId)).Value!;
-        Assert.Equal(WorkItemStatus.Ready, parentAfter.Status);
+        Assert.Equal(DomainWorkItemStatus.Ready, parentAfter.Status);
         Assert.Null(parentAfter.CurrentExecutionId);
         Assert.Equal(1, parentAfter.AttemptCount);
         Assert.Equal(childIds, parentAfter.Dependencies);
@@ -121,34 +157,36 @@ public sealed class RecoveryCommandTests : IDisposable
         var commandBus = services.GetRequiredService<ICommandBus>();
         var audit = services.GetRequiredService<IAuditLog>();
         var beforeRetry = await audit.ReadAllAsync();
-        Assert.True((await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-            new(parentId, null, null, retryContext))).IsFailure);
+        Assert.True((await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(parentId.Value, null, null, ContractContext(retryContext)))).IsFailure);
         Assert.Equal(beforeRetry, await audit.ReadAllAsync());
         foreach (var childId in childIds)
         {
-            Assert.True((await commandBus.SendAsync<MarkWorkItemReadyCommand, WorkItemId>(new(childId, retryContext))).IsSuccess);
-            var execution = await Execute(commandBus, childId, retryContext, WorkExecutionOutcome.Succeeded);
-            Assert.True((await commandBus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewId>(
-                new(childId, execution, [], retryContext))).IsSuccess);
+            Assert.True((await commandBus.SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(
+                new(childId.Value, ContractContext(retryContext)))).IsSuccess);
+            var execution = await Execute(commandBus, childId, retryContext, DomainWorkExecutionOutcome.Succeeded);
+            Assert.True((await commandBus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
+                new(childId.Value, execution.Value, [], ContractContext(retryContext)))).IsSuccess);
             if (childId == childIds[0])
-                Assert.True((await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(
-                    new(parentId, null, null, retryContext))).IsFailure);
+                Assert.True((await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                    new(parentId.Value, null, null, ContractContext(retryContext)))).IsFailure);
         }
-        var retry = await Execute(commandBus, parentId, retryContext, WorkExecutionOutcome.Succeeded);
-        Assert.True((await commandBus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewId>(
-            new(parentId, retry, [new(criterion.Id, true)], retryContext))).IsSuccess);
-        Assert.Equal(WorkItemStatus.Done, (await items.LoadAsync(parentId)).Value!.Status);
+        var retry = await Execute(commandBus, parentId, retryContext, DomainWorkExecutionOutcome.Succeeded);
+        Assert.True((await commandBus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
+            new(parentId.Value, retry.Value, [new ContractReviewCriterionInput(criterion.Id.Value, true)],
+                ContractContext(retryContext)))).IsSuccess);
+        Assert.Equal(DomainWorkItemStatus.Done, (await items.LoadAsync(parentId)).Value!.Status);
         Assert.Equal(2, (await items.LoadAsync(parentId)).Value!.AttemptCount);
         Assert.Equal(childIds, (await reviews.LoadAsync(reviewId)).Value!.RecoveryChildIds);
         Assert.Equal(3L, Sql("PRAGMA user_version"));
     }
 
     [Theory]
-    [InlineData("parent-save", WorkExecutionOutcome.Failed)]
-    [InlineData("audit-append", WorkExecutionOutcome.Abandoned)]
-    [InlineData("later-handler", WorkExecutionOutcome.Failed)]
+    [InlineData("parent-save", DomainWorkExecutionOutcome.Failed)]
+    [InlineData("audit-append", DomainWorkExecutionOutcome.Abandoned)]
+    [InlineData("later-handler", DomainWorkExecutionOutcome.Failed)]
     public async Task RecoveryFailure_AfterChildInsertsOrAudit_RollsBackEntireTransactionAndAllowsRetry(
-        string failureStage, WorkExecutionOutcome outcome)
+        string failureStage, DomainWorkExecutionOutcome outcome)
     {
         using var provider = Provider(services =>
         {
@@ -181,17 +219,18 @@ public sealed class RecoveryCommandTests : IDisposable
         var failure = sp.GetRequiredService<FailureState>();
         failure.Enabled = failureStage == "later-handler";
         var command = new RecordFailedWorkReviewAndDecomposeCommand(
-            parent, execution, "Cause", "Recommendation", "Reason", true, Children(parent), context);
+            parent.Value, execution.Value, "Cause", "Recommendation", "Reason", true,
+            ContractChildren(Children(parent)), ContractContext(context));
         var bus = sp.GetRequiredService<ICommandBus>();
         if (failureStage == "later-handler")
         {
-            Assert.True((await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(command)).IsFailure);
+            Assert.True((await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(command)).IsFailure);
             Assert.Equal(6, failure.RecoveryEvents);
         }
         else
         {
             var error = await Assert.ThrowsAsync<SqliteException>(async () =>
-                await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(command));
+                await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(command));
             Assert.Contains("Injected failure after", error.Message);
         }
         Assert.Equal(itemBefore, Sql("SELECT payload FROM work_items"));
@@ -201,12 +240,12 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
         Assert.Equal(before, await audit.ReadAllAsync());
         var pending = (await sp.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(parent)).Value!;
-        Assert.Equal(WorkItemStatus.AwaitingReview, pending.Status);
+        Assert.Equal(DomainWorkItemStatus.AwaitingReview, pending.Status);
         Assert.Equal(execution, pending.CurrentExecutionId);
         failure.Enabled = false;
         if (failureStage != "later-handler")
             Sql("DROP TRIGGER injected_recovery_failure");
-        Assert.True((await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(command)).IsSuccess);
+        Assert.True((await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(command)).IsSuccess);
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM work_items"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM work_reviews"));
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM work_item_dependencies"));
@@ -228,7 +267,7 @@ public sealed class RecoveryCommandTests : IDisposable
         using var provider = Provider();
         using var scope = provider.CreateScope();
         var sp = scope.ServiceProvider;
-        var (parent, actor, execution, _) = await Seed(sp, WorkExecutionOutcome.Failed);
+        var (parent, actor, execution, _) = await Seed(sp, DomainWorkExecutionOutcome.Failed);
         var children = Children(parent);
         children = invalid switch
         {
@@ -252,9 +291,10 @@ public sealed class RecoveryCommandTests : IDisposable
         var executionBefore = (string?)Sql("SELECT payload FROM work_executions");
         var audit = sp.GetRequiredService<IAuditLog>();
         var before = await audit.ReadAllAsync();
-        var result = await sp.GetRequiredService<ICommandBus>().SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
-            new(parent, execution, "Cause", "Recommendation", invalid == "blank-reason" ? " " : "Reason",
-                invalid != "unclear", children, Provisioning with { ActorId = actor }));
+        var result = await sp.GetRequiredService<ICommandBus>()
+            .SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
+                new(parent.Value, execution.Value, "Cause", "Recommendation", invalid == "blank-reason" ? " " : "Reason",
+                    invalid != "unclear", ContractChildren(children), ContractContext(Provisioning with { ActorId = actor })));
         Assert.True(result.IsFailure);
         Assert.Equal(itemBefore, Sql("SELECT payload FROM work_items"));
         Assert.Equal(executionBefore, Sql("SELECT payload FROM work_executions"));
@@ -262,6 +302,66 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_item_dependencies"));
         Assert.Equal(before, await audit.ReadAllAsync());
+    }
+
+    [Theory]
+    [InlineData("null-child")]
+    [InlineData("null-dependencies")]
+    [InlineData("null-criteria")]
+    [InlineData("null-criterion")]
+    [InlineData("empty-dependency")]
+    [InlineData("invalid-kind")]
+    public async Task MalformedContractChildren_FailWithoutPartialWrites(string invalid)
+    {
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        var (parent, actor, execution, _) = await Seed(sp, DomainWorkExecutionOutcome.Failed);
+        var children = ContractChildren(Children(parent));
+        children = invalid switch
+        {
+            "null-child" => [null!],
+            "null-dependencies" => [children[0] with { Dependencies = null! }, children[1]],
+            "null-criteria" => [children[0] with { VerificationCriteria = null! }, children[1]],
+            "null-criterion" => [children[0] with { VerificationCriteria = [null!] }, children[1]],
+            "empty-dependency" => [children[0] with { Dependencies = [Guid.Empty] }, children[1]],
+            "invalid-kind" => [children[0] with { Kind = (Cylon.Application.Contracts.WorkItems.WorkItemKind)100 }, children[1]],
+            _ => children
+        };
+        var audit = sp.GetRequiredService<IAuditLog>();
+        var before = await audit.ReadAllAsync();
+
+        var result = await sp.GetRequiredService<ICommandBus>()
+            .SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
+                new(parent.Value, execution.Value, "Cause", "Recommendation", "Reason", true, children,
+                    ContractContext(Provisioning with { ActorId = actor })));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM work_items"));
+        Assert.Equal(before, await audit.ReadAllAsync());
+    }
+
+    [Fact]
+    public async Task FailedReview_InvalidContractDecision_PreservesPendingReview()
+    {
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        var (item, actor, execution, _) = await Seed(sp, DomainWorkExecutionOutcome.Failed);
+        var audit = sp.GetRequiredService<IAuditLog>();
+        var before = await audit.ReadAllAsync();
+
+        var result = await sp.GetRequiredService<ICommandBus>().SendAsync<RecordFailedWorkReviewCommand, WorkReviewIdResponse>(
+            new(item.Value, execution.Value, (ContractRecoveryDecision)100, "Cause", "Recommendation", "Reason",
+                ContractContext(Provisioning with { ActorId = actor })));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(before, await audit.ReadAllAsync());
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
+        var pending = (await sp.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item)).Value!;
+        Assert.Equal(DomainWorkItemStatus.AwaitingReview, pending.Status);
+        Assert.Equal(execution, pending.CurrentExecutionId);
     }
 
     [Theory]
@@ -276,7 +376,7 @@ public sealed class RecoveryCommandTests : IDisposable
         using var scope = provider.CreateScope();
         var sp = scope.ServiceProvider;
         var (parent, actor, execution, _) = await Seed(sp,
-            invalid == "succeeded" ? WorkExecutionOutcome.Succeeded : WorkExecutionOutcome.Abandoned);
+            invalid == "succeeded" ? DomainWorkExecutionOutcome.Succeeded : DomainWorkExecutionOutcome.Abandoned);
         var context = Provisioning with { ActorId = actor };
         if (invalid == "unknown-reviewer")
             context = Provisioning;
@@ -292,16 +392,19 @@ public sealed class RecoveryCommandTests : IDisposable
         }
         else if (invalid == "wrong-item")
         {
-            var other = await sp.GetRequiredService<ICommandBus>().SendAsync<CreateWorkItemCommand, WorkItemId>(
-                new("Other", "Description", WorkItemKind.General, context));
-            parent = other.Value;
+            var other = await sp.GetRequiredService<ICommandBus>().SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
+                new("Other", "Description", DomainWorkItemKind.General.ToContract(), ContractContext(context)));
+            Assert.True(other.IsSuccessGetValue(out var otherResponse), other.Error?.ToString());
+            parent = new WorkItemId(otherResponse.Id);
         }
         else if (invalid == "wrong-execution")
             execution = new WorkExecutionId(Guid.NewGuid());
         var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
         var itemRows = Sql("SELECT group_concat(payload) FROM work_items");
-        Assert.True((await sp.GetRequiredService<ICommandBus>().SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
-            new(parent, execution, "Cause", "Recommendation", "Reason", true, Children(parent), context))).IsFailure);
+        Assert.True((await sp.GetRequiredService<ICommandBus>()
+            .SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
+                new(parent.Value, execution.Value, "Cause", "Recommendation", "Reason", true,
+                    ContractChildren(Children(parent)), ContractContext(context)))).IsFailure);
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
         Assert.Equal(before, await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
@@ -316,20 +419,20 @@ public sealed class RecoveryCommandTests : IDisposable
         using (var scope = provider.CreateScope())
         {
             var sp = scope.ServiceProvider;
-            var (item, actor, executionId, _) = await Seed(sp, WorkExecutionOutcome.Failed);
+            var (item, actor, executionId, _) = await Seed(sp, DomainWorkExecutionOutcome.Failed);
             var criterion = new WorkReviewCriterionResult(
                 new VerificationCriterionId(Guid.NewGuid()), "Legacy criterion", VerificationMethod.Manual, null, null);
             var review = WorkReview.New(new WorkReviewId(Guid.NewGuid()), item, executionId, actor, actor, true,
-                WorkExecutionOutcome.Failed, WorkReviewVerdict.Failed, [criterion], "Legacy cause",
-                "Legacy recommendation", WorkRecoveryDecision.Retry, null, 1, Provisioning.Now).Value!;
+                DomainWorkExecutionOutcome.Failed, WorkReviewVerdict.Failed, [criterion], "Legacy cause",
+                "Legacy recommendation", DomainRecoveryDecision.Retry, null, 1, Provisioning.Now).Value!;
             legacyId = review.Id;
             var payload = JsonSerializer.SerializeToNode(review)!;
             payload.AsObject().Remove("RecoveryChildIds");
             InsertReview(review, payload.ToJsonString());
-            var (other, otherActor, otherExecution, _) = await Seed(sp, WorkExecutionOutcome.Abandoned);
+            var (other, otherActor, otherExecution, _) = await Seed(sp, DomainWorkExecutionOutcome.Abandoned);
             var malformed = WorkReview.New(new WorkReviewId(Guid.NewGuid()), other, otherExecution, otherActor,
-                otherActor, true, WorkExecutionOutcome.Abandoned, WorkReviewVerdict.Failed, [],
-                "Cause", "Recommendation", WorkRecoveryDecision.Decompose, "Reason", 1, Provisioning.Now,
+                otherActor, true, DomainWorkExecutionOutcome.Abandoned, WorkReviewVerdict.Failed, [],
+                "Cause", "Recommendation", DomainRecoveryDecision.Decompose, "Reason", 1, Provisioning.Now,
                 [new WorkItemId(Guid.NewGuid())]).Value!;
             malformedId = malformed.Id;
             payload = JsonSerializer.SerializeToNode(malformed)!;
@@ -342,7 +445,7 @@ public sealed class RecoveryCommandTests : IDisposable
         var legacy = (await reviews.LoadAsync(legacyId)).Value!;
         Assert.Empty(legacy.RecoveryChildIds);
         Assert.Equal("Legacy cause", legacy.Cause);
-        Assert.Equal(WorkRecoveryDecision.Retry, legacy.RecoveryDecision);
+        Assert.Equal(DomainRecoveryDecision.Retry, legacy.RecoveryDecision);
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await reviews.LoadAsync(malformedId));
         Assert.Equal(3L, Sql("PRAGMA user_version"));
     }
@@ -354,18 +457,23 @@ public sealed class RecoveryCommandTests : IDisposable
         using var scope = provider.CreateScope();
         var sp = scope.ServiceProvider;
         var bus = sp.GetRequiredService<ICommandBus>();
-        var (prerequisite, actor, priorExecution, criterion) = await Seed(sp, WorkExecutionOutcome.Succeeded);
+        var (prerequisite, actor, priorExecution, criterion) =
+            await Seed(sp, DomainWorkExecutionOutcome.Succeeded);
         var context = Provisioning with { ActorId = actor };
-        Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewId>(
-            new(prerequisite, priorExecution, [new(criterion.Id, true)], context))).IsSuccess);
-        var (parent, executor, failedExecution, _) = await Seed(sp, WorkExecutionOutcome.Failed, [prerequisite]);
+        Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
+            new(prerequisite.Value, priorExecution.Value, [new ContractReviewCriterionInput(criterion.Id.Value, true)],
+                ContractContext(context)))).IsSuccess);
+        var (parent, executor, failedExecution, _) =
+            await Seed(sp, DomainWorkExecutionOutcome.Failed, [prerequisite]);
         context = Provisioning with { ActorId = executor };
         var children = Children(parent);
         children[0] = children[0] with { Dependencies = [prerequisite] };
-        var recovery = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewId>(
-            new(parent, failedExecution, "Cause", "Recommendation", "Reason", true, children, context));
-        Assert.True(recovery.IsSuccess, recovery.Error?.ToString());
-        var review = (await sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>().LoadAsync(recovery.Value)).Value!;
+        var recovery = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
+            new(parent.Value, failedExecution.Value, "Cause", "Recommendation", "Reason", true,
+                ContractChildren(children), ContractContext(context)));
+        Assert.True(recovery.IsSuccessGetValue(out var recoveryResponse), recovery.Error?.ToString());
+        var review = (await sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>()
+            .LoadAsync(new WorkReviewId(recoveryResponse.Id))).Value!;
         var items = sp.GetRequiredService<IStore<WorkItem, WorkItemId>>();
         var updatedParent = (await items.LoadAsync(parent)).Value!;
         Assert.Equal([prerequisite, .. review.RecoveryChildIds], updatedParent.Dependencies);
@@ -389,10 +497,10 @@ public sealed class RecoveryCommandTests : IDisposable
         using var provider = Provider();
         using var scope = provider.CreateScope();
         var sp = scope.ServiceProvider;
-        var (parent, actor, execution, _) = await Seed(sp, WorkExecutionOutcome.Failed);
+        var (parent, actor, execution, _) = await Seed(sp, DomainWorkExecutionOutcome.Failed);
         var review = WorkReview.New(new WorkReviewId(Guid.NewGuid()), parent, execution, actor, actor, true,
-            WorkExecutionOutcome.Failed, WorkReviewVerdict.Failed, [], "Cause", "Recommendation",
-            WorkRecoveryDecision.Decompose, "Reason", 1, Provisioning.Now, [new WorkItemId(Guid.NewGuid())]).Value!;
+            DomainWorkExecutionOutcome.Failed, WorkReviewVerdict.Failed, [], "Cause", "Recommendation",
+            DomainRecoveryDecision.Decompose, "Reason", 1, Provisioning.Now, [new WorkItemId(Guid.NewGuid())]).Value!;
         var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
         var saved = await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(ct =>
             Task.FromResult(sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>().Add(review)));
@@ -452,25 +560,29 @@ public sealed class RecoveryCommandTests : IDisposable
         return services.BuildServiceProvider();
     }
 
-    private static WorkItemChildSpecification[] Children(WorkItemId parent)
+    private static DomainWorkItemChildSpecification[] Children(WorkItemId parent)
     {
         var one = new WorkItemId(Guid.NewGuid());
         return
         [
-            new(one, parent, "Recover first", "First recovery description", WorkItemKind.General, [], []),
-            new(new WorkItemId(Guid.NewGuid()), parent, "Recover second", "Second recovery description", WorkItemKind.General, [one], [])
+            new(one, parent, "Recover first", "First recovery description", DomainWorkItemKind.General, [], []),
+            new(new WorkItemId(Guid.NewGuid()), parent, "Recover second", "Second recovery description", DomainWorkItemKind.General, [one], [])
         ];
     }
 
     private static async Task<(WorkItemId, WorkActorId, WorkExecutionId, VerificationCriterion)> Seed(
-        IServiceProvider sp, WorkExecutionOutcome outcome, WorkItemId[]? dependencies = null)
+        IServiceProvider sp, DomainWorkExecutionOutcome outcome, WorkItemId[]? dependencies = null)
     {
         var bus = sp.GetRequiredService<ICommandBus>();
-        var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorId>(new("Executor", null, Provisioning));
-        Assert.True(actor.IsSuccess);
-        var context = Provisioning with { ActorId = actor.Value };
-        var item = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(new("Parent", "Parent description", WorkItemKind.General, context));
-        Assert.True(item.IsSuccess);
+        var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new("Executor", null, ContractContext(Provisioning)));
+        Assert.True(actor.IsSuccessGetValue(out var actorResponse), actor.Error?.ToString());
+        var actorId = new WorkActorId(actorResponse.Id);
+        var context = Provisioning with { ActorId = actorId };
+        var item = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
+            new("Parent", "Parent description", DomainWorkItemKind.General.ToContract(), ContractContext(context)));
+        Assert.True(item.IsSuccessGetValue(out var itemResponse), item.Error?.ToString());
+        var itemId = new WorkItemId(itemResponse.Id);
         var criterion = new VerificationCriterion
         {
             Id = new VerificationCriterionId(Guid.NewGuid()),
@@ -478,24 +590,53 @@ public sealed class RecoveryCommandTests : IDisposable
             VerificationMethod = VerificationMethod.Manual,
             VerificationHint = "Keep exact hint"
         };
-        Assert.True((await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemId>(
-            new(item.Value, [criterion], context))).IsSuccess);
+        Assert.True((await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>(
+            new(itemId.Value, [ContractCriterion(criterion)], ContractContext(context)))).IsSuccess);
         if (dependencies is not null)
-            Assert.True((await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemId>(new(item.Value, dependencies, context))).IsSuccess);
-        Assert.True((await bus.SendAsync<MarkWorkItemReadyCommand, WorkItemId>(new(item.Value, context))).IsSuccess);
-        var execution = await Execute(bus, item.Value, context, outcome);
-        return (item.Value, actor.Value, execution, criterion);
+            Assert.True((await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(
+                new(itemId.Value, dependencies.Select(dependency => dependency.Value).ToArray(),
+                    ContractContext(context)))).IsSuccess);
+        Assert.True((await bus.SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(
+            new(itemId.Value, ContractContext(context)))).IsSuccess);
+        var execution = await Execute(bus, itemId, context, outcome);
+        return (itemId, actorId, execution, criterion);
     }
 
-    private static async Task<WorkExecutionId> Execute(ICommandBus bus, WorkItemId item, MutationContext context, WorkExecutionOutcome outcome)
+    private static async Task<WorkExecutionId> Execute(
+        ICommandBus bus, WorkItemId item, DomainMutationContext context, DomainWorkExecutionOutcome outcome)
     {
-        var started = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionId>(new(item, null, null, context));
-        Assert.True(started.IsSuccess, started.Error?.ToString());
-        var completed = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionId>(
-            new(item, started.Value, outcome, "Execution summary", context));
+        var started = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(item.Value, null, null, ContractContext(context)));
+        Assert.True(started.IsSuccessGetValue(out var executionResponse), started.Error?.ToString());
+        var executionId = new WorkExecutionId(executionResponse.Id);
+        var completed = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(item.Value, executionId.Value, outcome.ToContract(), "Execution summary", ContractContext(context)));
         Assert.True(completed.IsSuccess, completed.Error?.ToString());
-        return started.Value;
+        return executionId;
     }
+
+    private static ContractMutationContext ContractContext(DomainMutationContext context) =>
+        new(context.ActorId.Value, context.Now);
+
+    private static ContractVerificationCriterion ContractCriterion(VerificationCriterion criterion) =>
+        new()
+        {
+            Id = criterion.Id.Value,
+            Description = criterion.Description,
+            VerificationMethod = criterion.VerificationMethod.ToContract(),
+            VerificationHint = criterion.VerificationHint
+        };
+
+    private static ContractWorkItemChildSpecification[] ContractChildren(
+        IEnumerable<DomainWorkItemChildSpecification> children) =>
+        children.Select(child => new ContractWorkItemChildSpecification(
+            child.Id.Value,
+            child.ParentId.Value,
+            child.Title,
+            child.Description,
+            child.Kind.ToContract(),
+            child.Dependencies.Select(dependency => dependency.Value).ToArray(),
+            child.VerificationCriteria.Select(ContractCriterion).ToArray())).ToArray();
 
     private object? Sql(string sql)
     {

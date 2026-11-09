@@ -1,5 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -47,12 +46,12 @@ internal static class CreateWorkItemEndpoint
             request.Description ?? string.Empty,
             request.Kind,
             WorkItemEndpointSupport.CreateMutationContext(context));
-        var result = await commandBus.SendAsync<CreateWorkItemCommand, WorkItemId>(command, context.RequestAborted);
+        var result = await commandBus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var id))
             return ApiProblems.FromError(context, result.Error);
 
-        var response = new WorkItemIdApiResponse(id.Value);
-        return TypedResults.Created($"/api/work-items/{id.Value}", response);
+        var response = new WorkItemIdApiResponse(id.Id);
+        return TypedResults.Created($"/api/work-items/{id.Id}", response);
     }
 
     private sealed record CreateWorkItemRequest(

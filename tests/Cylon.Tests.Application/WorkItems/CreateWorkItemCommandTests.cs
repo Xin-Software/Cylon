@@ -1,8 +1,10 @@
 using Cylon.Application.Auditing;
 using Cylon.Application.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Cylon.Domain;
-using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkItems;
+using MutationContext = Cylon.Application.Contracts.MutationContext;
+using WorkItemKind = Cylon.Application.Contracts.WorkItems.WorkItemKind;
 using Cylon.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
@@ -24,12 +26,12 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         var command = NewCommand("Create");
         var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
 
-        var result = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(command);
+        var result = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command);
 
         Assert.True(result.IsSuccess);
         var item = (await scope.ServiceProvider
             .GetRequiredService<IStore<WorkItem, WorkItemId>>()
-            .LoadAsync(result.Value!)).Value!;
+            .LoadAsync(new WorkItemId(result.Value!.Id))).Value!;
         var entries = await scope.ServiceProvider
             .GetRequiredService<IAuditLog>()
             .ReadAsync(item.Id.Value);
@@ -39,7 +41,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         Assert.Equal(item.Id.Value, entry.AggregateId);
         Assert.Equal(nameof(WorkItem), entry.AggregateType);
         Assert.Equal(item.Version, entry.AggregateVersion);
-        Assert.Equal(command.Context.ActorId, entry.ActorId);
+        Assert.Equal(command.Context.ActorId, entry.ActorId.Value);
         Assert.Equal(command.Context.Now, entry.OccurredAtUtc);
         Assert.Equal(typeof(WorkItemCreated).FullName, entry.EventType);
         Assert.Equal(1, entry.SchemaVersion);
@@ -58,7 +60,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         var state = scope.ServiceProvider.GetRequiredService<AuditFailureState>();
         var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
 
-        var result = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(NewCommand("Fail"));
+        var result = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(NewCommand("Fail"));
 
         Assert.True(result.IsFailure);
         Assert.NotNull(state.AggregateId);
@@ -84,8 +86,8 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         var store = scope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>();
         var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
 
-        var failed = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(NewCommand("First"));
-        var succeeded = await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(NewCommand("Second"));
+        var failed = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(NewCommand("First"));
+        var succeeded = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(NewCommand("Second"));
 
         Assert.True(failed.IsFailure);
         Assert.True(succeeded.IsSuccess);
@@ -111,7 +113,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(
+            await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
                 NewCommand("Cancel"),
                 cancellation.Token
             )
@@ -139,7 +141,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await bus.SendAsync<CreateWorkItemCommand, WorkItemId>(NewCommand("Throw"))
+            await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(NewCommand("Throw"))
         );
 
         Assert.NotNull(capture.AggregateId);
@@ -155,19 +157,19 @@ public sealed class CreateWorkItemCommandTests : IDisposable
     public async Task SendAsync_NestedCreateCommand_CommitsWithinOuterTransaction()
     {
         using var provider = CreateProvider(services =>
-            services.AddScoped<ICommandHandler<NestedCreateCommand, WorkItemId>, NestedCreateHandler>()
+            services.AddScoped<ICommandHandler<NestedCreateCommand, WorkItemIdResponse>, NestedCreateHandler>()
         );
         using var scope = provider.CreateScope();
         var command = new NestedCreateCommand(NewCommand("Nested"));
         var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
 
-        var result = await bus.SendAsync<NestedCreateCommand, WorkItemId>(command);
+        var result = await bus.SendAsync<NestedCreateCommand, WorkItemIdResponse>(command);
 
         Assert.True(result.IsSuccess);
         Assert.True(
             (await scope.ServiceProvider
                 .GetRequiredService<IStore<WorkItem, WorkItemId>>()
-                .LoadAsync(result.Value!)).IsSuccess
+                .LoadAsync(new WorkItemId(result.Value!.Id))).IsSuccess
         );
         Assert.Single(await scope.ServiceProvider
             .GetRequiredService<IAuditLog>()
@@ -179,11 +181,11 @@ public sealed class CreateWorkItemCommandTests : IDisposable
     {
         using var provider = CreateProvider();
 
-        async Task<Result<WorkItemId>> CreateAsync(string title)
+        async Task<Result<WorkItemIdResponse>> CreateAsync(string title)
         {
             using var scope = provider.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<ICommandBus>()
-                .SendAsync<CreateWorkItemCommand, WorkItemId>(NewCommand(title));
+                .SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(NewCommand(title));
         }
 
         var results = await Task.WhenAll(CreateAsync("One"), CreateAsync("Two"));
@@ -217,7 +219,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
             "Description",
             WorkItemKind.General,
             new MutationContext(
-                new WorkActorId(Guid.NewGuid()),
+                Guid.NewGuid(),
                 new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero)
             )
         );
@@ -308,15 +310,15 @@ public sealed class CreateWorkItemCommandTests : IDisposable
     }
 
     private sealed record NestedCreateCommand(CreateWorkItemCommand Create)
-        : ICommand<WorkItemId>;
+        : ICommand<WorkItemIdResponse>;
 
     private sealed class NestedCreateHandler(ICommandBus commandBus)
-        : ICommandHandler<NestedCreateCommand, WorkItemId>
+        : ICommandHandler<NestedCreateCommand, WorkItemIdResponse>
     {
-        public Task<Result<WorkItemId>> HandleAsync(
+        public Task<Result<WorkItemIdResponse>> HandleAsync(
             NestedCreateCommand command,
             CancellationToken cancellationToken = default
-        ) => commandBus.SendAsync<CreateWorkItemCommand, WorkItemId>(
+        ) => commandBus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
             command.Create,
             cancellationToken
         );

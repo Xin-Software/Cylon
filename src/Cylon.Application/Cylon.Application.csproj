@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Cylon.Application.Contracts/Cylon.Application.Contracts.csproj" />
     <ProjectReference Include="../Cylon.Domain/Cylon.Domain.csproj" />
     <ProjectReference Include="../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj" />
   </ItemGroup>

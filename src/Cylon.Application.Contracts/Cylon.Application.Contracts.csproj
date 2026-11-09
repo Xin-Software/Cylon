@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../../libs/Xin.Libs.Framework/Xin.Libs.Framework.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -3,6 +3,9 @@
 The API exposes work items over loopback HTTP. It stores work items and audit events in SQLite.
 It does not provide authentication, retries, or idempotency keys.
 
+For the intended repository-local workflow, see [Repository-local use and CLI](repository-local-use.md).
+The repository-local CLI is not implemented.
+
 ## Run the API
 
 Run the API from the repository root:
@@ -45,6 +48,21 @@ The server rejects cross-origin mutations.
 Mutations also require a JSON content type and the custom client header.
 These requirements block ordinary cross-site form submissions.
 They do not replace authentication or protect against code already running on the local machine.
+
+## Application callers
+
+HTTP routes and payloads remain unchanged.
+.NET callers import `Cylon.Application.Contracts.WorkItems` for messages, enums, supporting DTOs, and read models.
+The definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
+Callers use `Cylon.Application.Contracts.MutationContext` from `src/Cylon.Application.Contracts/MutationContext.cs`.
+Commands accept GUIDs instead of domain identity wrappers.
+They return `WorkItemIdResponse` or `WorkItemIdsResponse` instead of domain IDs.
+`GetWorkItemQuery` accepts a GUID and returns the contract `WorkItemReadModel`.
+`ListWorkItemsQuery` returns `PagedResponse<WorkItemReadModel>` with contract enum filters and an optional GUID parent ID.
+
+Handlers remain in `Cylon.Application.WorkItems`.
+Application performs domain conversions and preserves domain validation.
+The API keeps its response wrappers and uses contract enums without changing the OpenAPI wire shape.
 
 ## Routes
 

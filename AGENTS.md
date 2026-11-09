@@ -29,6 +29,7 @@ The primary agent acts as the coordinator.
 
 - Discuss requirements and agree on a plan before implementation.
 - Define clear, verifiable success criteria.
+- Record agreed plans and their criteria.
 - Delegate implementation to a subagent with a fresh context.
 - Provide only the approved plan and necessary context.
 - Do not implement code directly.

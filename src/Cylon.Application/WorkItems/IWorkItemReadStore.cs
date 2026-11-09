@@ -1,4 +1,5 @@
 using Cylon.Domain.WorkItems;
+using WorkItemReadModel = Cylon.Application.Contracts.WorkItems.WorkItemReadModel;
 using Xin.Libs.Results;
 
 namespace Cylon.Application.WorkItems;

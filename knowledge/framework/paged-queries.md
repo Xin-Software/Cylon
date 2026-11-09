@@ -43,5 +43,11 @@ sources:
 The criteria use `Skip` and `Take`. The response uses `Page` and `PageSize`.
 A query handler must convert between the two forms.
 
+Work item lists use `Cylon.Application.Contracts.WorkItems.ListWorkItemsQuery`, not `PagedQueryCriteria<TSortBy>`.
+This query directly accepts `Page` and `PageSize`.
+Its definition is in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
+The handler returns `PagedResponse<Cylon.Application.Contracts.WorkItems.WorkItemReadModel>`.
+SQLite applies filtering and pagination before the shared Application projection creates each contract read model.
+
 [^criteria]: PagedQueryCriteria.cs
 [^response]: PagedResponse.cs

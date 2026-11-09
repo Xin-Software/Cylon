@@ -1,7 +1,10 @@
+using Cylon.Application;
 using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkActors;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkItems;
+using WorkItem = Cylon.Domain.WorkItems.WorkItem;
+using WorkItemId = Cylon.Domain.WorkItems.WorkItemId;
+using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
 using Cylon.Infrastructure;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +41,7 @@ public sealed class WorkItemQueryTests : IDisposable
             dependencies: [new WorkItemId(dependencyId)],
             criteria: [new VerificationCriterion
             {
-                Id = new VerificationCriterionId(Id(4)),
+                Id = Id(4),
                 Description = "Run the focused tests",
                 VerificationMethod = VerificationMethod.Automated,
                 VerificationHint = "Use the application test project."
@@ -54,7 +57,7 @@ public sealed class WorkItemQueryTests : IDisposable
         using var recreatedProvider = CreateProvider();
         using var scope = recreatedProvider.CreateScope();
         var result = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
-            .GetAsync<GetWorkItemQuery, WorkItemReadModel>(new(new WorkItemId(itemId)));
+            .GetAsync<GetWorkItemQuery, WorkItemReadModel>(new(itemId));
 
         Assert.True(result.IsSuccess);
         Assert.Equal(itemId, result.Value!.Id);
@@ -74,6 +77,11 @@ public sealed class WorkItemQueryTests : IDisposable
         Assert.Equal(updatedAt, result.Value.UpdatedAt);
         Assert.Null(result.Value.CurrentExecutionId);
         Assert.Equal(0, result.Value.AttemptCount);
+
+        var page = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+            .GetAsync<ListWorkItemsQuery, PagedResponse<WorkItemReadModel>>(new());
+        Assert.True(page.IsSuccess);
+        Assert.Equivalent(result.Value, Assert.Single(page.Value!.Items, item => item.Id == itemId), strict: true);
     }
 
     [Fact]
@@ -83,7 +91,7 @@ public sealed class WorkItemQueryTests : IDisposable
         using var scope = provider.CreateScope();
 
         var result = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
-            .GetAsync<GetWorkItemQuery, WorkItemReadModel>(new(new WorkItemId(Id(10))));
+            .GetAsync<GetWorkItemQuery, WorkItemReadModel>(new(Id(10)));
 
         Assert.True(result.IsFailure);
         Assert.IsType<NotFoundError>(result.Error);
@@ -133,11 +141,11 @@ public sealed class WorkItemQueryTests : IDisposable
         );
         var filtered = await queryBus.GetAsync<ListWorkItemsQuery, PagedResponse<WorkItemReadModel>>(
             new(Page: 1, PageSize: 1, Status: WorkItemStatus.Ready, Kind: WorkItemKind.Discovery,
-                ParentId: new WorkItemId(parentId))
+                ParentId: parentId)
         );
         var filteredSecondPage = await queryBus.GetAsync<ListWorkItemsQuery, PagedResponse<WorkItemReadModel>>(
             new(Page: 2, PageSize: 1, Status: WorkItemStatus.Ready, Kind: WorkItemKind.Discovery,
-                ParentId: new WorkItemId(parentId))
+                ParentId: parentId)
         );
         var outOfRange = await queryBus.GetAsync<ListWorkItemsQuery, PagedResponse<WorkItemReadModel>>(
             new(Page: 3, PageSize: 2)
@@ -205,7 +213,7 @@ public sealed class WorkItemQueryTests : IDisposable
             new(PageSize: 101),
             new(Status: (WorkItemStatus)999),
             new(Kind: (WorkItemKind)999),
-            new(ParentId: new WorkItemId(Guid.Empty)),
+            new(ParentId: Guid.Empty),
             new(Page: int.MaxValue, PageSize: 2)
         ];
 
@@ -254,10 +262,10 @@ public sealed class WorkItemQueryTests : IDisposable
     {
         using var scope = provider.CreateScope();
         var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
-            .SendAsync<MarkWorkItemReadyCommand, WorkItemId>(
+            .SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(
                 new(
-                    new WorkItemId(itemId),
-                    new MutationContext(new WorkActorId(Id(20)), now)
+                    itemId,
+                    new MutationContext(Id(20), now)
                 )
             );
         Assert.True(result.IsSuccess, result.Error?.Message);
@@ -279,10 +287,10 @@ public sealed class WorkItemQueryTests : IDisposable
             title,
             description,
             1,
-            WorkItemStatus.Backlog,
-            kind,
+            DomainWorkItemStatus.Backlog,
+            kind.ToDomain(),
             dependencies ?? [],
-            criteria ?? [],
+            (criteria ?? []).Select(criterion => criterion.ToDomain()!).ToArray(),
             createdAt,
             null,
             null,

@@ -34,6 +34,20 @@ Queries do not dispatch [events](/framework/events.md).
 
 Use [paged queries](/framework/paged-queries.md) for list queries.
 
+# Work item queries
+
+`src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs` defines the public queries and read models.
+Import `Cylon.Application.Contracts.WorkItems` instead of `Cylon.Application.WorkItems` for these types.
+`GetWorkItemQuery(Guid WorkItemId)` returns `WorkItemReadModel`.
+`ListWorkItemsQuery` accepts contract status and kind enums, with an optional GUID parent ID.
+It returns `PagedResponse<WorkItemReadModel>`.
+
+Handlers remain in `src/Cylon.Application/WorkItems/`.
+`ContractMappings.ToContract(WorkItem)` supplies the shared read-model projection.
+`SqliteWorkItemReader` filters, counts, orders, and pages inside SQLite before applying that projection.
+Its persistence port remains `Cylon.Application.WorkItems.IWorkItemReadStore`.
+The port uses domain filter values internally and returns contract read models.
+
 [^bus]: IQueryBus.cs
 [^query]: IQuery.cs
 [^handler]: IQueryHandler.cs

@@ -243,6 +243,16 @@ public sealed class WorkItemApiTests
             "\"1\"");
         using var response = await client.SendAsync(set);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var read = await client.GetAsync($"{Root}/{id}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        var criterion = Assert.Single(item.RootElement.GetProperty("verificationCriteria").EnumerateArray());
+        Assert.Equal(criterionId, criterion.GetProperty("id").GetGuid());
+        Assert.Equal("manual", criterion.GetProperty("verificationMethod").GetString());
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(item.RootElement.GetRawText(),
+            Assert.Single(page.RootElement.GetProperty("items").EnumerateArray()).GetRawText());
     }
 
     [Fact]

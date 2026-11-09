@@ -1,7 +1,7 @@
-using System.Text.Json;
+using Cylon.Application;
 using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
+using WorkItemReadModel = Cylon.Application.Contracts.WorkItems.WorkItemReadModel;
 using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 
@@ -41,54 +41,11 @@ internal sealed class SqliteWorkItemReader(SqlitePersistenceContext context) : I
             .Take(pageSize)
             .Select(item => item.Payload)
             .ToArray();
-        var items = payloads.Select(payload => ToReadModel(Deserialize(payload))).ToArray();
+        var items = payloads.Select(payload => SqliteWorkItemStore.Deserialize(payload).ToContract()).ToArray();
 
         return Task.FromResult(Result<(int TotalCount, IReadOnlyList<WorkItemReadModel> Items)>.Success(
             (totalCount, items)
         ));
     }
 
-    private static StoredWorkItem Deserialize(string payload) =>
-        JsonSerializer.Deserialize<StoredWorkItem>(payload)
-        ?? throw new InvalidOperationException("The stored work item is invalid.");
-
-    private static WorkItemReadModel ToReadModel(StoredWorkItem item) =>
-        new(
-            item.Id.Value,
-            item.ParentId?.Value,
-            item.Title,
-            item.Description,
-            item.Version,
-            item.Status,
-            item.Kind,
-            item.Dependencies.Select(dependency => dependency.Value).ToArray(),
-            item.VerificationCriteria
-                .Select(criterion => new VerificationCriterionReadModel(
-                    criterion.Id.Value,
-                    criterion.Description,
-                    criterion.VerificationMethod,
-                    criterion.VerificationHint
-                ))
-                .ToArray(),
-            item.CreatedAt,
-            item.UpdatedAt,
-            item.CurrentExecutionId?.Value,
-            item.AttemptCount
-        );
-
-    private sealed record StoredWorkItem(
-        WorkItemId Id,
-        WorkItemId? ParentId,
-        string Title,
-        string Description,
-        int Version,
-        WorkItemStatus Status,
-        WorkItemKind Kind,
-        WorkItemId[] Dependencies,
-        VerificationCriterion[] VerificationCriteria,
-        DateTimeOffset CreatedAt,
-        DateTimeOffset? UpdatedAt,
-        WorkExecutionId? CurrentExecutionId = null,
-        int AttemptCount = 0
-    );
 }

@@ -1,6 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -44,23 +42,23 @@ internal static class DecomposeWorkItemEndpoint
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "Complete child specifications are required.");
 
         var children = request.Children.Select(child => new WorkItemChildSpecification(
-            new WorkItemId(child.ReferenceId),
-            new WorkItemId(child.ParentId),
+            child.ReferenceId,
+            child.ParentId,
             child.Title ?? string.Empty,
             child.Description ?? string.Empty,
             child.Kind,
-            child.Dependencies!.Select(dependency => new WorkItemId(dependency)).ToArray(),
+            child.Dependencies!,
             WorkItemEndpointSupport.MapCriteria(child.VerificationCriteria!))).ToArray();
         var command = new DecomposeWorkItemCommand(
-            new WorkItemId(id),
+            id,
             children,
             WorkItemEndpointSupport.CreateMutationContext(context),
             expectedVersion);
-        var result = await commandBus.SendAsync<DecomposeWorkItemCommand, WorkItemId[]>(command, context.RequestAborted);
+        var result = await commandBus.SendAsync<DecomposeWorkItemCommand, WorkItemIdsResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var ids))
             return ApiProblems.FromError(context, result.Error);
 
-        return TypedResults.Ok(new WorkItemIdsApiResponse(ids.Select(childId => childId.Value).ToArray()));
+        return TypedResults.Ok(new WorkItemIdsApiResponse(ids.Ids));
     }
 
     private sealed record DecomposeWorkItemRequest(ChildRequest[]? Children);

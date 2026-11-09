@@ -34,8 +34,8 @@ builder.Services.AddSqlitePersistence(databasePath);
 builder.Services
     .AddApplicationFrameworkServices()
     .AddApplicationFrameworkMiddleware()
-    .AddCommandHandlersFromAssembly(typeof(CreateWorkItemCommand).Assembly)
-    .AddQueryHandlersFromAssembly(typeof(CreateWorkItemCommand).Assembly)
+    .AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly)
+    .AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly)
     .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
 builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
 builder.Services.AddOpenApi("v1");

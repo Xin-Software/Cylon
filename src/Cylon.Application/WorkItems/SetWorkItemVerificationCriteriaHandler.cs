@@ -1,3 +1,4 @@
+using Cylon.Application.Contracts.WorkItems;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -5,29 +6,30 @@ using Xin.Libs.Results;
 namespace Cylon.Application.WorkItems;
 
 public sealed class SetWorkItemVerificationCriteriaHandler(IStore<WorkItem, WorkItemId> items, IEventSink eventSink)
-    : ICommandHandler<SetWorkItemVerificationCriteriaCommand, WorkItemId>
+    : ICommandHandler<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>
 {
-    public async Task<Result<WorkItemId>> HandleAsync(
+    public async Task<Result<WorkItemIdResponse>> HandleAsync(
         SetWorkItemVerificationCriteriaCommand command, CancellationToken cancellationToken = default)
     {
         if (command.VerificationCriteria is null)
-            return Error.Validation("Verification criteria are required.").ToFailureResult<WorkItemId>();
+            return Error.Validation("Verification criteria are required.").ToFailureResult<WorkItemIdResponse>();
         var versionError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion);
         if (versionError is not null)
-            return versionError.ToFailureResult<WorkItemId>();
-        var loaded = await items.LoadAsync(command.WorkItemId, cancellationToken);
+            return versionError.ToFailureResult<WorkItemIdResponse>();
+        var loaded = await items.LoadAsync(new WorkItemId(command.WorkItemId), cancellationToken);
         if (!loaded.IsSuccessGetValue(out var item))
-            return loaded.Error.ToFailureResult<WorkItemId>();
+            return loaded.Error.ToFailureResult<WorkItemIdResponse>();
         var concurrencyError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion, item.Version);
         if (concurrencyError is not null)
-            return concurrencyError.ToFailureResult<WorkItemId>();
-        var result = item.SetVerificationCriteria(command.VerificationCriteria, command.Context);
+            return concurrencyError.ToFailureResult<WorkItemIdResponse>();
+        var result = item.SetVerificationCriteria(
+            Array.ConvertAll(command.VerificationCriteria, static criterion => criterion.ToDomain()!), command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var changed))
-            return result.Error.ToFailureResult<WorkItemId>();
+            return result.Error.ToFailureResult<WorkItemIdResponse>();
         var saved = await items.SaveAsync(item, cancellationToken);
         if (saved.IsFailure)
-            return saved.Error.ToFailureResult<WorkItemId>();
+            return saved.Error.ToFailureResult<WorkItemIdResponse>();
         eventSink.AddRange(changed.Item2);
-        return item.Id.ToResult();
+        return new WorkItemIdResponse(item.Id.Value).ToResult();
     }
 }

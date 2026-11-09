@@ -1,6 +1,4 @@
-using Cylon.Application.WorkItems;
-using Cylon.Domain;
-using Cylon.Domain.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -37,14 +35,14 @@ internal static class MarkWorkItemReadyEndpoint
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "An empty JSON object is required.");
 
         var command = new MarkWorkItemReadyCommand(
-            new WorkItemId(id),
+            id,
             WorkItemEndpointSupport.CreateMutationContext(context),
             expectedVersion);
-        var result = await commandBus.SendAsync<MarkWorkItemReadyCommand, WorkItemId>(command, context.RequestAborted);
+        var result = await commandBus.SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var changedId))
             return ApiProblems.FromError(context, result.Error);
 
-        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Value));
+        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
     }
 
     private sealed record ReadyWorkItemRequest;
