@@ -119,42 +119,57 @@ public sealed class ApiDocumentationTests
             Assert.False(string.IsNullOrWhiteSpace(summary.GetString()), $"{method} {path} has an empty summary.");
             Assert.True(operation.TryGetProperty("description", out var description), $"{method} {path} has no description.");
             Assert.False(string.IsNullOrWhiteSpace(description.GetString()), $"{method} {path} has an empty description.");
-            AssertResponseSchema(operation, successStatus, "application/json");
+            AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
             AssertPathParameters(operation, path);
         }
 
-        var bodyProperties = new (string Path, string Method, string[] Properties)[]
+        var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
-            ("/api/work-items", "post", ["title", "description", "kind"]),
+            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true)]),
             ("/api/work-items/{id}/ready", "post", []),
-            ("/api/work-items/{id}/cancel", "post", ["reason"]),
-            ("/api/work-items/{id}/dependencies", "put", ["dependencies"]),
-            ("/api/work-items/{id}/verification-criteria", "put", ["verificationCriteria"]),
-            ("/api/work-items/{id}/decomposition", "post", ["children"]),
-            ("/api/plans", "post", ["title", "body"]),
-            ("/api/plans/{id}/title", "put", ["title", "expectedRevision"]),
-            ("/api/plans/{id}/body", "put", ["body", "expectedRevision"]),
-            ("/api/plans/{id}/checklist", "post", ["text", "expectedRevision"]),
-            ("/api/plans/{id}/checklist/{itemId}", "put", ["text", "expectedRevision"]),
-            ("/api/plans/{id}/checklist/{itemId}", "delete", ["expectedRevision"]),
-            ("/api/plans/{id}/checklist/order", "put", ["itemIds", "expectedRevision"]),
-            ("/api/plans/{id}/checklist/{itemId}/checked", "put", ["isChecked", "expectedRevision"]),
-            ("/api/plans/{id}/agreement", "post", ["expectedRevision"]),
-            ("/api/plans/{id}/withdrawal", "post", ["expectedRevision"]),
-            ("/api/plans/{id}/close", "post", ["expectedRevision"]),
-            ("/api/plans/{id}/abandon", "post", ["expectedRevision"]),
-            ("/api/knowledge/imports", "post", ["confirm"]),
-            ("/api/knowledge/search", "post", ["text", "mode", "pathPrefix", "conceptType", "lifecycle", "pageSize", "page", "continuationToken"]),
-            ("/api/knowledge/relationships/query", "post", ["reference", "direction", "relation", "pageSize", "continuationToken"]),
-            ("/api/knowledge/relationships/history", "post", ["reference", "direction", "relation", "pageSize", "continuationToken"]),
-            ("/api/knowledge/relationships/source-impact", "post", ["sourceReference", "maxDepth"]),
-            ("/api/knowledge/relationships/path", "post", ["fromReference", "toReference", "direction", "relation", "maxDepth"]),
-            ("/api/knowledge/relationships/shared-sources", "post", ["reference", "pageSize", "continuationToken"]),
-            ("/api/knowledge/concepts", "post", ["reference", "markdown", "metadata", "conceptType", "lifecycle"]),
-            ("/api/knowledge/concepts/{id}", "put", ["markdown", "metadata", "conceptType", "lifecycle"]),
-            ("/api/knowledge/concepts/{id}/move", "post", ["newReference"])
+            ("/api/work-items/{id}/cancel", "post", [("reason", "string", true)]),
+            ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true)]),
+            ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true)]),
+            ("/api/work-items/{id}/decomposition", "post", [("children", "array", true)]),
+            ("/api/plans", "post", [("title", "string", true), ("body", "string", true)]),
+            ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/checklist", "post", [("text", "string", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "put", [("text", "string", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "delete", [("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/checklist/order", "put", [("itemIds", "array", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/checklist/{itemId}/checked", "put", [("isChecked", "boolean", true), ("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/agreement", "post", [("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/withdrawal", "post", [("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/close", "post", [("expectedRevision", "integer", true)]),
+            ("/api/plans/{id}/abandon", "post", [("expectedRevision", "integer", true)]),
+            ("/api/knowledge/imports", "post", [("confirm", "boolean", false)]),
+            ("/api/knowledge/search", "post", [
+                ("text", "string", true), ("mode", "string", false), ("pathPrefix", "string", false),
+                ("conceptType", "string", false), ("lifecycle", "string", false), ("pageSize", "integer", false),
+                ("page", "integer", false), ("continuationToken", "string", false)]),
+            ("/api/knowledge/relationships/query", "post", [
+                ("reference", "string", true), ("direction", "string", false), ("relation", "string", false),
+                ("pageSize", "integer", false), ("continuationToken", "string", false)]),
+            ("/api/knowledge/relationships/history", "post", [
+                ("reference", "string", true), ("direction", "string", false), ("relation", "string", false),
+                ("pageSize", "integer", false), ("continuationToken", "string", false)]),
+            ("/api/knowledge/relationships/source-impact", "post", [
+                ("sourceReference", "string", true), ("maxDepth", "integer", false)]),
+            ("/api/knowledge/relationships/path", "post", [
+                ("fromReference", "string", true), ("toReference", "string", true), ("direction", "string", false),
+                ("relation", "string", false), ("maxDepth", "integer", false)]),
+            ("/api/knowledge/relationships/shared-sources", "post", [
+                ("reference", "string", true), ("pageSize", "integer", false), ("continuationToken", "string", false)]),
+            ("/api/knowledge/concepts", "post", [
+                ("reference", "string", true), ("markdown", "string", true), ("metadata", "object", true),
+                ("conceptType", "string", true), ("lifecycle", "string", false)]),
+            ("/api/knowledge/concepts/{id}", "put", [
+                ("markdown", "string", true), ("metadata", "object", true),
+                ("conceptType", "string", true), ("lifecycle", "string", true)]),
+            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true)])
         };
 
         foreach (var (path, method, properties) in bodyProperties)
@@ -162,15 +177,9 @@ public sealed class ApiDocumentationTests
             var operation = paths.GetProperty(path).GetProperty(method);
             var requestBody = operation.GetProperty("requestBody");
             Assert.True(requestBody.GetProperty("required").GetBoolean(), $"{method} {path} must require its JSON body.");
-            AssertSchemaProperties(root, requestBody.GetProperty("content").GetProperty("application/json")
-                .GetProperty("schema"), properties);
+            AssertRequestSchema(root, requestBody.GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema"), properties, $"{method} {path}");
         }
-        AssertOptionalSchemaProperty(root,
-            paths.GetProperty("/api/knowledge/imports").GetProperty("post")
-                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
-                .GetProperty("schema"),
-            "confirm");
-
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
             ("pathPrefix", "string", false), ("pageSize", "integer", false), ("continuationToken", "string", false));
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"),
@@ -178,6 +187,11 @@ public sealed class ApiDocumentationTests
             ("lastLine", "integer", false), ("continuationToken", "string", false));
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents/by-reference/revisions").GetProperty("get"),
             ("reference", "string", true));
+        AssertQueryParameters(paths.GetProperty("/api/work-items").GetProperty("get"),
+            ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false),
+            ("kind", "string", false), ("parentId", "string", false));
+        AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
+            ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
         foreach (var (path, method) in new[]
@@ -236,11 +250,111 @@ public sealed class ApiDocumentationTests
             AssertProblemSchema(paths.GetProperty(path).GetProperty("post"), "415");
     }
 
-    private static void AssertResponseSchema(JsonElement operation, string status, string contentType)
+    private static string[] SuccessFields(string path, string method)
+    {
+        if (path == "/api/work-items")
+            return method == "get"
+                ? ["page", "pageSize", "totalCount", "unfilteredTotalCount", "totalPages", "items"]
+                : ["id"];
+        if (path == "/api/work-items/{id}")
+            return ["id", "parentId", "title", "description", "version", "status", "kind", "dependencies",
+                "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount"];
+        if (path == "/api/work-items/{id}/decomposition")
+            return ["ids"];
+        if (path.StartsWith("/api/work-items/", StringComparison.Ordinal))
+            return ["id"];
+        if (path == "/api/plans")
+            return method == "get"
+                ? ["page", "pageSize", "totalCount", "totalPages", "items"]
+                : ["id"];
+        if (path == "/api/plans/{id}")
+            return ["id", "title", "body", "checklist", "status", "version", "revision", "agreedRevision",
+                "agreedBy", "agreedAt", "createdAt", "updatedAt"];
+        if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
+            return ["id"];
+        if (path == "/api/knowledge/imports")
+            return ["importedDocuments", "updatedDocuments", "unchangedDocuments", "relationships",
+                "unresolvedRelationships", "snapshot"];
+        if (path == "/api/knowledge/documents")
+            return ["items", "snapshot", "continuationToken"];
+        if (path == "/api/knowledge/documents/by-reference")
+            return ["id", "reference", "kind", "markdown", "metadata", "conceptType", "lifecycle", "revision",
+                "contentHash", "createdAt", "updatedAt", "isComplete", "firstLine", "lastLine",
+                "continuationToken", "indexingState"];
+        if (path == "/api/knowledge/documents/by-reference/revisions")
+            return ["items"];
+        if (path == "/api/knowledge/search")
+            return ["results", "page", "pageSize", "totalCount", "totalPages", "snapshot", "diagnostics",
+                "continuationToken"];
+        if (path is "/api/knowledge/relationships/query" or "/api/knowledge/relationships/history"
+            or "/api/knowledge/relationships/shared-sources")
+            return ["items", "snapshot", "isComplete", "continuationToken"];
+        if (path == "/api/knowledge/relationships/source-impact")
+            return ["sourceReference", "directEvidence", "downstreamCandidates", "maxDepth", "snapshot", "isComplete"];
+        if (path == "/api/knowledge/relationships/path")
+            return ["references", "edges", "maxDepth", "snapshot", "isComplete"];
+        if (path.StartsWith("/api/knowledge/concepts", StringComparison.Ordinal))
+            return ["id", "reference", "revision", "contentHash"];
+        throw new InvalidOperationException($"No success response fields are defined for {method} {path}.");
+    }
+
+    private static void AssertResponseProperties(
+        JsonElement root, JsonElement operation, string status, string[] expectedProperties)
     {
         var schema = operation.GetProperty("responses").GetProperty(status)
-            .GetProperty("content").GetProperty(contentType).GetProperty("schema");
-        Assert.True(schema.ValueKind is JsonValueKind.Object);
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        AssertSchemaProperties(root, schema, expectedProperties);
+    }
+
+    private static void AssertRequestSchema(
+        JsonElement root,
+        JsonElement schema,
+        (string Name, string Type, bool Required)[] expectedProperties,
+        string operation)
+    {
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/').Last());
+        if (expectedProperties.Length == 0)
+        {
+            Assert.Equal("object", schema.GetProperty("type").GetString());
+            return;
+        }
+        var actualProperties = schema.GetProperty("properties");
+        Assert.Equal(expectedProperties.Select(property => property.Name).Order(StringComparer.Ordinal),
+            actualProperties.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        var requiredProperties = schema.TryGetProperty("required", out var required)
+            ? required.EnumerateArray().Select(property => property.GetString()!).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (name, type, isRequired) in expectedProperties)
+        {
+            var property = ResolveSchema(root, actualProperties.GetProperty(name));
+            Assert.True(SchemaHasType(root, property, type),
+                $"{operation} request property '{name}' does not have OpenAPI type '{type}'.");
+            Assert.True(isRequired == requiredProperties.Contains(name),
+                $"{operation} request property '{name}' has an incorrect required status.");
+        }
+    }
+
+    private static bool SchemaHasType(JsonElement root, JsonElement schema, string expectedType)
+    {
+        schema = ResolveSchema(root, schema);
+        if (schema.TryGetProperty("type", out var type))
+            return type.ValueKind == JsonValueKind.Array
+                ? type.EnumerateArray().Any(value => value.GetString() == expectedType)
+                : type.GetString() == expectedType;
+        if (schema.TryGetProperty("enum", out var values))
+            return expectedType == "string" && values.EnumerateArray().All(value => value.ValueKind == JsonValueKind.String);
+        return schema.TryGetProperty("oneOf", out var alternatives)
+            && alternatives.EnumerateArray().Any(alternative => SchemaHasType(root, alternative, expectedType));
+    }
+
+    private static JsonElement ResolveSchema(JsonElement root, JsonElement schema)
+    {
+        while (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/').Last());
+        return schema;
     }
 
     private static void AssertProblemSchema(JsonElement operation, string status)
@@ -282,17 +396,6 @@ public sealed class ApiDocumentationTests
             ? schemaProperties.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
             : Array.Empty<string>();
         Assert.Equal(expectedProperties.Order(StringComparer.Ordinal), properties);
-    }
-
-    private static void AssertOptionalSchemaProperty(JsonElement root, JsonElement schema, string propertyName)
-    {
-        if (schema.TryGetProperty("$ref", out var reference))
-            schema = root.GetProperty("components").GetProperty("schemas")
-                .GetProperty(reference.GetString()!.Split('/').Last());
-        var requiredProperties = schema.TryGetProperty("required", out var required)
-            ? required.EnumerateArray().Select(property => property.GetString())
-            : Array.Empty<string?>();
-        Assert.DoesNotContain(propertyName, requiredProperties);
     }
 
     private static void AssertQueryParameters(JsonElement operation, params (string Name, string Type, bool Required)[] expected)
