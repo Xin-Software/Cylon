@@ -101,6 +101,7 @@ public readonly record struct KnowledgeReference
     {
         if (string.IsNullOrWhiteSpace(path)
             || path.StartsWith('/')
+            || (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
             || path.Contains('\\'))
             return false;
 
