@@ -27,7 +27,9 @@ public sealed record WorkExecutionReadModel(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     WorkExecutionOutcome? Outcome,
-    string? Summary);
+    string? Summary,
+    CallerAttribution? StartAttribution = null,
+    CallerAttribution? CompletionAttribution = null);
 
 public enum WorkExecutionOutcome
 {
