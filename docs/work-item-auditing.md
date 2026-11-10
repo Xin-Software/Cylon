@@ -24,7 +24,7 @@ The occurrence time is `context.Now`.
 | Set dependencies | `WorkItemDependenciesChanged` | Old and new dependency snapshots |
 | Set verification criteria | `WorkItemVerificationCriteriaChanged` | Old and new criteria snapshots |
 | Decompose | `WorkItemDecomposed`, then child `WorkItemCreated` events | Parent state and full child snapshots |
-| Record review | `WorkReviewRecorded`, then `WorkItemReviewRecorded` | Execution, reviewer, criterion results, recovery, and resulting item status |
+| Record review | `WorkReviewRecorded`, then `WorkItemReviewRecorded` | Execution, optional legacy reviewer, caller attribution, criteria, recovery, and resulting item status |
 
 Collection snapshots do not share arrays with the mutable arrays exposed by the aggregate.
 Event collection properties also return fresh array copies.
@@ -53,8 +53,9 @@ Historical entries without claims project unknown legacy attribution.
 They retain their original actor IDs and raw event JSON.
 The handler never rewrites historical payloads to add claims.
 
-This foundation does not change business validation, handlers, HTTP contracts, or execution and review lifecycle rules.
-Those business adaptations remain pending.
+This foundation does not change application handlers, HTTP contracts, or persistence lifecycle rules.
+Caller-attributed execution and review domain operations now bypass actor identity checks.
+Application review handlers and review persistence still require legacy identities.
 Plan, execution, review, and knowledge revision snapshots retain their existing legacy formats.
 Their later snapshot migration remains separate from this audit migration.
 

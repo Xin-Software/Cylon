@@ -44,7 +44,9 @@ internal sealed class SqliteWorkReviewReader(SqlitePersistenceContext context) :
 
     private static WorkReviewReadModel ToContract(WorkReview review) =>
         new(review.Id.Value, review.WorkItemId.Value, review.ExecutionId.Value, review.ExecutorId.Value,
-            review.ReviewerId.Value, review.IsSelfReview, review.ExecutionOutcome.ToContract(),
+            review.ReviewerId.Value, review.IsSelfReview
+                ?? throw new InvalidOperationException("Caller review history requires the caller-aware review reader."),
+            review.ExecutionOutcome.ToContract(),
             review.Verdict.ToContract(), review.CriterionResults.Select(criterion =>
                 new WorkReviewCriterionResultReadModel(criterion.CriterionId.Value, criterion.Description,
                     criterion.VerificationMethod.ToContract(), criterion.VerificationHint, criterion.Passed))
