@@ -283,8 +283,10 @@ public static class WorkItemMutations
     {
         if (context is null)
             return Error.Validation("A mutation context is required.");
-        if (context.ActorId.Value == Guid.Empty)
+        if (context.LegacyActorId is { Value: var actorId } && actorId == Guid.Empty)
             return Error.Validation("The mutation actor ID must not be empty.");
+        if (context.LegacyActorId is null && context.Attribution is null)
+            return Error.Validation("A legacy actor ID or caller attribution is required.");
         if (context.Now == default)
             return Error.Validation("The mutation time must not be default.");
         if (workItem is not null && context.Now < (workItem.UpdatedAt ?? workItem.CreatedAt))

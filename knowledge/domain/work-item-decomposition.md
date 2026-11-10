@@ -38,7 +38,7 @@ It validates all new states and graphs before it changes the parent.
 
 `WorkItemDecomposed` records parent identity, content, status, and immutable child creation snapshots.
 The operation returns that event before the separate child creation events.
-All events use the same mutation actor and time.
+All events use the same caller attribution or legacy actor and operation time.
 
 # Hierarchy contract
 
