@@ -11,6 +11,20 @@ The interface has no left navigation drawer.
 
 The Work Items board filters by status and kind.
 It loads every matching API page and shows the returned totals.
+The board shows only lifecycle sections with matching items.
+Each section header shows its status and matching count.
+Use the header button to expand or collapse that section.
+The button supports Enter and Space.
+Done and Cancelled start collapsed.
+All other populated sections start expanded.
+Section choices remain during filters and data refresh on the current page.
+Leaving the page or reloading the browser resets these choices.
+An empty repository or a filter without matches shows one page-level message.
+
+Cards emphasize titles and show kind labels as secondary text.
+Long titles wrap within the card.
+Cards show hover, selection, and keyboard focus states.
+Full identifiers remain in the details panel.
 Select a work item to view its description, dependencies, and verification criteria.
 The right-side panel preserves the board and shows the existing record values.
 The panel fills narrow screens.

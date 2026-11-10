@@ -19,6 +19,12 @@ sources:
   - id: work-items-page
     resource: ../../src/Cylon.Frontend/Pages/WorkItems.razor
     title: Work Items page
+  - id: work-item-status-section
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemStatusSection.razor
+    title: Collapsible lifecycle sections and cards
+  - id: frontend-styles
+    resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
+    title: Card hierarchy and interaction styles
   - id: plans-page
     resource: ../../src/Cylon.Frontend/Pages/Plans.razor
     title: Plans page
@@ -81,6 +87,15 @@ The Work Items page filters status and kind through `/api/work-items`.
 The typed client requests every API page before the board displays results.
 Only the latest status or kind filter request can update results, errors, or loading state.
 The board groups items by status in the domain's lifecycle order.
+Only statuses with matching items render sections.
+Zero matches show one page-level message while filters and totals remain visible.
+Native section buttons expose `aria-expanded` and `aria-controls`, with labels and counts visible when collapsed.
+Done and Cancelled start collapsed; nonterminal sections start expanded.
+The page owns collapse choices, so filters and data refresh cannot reset recreated sections.
+Choices remain when a section disappears and returns during the current page session.
+Navigation away or browser reload resets these choices.
+Cards use native buttons with wrapping titles, secondary kind labels, and theme-based hover, selection, and focus states.
+Cards omit full identifiers; details retain them.
 Selecting an item opens its complete existing details in a large right-side native dialog.
 `WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.
 The board remains mounted behind the panel.

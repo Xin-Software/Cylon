@@ -14,6 +14,47 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemDetailsTests
 {
     [Fact]
+    public async Task Card_EmphasizesTitleWithoutFullIdentifierAndSelectsTheCorrectItem()
+    {
+        var item = new WorkItemReadModel(Guid.Parse("11111111-1111-4111-8111-111111111111"), null,
+            "A long title with <escaped content> that must remain readable without competing identifiers",
+            "Description", 1, WorkItemStatus.Ready, WorkItemKind.Implementation, [], [],
+            DateTimeOffset.UtcNow, null, null, 0);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMudServices();
+        services.AddSingleton<IJSRuntime, NoJavaScript>();
+        services.AddSingleton<NavigationManager, TestNavigation>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var content = await renderer.RenderComponentAsync<WorkItemStatusSection>(
+                ParameterView.FromDictionary(new Dictionary<string, object?>
+                {
+                    ["Status"] = item.Status,
+                    ["Items"] = new[] { item },
+                    ["SelectedItemId"] = item.Id
+                }));
+            return content.ToHtmlString();
+        });
+        Assert.Contains("A long title with &lt;escaped content&gt;", html);
+        Assert.DoesNotContain(item.Id.ToString(), html);
+        Assert.Contains("work-item-card-title", html);
+        Assert.Contains("work-item-card-selected", html);
+        Assert.Contains("Implementation", html);
+        Assert.Contains("aria-haspopup=\"dialog\"", html);
+
+        WorkItemReadModel? selected = null;
+        var section = new WorkItemStatusSection();
+        typeof(WorkItemStatusSection).GetProperty("OnItemSelected")!.SetValue(section,
+            EventCallback.Factory.Create<WorkItemReadModel>(new object(), value => selected = value));
+        await (Task)typeof(WorkItemStatusSection).GetMethod("SelectAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(section, [item])!;
+        Assert.Same(item, selected);
+    }
+
+    [Fact]
     public async Task Details_PreservesCompleteExistingValuesAndEscapesContent()
     {
         var id = Guid.Parse("11111111-1111-4111-8111-111111111111");

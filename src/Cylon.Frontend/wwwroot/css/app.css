@@ -157,6 +157,57 @@
     font-size: 0.875rem;
 }
 
+.work-items-heading {
+    flex-wrap: wrap;
+}
+
+.work-item-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+    width: 100%;
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: var(--mud-default-borderradius);
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.work-item-card:hover {
+    background: var(--mud-palette-action-default-hover);
+    border-color: var(--mud-palette-text-secondary);
+}
+
+.work-item-card-selected {
+    background: var(--mud-palette-action-default-hover);
+    border-color: var(--mud-palette-primary);
+    box-shadow: inset 0.2rem 0 var(--mud-palette-primary);
+}
+
+.work-item-card:focus-visible {
+    outline: 0.15rem solid var(--mud-palette-primary);
+    outline-offset: 0.15rem;
+}
+
+.work-item-card-title {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.work-item-card-kind {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
 .corner-cut {
     clip-path: polygon(0.75rem 0, 100% 0, 100% calc(100% - 0.75rem), calc(100% - 0.75rem) 100%, 0 100%, 0 0.75rem);
 }

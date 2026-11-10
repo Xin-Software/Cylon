@@ -24,25 +24,16 @@
                 <MudStack Spacing="1">
                     @foreach (var item in Items)
                     {
-                        <MudPaper Outlined="true" Elevation="0" Class="pa-3">
-                            <MudButton FullWidth="true"
-                                       Variant="Variant.Text"
-                                       Color="Color.Inherit"
-                                       OnClick="@(() => SelectAsync(item))"
-                                       aria-expanded="@IsSelected(item)"
-                                       aria-haspopup="dialog"
-                                       aria-label="@($"Show details for {item.Title}")">
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="w-100">
-                                    <MudStack AlignItems="AlignItems.Start" Spacing="0">
-                                        <MudText Typo="Typo.subtitle1">@item.Title</MudText>
-                                        <MudText Typo="Typo.caption" Class="technical-value">@item.Id</MudText>
-                                    </MudStack>
-                                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
-                                        @KindLabel(item.Kind)
-                                    </MudChip>
-                                </MudStack>
-                            </MudButton>
-                        </MudPaper>
+                        <button @key="item.Id"
+                                type="button"
+                                class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
+                                @onclick="@(() => SelectAsync(item))"
+                                aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
+                                aria-haspopup="dialog"
+                                aria-label="@($"Show details for {item.Title}")">
+                            <span class="work-item-card-title">@item.Title</span>
+                            <span class="work-item-card-kind">@KindLabel(item.Kind)</span>
+                        </button>
                     }
                 </MudStack>
             }
