@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Application.Contracts.Knowledge;
 
 namespace Cylon.Frontend.Api;
 
@@ -60,6 +61,18 @@ public sealed class CylonApiClient(HttpClient httpClient)
         CancellationToken cancellationToken = default) =>
         GetVersionedAsync<WorkItemReadModel>($"api/work-items/{id:D}", cancellationToken);
 
+    public Task<KnowledgeDocumentPage> ListKnowledgeAsync(
+        string? continuationToken = null, CancellationToken cancellationToken = default) =>
+        GetAsync<KnowledgeDocumentPage>($"api/knowledge/documents?pageSize=25{ContinuationQuery(continuationToken)}", cancellationToken);
+
+    public Task<KnowledgeDocumentReadModel> GetKnowledgeAsync(
+        string reference, string? continuationToken = null, CancellationToken cancellationToken = default) =>
+        GetAsync<KnowledgeDocumentReadModel>(
+            $"api/knowledge/documents/by-reference?reference={Uri.EscapeDataString(reference)}{ContinuationQuery(continuationToken)}", cancellationToken);
+
+    private static string ContinuationQuery(string? token) =>
+        token is null ? "" : $"&continuationToken={Uri.EscapeDataString(token)}";
+
     public Task<Versioned<PlanReadModel>> GetPlanAsync(
         Guid id,
         CancellationToken cancellationToken = default) =>
@@ -69,6 +82,11 @@ public sealed class CylonApiClient(HttpClient httpClient)
         Guid id, string title, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/title",
             new { title, expectedRevision = revision }, etag, cancellationToken);
+
+    public Task AcceptPlanAsync(
+        Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/agreement",
+            new { expectedRevision = revision }, etag, cancellationToken);
 
     public Task SetPlanBodyAsync(
         Guid id, string body, int revision, string etag, CancellationToken cancellationToken = default) =>

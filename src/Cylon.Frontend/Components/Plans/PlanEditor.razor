@@ -56,6 +56,37 @@
     }
 
     <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">PLAN ACCEPTANCE</MudText>
+        @if (_plan.AgreedRevision is not null)
+        {
+            <MudText Typo="Typo.body2">
+                Accepted revision @_plan.AgreedRevision by <span class="technical-value">@_plan.AgreedBy</span>
+                at @_plan.AgreedAt?.ToString("u").
+            </MudText>
+            @if (AgreementOutdated)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    The acceptance is outdated. Review and accept the current saved revision.
+                </MudAlert>
+            }
+        }
+        else
+        {
+            <MudText Typo="Typo.body2">This plan has no recorded acceptance.</MudText>
+        }
+        @if (HasUnsavedDrafts)
+        {
+            <MudText Typo="Typo.body2">Save or discard all drafts before accepting this plan.</MudText>
+        }
+        <MudText Typo="Typo.caption" Color="Color.Secondary">
+            Human action: acceptance records the configured browser actor for the saved revision.
+        </MudText>
+        <MudButton Color="Color.Primary" Variant="Variant.Outlined" Disabled="@(!CanAccept)" OnClick="AcceptPlanAsync">
+            Accept plan
+        </MudButton>
+    </MudPaper>
+
+    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
         <MudText Typo="Typo.h6" Class="page-heading">PLAN CONTENT</MudText>
         @if (IsTerminal)
         {
@@ -118,6 +149,11 @@
 
     private bool IsTerminal => _plan.Status is PlanStatus.Closed or PlanStatus.Abandoned;
     private bool CanEdit => PlanEditingPolicy.CanEdit(IsTerminal, _conflict, _refreshRequired);
+    private bool HasUnsavedDrafts => _titleDraft != _plan.Title || _bodyDraft != _plan.Body
+        || _newChecklistDraft.Length > 0
+        || _plan.Checklist.Any(item => _checklistDrafts.GetValueOrDefault(item.Id, item.Text) != item.Text);
+    private bool CanAccept => CanEdit && !_saving && !HasUnsavedDrafts;
+    private bool AgreementOutdated => _plan.AgreedRevision is not null && _plan.AgreedRevision != _plan.Revision;
     private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
     private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
 
@@ -152,6 +188,10 @@
             () => Api.SetPlanTitleAsync(_plan.Id, title, _plan.Revision, _etag),
             savedTitle: true);
     }
+
+    private Task AcceptPlanAsync() => CanAccept
+        ? RunMutationAsync(() => Api.AcceptPlanAsync(_plan.Id, _plan.Revision, _etag))
+        : Task.CompletedTask;
 
     private Task SaveBodyAsync()
     {
