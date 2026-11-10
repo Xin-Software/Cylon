@@ -10,6 +10,38 @@ public class WorkActorTests
         new WorkActorId(Guid.Parse("00000000-0000-0000-0000-000000000010")),
         new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Create_WithExplicitId_UsesIdInActorAndEvent(bool agent)
+    {
+        var id = new WorkActorId(Guid.Parse("33333333-3333-4333-8333-333333333333"));
+        var result = agent
+            ? WorkActorMutations.CreateAgent("Agent", new(Guid.NewGuid()), Context, id)
+            : WorkActorMutations.CreateHuman("Human", Context, id);
+
+        var (actor, events) = result.ToValueOrThrow();
+
+        Assert.Equal(id, actor.Id);
+        AssertActorEvent(Assert.IsType<WorkActorCreated>(Assert.Single(events)), actor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Create_WithExplicitEmptyId_ReturnsValidationErrorWithoutActorOrEvents(bool agent)
+    {
+        var id = new WorkActorId(Guid.Empty);
+
+        var result = agent
+            ? WorkActorMutations.CreateAgent("Agent", new(Guid.NewGuid()), Context, id)
+            : WorkActorMutations.CreateHuman("Human", Context, id);
+
+        Assert.IsType<ValidationError>(result.Error);
+        Assert.Null(result.Value.Item1);
+        Assert.Null(result.Value.Item2);
+    }
+
     [Fact]
     public void CreateHuman_WithValidValues_ReturnsActiveHumanAndCreatedEvent()
     {
