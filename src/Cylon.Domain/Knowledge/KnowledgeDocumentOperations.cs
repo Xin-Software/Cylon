@@ -163,10 +163,8 @@ public static class KnowledgeDocumentOperations
         KnowledgeMutationContext context,
         KnowledgeDocument? document = null)
     {
-        if (context is null
-            || string.IsNullOrWhiteSpace(context.Actor)
-            || !KnowledgeDocument.IsUtcTime(context.Now))
-            return Error.Validation("A knowledge mutation requires a nonempty actor and explicit UTC time.");
+        if (context is null || !context.IsValid)
+            return Error.Validation("A knowledge mutation requires valid attribution and explicit UTC time.");
         if (document is not null && context.Now < (document.UpdatedAt ?? document.CreatedAt))
             return Error.Validation("Knowledge document mutation time cannot move backwards.");
         return null;

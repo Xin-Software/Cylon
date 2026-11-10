@@ -132,7 +132,7 @@ public class KnowledgeDocumentTests
         var changedAt = Context.Now.AddMinutes(1);
 
         var (updated, events) = KnowledgeDocumentOperations.Update(
-            document, document.Revision, "New content", Context with { Now = changedAt })
+            document, document.Revision, "New content", At(changedAt))
             .ToValueOrThrow();
         var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
 
@@ -163,7 +163,7 @@ public class KnowledgeDocumentTests
             conceptType: "type",
             metadata: metadata).ToValueOrThrow();
 
-        var (_, events) = document.Update(1, "Changed", Context with { Now = Context.Now.AddMinutes(1) })
+        var (_, events) = document.Update(1, "Changed", At(Context.Now.AddMinutes(1)))
             .ToValueOrThrow();
 
         var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
@@ -187,7 +187,7 @@ public class KnowledgeDocumentTests
             document,
             expectedRevision: 1,
             KnowledgeReference.Concept("concepts/new-name").ToValueOrThrow(),
-            Context with { Now = movedAt }).ToValueOrThrow();
+            At(movedAt)).ToValueOrThrow();
 
         Assert.Equal(document.Id, moved.Id);
         Assert.Equal("concept:concepts/new-name", moved.Reference.ToString());
@@ -220,7 +220,7 @@ public class KnowledgeDocumentTests
             updatedMetadata,
             document.ConceptType,
             document.Lifecycle,
-            Context with { Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+            At(Context.Now.AddMinutes(1))).ToValueOrThrow();
 
         Assert.Equal("value", updated.Metadata["custom"].GetString());
         Assert.True(updated.Metadata.ContainsKey("verified"));
@@ -288,7 +288,7 @@ public class KnowledgeDocumentTests
             metadata: Metadata(("x-future", "\"original\""))).ToValueOrThrow().Item1;
         var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(
             KnowledgeDocumentOperations.Update(
-                document, document.Revision, "Changed", Context with { Now = Context.Now.AddMinutes(1) })
+                document, document.Revision, "Changed", At(Context.Now.AddMinutes(1)))
                 .ToValueOrThrow().Item2));
 
         Assert.Throws<NotSupportedException>(() =>
@@ -301,7 +301,7 @@ public class KnowledgeDocumentTests
     {
         var document = NewConcept();
         var (updated, events) = KnowledgeDocumentOperations.Update(
-            document, document.Revision, document.Markdown, Context with { Now = Context.Now.AddHours(1) })
+            document, document.Revision, document.Markdown, At(Context.Now.AddHours(1)))
             .ToValueOrThrow();
 
         Assert.Same(document, updated);
@@ -328,7 +328,7 @@ public class KnowledgeDocumentTests
     {
         var document = NewConcept();
         KnowledgeDocumentOperations.Update(
-            document, 1, "Changed", Context with { Now = Context.Now.AddMinutes(2) }).ToValueOrThrow();
+            document, 1, "Changed", At(Context.Now.AddMinutes(2))).ToValueOrThrow();
 
         var update = KnowledgeDocumentOperations.Update(document, 1, "Stale", Context);
         var move = KnowledgeDocumentOperations.Move(
@@ -347,10 +347,10 @@ public class KnowledgeDocumentTests
         var document = NewConcept();
         var invalidContexts = new[]
         {
-            Context with { Actor = " " },
-            Context with { Now = default },
-            Context with { Now = Context.Now.AddMinutes(-1) },
-            Context with { Now = Context.Now.ToOffset(TimeSpan.FromHours(1)) }
+            new KnowledgeMutationContext(" ", Context.Now),
+            At(default),
+            At(Context.Now.AddMinutes(-1)),
+            At(Context.Now.ToOffset(TimeSpan.FromHours(1)))
         };
 
         foreach (var context in invalidContexts)
@@ -416,6 +416,8 @@ public class KnowledgeDocumentTests
             "Original body",
             Context,
             conceptType: "custom").ToValueOrThrow().Item1;
+
+    private static KnowledgeMutationContext At(DateTimeOffset now) => new(Context.Actor, now);
 
     private static IReadOnlyDictionary<string, JsonElement> Metadata(
         params (string Key, string Json)[] entries)

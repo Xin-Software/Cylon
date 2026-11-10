@@ -44,7 +44,10 @@ Knowledge events support the same caller context alongside existing legacy knowl
 The audit handler writes payload version 2 for caller events and version 1 for legacy events.[^audit]
 Caller audit entries snapshot claims without actor lookup or GUID parsing.
 Historical entries retain raw payloads and IDs; missing claims project unknown legacy attribution.
-Business handlers, lifecycle validation, and business snapshot migrations remain separate pending work.
+Concept mutations and current bundle imports publish caller-attributed knowledge events.
+Import events share the importer transaction with document changes and audit writes.
+Knowledge alias and relationship events retain their legacy actor strings.
+Work-item lifecycle validation and business snapshot migrations remain separate pending work.
 See [work item events](/domain/work-item-mutations.md).
 
 # Event sink

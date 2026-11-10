@@ -17,7 +17,7 @@ public sealed class CreateKnowledgeConceptHandler(
         CancellationToken cancellationToken = default)
     {
         if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
-            return Task.FromResult(Error.Validation("A knowledge write requires an actor and UTC timestamp.")
+            return Task.FromResult(Error.Validation("A knowledge write requires valid caller attribution or a legacy actor and UTC time.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         if (!Enum.IsDefined(command.Lifecycle))
             return Task.FromResult(Error.Validation("The knowledge lifecycle is invalid.")
@@ -72,7 +72,7 @@ public sealed class UpdateKnowledgeConceptHandler(
         unitOfWork.ExecuteAsync(async ct =>
         {
             if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
-                return Error.Validation("A knowledge write requires an actor and UTC timestamp.")
+                return Error.Validation("A knowledge write requires valid caller attribution or a legacy actor and UTC time.")
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
             var loaded = await corpusStore.LoadForMutationAsync(command.DocumentId, ct);
             if (!loaded.IsSuccessGetValue(out var document))
@@ -126,7 +126,7 @@ public sealed class MoveKnowledgeConceptHandler(
         unitOfWork.ExecuteAsync(async ct =>
         {
             if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
-                return Error.Validation("A knowledge write requires an actor and UTC timestamp.")
+                return Error.Validation("A knowledge write requires valid caller attribution or a legacy actor and UTC time.")
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
             if (string.IsNullOrWhiteSpace(command.NewReference)
                 || !command.NewReference.StartsWith("concept:", StringComparison.Ordinal))
@@ -166,10 +166,25 @@ internal static class KnowledgeCommandContext
         out KnowledgeMutationContext context)
     {
         context = null!;
-        if (value is null || value.ActorId == Guid.Empty
-            || value.Now == default || value.Now.Offset != TimeSpan.Zero)
+        if (value is null || value.Now == default || value.Now.Offset != TimeSpan.Zero)
             return false;
-        context = new KnowledgeMutationContext(value.ActorId.ToString("D"), value.Now);
+
+        Cylon.Domain.MutationContext domainContext;
+        try
+        {
+            domainContext = ContractMappings.ToDomain(value);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (domainContext.LegacyActorId is { Value: var actorId } && actorId == Guid.Empty)
+            return false;
+        if (domainContext.LegacyActorId is null && domainContext.Attribution is null)
+            return false;
+
+        context = KnowledgeMutationContext.FromMutationContext(domainContext);
         return true;
     }
 }

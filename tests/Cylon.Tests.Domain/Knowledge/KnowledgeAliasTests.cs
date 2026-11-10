@@ -97,8 +97,8 @@ public class KnowledgeAliasTests
             KnowledgeAliasOrigin.ImportedName, null!, Context).IsFailure);
         foreach (var context in new[]
                  {
-                     null!, Context with { Actor = " " }, Context with { Now = default },
-                     Context with { Now = Context.Now.ToOffset(TimeSpan.FromHours(1)) }
+                     null!, new KnowledgeMutationContext(" ", Context.Now),
+                     At(default), At(Context.Now.ToOffset(TimeSpan.FromHours(1)))
                  })
             Assert.True(KnowledgeAliasOperations.Create("Widget", Scope, Target,
                 KnowledgeAliasOrigin.ImportedName, Evidence, context).IsFailure);
@@ -112,7 +112,7 @@ public class KnowledgeAliasTests
         var nextTarget = KnowledgeReference.Concept("design/renamed").ToValueOrThrow();
         var nextEvidence = KnowledgeEvidence.New(nextTarget, 1, "A documented rename.", anchor: "rename").ToValueOrThrow();
         var (updated, events) = original.Update(1, "design/old", Scope, nextTarget,
-            KnowledgeAliasOrigin.AuthoredAssertion, nextEvidence, Context with { Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+            KnowledgeAliasOrigin.AuthoredAssertion, nextEvidence, At(Context.Now.AddMinutes(1))).ToValueOrThrow();
         var change = Assert.IsType<KnowledgeAliasUpdated>(Assert.Single(events));
 
         Assert.Equal(original.Id, updated.Id);
@@ -146,7 +146,7 @@ public class KnowledgeAliasTests
         var original = KnowledgeAliasOperations.Create("Widget", Scope, Target,
             KnowledgeAliasOrigin.AuthoredAssertion, Evidence, Context).ToValueOrThrow().Item1;
         var (noOp, events) = original.Update(1, "Widget", Scope, Target, original.Origin, Evidence,
-            Context with { Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+            At(Context.Now.AddMinutes(1))).ToValueOrThrow();
 
         Assert.Same(original, noOp);
         Assert.Empty(events);
@@ -154,11 +154,13 @@ public class KnowledgeAliasTests
         Assert.True(original.Update(0, "Widget", Scope, Target, original.Origin, Evidence, Context).IsFailure);
         Assert.True(original.Update(1, " ", Scope, Target, original.Origin, Evidence, Context).IsFailure);
         Assert.True(original.Update(1, "Widget", Scope, Target, original.Origin, Evidence,
-            Context with { Now = Context.Now.AddSeconds(-1) }).IsFailure);
+            At(Context.Now.AddSeconds(-1))).IsFailure);
         Assert.True(KnowledgeAliasOperations.Update(null!, 1, "Widget", Scope, Target,
             original.Origin, Evidence, Context).IsFailure);
         Assert.Equal(1, original.Revision);
     }
+
+    private static KnowledgeMutationContext At(DateTimeOffset now) => new(Context.Actor, now);
 
     [Fact]
     public void New_RejectsInvalidIdentityRevisionTimesAndOverflowOnChange()

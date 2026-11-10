@@ -79,7 +79,9 @@ They report partial results when traversal reaches its 500-result bound.
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
 The API rejects stale revisions with `412 Precondition Failed`.
-Writes store document revisions, change-feed entries, and indexing requests in one SQLite transaction.
+Writes store document revisions, change-feed entries, indexing requests, and audit events in one SQLite transaction.
+Each changed imported document creates an audit event; identical imports create no event.
+An audit failure rolls back the import.
 They do not require a work item or an available embedding model.
 Changed Markdown removes its top-level `verified` metadata value.
 Updates retain metadata keys that the request omits.
