@@ -52,12 +52,17 @@ The server checks the version inside the SQLite transaction.
 Missing, malformed, and stale versions return 428, 400, and 412.
 The domain checks the expected content revision before it changes plan content.
 
-Agreement and withdrawal use the actor selected by server configuration.
+Agreement and withdrawal use the configured actor for the request.
 The request body cannot select an actor or a mutation time.
-The configured actor record must already exist and must be an active human.
+The configured actor record must exist and must be an active Human.
 Its ID must match the server-created mutation context.
-The API does not create or seed actor records.
+Use `GET /api/work-actors/browser` to inspect the browser selection.
+Use `PUT /api/work-actors/browser` to select an active Human for browser requests.
+Restart the API after selection to apply it.
+Agent requests use `Cylon:Api:AgentActorId` configuration.
 The `browser` and `agent` client labels do not authenticate callers.
+The selection response includes `browserActorId`, `effectiveActorId`, and `restartRequired`.
+An unset selection returns a null `browserActorId`.
 
 Plan changes and audit events commit in the same transaction.
 No-op content changes and repeated agreement do not add audit events.
@@ -69,6 +74,9 @@ Every error uses ProblemDetails with `code` and `traceId` fields.
 The API uses the same error codes as its work item routes.
 Validation errors return 400.
 Missing plans or configured actors return 404.
+Configured non-human or inactive actors return 400 with an actionable diagnostic.
+Selection requests return `actor_not_found`, `actor_not_human`, or `actor_inactive` when rejected.
+Plan actions return `configured_actor_missing`, `configured_actor_not_human`, or `configured_actor_inactive`.
 Business-rule conflicts return 409.
 Stale aggregate versions return 412.
 Unexpected errors return 500 without internal messages.

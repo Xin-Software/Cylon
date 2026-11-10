@@ -28,6 +28,12 @@ sources:
   - id: plan-routes
     resource: ../../src/Cylon.Api/Plans/PlanEndpointRegistration.cs
     title: Explicit plan route registration
+  - id: work-actor-routes
+    resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
+    title: Work actor provisioning and reads
+  - id: actor-selection-route
+    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
+    title: Browser actor selection
   - id: plan-store
     resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
     title: SQLite plan snapshot store
@@ -43,7 +49,7 @@ sources:
 
 `Cylon.Api` registers command and query handlers from `Cylon.Application`.
 It registers SQLite persistence and audit event handling.
-The API maps the work item, knowledge, and plan features explicitly.
+The API maps the work item, knowledge, plan, and work actor features explicitly.
 Each route has a separate endpoint file.
 OpenAPI metadata describes each business operation's purpose, inputs, success response, and relevant ProblemDetails errors.
 The document excludes the optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
@@ -86,7 +92,18 @@ It chooses browser or agent actor IDs from configuration.
 It creates `Cylon.Application.Contracts.MutationContext` with the selected GUID and timestamp.
 Application converts that context into its domain counterpart.
 The default IDs are stable and nonempty.
-The server does not seed actor records for these IDs.
+`cylon init` creates the reserved default Human through the application command pipeline.
+API startup does not create actors or select that Human.
+The default browser context ID remains reserved for non-human audit attribution.
+It is not a provisioned actor and does not authenticate callers.
+
+The API exposes human actor provisioning and actor reads under `/api/work-actors`.
+`GET /api/work-actors/browser` reports the persisted selection, effective actor, and restart requirement.
+`PUT /api/work-actors/browser` accepts only an existing, active Human actor ID.
+The endpoint writes `.cylon/config.json` atomically and preserves unrelated properties.
+The API applies the persisted browser selection only after a cold restart.
+An explicit `Cylon:Api:BrowserActorId` configuration value overrides the repository selection.
+The CLI passes the main checkout's config path, so linked worktrees share the selection.
 
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.
@@ -97,7 +114,7 @@ They support creation, detail reads, filtered paged reads, title and body change
 Plan mutation bodies include the expected content `revision`.
 The API supplies `If-Match` aggregate versions and server-created mutation context.
 Agreement and withdrawal load the configured actor from persistence.
-The API does not create or seed actor records.
+Missing, inactive, and non-Human configured actors return actionable errors.
 Plan snapshots and audit events commit in the same SQLite transaction.
 
 # Error responses

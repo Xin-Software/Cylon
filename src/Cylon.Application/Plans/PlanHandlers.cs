@@ -227,7 +227,19 @@ internal static class PlanMutationSupport
             return error.ToFailureResult<PlanIdResponse>();
         var actorResult = await actors.LoadAsync(new WorkActorId(actorId), cancellationToken).ConfigureAwait(false);
         if (!actorResult.IsSuccessGetValue(out var actor))
+        {
+            if (actorResult.Error is NotFoundError)
+                return new NotFoundError($"Configured plan actor '{actorId:D}'")
+                    .ToFailureResult<PlanIdResponse>();
             return actorResult.Error.ToFailureResult<PlanIdResponse>();
+        }
+        if (actor.Kind != WorkActorKind.Human)
+            return new ValidationError("The configured plan actor is not a Human.")
+                .ToFailureResult<PlanIdResponse>();
+        if (!actor.IsActive)
+            return new ValidationError("The configured plan actor is inactive.")
+                .ToFailureResult<PlanIdResponse>();
+
         var result = mutate(plan, actor);
         if (!result.IsSuccessGetValue(out var changed))
             return result.Error.ToFailureResult<PlanIdResponse>();

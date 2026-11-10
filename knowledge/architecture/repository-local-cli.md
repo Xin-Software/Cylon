@@ -25,6 +25,12 @@ sources:
   - id: api-configuration
     resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
     title: Local API listener configuration
+  - id: repository-actor-configuration
+    resource: ../../src/Cylon.Api/RepositoryLocalActorConfiguration.cs
+    title: Repository-local browser actor selection
+  - id: actor-selection-endpoint
+    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
+    title: Browser actor selection API
   - id: api-control-endpoints
     resource: ../../src/Cylon.Api/LocalApiControlEndpoints.cs
     title: Optional local API lifecycle endpoints
@@ -50,6 +56,8 @@ Git lists the worktrees, and the first listed path supplies the main checkout.
 The CLI checks tracked `.cylon` paths in existing worktrees before initialization.
 
 The database path is `.cylon/work-items.sqlite` in the main checkout.
+The repository configuration path is `.cylon/config.json` in the main checkout.
+Linked worktrees share both paths through Git's main-checkout discovery.
 The CLI resolves the main checkout's local `info/exclude` path through Git.
 It preserves existing exclude rules and adds `/.cylon/`.
 Git checks confirm that the database and SQLite sidecars are ignored.
@@ -58,7 +66,12 @@ Git checks confirm that the database and SQLite sidecars are ignored.
 The initializer preserves existing data and upgrades supported schema versions.
 It rejects invalid or unsupported schemas without replacing the database.
 
+`init` creates the reserved default Human through the application command pipeline.
+Repeated initialization reuses that reserved Human and does not change browser selection.
+
 `start` resolves the same database path from linked worktrees.
+It passes the main checkout's repository configuration path to the API.
+It initializes the database without provisioning the default Human.
 It serializes starts with an exclusive `.cylon/api-start.lock` file.
 It launches the API companion from the CLI output directory.
 The API listens on an OS-assigned IPv4 loopback port.
@@ -78,6 +91,15 @@ It removes stale state only after the process exits or its start time changes.
 It retains state and refuses another API when a live process fails health.
 The control token protects lifecycle routes only.
 It does not authenticate work-item API callers.
+
+The API reads `browserActorId` from `.cylon/config.json` during startup.
+An explicit `Cylon:Api:BrowserActorId` configuration value takes precedence.
+The unselected browser fallback ID is `11111111-1111-4111-8111-111111111111`.
+It is reserved for non-human audit attribution.
+It does not represent a provisioned Human or authenticate callers.
+The API derives a missing repository config path from the configured database directory.
+Standalone launches can set an absolute `Cylon:Api:RepositoryConfigPath`.
+The API does not derive this path from its working directory.
 
 `status` requires the shared database to exist and does not initialize it.
 It serializes state reads and stale-state cleanup with the start lock.

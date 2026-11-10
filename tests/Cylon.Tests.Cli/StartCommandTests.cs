@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +10,9 @@ namespace Cylon.Tests.Cli;
 
 public sealed class StartCommandTests
 {
+    private static readonly Guid EffectiveBrowserActorId =
+        Guid.Parse("11111111-1111-4111-8111-111111111111");
+
     [Fact]
     public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
     {
@@ -37,6 +41,96 @@ public sealed class StartCommandTests
         finally
         {
             await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Start_FromLinkedWorktree_UsesSharedBrowserSelectionAfterRestart()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        var linkedWorktree = Path.Combine(testDirectory, "linked");
+        var selectedActorId = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        CreateRepository(repository);
+        try
+        {
+            RunGit(repository, "worktree", "add", "--quiet", linkedWorktree, "--detach");
+            var init = RunCli(repository, command: "init");
+            Assert.Equal(0, init.ExitCode);
+
+            var start = RunCli(linkedWorktree);
+            Assert.Equal(0, start.ExitCode);
+            var address = ReadAddress(start.Output);
+
+            using (var client = new HttpClient())
+            {
+                using var before = await client.GetAsync(new Uri(address, "/api/work-actors/browser"));
+                Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+                using var beforeJson = await JsonDocument.ParseAsync(await before.Content.ReadAsStreamAsync());
+                Assert.Equal(EffectiveBrowserActorId, beforeJson.RootElement.GetProperty("effectiveActorId").GetGuid());
+                Assert.Equal(JsonValueKind.Null, beforeJson.RootElement.GetProperty("browserActorId").ValueKind);
+
+                using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(address, "/api/work-actors/browser"))
+                {
+                    Content = JsonContent.Create(new { actorId = selectedActorId })
+                };
+                request.Headers.Add("X-Cylon-Client", "browser");
+                request.Headers.Add("Origin", address.GetLeftPart(UriPartial.Authority));
+                using var selected = await client.SendAsync(request);
+                using var selectedJson = await JsonDocument.ParseAsync(await selected.Content.ReadAsStreamAsync());
+                Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
+                Assert.True(selectedJson.RootElement.GetProperty("restartRequired").GetBoolean());
+            }
+
+            var stop = RunCli(repository, command: "stop");
+            Assert.Equal(0, stop.ExitCode);
+            var restarted = RunCli(linkedWorktree);
+            Assert.Equal(0, restarted.ExitCode);
+
+            using var restartedClient = new HttpClient();
+            using var after = await restartedClient.GetAsync(
+                new Uri(ReadAddress(restarted.Output), "/api/work-actors/browser"));
+            using var afterJson = await JsonDocument.ParseAsync(await after.Content.ReadAsStreamAsync());
+            Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+            Assert.Equal(selectedActorId, afterJson.RootElement.GetProperty("browserActorId").GetGuid());
+            Assert.Equal(selectedActorId, afterJson.RootElement.GetProperty("effectiveActorId").GetGuid());
+            Assert.False(afterJson.RootElement.GetProperty("restartRequired").GetBoolean());
+        }
+        finally
+        {
+            RunCli(repository, command: "stop");
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Start_DoesNotProvisionDefaultHuman()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var start = RunCli(repository);
+            Assert.Equal(0, start.ExitCode);
+
+            using var client = new HttpClient();
+            var address = ReadAddress(start.Output);
+            using var openApiResponse = await client.GetAsync(new Uri(address, "/openapi/v1.json"));
+            Assert.Equal(HttpStatusCode.OK, openApiResponse.StatusCode);
+            using var openApi = await JsonDocument.ParseAsync(await openApiResponse.Content.ReadAsStreamAsync());
+            Assert.True(openApi.RootElement.GetProperty("paths")
+                .TryGetProperty("/api/work-actors/{id}", out _));
+
+            using var response = await client.GetAsync(new Uri(address,
+                "/api/work-actors/33333333-3333-4333-8333-333333333333"));
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        finally
+        {
+            RunCli(repository, command: "stop");
             Directory.Delete(testDirectory, recursive: true);
         }
     }
@@ -703,6 +797,17 @@ public sealed class StartCommandTests
 
     private static string GetStatePath(string repository) =>
         Path.Combine(repository, ".cylon", "api-state.json");
+
+    private static Uri ReadAddress(string output)
+    {
+        const string marker = "at '";
+        var start = output.IndexOf(marker, StringComparison.Ordinal);
+        var end = start < 0 ? -1 : output.IndexOf('\'', start + marker.Length);
+        if (start < 0 || end < 0)
+            throw new InvalidOperationException("The CLI did not report an API address.");
+
+        return new Uri(output[(start + marker.Length)..end], UriKind.Absolute);
+    }
 
     private static ApiState ReadState(string repository)
     {

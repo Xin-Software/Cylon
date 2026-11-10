@@ -47,6 +47,28 @@ internal static class PlanEndpointSupport
         var result = await commandBus.SendAsync<TCommand, PlanIdResponse>(command, context.RequestAborted);
         return result.IsSuccessGetValue(out var id)
             ? TypedResults.Ok(new PlanIdApiResponse(id.Id))
-            : ApiProblems.FromError(context, result.Error, "plan");
+            : MutationError(context, result.Error);
     }
+
+    private static IResult MutationError(HttpContext context, Error? error) =>
+        error switch
+        {
+            NotFoundError { ResourceName: var resource }
+                when resource.StartsWith("Configured plan actor ", StringComparison.Ordinal) =>
+                ApiProblems.Create(context, StatusCodes.Status404NotFound,
+                    "configured_actor_missing", "The configured plan actor does not exist.",
+                    "For browser requests, select an active Human at PUT /api/work-actors/browser, then restart the API. "
+                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
+            ValidationError { Message: "The configured plan actor is not a Human." } =>
+                ApiProblems.Create(context, StatusCodes.Status400BadRequest,
+                    "configured_actor_not_human", "The configured plan actor is not a Human.",
+                    "The configured actor is not a Human. Select an active Human at PUT /api/work-actors/browser, then restart the API. "
+                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
+            ValidationError { Message: "The configured plan actor is inactive." } =>
+                ApiProblems.Create(context, StatusCodes.Status400BadRequest,
+                    "configured_actor_inactive", "The configured plan actor is inactive.",
+                    "The configured actor is inactive. Select another active Human at PUT /api/work-actors/browser, then restart the API. "
+                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
+            _ => ApiProblems.FromError(context, error, "plan")
+        };
 }

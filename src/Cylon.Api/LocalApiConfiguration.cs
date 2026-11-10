@@ -69,10 +69,27 @@ internal static class LocalApiConfiguration
             : path;
     }
 
-    public static LocalActorIds GetActors(IConfiguration configuration) =>
-        new(
-            new WorkActorId(GetActorId(configuration["Cylon:Api:BrowserActorId"], DefaultBrowserActorId)),
-            new WorkActorId(GetActorId(configuration["Cylon:Api:AgentActorId"], DefaultAgentActorId)));
+    public static string GetRepositoryConfigPath(IConfiguration configuration)
+    {
+        var path = configuration["Cylon:Api:RepositoryConfigPath"];
+        if (string.IsNullOrWhiteSpace(path))
+            return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(GetDatabasePath(configuration)))!, "config.json");
+        if (!Path.IsPathFullyQualified(path))
+            throw new InvalidOperationException("The repository configuration path must be absolute.");
+
+        return Path.GetFullPath(path);
+    }
+
+    public static LocalActorIds GetActors(IConfiguration configuration)
+    {
+        var browserActorOverride = configuration["Cylon:Api:BrowserActorId"];
+        var browserActorId = browserActorOverride is not null
+            ? GetActorId(browserActorOverride, DefaultBrowserActorId)
+            : RepositoryLocalActorConfiguration.ReadBrowserActorId(GetRepositoryConfigPath(configuration))
+                ?? DefaultBrowserActorId;
+        var agentActorId = GetActorId(configuration["Cylon:Api:AgentActorId"], DefaultAgentActorId);
+        return new LocalActorIds(new WorkActorId(browserActorId), new WorkActorId(agentActorId));
+    }
 
     public static bool IsLoopbackHost(string host)
     {

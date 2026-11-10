@@ -27,7 +27,7 @@ internal static class ApiStarter
         }
 
         using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
-        databasePath = RepositoryInitializer.Initialize(workingDirectory);
+        databasePath = RepositoryInitializer.Initialize(workingDirectory, provisionDefaultHuman: false);
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var existingState = ReadStateIfPresent(statePath);
         if (existingState is not null)
@@ -311,6 +311,8 @@ internal static class ApiStarter
         };
         startInfo.ArgumentList.Add(apiAssembly);
         startInfo.Environment["Cylon__Api__DatabasePath"] = databasePath;
+        startInfo.Environment["Cylon__Api__RepositoryConfigPath"] =
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(databasePath))!, "config.json");
         startInfo.Environment["Cylon__Api__ControlToken"] = controlToken;
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;
         startInfo.Environment["urls"] = "http://127.0.0.1:0";

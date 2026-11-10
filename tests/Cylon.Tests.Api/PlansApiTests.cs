@@ -121,6 +121,65 @@ public sealed class PlansApiTests
     }
 
     [Fact]
+    public async Task Agreement_WhenConfiguredActorIsMissing_ReportsActorSelectionAction()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var id = await CreatePlanAsync(client);
+
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{id}/agreement",
+            """{"expectedRevision":1}""", "\"1\"", "browser");
+        using var response = await client.SendAsync(request);
+
+        using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("configured_actor_missing", problem.RootElement.GetProperty("code").GetString());
+        var detail = problem.RootElement.GetProperty("detail").GetString();
+        Assert.Contains("PUT /api/work-actors/browser", detail);
+        Assert.Contains("restart the API", detail);
+    }
+
+    [Fact]
+    public async Task Agreement_WhenConfiguredActorIsNotHuman_ReportsActorTypeAndCorrection()
+    {
+        var actorId = Guid.Parse("55555555-5555-4555-8555-555555555555");
+        using var factory = new ApiFactory(browserActorId: actorId.ToString("D"));
+        using var client = factory.CreateClient();
+        await AddAgentActorAsync(factory, actorId);
+        var id = await CreatePlanAsync(client);
+
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{id}/agreement",
+            """{"expectedRevision":1}""", "\"1\"", "browser");
+        using var response = await client.SendAsync(request);
+        using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("configured_actor_not_human", problem.RootElement.GetProperty("code").GetString());
+        Assert.Contains("not a Human", problem.RootElement.GetProperty("detail").GetString());
+        Assert.Contains("PUT /api/work-actors/browser", problem.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Agreement_WhenConfiguredActorIsInactive_ReportsActorStatusAndCorrection()
+    {
+        var actorId = Guid.Parse("66666666-6666-4666-8666-666666666666");
+        using var factory = new ApiFactory(browserActorId: actorId.ToString("D"));
+        using var client = factory.CreateClient();
+        await AddInactiveHumanActorAsync(factory, actorId);
+        var id = await CreatePlanAsync(client);
+
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{id}/agreement",
+            """{"expectedRevision":1}""", "\"1\"", "browser");
+        using var response = await client.SendAsync(request);
+        using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("configured_actor_inactive", problem.RootElement.GetProperty("code").GetString());
+        Assert.Contains("inactive", problem.RootElement.GetProperty("detail").GetString());
+        Assert.Contains("PUT /api/work-actors/browser", problem.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task List_ValidatesPagingAndPersistsAcrossHostRestart()
     {
         var path = Path.Combine(AppContext.BaseDirectory, $"plans-{Guid.NewGuid():N}.sqlite");
@@ -185,7 +244,7 @@ public sealed class PlansApiTests
 
         using var response = await client.SendAsync(agree);
 
-        await AssertProblemAsync(response, HttpStatusCode.NotFound, "not_found");
+        await AssertProblemAsync(response, HttpStatusCode.NotFound, "configured_actor_missing");
         var plan = await ReadPlanAsync(client, id);
         Assert.Equal("draft", plan.RootElement.GetProperty("status").GetString());
         Assert.Equal(1, plan.RootElement.GetProperty("version").GetInt32());
@@ -302,6 +361,49 @@ public sealed class PlansApiTests
             Task.FromResult(services.GetRequiredService<IStore<WorkActor, WorkActorId>>().Add(actor)));
         Assert.True(result.IsSuccess);
         Assert.Empty(await services.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
+    private static async Task AddAgentActorAsync(ApiFactory factory, Guid actorId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var profileId = new AgentProfileId(Guid.Parse("77777777-7777-4777-8777-777777777777"));
+        var profile = AgentProfile.New(profileId, "Agent", "Provider", "Model").Value!;
+        var actor = WorkActor.New(new WorkActorId(actorId), WorkActorKind.Agent,
+            "Agent", profileId, 1, true).Value!;
+        var result = await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(_ =>
+        {
+            var profileAdded = services.GetRequiredService<IStore<AgentProfile, AgentProfileId>>().Add(profile);
+            return Task.FromResult(profileAdded.IsSuccess
+                ? services.GetRequiredService<IStore<WorkActor, WorkActorId>>().Add(actor)
+                : profileAdded);
+        });
+        Assert.True(result.IsSuccess);
+    }
+
+    private static async Task AddInactiveHumanActorAsync(ApiFactory factory, Guid actorId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<IStore<WorkActor, WorkActorId>>();
+        var actor = WorkActor.New(new WorkActorId(actorId), WorkActorKind.Human,
+            "Inactive", null, 1, true).Value!;
+        var added = await services.GetRequiredService<IUnitOfWork>()
+            .ExecuteAsync(_ => Task.FromResult(store.Add(actor)));
+        Assert.True(added.IsSuccess);
+
+        var deactivated = await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(async cancellationToken =>
+        {
+            var loaded = await store.LoadAsync(new WorkActorId(actorId), cancellationToken);
+            if (!loaded.IsSuccessGetValue(out var current))
+                return loaded.Error.ToFailureResult<Unit>();
+            var changed = current.Deactivate(new Cylon.Domain.MutationContext(
+                new WorkActorId(BrowserActorId), DateTimeOffset.UtcNow));
+            if (!changed.IsSuccessGetValue(out var deactivation))
+                return changed.Error.ToFailureResult<Unit>();
+            return await store.SaveAsync(deactivation.Item1, cancellationToken);
+        });
+        Assert.True(deactivated.IsSuccess);
     }
 
     private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code)
