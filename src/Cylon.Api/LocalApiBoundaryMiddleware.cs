@@ -41,17 +41,6 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         {
             throw;
         }
-        catch (WorkItemEndpointSupport.InvalidLegacyClientLabelException)
-        {
-            buffer.SetLength(0);
-            buffer.Position = 0;
-            context.Response.StatusCode = 400;
-            await WriteProblemAsync(
-                context,
-                400,
-                "invalid_client",
-                "A valid X-Cylon-Client header is required for audited writes.");
-        }
         catch (BadHttpRequestException)
         {
             buffer.SetLength(0);

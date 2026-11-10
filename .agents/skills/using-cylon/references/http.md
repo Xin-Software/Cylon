@@ -22,19 +22,20 @@ Record identifiers use GUID strings.
 Every unsafe `/api` request requires exactly one `Origin` header that matches the API scheme, host, and effective port.
 Missing Origin returns `400 same_origin_required`.
 Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
-Legacy audited writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-This label selects configured audit attribution; it does not authenticate callers.
-Query-only POST requests do not require the client label.
-The browser actor-selection PUT also does not require the client label.
-Never change the label to impersonate a human.
+Audited writes require a root `attribution` object with a lowercase `human` or `agent` kind.
+The optional `label` describes a caller claim and does not authenticate callers.
+`X-Cylon-Client` is optional and has no effect on attribution or permissions.
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+`GET /api/work-actors/{id}` remains available for legacy actor reads.
 Never send a control token to work, plan, or knowledge routes.
 
 ## Requests
 
-Send the matching `Origin` with every unsafe API request, regardless of its client label.
+Send the matching `Origin` with every unsafe `/api` request.
+Lifecycle control routes use their separate token checks.
 Send `Content-Type: application/json` with every JSON POST, PUT, PATCH, or DELETE request.
-Send the legacy client label only with audited writes.
-Do not send it with query-only POST requests.
+Send caller attribution in each audited write body.
+Do not add attribution to query-only POST requests.
 Send `{}` when an operation requires an empty JSON object.
 Capture the HTTP status, response headers, and body.
 The examples use `curl -i` to expose them.
@@ -65,11 +66,12 @@ Do not expose secret values in reports.
 | Status or condition | Action |
 |---|---|
 | 400 | Inspect validation errors, including stale plan content revisions. |
-| 404 | Check the record, route, or missing configured actor. |
+| 404 | Check the record or route. |
 | 409 | Report the domain conflict; reconcile the requested action. |
 | 412 | Re-read the current detail and reconcile concurrent changes. |
 | 428 | Fetch the detail and supply its quoted ETag. |
 | 415 | Correct the JSON content type and body. |
+| 410 | Treat actor provisioning and browser selection as retired. |
 | Transport error or 5xx | Inspect current records before deciding what happened. |
 
 Never blindly retry a stale write.

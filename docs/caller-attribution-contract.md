@@ -1,8 +1,9 @@
 # Caller attribution wire contract
 
-**Status:** Business writes use caller attribution across plans, work items, executions, reviews, and knowledge. Actor provisioning and selection routes remain pending H6.
+**Status:** Business writes use caller attribution across plans, work items, executions, reviews, and knowledge. H6 retires actor provisioning and browser selection while preserving legacy actor reads.
 
-This document defines the target HTTP contract. It does not describe the live API.
+This document records the agreed HTTP contract and implementation boundary.
+Check the running OpenAPI document for routes and schemas in the deployed build.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
 It does not replace the implementation plan or add an approval step.
 
@@ -427,5 +428,7 @@ They require root caller attribution and do not load a reviewer, actor, or profi
 Review history preserves legacy reviewer IDs and self-review values.
 New reviews return a null legacy reviewer ID and self-review claim.
 Their `reviewAttribution` remains separate from execution start and completion claims.
-Actor provisioning and browser selection remain active until H6 retires those routes.
+Actor provisioning and browser selection return `410 actor_api_retired`.
+`GET /api/work-actors/{id}` remains available for historical actor reads.
+Retired routes do not mutate actor data or repository configuration.
 No other business write family remains outside this caller-attribution migration.

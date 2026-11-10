@@ -33,12 +33,9 @@ curl --silent --show-error --fail-with-body "$CYLON_URL/openapi/v1.json"
 10. Recheck agreement after any content or checklist change.
 11. Report blocked approval instead of implementing unapproved scope.
 
-Agreement requires an existing, configured, active human actor.
-The API does not provision or seed that actor.
-The request cannot choose the actor.
-The human must perform agreement through a supported, correctly configured human workflow.
-An agent must not submit agreement as a human or change the client label.
-If no usable human agreement workflow exists, report that prerequisite as blocked.
+Agreement records a caller-supplied claim and does not verify human identity.
+The user must decide before the agent records agreement when that workflow requires approval.
+An agent must not label its own action as human or claim that Cylon verified a person.
 
 Content changes preserve old agreement fields but advance the content revision.
 Old agreement does not approve the new revision.
@@ -52,8 +49,8 @@ Create a draft:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/plans" \
-  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
-  -d '{"title":"Improve validation","body":"Scope: validate input. Exclusion: storage changes."}'
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
+  -d '{"title":"Improve validation","body":"Scope: validate input. Exclusion: storage changes.","attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
 Creation returns 201, `{"id":"<guid>"}`, and a `Location` header.
@@ -75,9 +72,9 @@ Add a criterion:
 
 ```sh
 curl -i --silent --show-error -X POST "$CYLON_URL/api/plans/$PLAN_ID/checklist" \
-  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -H "If-Match: $PLAN_ETAG" \
-  -d "{\"text\":\"Invalid input has a passing rejection test.\",\"expectedRevision\":$PLAN_REVISION}"
+  -d "{\"text\":\"Invalid input has a passing rejection test.\",\"expectedRevision\":$PLAN_REVISION,\"attribution\":{\"kind\":\"agent\",\"label\":\"copilot\"}}"
 ```
 
 Successful existing-plan mutations return 200 and `{"id":"<guid>"}`.
@@ -85,12 +82,12 @@ Re-read the detail before each subsequent mutation.
 
 | Method and suffix after `/api/plans/{id}` | JSON body |
 |---|---|
-| `PUT /title` | `{"title":"New title","expectedRevision":1}` |
-| `PUT /body` | `{"body":"New scope","expectedRevision":1}` |
-| `PUT /checklist/{itemId}` | `{"text":"New criterion","expectedRevision":1}` |
-| `PUT /checklist/{itemId}/checked` | `{"isChecked":true,"expectedRevision":1}` |
-| `POST /close` | `{"expectedRevision":1}` |
-| `POST /abandon` | `{"expectedRevision":1}` |
+| `PUT /title` | `{"title":"New title","expectedRevision":1,"attribution":{"kind":"agent"}}` |
+| `PUT /body` | `{"body":"New scope","expectedRevision":1,"attribution":{"kind":"agent"}}` |
+| `PUT /checklist/{itemId}` | `{"text":"New criterion","expectedRevision":1,"attribution":{"kind":"agent"}}` |
+| `PUT /checklist/{itemId}/checked` | `{"isChecked":true,"expectedRevision":1,"attribution":{"kind":"agent"}}` |
+| `POST /close` | `{"expectedRevision":1,"attribution":{"kind":"agent"}}` |
+| `POST /abandon` | `{"expectedRevision":1,"attribution":{"kind":"agent"}}` |
 
 Replace example revision `1` with the current revision.
 Use the corresponding fresh ETag for every request.

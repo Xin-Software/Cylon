@@ -37,7 +37,7 @@ Both `/openapi` and `/openapi/v1.json` return the OpenAPI JSON directly with sta
 These routes remain available in Development and Production, including when the CLI starts the API.
 Use the running API address for each path.
 The existing loopback checks and mutation requirements still apply.
-The OpenAPI document describes the work item, plan, and knowledge operations.
+The OpenAPI document describes work-item, plan, knowledge, and legacy actor operations.
 It excludes optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
 These routes retain their runtime behavior.
 
@@ -98,15 +98,12 @@ They use the shared audited-request parser and do not look up reviewers or actor
 Review attribution stays separate from execution start and completion attribution.
 New reviews return null legacy reviewer and self-review fields.
 Review history preserves historical reviewer IDs and self-review claims.
-Query-only POST requests and browser actor selection do not require caller attribution.
+Query-only POST requests do not require caller attribution.
+The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 
-The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
-The default agent actor ID is `22222222-2222-4222-8222-222222222222`.
-Set `Cylon__Api__BrowserActorId` or `Cylon__Api__AgentActorId` to override either value.
-Each configured value must be a nonempty GUID.
-These stable IDs apply only to legacy handlers.
-They do not identify or authenticate a caller.
-The API does not seed actor records for these IDs.
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+They do not mutate actor data or repository configuration.
+`GET /api/work-actors/{id}` remains available for legacy actor reads.
 
 All unsafe API requests require the matching Origin, regardless of caller claim.
 Mutations also require a JSON content type.

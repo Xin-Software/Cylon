@@ -63,57 +63,26 @@ Initialization refuses to replace an inactive or non-human actor at the reserved
 
 The default Human ID is `33333333-3333-4333-8333-333333333333`.
 This ID identifies a local work actor, not an authenticated person.
-The operator must explicitly select a browser actor.
-Initialization does not select one.
+The CLI still provisions this Human during `cylon init`.
+H6 does not change that separate CLI initialization behavior.
 API startup does not create actors.
+Caller-attributed API writes do not require this actor.
 
 Default creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This ID represents non-human initialization activity.
 It has no Human actor record and never represents human approval.
 
-## HTTP provisioning
+## Retired API routes
 
-Send `POST /api/work-actors/humans` with JSON:
+`POST /api/work-actors/humans` returns `410 actor_api_retired`.
+It does not create an actor or an audit event.
 
-```json
-{"displayName":"Operator"}
-```
+`GET /api/work-actors/browser` and `PUT /api/work-actors/browser` return the same retired response.
+They do not read or write browser selection configuration.
 
-The display name must contain a non-whitespace character.
-The endpoint creates an active Human without an agent profile.
-The endpoint returns `201 Created`, `{"id":"<guid>"}`, and a `Location` header.
-The endpoint does not accept a caller-selected actor ID through its request contract.
-Actor storage and its creation audit event commit in one transaction.
-Invalid requests or audit failures do not leave partial actor records.
+Every unsafe API request still requires JSON and one matching `Origin`.
+The API ignores `X-Cylon-Client` and caller identity fields on these retired routes.
 
-Every unsafe `/api` request requires exactly one `Origin` header matching the API scheme, host, and effective port.
-Missing Origin returns `400 same_origin_required`.
-Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
-The audited Human provisioning POST temporarily requires JSON and `X-Cylon-Client: browser` or `agent`.
-The API rejects a missing or unsupported label instead of defaulting to agent.
-The label selects a legacy audit actor and does not authenticate a person.
-The browser selection PUT requires Origin and JSON but does not require `X-Cylon-Client`.
-Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
-This fallback does not select the default Human or record human approval.
-Provisioning does not approve any plan or select the new browser actor.
-Provisioning does not provide generic actor management, deactivation, or agent creation.
-
-Send `GET /api/work-actors/{id}` to inspect an actor.
+`GET /api/work-actors/{id}` remains available for legacy actor inspection.
 The response contains `id`, `kind`, `displayName`, `profileId`, `isActive`, and `version`.
 The endpoint returns `404` when the actor does not exist.
-
-## Retries and unknown outcomes
-
-The provisioning POST has no idempotency guarantee.
-Names are not unique.
-Repeating a successful request creates a different actor, even when the name matches.
-
-Do not automatically retry after a timeout, connection loss, or incomplete response.
-The transaction can commit before the client receives its response.
-If you received an ID or `Location`, use GET to inspect that exact actor.
-Verify that its kind, name, and active state match your intended request.
-Do not identify an actor only by its display name.
-
-If you did not receive an ID, stop and reconcile the repository audit evidence with the operator.
-This API does not provide a name search or an automatic unknown-outcome recovery endpoint.
-Only send another POST after the operator resolves the outcome or explicitly accepts possible duplicate creation.

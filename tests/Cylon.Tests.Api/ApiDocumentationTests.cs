@@ -78,10 +78,10 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
             ("/api/work-items/{id}/decomposition", "post", "200"),
-            ("/api/work-actors/humans", "post", "201"),
+            ("/api/work-actors/humans", "post", "410"),
             ("/api/work-actors/{id}", "get", "200"),
-            ("/api/work-actors/browser", "get", "200"),
-            ("/api/work-actors/browser", "put", "200"),
+            ("/api/work-actors/browser", "get", "410"),
+            ("/api/work-actors/browser", "put", "410"),
             ("/api/plans", "get", "200"),
             ("/api/plans", "post", "201"),
             ("/api/plans/{id}", "get", "200"),
@@ -139,7 +139,18 @@ public sealed class ApiDocumentationTests
                 Assert.Contains("invalid_attribution", description.GetString(), StringComparison.Ordinal);
                 Assert.Contains("legacy_attribution_not_supported", description.GetString(), StringComparison.Ordinal);
             }
-            AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
+            if (successStatus == "410")
+            {
+                AssertProblemSchema(operation, successStatus);
+                Assert.Contains("retired", description.GetString(), StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("actor_api_retired", description.GetString(), StringComparison.Ordinal);
+                Assert.False(operation.TryGetProperty("requestBody", out _),
+                    $"{method} {path} must not describe a retired request schema.");
+            }
+            else
+            {
+                AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
+            }
             if (path == "/api/plans/{id}" && method == "get")
                 AssertPlanAgreementAttributionSchema(root, operation, successStatus);
             if (path == "/api/work-items/{id}/executions" && method == "get")
@@ -165,8 +176,6 @@ public sealed class ApiDocumentationTests
             ("/api/work-items", "post", [
                 ("title", "string", true), ("description", "string", true), ("kind", "string", true),
                 ("attribution", "object", true)]),
-            ("/api/work-actors/humans", "post", [("displayName", "string", true)]),
-            ("/api/work-actors/browser", "put", [("actorId", "string", true)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/unblock", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
@@ -290,7 +299,8 @@ public sealed class ApiDocumentationTests
 
         AssertUnsafeApiHeaders(
             paths, "/api/work-items", "post", requiresIfMatch: false, requiresClientLabel: false);
-        AssertUnsafeApiHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
+        AssertUnsafeApiHeaders(
+            paths, "/api/work-actors/humans", "post", requiresIfMatch: false, requiresClientLabel: false);
         AssertUnsafeApiHeaders(
             paths,
             "/api/work-actors/browser",
@@ -389,10 +399,6 @@ public sealed class ApiDocumentationTests
 
     private static string[] SuccessFields(string path, string method)
     {
-        if (path == "/api/work-actors/humans")
-            return ["id"];
-        if (path == "/api/work-actors/browser")
-            return ["browserActorId", "effectiveActorId", "restartRequired"];
         if (path == "/api/work-actors/{id}")
             return ["id", "kind", "displayName", "profileId", "isActive", "version"];
         if (path == "/api/work-items")

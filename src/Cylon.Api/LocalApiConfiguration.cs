@@ -1,19 +1,11 @@
 using System.Net;
 using System.Net.Sockets;
-using Cylon.Domain.WorkActors;
 using Microsoft.Extensions.Configuration;
 
 namespace Cylon.Api;
 
-internal sealed record LocalActorIds(WorkActorId Browser, WorkActorId Agent);
-
 internal static class LocalApiConfiguration
 {
-    private static readonly Guid DefaultBrowserActorId =
-        Guid.Parse("11111111-1111-4111-8111-111111111111");
-    private static readonly Guid DefaultAgentActorId =
-        Guid.Parse("22222222-2222-4222-8222-222222222222");
-
     public static int[] GetPorts(IConfiguration configuration)
     {
         if (configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
@@ -69,28 +61,6 @@ internal static class LocalApiConfiguration
             : path;
     }
 
-    public static string GetRepositoryConfigPath(IConfiguration configuration)
-    {
-        var path = configuration["Cylon:Api:RepositoryConfigPath"];
-        if (string.IsNullOrWhiteSpace(path))
-            return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(GetDatabasePath(configuration)))!, "config.json");
-        if (!Path.IsPathFullyQualified(path))
-            throw new InvalidOperationException("The repository configuration path must be absolute.");
-
-        return Path.GetFullPath(path);
-    }
-
-    public static LocalActorIds GetActors(IConfiguration configuration)
-    {
-        var browserActorOverride = configuration["Cylon:Api:BrowserActorId"];
-        var browserActorId = browserActorOverride is not null
-            ? GetActorId(browserActorOverride, DefaultBrowserActorId)
-            : RepositoryLocalActorConfiguration.ReadBrowserActorId(GetRepositoryConfigPath(configuration))
-                ?? DefaultBrowserActorId;
-        var agentActorId = GetActorId(configuration["Cylon:Api:AgentActorId"], DefaultAgentActorId);
-        return new LocalActorIds(new WorkActorId(browserActorId), new WorkActorId(agentActorId));
-    }
-
     public static bool IsLoopbackHost(string host)
     {
         if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
@@ -103,15 +73,4 @@ internal static class LocalApiConfiguration
         IPAddress.TryParse(host, out var address)
         && address.AddressFamily == AddressFamily.InterNetwork
         && IPAddress.IsLoopback(address);
-
-    private static Guid GetActorId(string? configuredValue, Guid defaultValue)
-    {
-        if (configuredValue is null)
-            return defaultValue;
-
-        if (!Guid.TryParse(configuredValue, out var actorId) || actorId == Guid.Empty)
-            throw new InvalidOperationException("Configured local actor IDs must be nonempty GUIDs.");
-
-        return actorId;
-    }
 }

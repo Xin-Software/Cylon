@@ -85,16 +85,16 @@ Inspect evidence paths and incomplete-result flags.
 Choose either repository-file maintenance or API concept maintenance for the affected content.
 Do not silently overwrite one representation with the other.
 Use imports only with permission to refresh the configured repository bundle.
-`POST /api/knowledge/imports` takes `{}` and returns import counts plus `snapshot`.
+`POST /api/knowledge/imports` requires root caller attribution and returns import counts plus `snapshot`.
 Imports read the server's configured bundle, not arbitrary client paths.
 Do not assume another worktree's edited files are the server's import source.
 Approved Markdown projections remain read-only through concept writes.
 
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft"}` |
-| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft"}` |
-| `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation"}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
 
 Creation returns 201; updates and moves return 200.
 Each returns `id`, `reference`, `revision`, `contentHash`, and a quoted revision ETag.
