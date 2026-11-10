@@ -18,8 +18,8 @@ public sealed record GetWorkExecutionHistoryQuery(Guid WorkItemId) : IQuery<Work
 public sealed record WorkExecutionReadModel(
     Guid Id,
     Guid WorkItemId,
-    Guid ExecutorId,
-    Cylon.Application.Contracts.WorkActors.WorkActorKind ExecutorKind,
+    Guid? ExecutorId,
+    Cylon.Application.Contracts.WorkActors.WorkActorKind? ExecutorKind,
     int AttemptNumber,
     string? Provider,
     string? Model,

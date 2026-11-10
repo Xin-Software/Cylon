@@ -35,6 +35,9 @@ sources:
   - id: history
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkExecutionReader.cs
     title: Ordered persisted execution history
+  - id: schema
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
+    title: Execution schema migration
 ---
 
 # State
@@ -97,11 +100,10 @@ The item retains its current execution ID until a review records and clears the 
 Legacy overloads still accept an executor and legacy mutation context.
 They retain legacy activity, context matching, and completion ownership checks until application handlers migrate.
 They share the same lifecycle and dependency implementation with caller operations.
-Existing application handlers, execution persistence, and review consumers still require these legacy interfaces.
-Caller-only attempts must not reach those consumers before their migration.
-Legacy execution storage does not restore caller claims.
-Caller starts and caller completions require the later execution persistence migration.
-This domain change does not enable caller attribution through the live execution HTTP routes.
+Existing application handlers and review consumers still require these legacy interfaces.
+SQLite execution storage now persists caller start and completion claims.
+Caller-only attempts leave legacy executor fields null.
+Application handlers, review consumers, and live execution routes still require later migrations.
 
 # Atomicity and versions
 
@@ -177,6 +179,12 @@ Start and completion publish execution and item events within that transaction.
 Direct store writes do not create audit records automatically.
 Review commands use the same transaction boundary and preserve immutable review records.
 Execution history returns persisted attempts ordered by attempt number.
+Schema version 8 makes `work_executions.executor_id` nullable and removes its actor foreign key.[^schema]
+The work-item foreign key and unique item-attempt index remain.
+The migration preserves historical IDs, payloads, metadata, reviews, and plan revisions.
+Caller-only execution snapshots persist separate start and completion attribution.
+Legacy payloads without attribution data retain their explicit legacy projection.
+Store and history hydration do not read actor or profile records.
 
 [^exec]: WorkExecution.cs
 [^operations]: WorkExecutionOperations.cs
@@ -185,4 +193,5 @@ Execution history returns persisted attempts ordered by attempt number.
 [^hydration]: WorkExecutionHydrationTests.cs
 [^caller-tests]: CallerExecutionTests.cs
 [^persistence]: SqliteWorkExecutionStore.cs
+[^schema]: SqliteDatabase.cs
 [^integration]: ExecutionCommandTests.cs

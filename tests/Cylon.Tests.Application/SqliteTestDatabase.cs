@@ -41,6 +41,51 @@ internal sealed class SqliteTestDatabase : IDisposable
         transaction.Commit();
     }
 
+    public void RestoreLegacyExecutionSchema()
+    {
+        using var connection = new SqliteConnection($"Data Source={Path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys = OFF";
+        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DROP TRIGGER executions_no_completed_update;
+            DROP TRIGGER executions_no_delete;
+            DROP TRIGGER executions_no_replace;
+            CREATE TABLE work_executions_legacy_copy AS
+                SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                FROM work_executions;
+            DROP TABLE work_executions;
+            CREATE TABLE work_executions (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                executor_id TEXT NOT NULL REFERENCES work_actors(id),
+                attempt_number INTEGER NOT NULL,
+                completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                payload TEXT NOT NULL,
+                UNIQUE (work_item_id, attempt_number)
+            );
+            INSERT INTO work_executions
+                SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                FROM work_executions_legacy_copy;
+            DROP TABLE work_executions_legacy_copy;
+            CREATE TRIGGER executions_no_completed_update BEFORE UPDATE ON work_executions
+            WHEN OLD.completed = 1
+            BEGIN SELECT RAISE(ABORT, 'Completed executions are immutable'); END;
+            CREATE TRIGGER executions_no_delete BEFORE DELETE ON work_executions
+            BEGIN SELECT RAISE(ABORT, 'Executions cannot be deleted'); END;
+            CREATE TRIGGER executions_no_replace BEFORE INSERT ON work_executions
+            WHEN EXISTS (SELECT 1 FROM work_executions WHERE id = NEW.id
+                OR (work_item_id = NEW.work_item_id AND attempt_number = NEW.attempt_number))
+            BEGIN SELECT RAISE(ABORT, 'Executions cannot be replaced'); END;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     public void Dispose()
     {
         foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })
