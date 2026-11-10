@@ -170,7 +170,8 @@ public class WorkExecutionTests
         Assert.True(item.CompleteExecution(execution, actor, outcome, "Changed", completionContext).IsFailure);
         Assert.Equal(outcome, execution.Outcome);
         Assert.Equal("Attempt summary", execution.Summary);
-        Assert.True(execution.PrepareCompletion(outcome, "Changed", completionContext.Now).IsFailure);
+        Assert.True(execution.PrepareCompletion(outcome, "Changed", completionContext.Now,
+            CallerAttribution.UnknownLegacy()).IsFailure);
         Assert.Equal("Attempt summary", completed.Summary);
     }
 

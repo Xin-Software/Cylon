@@ -20,6 +20,9 @@ sources:
   - id: hydration
     resource: ../../tests/Cylon.Tests.Domain/WorkExecutions/WorkExecutionHydrationTests.cs
     title: WorkExecutionHydrationTests.cs
+  - id: caller-tests
+    resource: ../../tests/Cylon.Tests.Domain/WorkExecutions/CallerExecutionTests.cs
+    title: CallerExecutionTests.cs
   - id: persistence
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkExecutionStore.cs
     title: SqliteWorkExecutionStore.cs
@@ -36,15 +39,22 @@ sources:
 
 # State
 
-`WorkExecution` is a separate aggregate with `WorkExecutionId`, `WorkItemId`, and `ExecutorId` links.[^exec]
+`WorkExecution` is a separate aggregate with `WorkExecutionId` and `WorkItemId` links.[^exec]
 The ID wrappers require nonempty GUIDs.
-The execution preserves `ExecutorKind`, `AttemptNumber`, `StartedAt`, `Provider`, and `Model` after creation.
+The execution preserves `StartAttribution`, `AttemptNumber`, `StartedAt`, `Provider`, and `Model` after creation.
+`CompletionAttribution` records a separate action and never replaces `StartAttribution`.[^caller-tests]
+Caller claims do not identify or authenticate an executor.
+`LegacyExecutorId` and `LegacyExecutorKind` preserve stored historical values.
+Caller-only attempts leave both legacy fields null.
+The old nonnullable `ExecutorId` and `ExecutorKind` accessors support legacy consumers only.
+They throw when their corresponding legacy field is absent.
+Aggregate JSON preserves the historical `ExecutorId` and `ExecutorKind` field names.
 Agent attempts require actual, nonempty provider and model snapshots.
 Human attempts require null provider and model values.
 Profile defaults cannot replace actual attempt metadata.
 
-Open executions have null `CompletedAt`, `Outcome`, and `Summary`.
-Completed executions require these three values together.
+Open executions have null `CompletedAt`, `Outcome`, `Summary`, and `CompletionAttribution`.
+Completed executions require these four values together.
 The summary must contain non-whitespace text.
 The outcome must be `Succeeded = 10`, `Failed = 20`, or `Abandoned = 30`.
 The completion time cannot precede the start.
@@ -57,12 +67,13 @@ The execution exposes no public mutation setters.
 Both methods return `Result<(WorkItem, WorkExecution, Event[])>`.
 
 ```csharp
-item.StartExecution(executor, dependencies, provider, model, context);
-item.CompleteExecution(execution, executor, outcome, summary, context);
+item.StartExecution(dependencies, provider, model, context);
+item.CompleteExecution(execution, outcome, summary, completionContext);
 ```
 
-Start requires `Ready` or `Rejected`, an active executor, and no current execution.
-The executor ID must match `MutationContext.ActorId`.
+Caller operations require `MutationContext.ForCaller(attribution, now)`.
+Start requires `Ready` or `Rejected` and no current execution.
+Neither caller operation loads or checks an actor or profile.
 Supply every declared dependency exactly once.
 The supplied dependencies must all be `Done`.
 Every supplied dependency must have the same optional plan ID as the work item.
@@ -71,9 +82,8 @@ Dependencies can belong to other trees.
 The operation increments `AttemptCount` and stores `CurrentExecutionId`.
 The item moves to `InProgress`.
 
-Completion requires the actual owning executor and a matching mutation context.
-The executor kind must match the recorded kind.
-Deactivation prevents new attempts but does not prevent the owner from settling an existing attempt.
+Any caller can complete the current execution, including a pending legacy execution.
+The completing caller can differ from the starting caller in kind and label.
 The item must remain `InProgress`.
 The execution ID, item ID, and attempt number must match the item's current attempt.
 Every outcome moves the item to `AwaitingReview`.
@@ -81,6 +91,17 @@ Every outcome moves the item to `AwaitingReview`.
 No retry can start before review clears that reference.
 Review operations record a separate immutable WorkReview aggregate.
 The item retains its current execution ID until a review records and clears the pending reference.
+
+# Partial rollout compatibility
+
+Legacy overloads still accept an executor and legacy mutation context.
+They retain legacy activity, context matching, and completion ownership checks until application handlers migrate.
+They share the same lifecycle and dependency implementation with caller operations.
+Existing application handlers, execution persistence, and review consumers still require these legacy interfaces.
+Caller-only attempts must not reach those consumers before their migration.
+Legacy execution storage does not restore caller claims.
+Caller starts and caller completions require the later execution persistence migration.
+This domain change does not enable caller attribution through the live execution HTTP routes.
 
 # Atomicity and versions
 
@@ -90,7 +111,8 @@ Start validates the new execution before it changes the item.
 Expected failures return no aggregates or events.
 These guarantees cover synchronous domain operations, not database transactions.
 The application must persist both aggregates and their events within one transaction.
-It must also protect dependency reads and executor activity against concurrent changes.
+It must also protect dependency reads against concurrent changes.
+Legacy application handlers must still protect executor activity.
 
 Both aggregates increase their version only once per loaded instance.
 Hydrated executions increase their stored version on completion.
@@ -101,9 +123,10 @@ Operation times cannot precede the item's latest update or the execution's start
 
 Start returns `WorkExecutionStarted`, then `WorkItemExecutionStarted`.[^events]
 Completion returns `WorkExecutionCompleted`, then `WorkItemExecutionCompleted`.
-Each event records its aggregate identity, actor, version, and occurrence time.
-Execution events preserve item and executor links, executor kind, attempt number, and actual agent metadata.
+Each event records its aggregate identity, action attribution or legacy actor, version, and occurrence time.
+Execution events preserve item links, nullable historical executor fields, start attribution, attempt number, and actual agent metadata.
 Completion events also preserve the start time, completion time, outcome, and summary.
+`WorkExecutionCompleted` preserves separate completion attribution.
 Item events preserve the execution link, executor link, attempt number, and lifecycle transition.
 Item completion events also preserve the outcome and summary.
 The event properties contain immutable scalar snapshots, not aggregate references.
@@ -113,11 +136,19 @@ The event properties contain immutable scalar snapshots, not aggregate reference
 `WorkExecution.New` accepts the complete stored state.[^hydration]
 
 ```csharp
+WorkExecution.New(id, workItemId, startAttribution, attemptNumber,
+    provider, model, version, startedAt, completedAt, outcome, summary, completionAttribution);
+
 WorkExecution.New(id, workItemId, executorId, executorKind, attemptNumber,
     provider, model, version, startedAt, completedAt, outcome, summary);
 ```
 
-It validates identities, defined enums, actor metadata, positive attempts, nonnegative versions, and consistent completion metadata.
+The attribution overload also accepts optional legacy executor fields for historical hydration.
+It validates identities, defined enums, attempt metadata, positive attempts, nonnegative versions, and consistent completion metadata.
+Stored legacy fields require legacy start attribution with the same known role.
+The legacy overload projects the stored executor kind with `source: legacy` and a null label.
+It projects historical completion attribution as unknown legacy attribution.
+It does not look up actors or derive labels.
 It does not emit events.
 Use the start operation to create new attempts.
 
@@ -152,5 +183,6 @@ Execution history returns persisted attempts ordered by attempt number.
 [^events]: WorkExecutionEvents.cs
 [^tests]: WorkExecutionTests.cs
 [^hydration]: WorkExecutionHydrationTests.cs
+[^caller-tests]: CallerExecutionTests.cs
 [^persistence]: SqliteWorkExecutionStore.cs
 [^integration]: ExecutionCommandTests.cs

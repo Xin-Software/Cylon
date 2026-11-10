@@ -69,13 +69,13 @@ public sealed record WorkItemExecutionStarted : WorkDomainEvent
         : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         ExecutionId = execution.Id;
-        ExecutorId = execution.ExecutorId;
+        ExecutorId = execution.LegacyExecutorId;
         AttemptNumber = execution.AttemptNumber;
         OldStatus = oldStatus;
     }
 
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
+    public WorkActorId? ExecutorId { get; }
     public int AttemptNumber { get; }
     public WorkItemStatus OldStatus { get; }
     public WorkItemStatus NewStatus => WorkItemStatus.InProgress;
@@ -87,14 +87,14 @@ public sealed record WorkItemExecutionCompleted : WorkDomainEvent
         : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         ExecutionId = execution.Id;
-        ExecutorId = execution.ExecutorId;
+        ExecutorId = execution.LegacyExecutorId;
         AttemptNumber = execution.AttemptNumber;
         Outcome = execution.Outcome!.Value;
         Summary = execution.Summary!;
     }
 
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
+    public WorkActorId? ExecutorId { get; }
     public int AttemptNumber { get; }
     public WorkExecutionOutcome Outcome { get; }
     public string Summary { get; }
