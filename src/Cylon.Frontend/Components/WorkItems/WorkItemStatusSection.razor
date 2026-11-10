@@ -5,45 +5,39 @@
           Class="status-accent"
           Style="@($"--status-accent:{AccentColor(Status)}")">
     <MudStack Spacing="1" Class="pa-4">
-        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-            <MudText Typo="Typo.h6" Class="page-heading">@StatusLabel(Status)</MudText>
-            <MudChip T="string" Size="Size.Small" Color="@StatusColor(Status)" Variant="Variant.Outlined">
-                @Items.Count
-            </MudChip>
-        </MudStack>
+        <h2 class="work-item-section-heading">
+            <button type="button"
+                    class="work-item-section-toggle"
+                    aria-controls="@($"work-items-{Status}")"
+                    aria-expanded="@Expanded.ToString().ToLowerInvariant()"
+                    @onclick="ToggleAsync">
+                <MudIcon Icon="@(Expanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)"
+                         aria-hidden="true" />
+                <span class="page-heading">@StatusLabel(Status)</span>
+                <span class="work-item-section-count">@Items.Count</span>
+            </button>
+        </h2>
 
-        @if (Items.Count == 0)
-        {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">No work items in this status.</MudText>
-        }
-        else
-        {
-            <MudStack Spacing="1">
-                @foreach (var item in Items)
-                {
-                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
-                        <MudButton FullWidth="true"
-                                   Variant="Variant.Text"
-                                   Color="Color.Inherit"
-                                   OnClick="@(() => SelectAsync(item))"
-                                   aria-expanded="@IsSelected(item)"
-                                   aria-haspopup="dialog"
-                                   aria-label="@($"Show details for {item.Title}")">
-                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="w-100">
-                                <MudStack AlignItems="AlignItems.Start" Spacing="0">
-                                    <MudText Typo="Typo.subtitle1">@item.Title</MudText>
-                                    <MudText Typo="Typo.caption" Class="technical-value">@item.Id</MudText>
-                                </MudStack>
-                                <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
-                                    @KindLabel(item.Kind)
-                                </MudChip>
-                            </MudStack>
-                        </MudButton>
-
-                    </MudPaper>
-                }
-            </MudStack>
-        }
+        <div id="@($"work-items-{Status}")" hidden="@(!Expanded)">
+            @if (Expanded)
+            {
+                <MudStack Spacing="1">
+                    @foreach (var item in Items)
+                    {
+                        <button @key="item.Id"
+                                type="button"
+                                class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
+                                @onclick="@(() => SelectAsync(item))"
+                                aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
+                                aria-haspopup="dialog"
+                                aria-label="@($"Show details for {item.Title}")">
+                            <span class="work-item-card-title">@item.Title</span>
+                            <span class="work-item-card-kind">@KindLabel(item.Kind)</span>
+                        </button>
+                    }
+                </MudStack>
+            }
+        </div>
     </MudStack>
 </MudPaper>
 
@@ -55,6 +49,12 @@
     public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
 
     [Parameter]
+    public bool Expanded { get; set; } = true;
+
+    [Parameter]
+    public EventCallback OnToggle { get; set; }
+
+    [Parameter]
     public Guid? SelectedItemId { get; set; }
 
     [Parameter]
@@ -64,6 +64,8 @@
 
     private Task SelectAsync(WorkItemReadModel item) => OnItemSelected.InvokeAsync(item);
 
+    private Task ToggleAsync() => OnToggle.InvokeAsync();
+
     private static string StatusLabel(WorkItemStatus status) => status switch
     {
         WorkItemStatus.InProgress => "In progress",
@@ -72,15 +74,6 @@
     };
 
     private static string KindLabel(WorkItemKind kind) => kind.ToString();
-
-    private static Color StatusColor(WorkItemStatus status) => status switch
-    {
-        WorkItemStatus.InProgress => Color.Primary,
-        WorkItemStatus.Blocked or WorkItemStatus.Rejected => Color.Warning,
-        WorkItemStatus.Done => Color.Success,
-        WorkItemStatus.Cancelled => Color.Default,
-        _ => Color.Info
-    };
 
     private static string AccentColor(WorkItemStatus status) => status switch
     {
