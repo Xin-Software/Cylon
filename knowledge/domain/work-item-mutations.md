@@ -22,6 +22,9 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.cs
     title: WorkItemMutationTests.cs
+  - id: caller-tests
+    resource: ../../tests/Cylon.Tests.Domain/WorkItems/CallerWorkItemMutationTests.cs
+    title: CallerWorkItemMutationTests.cs
   - id: lifecycle-tests
     resource: ../../tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.cs
     title: WorkItemLifecycleTests.cs
@@ -139,9 +142,10 @@ The tests confirm these rules:[^tests]
 * Terminal items reject edits before materializing sequences, including null inputs.
 * State-changing mutations set `UpdatedAt` from the supplied context.
 * Lifecycle intent methods enforce their allowed transitions, reasons, and terminal immutability.
-* Caller contexts record human or agent claims on ordinary work-item events without an actor ID.
+* Caller contexts record human or agent claims on ordinary work-item events without an actor ID.[^caller-tests]
 
 [^mutations]: WorkItemMutations.cs
 [^events]: WorkItemEvents.cs
 [^tests]: WorkItemMutationTests.cs
+[^caller-tests]: CallerWorkItemMutationTests.cs
 [^lifecycle-tests]: WorkItemLifecycleTests.cs

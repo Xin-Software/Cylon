@@ -17,6 +17,9 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkItems/WorkItemDecompositionTests.cs
     title: WorkItemDecompositionTests.cs
+  - id: caller-tests
+    resource: ../../tests/Cylon.Tests.Domain/WorkItems/CallerWorkItemMutationTests.cs
+    title: CallerWorkItemMutationTests.cs
   - id: review-tests
     resource: ../../tests/Cylon.Tests.Domain/WorkReviews/WorkReviewOperationsTests.cs
     title: WorkReviewOperationsTests.cs
@@ -38,7 +41,9 @@ It validates all new states and graphs before it changes the parent.
 
 `WorkItemDecomposed` records parent identity, content, status, and immutable child creation snapshots.
 The operation returns that event before the separate child creation events.
-All events use the same caller attribution or legacy actor and operation time.
+All events use the same caller attribution or legacy actor and operation time.[^tests][^caller-tests]
+
+Caller-attributed decomposition records attribution on the parent and child events.[^caller-tests]
 
 # Hierarchy contract
 
@@ -81,3 +86,6 @@ It preserves public content and normal decomposition guards.
 See [work review](work-review.md) and [failure recovery](../../docs/work-recovery.md).
 
 See [human documentation](../../docs/work-item-decomposition.md) for usage and transaction requirements.
+
+[^caller-tests]: CallerWorkItemMutationTests.cs
+[^tests]: WorkItemDecompositionTests.cs
