@@ -77,6 +77,7 @@ This makes published `index.html` reference fingerprinted `_framework` files.
 The API host maps unknown `/api` paths to JSON 404 responses before the frontend fallback.
 The loopback host check runs before static assets pass through without response buffering.
 The shell uses one dark `MudTheme` for palette and typography.
+The app bar and SVG favicon use `wwwroot/images/icon.svg`; the app bar image has the accessible name `Cylon`.
 The header replaces the left drawer with accessible Plans, Work Items, and Knowledge icon links.
 Links provide tooltips and `aria-current` page state.
 `WorkItemsNavLink` also recognizes the root route as Work Items.
@@ -84,17 +85,19 @@ Links provide tooltips and `aria-current` page state.
 # Work Items
 
 The Work Items page filters status and kind through `/api/work-items`.
-The typed client requests every API page before the board displays results.
+The typed client requests every API page for work items and plans before the board displays results.
 Only the latest status or kind filter request can update results, errors, or loading state.
-The board groups items by status in the domain's lifecycle order.
+The board resolves plan titles and groups items under their plans, with unplanned items under `No plan`.
+Each plan group contains lifecycle sections in the domain's status order.
 Only statuses with matching items render sections.
 Zero matches show one page-level message while filters and totals remain visible.
+Plan data failures show an error instead of treating linked items as unplanned.
 Native section buttons expose `aria-expanded` and `aria-controls`, with labels and counts visible when collapsed.
 Done and Cancelled start collapsed; nonterminal sections start expanded.
-The page owns collapse choices, so filters and data refresh cannot reset recreated sections.
+The page owns collapse choices per plan and status, so filters and data refresh cannot reset recreated sections.
 Choices remain when a section disappears and returns during the current page session.
 Navigation away or browser reload resets these choices.
-Cards use native buttons with wrapping titles, secondary kind labels, and theme-based hover, selection, and focus states.
+Cards use native buttons with wrapping titles, plan-title subtitles, secondary kind labels, and theme-based hover, selection, and focus states.
 Cards omit full identifiers; details retain them.
 Selecting an item opens its complete existing details in a large right-side native dialog.
 `WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.

@@ -113,6 +113,15 @@ public sealed class InitCommandTests
         {
             RunGit(repository, "worktree", "add", "--quiet", worktree, "--detach");
             var first = RunCli(repository);
+            var configPath = Path.Combine(repository, ".cylon", "config.json");
+            using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(configPath)))
+            {
+                Assert.Equal(EnsureDefaultHumanHandler.DefaultHumanActorId,
+                    config.RootElement.GetProperty("browserActorId").GetGuid());
+            }
+
+            var selectedActorId = Guid.NewGuid();
+            File.WriteAllText(configPath, $$"""{"browserActorId":"{{selectedActorId:D}}"}""");
             var second = RunCli(worktree);
             var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
             using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
@@ -140,7 +149,8 @@ public sealed class InitCommandTests
             Assert.Equal(EnsureDefaultHumanHandler.BootstrapAuditActorId.ToString(), auditActor);
             query.CommandText = "SELECT COUNT(*) FROM audit_entries";
             Assert.Equal(1L, query.ExecuteScalar());
-            Assert.False(File.Exists(Path.Combine(repository, ".cylon", "config.json")));
+            using var updatedConfig = System.Text.Json.JsonDocument.Parse(File.ReadAllText(configPath));
+            Assert.Equal(selectedActorId, updatedConfig.RootElement.GetProperty("browserActorId").GetGuid());
         }
         finally
         {

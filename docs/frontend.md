@@ -10,18 +10,20 @@ Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
 The Work Items board filters by status and kind.
-It loads every matching API page and shows the returned totals.
-The board shows only lifecycle sections with matching items.
+It loads every matching work item and plan API page before it shows results.
+The board groups items by plan and shows unplanned items under `No plan`.
+Each plan group contains only lifecycle sections with matching items.
 Each section header shows its status and matching count.
 Use the header button to expand or collapse that section.
 The button supports Enter and Space.
 Done and Cancelled start collapsed.
 All other populated sections start expanded.
-Section choices remain during filters and data refresh on the current page.
+Section choices remain per plan and status during filters and data refresh on the current page.
 Leaving the page or reloading the browser resets these choices.
 An empty repository or a filter without matches shows one page-level message.
+Plan data errors show an error and retry control instead of placing linked items under `No plan`.
 
-Cards emphasize titles and show kind labels as secondary text.
+Cards emphasize titles and show plan titles and kind labels as secondary text.
 Long titles wrap within the card.
 Cards show hover, selection, and keyboard focus states.
 Full identifiers remain in the details panel.

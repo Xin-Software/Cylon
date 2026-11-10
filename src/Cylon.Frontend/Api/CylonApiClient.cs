@@ -58,6 +58,19 @@ public sealed class CylonApiClient(HttpClient httpClient)
         return GetAsync<ApiPage<PlanReadModel>>($"api/plans?{string.Join("&", query)}", cancellationToken);
     }
 
+    public async Task<ApiPage<PlanReadModel>> ListAllPlansAsync(CancellationToken cancellationToken = default)
+    {
+        var firstPage = await ListPlansAsync(null, 1, PageSize, cancellationToken);
+        var plans = new List<PlanReadModel>(firstPage.Items);
+        for (var page = 2; page <= firstPage.TotalPages; page++)
+        {
+            var nextPage = await ListPlansAsync(null, page, PageSize, cancellationToken);
+            plans.AddRange(nextPage.Items);
+        }
+
+        return firstPage with { Items = plans };
+    }
+
     public Task<Versioned<WorkItemReadModel>> GetWorkItemAsync(
         Guid id,
         CancellationToken cancellationToken = default) =>

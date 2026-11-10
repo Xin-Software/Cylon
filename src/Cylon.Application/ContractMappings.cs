@@ -44,7 +44,8 @@ public static class ContractMappings
             item.CreatedAt,
             item.UpdatedAt,
             item.CurrentExecutionId?.Value,
-            item.AttemptCount);
+            item.AttemptCount,
+            item.PlanId?.Value);
 
     public static DomainWorkItemStatus ToDomain(this ContractWorkItemStatus value) => (DomainWorkItemStatus)value;
 

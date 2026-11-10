@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Pages;
@@ -33,6 +34,107 @@ public sealed class WorkItemsTests
         Assert.True(html.IndexOf(">Blocked<", StringComparison.Ordinal) < html.IndexOf(">Done<", StringComparison.Ordinal));
         Assert.Contains("3 MATCHING", html);
         Assert.Contains("3 TOTAL", html);
+    }
+
+    [Fact]
+    public async Task Board_GroupsByPlanAndShowsPlanSubtitlesIncludingNoPlan()
+    {
+        var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([
+                Item(WorkItemStatus.Backlog, planId, "Planned backlog"),
+                Item(WorkItemStatus.Ready, planId, "Planned ready"),
+                Item(WorkItemStatus.Backlog, null, "Unplanned backlog"),
+                Item(WorkItemStatus.Done, planId, "Planned done")
+            ])),
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Alpha plan")])));
+
+        var html = await board.RenderAsync();
+
+        var planHeading = html.IndexOf("work-item-plan-heading", StringComparison.Ordinal);
+        var backlog = html.IndexOf($"aria-controls=\"{SectionId(planId, WorkItemStatus.Backlog)}\"", StringComparison.Ordinal);
+        var ready = html.IndexOf($"aria-controls=\"{SectionId(planId, WorkItemStatus.Ready)}\"", StringComparison.Ordinal);
+        var noPlanHeading = html.IndexOf("work-item-plan-heading", planHeading + 1, StringComparison.Ordinal);
+        Assert.True(
+            planHeading >= 0 && planHeading < backlog && backlog < ready && ready < noPlanHeading,
+            $"Plan heading {planHeading}, backlog {backlog}, ready {ready}, no-plan heading {noPlanHeading}.");
+        Assert.Contains("work-item-card-plan\">Alpha plan</span>", html);
+        Assert.Contains("work-item-card-plan\">No plan</span>", html);
+        Assert.Contains($"work-items-{planId:N}-Done", html);
+        Assert.Contains("Unplanned backlog", html);
+        Assert.Contains("work-items-11111111111141118111111111111111-Backlog", html);
+        Assert.Contains("work-items-unplanned-Backlog", html);
+        Assert.Contains("4 MATCHING", html);
+    }
+
+    [Fact]
+    public async Task Sections_TerminalChoicesRemainIndependentWithinPlanGroups()
+    {
+        var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([
+                Item(WorkItemStatus.Done, firstPlan, "First done"),
+                Item(WorkItemStatus.Done, secondPlan, "Second done")
+            ])),
+            _ => Task.FromResult(PlansResponse([Plan(firstPlan, "First"), Plan(secondPlan, "Second")])));
+        var html = await board.RenderAsync();
+
+        AssertSectionExpanded(html, SectionId(firstPlan, WorkItemStatus.Done), false);
+        AssertSectionExpanded(html, SectionId(secondPlan, WorkItemStatus.Done), false);
+
+        html = await board.InvokeAsync("ToggleSection", (Guid?)firstPlan, WorkItemStatus.Done);
+
+        AssertSectionExpanded(html, SectionId(firstPlan, WorkItemStatus.Done), true);
+        AssertSectionExpanded(html, SectionId(secondPlan, WorkItemStatus.Done), false);
+    }
+
+    [Fact]
+    public async Task Board_PlanLoadFailureShowsErrorInsteadOfTreatingLinkedItemsAsUnplanned()
+    {
+        var planId = Guid.NewGuid();
+        await using var board = new Board(
+            _ => Task.FromResult(Response([Item(WorkItemStatus.Ready, planId)])),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = JsonContent.Create(new { title = "Plan list failed", code = "read_failed" })
+            }));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("Plan list failed", html);
+        Assert.Contains("Retry", html);
+        Assert.DoesNotContain("No plan", html);
+        Assert.DoesNotContain("work-item-card", html);
+    }
+
+    [Fact]
+    public async Task Board_MissingLinkedPlanShowsErrorInsteadOfTreatingItemAsUnplanned()
+    {
+        await using var board = new Board(
+            _ => Task.FromResult(Response([Item(WorkItemStatus.Ready, Guid.NewGuid())])));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("plan details for every linked work item", html);
+        Assert.Contains("Retry", html);
+        Assert.DoesNotContain("No plan", html);
+    }
+
+    [Fact]
+    public async Task Board_InvalidPlanResponseShowsExplicitError()
+    {
+        await using var board = new Board(
+            _ => Task.FromResult(Response([])),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{")
+            }));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("invalid work item or plan data", html);
+        Assert.Contains("Retry", html);
     }
 
     [Theory]
@@ -77,7 +179,7 @@ public sealed class WorkItemsTests
     [Fact]
     public async Task Sections_StartWithOnlyTerminalCardsCollapsedAndKeepNamedCountControls()
     {
-        var items = Enum.GetValues<WorkItemStatus>().Select(Item).ToArray();
+        var items = Enum.GetValues<WorkItemStatus>().Select(status => Item(status)).ToArray();
         await using var board = new Board(_ => Task.FromResult(Response(items)));
         var html = await board.RenderAsync();
 
@@ -86,7 +188,7 @@ public sealed class WorkItemsTests
             var terminal = item.Status is WorkItemStatus.Done or WorkItemStatus.Cancelled;
             AssertSectionExpanded(html, item.Status, !terminal);
             Assert.Equal(!terminal, html.Contains(item.Title, StringComparison.Ordinal));
-            Assert.Contains($"id=\"work-items-{item.Status}\"", html);
+            Assert.Contains($"id=\"{SectionId(null, item.Status)}\"", html);
         }
         Assert.Contains("Done", html);
         Assert.Contains("Cancelled", html);
@@ -105,10 +207,10 @@ public sealed class WorkItemsTests
             return Task.FromResult(Response(matching, items.Length));
         });
         await board.RenderAsync();
-        var toggled = await board.InvokeAsync("ToggleSection", WorkItemStatus.Done);
+        var toggled = await board.InvokeAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
         AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
         AssertSectionExpanded(toggled, WorkItemStatus.Cancelled, false);
-        toggled = await board.InvokeAsync("ToggleSection", WorkItemStatus.Backlog);
+        toggled = await board.InvokeAsync("ToggleSection", (Guid?)null, WorkItemStatus.Backlog);
         AssertSectionExpanded(toggled, WorkItemStatus.Backlog, false);
         AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
 
@@ -127,26 +229,46 @@ public sealed class WorkItemsTests
         AssertSectionExpanded(refreshed, WorkItemStatus.Done, true);
         AssertSectionExpanded(refreshed, WorkItemStatus.Cancelled, false);
         Assert.Contains("3 MATCHING", refreshed);
-        var revealed = await board.InvokeAsync("ToggleSection", WorkItemStatus.Cancelled);
+        var revealed = await board.InvokeAsync("ToggleSection", (Guid?)null, WorkItemStatus.Cancelled);
         Assert.Contains(items[2].Title, revealed);
         AssertSectionExpanded(revealed, WorkItemStatus.Done, true);
     }
 
     private static void AssertSectionExpanded(string html, WorkItemStatus status, bool expanded)
+        => AssertSectionExpanded(html, SectionId(null, status), expanded);
+
+    private static void AssertSectionExpanded(string html, string sectionId, bool expanded)
     {
-        var control = Regex.Match(html, $"<button[^>]*aria-controls=\"work-items-{status}\"[^>]*>").Value;
+        var control = Regex.Match(html, $"<button[^>]*aria-controls=\"{sectionId}\"[^>]*>").Value;
         Assert.NotEmpty(control);
         Assert.Contains($"aria-expanded=\"{expanded.ToString().ToLowerInvariant()}\"", control);
     }
 
-    private static WorkItemReadModel Item(WorkItemStatus status) =>
-        new(Guid.NewGuid(), null, $"{status} work", "Description", 1, status, WorkItemKind.Implementation,
-            [], [], DateTimeOffset.UtcNow, null, null, 0);
+    private static string SectionId(Guid? planId, WorkItemStatus status) =>
+        $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
+
+    private static WorkItemReadModel Item(WorkItemStatus status, Guid? planId = null, string? title = null) =>
+        new(Guid.NewGuid(), null, title ?? $"{status} work", "Description", 1, status, WorkItemKind.Implementation,
+            [], [], DateTimeOffset.UtcNow, null, null, 0, planId);
+
+    private static PlanReadModel Plan(Guid id, string title) =>
+        new(id, title, "", [], PlanStatus.Draft, 1, 1, null, null, null, DateTimeOffset.UtcNow, null);
 
     private static HttpResponseMessage Response(WorkItemReadModel[] items, int? total = null) =>
         new(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new ApiPage<WorkItemReadModel>(1, 100, items.Length, 1, items, total ?? items.Length),
+                options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                {
+                    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+                })
+        };
+
+    private static HttpResponseMessage PlansResponse(PlanReadModel[] items) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(
+                new ApiPage<PlanReadModel>(1, 100, items.Length, 1, items),
                 options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
                 {
                     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -160,17 +282,22 @@ public sealed class WorkItemsTests
         private readonly Activator _activator = new();
         private HtmlRootComponent _root;
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
+        public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
 
-        public Board(Func<HttpRequestMessage, Task<HttpResponseMessage>> send)
+        public Board(
+            Func<HttpRequestMessage, Task<HttpResponseMessage>> send,
+            Func<HttpRequestMessage, Task<HttpResponseMessage>>? planSend = null)
         {
             Send = send;
+            PlanSend = planSend ?? (_ => Task.FromResult(PlansResponse([])));
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddMudServices();
             services.AddSingleton<IJSRuntime, NoJavaScript>();
             services.AddSingleton<NavigationManager, TestNavigation>();
             services.AddSingleton<IComponentActivator>(_activator);
-            services.AddSingleton(new CylonApiClient(new HttpClient(new Handler(request => Send(request)))
+            services.AddSingleton(new CylonApiClient(new HttpClient(new Handler(request =>
+                request.RequestUri!.AbsolutePath == "/api/plans" ? PlanSend(request) : Send(request)))
             {
                 BaseAddress = new("http://localhost/")
             }));

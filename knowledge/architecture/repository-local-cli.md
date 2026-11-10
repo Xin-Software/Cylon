@@ -67,7 +67,8 @@ The initializer preserves existing data and upgrades supported schema versions.
 It rejects invalid or unsupported schemas without replacing the database.
 
 `init` creates the reserved default Human through the application command pipeline.
-Repeated initialization reuses that reserved Human and does not change browser selection.
+It saves that Human as the browser actor when `config.json` has no selection.
+Repeated initialization reuses that Human and preserves an existing browser selection.
 
 `start` resolves the same database path from linked worktrees.
 It passes the main checkout's repository configuration path to the API.

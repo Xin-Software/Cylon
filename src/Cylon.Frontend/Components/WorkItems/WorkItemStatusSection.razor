@@ -5,10 +5,10 @@
           Class="status-accent"
           Style="@($"--status-accent:{AccentColor(Status)}")">
     <MudStack Spacing="1" Class="pa-4">
-        <h2 class="work-item-section-heading">
+        <h3 class="work-item-section-heading">
             <button type="button"
                     class="work-item-section-toggle"
-                    aria-controls="@($"work-items-{Status}")"
+                    aria-controls="@SectionId"
                     aria-expanded="@Expanded.ToString().ToLowerInvariant()"
                     @onclick="ToggleAsync">
                 <MudIcon Icon="@(Expanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)"
@@ -16,9 +16,9 @@
                 <span class="page-heading">@StatusLabel(Status)</span>
                 <span class="work-item-section-count">@Items.Count</span>
             </button>
-        </h2>
+        </h3>
 
-        <div id="@($"work-items-{Status}")" hidden="@(!Expanded)">
+        <div id="@SectionId" hidden="@(!Expanded)">
             @if (Expanded)
             {
                 <MudStack Spacing="1">
@@ -32,7 +32,8 @@
                                 aria-haspopup="dialog"
                                 aria-label="@($"Show details for {item.Title}")">
                             <span class="work-item-card-title">@item.Title</span>
-                            <span class="work-item-card-kind">@KindLabel(item.Kind)</span>
+                                <span class="work-item-card-plan">@PlanTitle</span>
+                                <span class="work-item-card-kind">@KindLabel(item.Kind)</span>
                         </button>
                     }
                 </MudStack>
@@ -42,6 +43,12 @@
 </MudPaper>
 
 @code {
+    [Parameter, EditorRequired]
+    public string SectionId { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string PlanTitle { get; set; } = "";
+
     [Parameter, EditorRequired]
     public WorkItemStatus Status { get; set; }
 

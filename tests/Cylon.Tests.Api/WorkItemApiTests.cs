@@ -3,7 +3,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cylon.Application.Auditing;
+using Cylon.Domain.Plans;
+using Cylon.Domain.WorkItems;
 using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Tests.Api;
 
@@ -34,6 +38,33 @@ public sealed class WorkItemApiTests
         Assert.Equal("backlog", item.RootElement.GetProperty("status").GetString());
         Assert.Equal("general", item.RootElement.GetProperty("kind").GetString());
         Assert.Equal(id, item.RootElement.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task GetAndList_IncludeLinkedAndUnplannedPlanIds()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var planId = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        var linkedId = await AddPlanLinkedItemAsync(factory, planId);
+        var unplannedId = await CreateItemAsync(client, "Unplanned");
+
+        using var linked = await client.GetAsync($"{Root}/{linkedId}");
+        using var linkedJson = await JsonDocument.ParseAsync(await linked.Content.ReadAsStreamAsync());
+        Assert.Equal(planId, linkedJson.RootElement.GetProperty("planId").GetGuid());
+
+        using var unplanned = await client.GetAsync($"{Root}/{unplannedId}");
+        using var unplannedJson = await JsonDocument.ParseAsync(await unplanned.Content.ReadAsStreamAsync());
+        Assert.Equal(JsonValueKind.Null, unplannedJson.RootElement.GetProperty("planId").ValueKind);
+
+        using var list = await client.GetAsync(Root);
+        using var listJson = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        var items = listJson.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(planId, Assert.Single(items, item => item.GetProperty("id").GetGuid() == linkedId)
+            .GetProperty("planId").GetGuid());
+        Assert.Equal(JsonValueKind.Null,
+            Assert.Single(items, item => item.GetProperty("id").GetGuid() == unplannedId)
+                .GetProperty("planId").ValueKind);
     }
 
     [Fact]
@@ -522,6 +553,32 @@ public sealed class WorkItemApiTests
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         return json.RootElement.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<Guid> AddPlanLinkedItemAsync(ApiFactory factory, Guid planId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var id = Guid.Parse("44444444-4444-4444-8444-444444444444");
+        var item = WorkItem.New(
+            new WorkItemId(id),
+            null,
+            "Linked item",
+            "Description",
+            1,
+            WorkItemStatus.Backlog,
+            WorkItemKind.General,
+            [],
+            [],
+            DateTimeOffset.UtcNow,
+            null,
+            null,
+            0,
+            new PlanId(planId)).Value!;
+        var result = await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(_ =>
+            Task.FromResult(services.GetRequiredService<IStore<WorkItem, WorkItemId>>().Add(item)));
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        return id;
     }
 
     private static HttpRequestMessage Mutation(

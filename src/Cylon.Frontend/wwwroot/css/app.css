@@ -1,5 +1,4 @@
 .mud-nav-link,
-.brand,
 .app-context,
 .page-heading {
     font-family: "Chakra Petch", sans-serif;
@@ -127,6 +126,10 @@
     font-size: 1.125rem;
 }
 
+.work-item-plan-heading {
+    margin: 0;
+}
+
 .work-item-section-toggle {
     display: flex;
     align-items: center;
@@ -205,6 +208,12 @@
 .work-item-card-kind {
     color: var(--mud-palette-text-secondary);
     font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+.work-item-card-plan {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.8125rem;
     line-height: 1.5;
 }
 

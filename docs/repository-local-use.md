@@ -59,7 +59,8 @@ The database is `.cylon/work-items.sqlite` in the main checkout.
 Linked worktrees use the database of their main checkout.
 The `.cylon/` folder also contains `config.json`, API state, and the start lock.
 
-The `config.json` file stores an explicit browser actor selection.
+The `config.json` file stores the browser actor selection.
+`cylon init` selects the default Human when no selection exists.
 The CLI points the API to this file in the main checkout.
 Linked worktrees share the same selection.
 The file is not a secret and remains local to the repository.
@@ -152,23 +153,24 @@ The control token manages lifecycle only. It does not authenticate work-item cal
 
 ## Browser actor selection
 
-The API starts without a selected browser actor.
-It does not select the default Human automatically.
+`cylon init` selects the default Human for browser requests.
+The API loads that selection when it starts.
 Use `GET /api/work-actors/browser` to inspect the saved selection and effective actor.
 Use `PUT /api/work-actors/browser` with `{"actorId":"<guid>"}` to select an actor.
 The API accepts only an existing, active Human actor.
 Browser mutations require `X-Cylon-Client: browser` and a same-origin `Origin` header.
 The client label provides audit attribution and does not authenticate the caller.
 The API saves the selection to `.cylon/config.json`.
+Repeated `cylon init` calls preserve the saved selection.
 The running API keeps its current actor until restart.
 The response reports `restartRequired` when the saved and effective actors differ.
 Stop and start the API to apply a saved selection.
 
 An explicit `Cylon:Api:BrowserActorId` configuration value overrides the saved selection.
 The API uses the saved selection when this override is absent.
-The unselected browser fallback ID is `11111111-1111-4111-8111-111111111111`.
+When no selection exists, the fallback ID is `11111111-1111-4111-8111-111111111111`.
 It is reserved for non-human audit attribution and is not a provisioned actor.
-It does not select the default Human, authenticate callers, or authorize requests.
+It does not authenticate callers or authorize requests.
 Standalone API launches can set `Cylon:Api:RepositoryConfigPath` to an absolute path.
 Otherwise, the API derives `config.json` from its configured database directory.
 The API does not derive this path from its working directory.

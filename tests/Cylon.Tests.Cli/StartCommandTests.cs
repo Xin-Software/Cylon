@@ -10,8 +10,8 @@ namespace Cylon.Tests.Cli;
 
 public sealed class StartCommandTests
 {
-    private static readonly Guid EffectiveBrowserActorId =
-        Guid.Parse("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid DefaultHumanActorId =
+        Guid.Parse("33333333-3333-4333-8333-333333333333");
 
     [Fact]
     public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
@@ -51,7 +51,7 @@ public sealed class StartCommandTests
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         var linkedWorktree = Path.Combine(testDirectory, "linked");
-        var selectedActorId = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        Guid selectedActorId;
         CreateRepository(repository);
         try
         {
@@ -68,8 +68,23 @@ public sealed class StartCommandTests
                 using var before = await client.GetAsync(new Uri(address, "/api/work-actors/browser"));
                 Assert.Equal(HttpStatusCode.OK, before.StatusCode);
                 using var beforeJson = await JsonDocument.ParseAsync(await before.Content.ReadAsStreamAsync());
-                Assert.Equal(EffectiveBrowserActorId, beforeJson.RootElement.GetProperty("effectiveActorId").GetGuid());
-                Assert.Equal(JsonValueKind.Null, beforeJson.RootElement.GetProperty("browserActorId").ValueKind);
+                Assert.Equal(DefaultHumanActorId,
+                    beforeJson.RootElement.GetProperty("effectiveActorId").GetGuid());
+                Assert.Equal(DefaultHumanActorId,
+                    beforeJson.RootElement.GetProperty("browserActorId").GetGuid());
+
+                using var create = new HttpRequestMessage(HttpMethod.Post, new Uri(address, "/api/work-actors/humans"))
+                {
+                    Content = JsonContent.Create(new { displayName = "Selected Human" })
+                };
+                create.Headers.Add("X-Cylon-Client", "browser");
+                create.Headers.Add("Origin", address.GetLeftPart(UriPartial.Authority));
+                using var created = await client.SendAsync(create);
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+                using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
+                selectedActorId = createdJson.RootElement.GetProperty("id").GetGuid();
+                Assert.NotEqual(DefaultHumanActorId, selectedActorId);
 
                 using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(address, "/api/work-actors/browser"))
                 {

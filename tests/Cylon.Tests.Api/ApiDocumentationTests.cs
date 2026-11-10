@@ -286,7 +286,7 @@ public sealed class ApiDocumentationTests
                 : ["id"];
         if (path == "/api/work-items/{id}")
             return ["id", "parentId", "title", "description", "version", "status", "kind", "dependencies",
-                "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount"];
+                "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount", "planId"];
         if (path == "/api/work-items/{id}/decomposition")
             return ["ids"];
         if (method == "get" && path is "/api/work-items/{id}/executions" or "/api/work-items/{id}/reviews")

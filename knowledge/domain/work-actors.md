@@ -117,7 +117,8 @@ Other actor IDs remain unchanged.
 
 Creation uses the reserved non-human bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This audit identity has no Human actor record and cannot represent human approval.
-Initialization prints the default Human ID but does not select a browser actor.
+Initialization prints the default Human ID and selects it for browser requests in `.cylon/config.json`.
+Repeated initialization preserves an existing browser actor selection.
 The CLI startup path must call initialization with `provisionDefaultHuman: false`.
 
 # HTTP and read contracts
@@ -128,7 +129,7 @@ The command pipeline commits the actor and its audit event together.
 The local API boundary still validates client headers, JSON content types, and browser origins.
 HTTP provisioning uses the configured client identity for audit attribution.
 Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
-It does not represent Human selection or approval.
+The fallback does not represent Human selection or approval.
 The POST has no idempotency guarantee; repeated requests create different actors.
 An unknown outcome requires reconciliation, not an automatic retry.
 See `docs/work-actors.md` for the operator recovery rules.

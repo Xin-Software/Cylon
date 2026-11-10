@@ -1,5 +1,6 @@
 @page "/"
 @page "/work-items"
+@using System.Text.Json
 @using Cylon.Application.Contracts.WorkItems
 @using Cylon.Frontend.Api
 @using Cylon.Frontend.Components.WorkItems
@@ -73,19 +74,31 @@
     @if (!_loading && _error is null)
     {
         <MudStack Spacing="3">
-            @foreach (var status in Statuses)
+            @foreach (var group in PlanGroups())
             {
-                var items = ItemsFor(status);
-                @if (items.Count > 0)
-                {
-                    <WorkItemStatusSection @key="status"
-                                           Status="status"
-                                           Items="items"
-                                           Expanded="@(!_collapsedSections.Contains(status))"
-                                           OnToggle="@(() => ToggleSection(status))"
-                                           SelectedItemId="@_selectedItemId"
-                                           OnItemSelected="ToggleDetails" />
-                }
+                <MudStack @key="SectionId(group.PlanId, WorkItemStatus.Backlog)"
+                          Spacing="2"
+                          Class="work-item-plan-group">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="work-item-plan-heading">@group.Title</MudText>
+                    <MudStack Spacing="3">
+                        @foreach (var status in Statuses)
+                        {
+                            var items = ItemsFor(group.Items, status);
+                            @if (items.Count > 0)
+                            {
+                                <WorkItemStatusSection @key="SectionId(group.PlanId, status)"
+                                                       SectionId="@SectionId(group.PlanId, status)"
+                                                       PlanTitle="@group.Title"
+                                                       Status="status"
+                                                       Items="items"
+                                                       Expanded="@IsSectionExpanded(group.PlanId, status)"
+                                                       OnToggle="@(() => ToggleSection(group.PlanId, status))"
+                                                       SelectedItemId="@_selectedItemId"
+                                                       OnItemSelected="ToggleDetails" />
+                            }
+                        }
+                    </MudStack>
+                </MudStack>
             }
         </MudStack>
     }
@@ -110,8 +123,9 @@
     ];
 
     private readonly LatestRequest _loads = new();
-    private readonly HashSet<WorkItemStatus> _collapsedSections = [WorkItemStatus.Done, WorkItemStatus.Cancelled];
+    private readonly Dictionary<(Guid? PlanId, WorkItemStatus Status), bool> _sectionExpanded = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
+    private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
@@ -130,9 +144,15 @@
         try
         {
             var result = await Api.ListAllWorkItemsAsync(_statusFilter, _kindFilter);
+            var plans = await Api.ListAllPlansAsync();
+            var planTitles = plans.Items.ToDictionary(plan => plan.Id, plan => plan.Title);
+            if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
+                throw new InvalidOperationException(
+                    "The API did not return plan details for every linked work item. Please retry.");
             _loads.TryApply(request, () =>
             {
                 _items = result.Items;
+                _planTitles = planTitles;
                 _totalCount = result.TotalCount;
                 _unfilteredTotalCount = result.UnfilteredTotalCount;
                 if (_selectedItemId is not null && !_items.Any(item => item.Id == _selectedItemId))
@@ -142,6 +162,15 @@
         catch (CylonApiException exception)
         {
             _loads.TryApply(request, () => _error = FormatError(exception));
+        }
+        catch (JsonException)
+        {
+            _loads.TryApply(request, () =>
+                _error = "The API returned invalid work item or plan data. Please retry.");
+        }
+        catch (InvalidOperationException exception)
+        {
+            _loads.TryApply(request, () => _error = exception.Message);
         }
         catch (HttpRequestException)
         {
@@ -178,14 +207,35 @@
 
     private void CloseDetails() => _selectedItemId = null;
 
-    private void ToggleSection(WorkItemStatus status)
+    private void ToggleSection(Guid? planId, WorkItemStatus status)
     {
-        if (!_collapsedSections.Add(status))
-            _collapsedSections.Remove(status);
+        var key = (planId, status);
+        _sectionExpanded[key] = !IsSectionExpanded(planId, status);
     }
 
-    private IReadOnlyList<WorkItemReadModel> ItemsFor(WorkItemStatus status) =>
-        _items.Where(item => item.Status == status).ToArray();
+    private bool IsSectionExpanded(Guid? planId, WorkItemStatus status) =>
+        _sectionExpanded.TryGetValue((planId, status), out var expanded)
+            ? expanded
+            : status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled);
+
+    private IReadOnlyList<WorkItemReadModel> ItemsFor(
+        IReadOnlyList<WorkItemReadModel> items,
+        WorkItemStatus status) =>
+        items.Where(item => item.Status == status).ToArray();
+
+    private IReadOnlyList<PlanGroup> PlanGroups() =>
+        _items.GroupBy(item => item.PlanId)
+            .Select(group => new PlanGroup(
+                group.Key,
+                group.Key is { } planId ? _planTitles[planId] : "No plan",
+                group.ToArray()))
+            .OrderBy(group => group.PlanId is null)
+            .ThenBy(group => group.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(group => group.PlanId)
+            .ToArray();
+
+    private static string SectionId(Guid? planId, WorkItemStatus status) =>
+        $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
 
     private static string StatusLabel(WorkItemStatus status) => status switch
     {
@@ -200,4 +250,6 @@
         var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
         return $"{exception.Message} [{exception.Code}].{details}{trace}";
     }
+
+    private sealed record PlanGroup(Guid? PlanId, string Title, IReadOnlyList<WorkItemReadModel> Items);
 }

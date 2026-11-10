@@ -11,9 +11,25 @@ async (page) => {
     assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname),
         "Navigate to the worktree's loopback application before running this test.");
 
+    const planId = "20000000-0000-4000-8000-000000000001";
+    const plan = {
+        id: planId,
+        title: "Interaction plan",
+        body: "",
+        checklist: [],
+        status: "draft",
+        version: 1,
+        revision: 1,
+        agreedRevision: null,
+        agreedBy: null,
+        agreedAt: null,
+        createdAt: "2026-11-10T12:00:00Z",
+        updatedAt: null
+    };
     const items = ["ready", "done", "cancelled"].map((status, index) => ({
         id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
         parentId: null,
+        planId: status === "cancelled" ? null : planId,
         title: `${status} interaction fixture`,
         description: `Complete description for ${status}`,
         version: 1,
@@ -42,9 +58,17 @@ async (page) => {
             await route.fulfill({ headers: { ETag: '"1"' }, json: item });
         }
     };
-    const section = status => page.locator(`button[aria-controls="work-items-${status}"]`);
-    const expanded = async (status, expected) =>
-        assert.equal(await section(status).getAttribute("aria-expanded"), String(expected), status);
+    const planHandler = async (route) => {
+        assert.equal(route.request().method(), "GET", "This test must not mutate repository records.");
+        await route.fulfill({
+            json: { page: 1, pageSize: 100, totalCount: 1, totalPages: 1, items: [plan] }
+        });
+    };
+    const sectionId = (status, linked = true) =>
+        `work-items-${linked ? planId.replaceAll("-", "") : "unplanned"}-${status}`;
+    const section = (status, linked = true) => page.locator(`button[aria-controls="${sectionId(status, linked)}"]`);
+    const expanded = async (status, expected, linked = true) =>
+        assert.equal(await section(status, linked).getAttribute("aria-expanded"), String(expected), status);
     const expectDetails = async item => {
         const dialog = page.getByRole("dialog");
         await dialog.waitFor({ state: "visible" });
@@ -53,31 +77,33 @@ async (page) => {
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
     };
-
     await page.route("**/api/work-items**", handler);
+    await page.route("**/api/plans**", planHandler);
     try {
         await page.goto(`${origin.origin}/work-items`);
-        await section("Done").waitFor();
-        await expanded("Ready", true);
-        await expanded("Done", false);
-        await expanded("Cancelled", false);
+        await section("Done", true).waitFor();
+        await section("Cancelled", false).waitFor();
+        await expanded("Ready", true, true);
+        await expanded("Done", false, true);
+        await expanded("Cancelled", false, false);
         assert.equal(await page.locator(".work-item-card").count(), 1);
+        assert.equal(await page.locator(".work-item-card-plan").first().textContent(), "Interaction plan");
 
-        await section("Done").press("Enter");
-        await expanded("Done", true);
-        await expanded("Ready", true);
-        await expanded("Cancelled", false);
+        await section("Done", true).press("Enter");
+        await expanded("Done", true, true);
+        await expanded("Ready", true, true);
+        await expanded("Cancelled", false, false);
         await page.getByRole("button", { name: `Show details for ${items[1].title}`, exact: true }).press("Enter");
         await expectDetails(items[1]);
 
-        await section("Done").press("Space");
-        await expanded("Done", false);
-        assert.equal(await page.locator("#work-items-Done .work-item-card").count(), 0);
-        assert.equal(await section("Done").textContent().then(text => text.trim().replace(/\s+/g, " ")), "Done 1");
+        await section("Done", true).press("Space");
+        await expanded("Done", false, true);
+        assert.equal(await page.locator(`#${sectionId("Done", true)} .work-item-card`).count(), 0);
+        assert.equal(await section("Done", true).textContent().then(text => text.trim().replace(/\s+/g, " ")), "Done 1");
 
-        await section("Cancelled").press("Space");
-        await expanded("Cancelled", true);
-        await expanded("Done", false);
+        await section("Cancelled", false).press("Space");
+        await expanded("Cancelled", true, false);
+        await expanded("Done", false, true);
         await page.getByRole("button", { name: `Show details for ${items[2].title}`, exact: true }).press("Space");
         await expectDetails(items[2]);
 
@@ -88,10 +114,12 @@ async (page) => {
             checks: [
                 "Rendered section controls support Enter and Space and toggle independently.",
                 "Collapsed section labels and counts remain visible.",
+                "Plan groups and item plan subtitles distinguish linked and unplanned work.",
                 "Enter, Space, and mouse activation open details with the selected title and full identifier."
             ]
         };
     } finally {
         await page.unroute("**/api/work-items**", handler);
+        await page.unroute("**/api/plans**", planHandler);
     }
 }

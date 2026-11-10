@@ -20,6 +20,7 @@ public sealed class CylonApiClientTests
                   "page":1,"pageSize":100,"totalCount":1,"unfilteredTotalCount":3,"totalPages":1,
                   "items":[{
                     "id":"11111111-1111-4111-8111-111111111111","parentId":null,"title":"Compile",
+                    "planId":"22222222-2222-4222-8222-222222222222",
                     "description":"Build the frontend","version":2,"status":"inProgress","kind":"implementation",
                     "dependencies":[],"verificationCriteria":[],"createdAt":"2026-11-09T00:00:00Z",
                     "updatedAt":null,"currentExecutionId":null,"attemptCount":0
@@ -35,6 +36,7 @@ public sealed class CylonApiClientTests
         Assert.Equal(3, page.UnfilteredTotalCount);
         Assert.Equal(WorkItemStatus.InProgress, Assert.Single(page.Items).Status);
         Assert.Equal(WorkItemKind.Implementation, page.Items[0].Kind);
+        Assert.Equal(Guid.Parse("22222222-2222-4222-8222-222222222222"), page.Items[0].PlanId);
     }
 
     [Fact]
@@ -148,6 +150,38 @@ public sealed class CylonApiClientTests
         Assert.Equal(2, page.Page);
         Assert.Equal(2, page.TotalPages);
         Assert.Equal(PlanStatus.Agreed, Assert.Single(page.Items).Status);
+    }
+
+    [Fact]
+    public async Task ListAllPlans_FetchesEveryPageWithoutStatusFilters()
+    {
+        var requests = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            requests.Add(request.RequestUri!.PathAndQuery);
+            var id = requests.Count == 1
+                ? "11111111-1111-4111-8111-111111111111"
+                : "22222222-2222-4222-8222-222222222222";
+            return JsonResponse($$"""
+                {
+                  "page":{{requests.Count}},"pageSize":100,"totalCount":101,"totalPages":2,
+                  "items":[{
+                    "id":"{{id}}","title":"Plan {{requests.Count}}","body":"","checklist":[],
+                    "status":"draft","version":1,"revision":1,"agreedRevision":null,
+                    "agreedBy":null,"agreedAt":null,"createdAt":"2026-11-09T00:00:00Z","updatedAt":null
+                  }]
+                }
+                """);
+        });
+        var client = new CylonApiClient(http);
+
+        var result = await client.ListAllPlansAsync();
+
+        Assert.Equal(101, result.TotalCount);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal(
+            ["/api/plans?page=1&pageSize=100", "/api/plans?page=2&pageSize=100"],
+            requests);
     }
 
     [Fact]

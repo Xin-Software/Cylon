@@ -63,8 +63,8 @@ Initialization refuses to replace an inactive or non-human actor at the reserved
 
 The default Human ID is `33333333-3333-4333-8333-333333333333`.
 This ID identifies a local work actor, not an authenticated person.
-The operator must explicitly select a browser actor.
-Initialization does not select one.
+Initialization selects the default Human for browser requests in `.cylon/config.json`.
+Repeated initialization preserves an existing browser actor selection.
 API startup does not create actors.
 
 Default creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.

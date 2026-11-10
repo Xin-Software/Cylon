@@ -69,7 +69,8 @@ public sealed record WorkItemReadModel(
     DateTimeOffset CreatedAt,
     DateTimeOffset? UpdatedAt,
     Guid? CurrentExecutionId,
-    int AttemptCount
+    int AttemptCount,
+    Guid? PlanId = null
 );
 
 public sealed record VerificationCriterion
