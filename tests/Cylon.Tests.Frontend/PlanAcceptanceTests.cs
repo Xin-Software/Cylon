@@ -76,6 +76,8 @@ public sealed class PlanAcceptanceTests
     [InlineData("conflict")]
     [InlineData("timeout")]
     [InlineData("refresh")]
+    [InlineData("server")]
+    [InlineData("domain-conflict")]
     public async Task Accept_FailureLocksUntilExplicitReload(string failure)
     {
         var calls = 0;
@@ -85,6 +87,9 @@ public sealed class PlanAcceptanceTests
             if (calls == 1 && failure == "conflict")
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PreconditionFailed)
                     { Content = JsonContent.Create(new { code = "stale_version", title = "Conflict" }) });
+            if (calls == 1 && failure is "server" or "domain-conflict")
+                return Task.FromResult(new HttpResponseMessage(failure == "server" ? HttpStatusCode.InternalServerError : HttpStatusCode.Conflict)
+                    { Content = JsonContent.Create(new { code = "request_failed", title = "Request failed" }) });
             if (calls == 1 && failure == "timeout" || calls == 2 && failure == "refresh")
                 return Task.FromException<HttpResponseMessage>(new TaskCanceledException());
             return Task.FromResult(calls == 1 ? new(HttpStatusCode.OK) : Response(Plan));

@@ -84,6 +84,11 @@
     }
 </MudStack>
 
+@if (_items.FirstOrDefault(item => item.Id == _selectedItemId) is { } selected)
+{
+    <WorkItemPanel @key="selected.Id" Item="selected" OnClose="CloseDetails" />
+}
+
 @code {
     private static readonly WorkItemStatus[] Statuses =
     [
@@ -162,6 +167,8 @@
 
     private void ToggleDetails(WorkItemReadModel item) =>
         _selectedItemId = _selectedItemId == item.Id ? null : item.Id;
+
+    private void CloseDetails() => _selectedItemId = null;
 
     private IReadOnlyList<WorkItemReadModel> ItemsFor(WorkItemStatus status) =>
         _items.Where(item => item.Status == status).ToArray();

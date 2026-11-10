@@ -4,6 +4,7 @@
                       Label="Title"
                       Variant="Variant.Outlined"
                       Value="@TitleDraft"
+                      Immediate="true"
                       ValueChanged="TitleDraftChanged"
                       Disabled="@(!CanEdit)" />
         <MudButton Class="mt-2"
@@ -20,6 +21,7 @@
                       Variant="Variant.Outlined"
                       Lines="8"
                       Value="@BodyDraft"
+                      Immediate="true"
                       ValueChanged="BodyDraftChanged"
                       Disabled="@(!CanEdit)" />
         <MudButton Class="mt-2"

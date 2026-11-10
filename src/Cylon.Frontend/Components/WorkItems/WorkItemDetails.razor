@@ -1,0 +1,65 @@
+@using Cylon.Application.Contracts.WorkItems
+
+<MudStack Spacing="3">
+    <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">@Item.Title</MudText>
+    <MudText Typo="Typo.body2">@Item.Kind · @Item.Status</MudText>
+    <MudText Typo="Typo.caption" Class="technical-value">@Item.Id</MudText>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">DESCRIPTION</MudText>
+        <MudText Typo="Typo.body2" Class="detail-description">
+            @(string.IsNullOrWhiteSpace(Item.Description) ? "No description." : Item.Description)
+        </MudText>
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">RECORD</MudText>
+        <MudText Typo="Typo.body2">Version <span class="technical-value">@Item.Version</span></MudText>
+        <MudText Typo="Typo.body2">Attempts <span class="technical-value">@Item.AttemptCount</span></MudText>
+        <MudText Typo="Typo.body2">Parent <span class="technical-value">@(Item.ParentId?.ToString("D") ?? "None")</span></MudText>
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">DEPENDENCIES</MudText>
+        @if (Item.Dependencies.Length == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+        }
+        else
+        {
+            <MudStack Spacing="1">
+                @foreach (var dependency in Item.Dependencies)
+                {
+                    <MudText Typo="Typo.body2" Class="technical-value">@dependency</MudText>
+                }
+            </MudStack>
+        }
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">VERIFICATION CRITERIA</MudText>
+        @if (Item.VerificationCriteria.Length == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+        }
+        else
+        {
+            <MudList T="string" Dense="true">
+                @foreach (var criterion in Item.VerificationCriteria)
+                {
+                    <MudListItem T="string">
+                        <MudText Typo="Typo.body2" Class="detail-description">@criterion.Description</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="detail-description">
+                            @criterion.VerificationMethod
+                            @if (!string.IsNullOrWhiteSpace(criterion.VerificationHint))
+                            {
+                                <span> · @criterion.VerificationHint</span>
+                            }
+                        </MudText>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </section>
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkItemReadModel Item { get; set; } = default!;
+}

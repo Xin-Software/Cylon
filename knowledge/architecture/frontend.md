@@ -19,6 +19,24 @@ sources:
   - id: plan-editor
     resource: ../../src/Cylon.Frontend/Components/Plans/PlanEditor.razor
     title: Plan editor
+  - id: layout
+    resource: ../../src/Cylon.Frontend/Layout/MainLayout.razor
+    title: Header navigation
+  - id: work-items-navigation
+    resource: ../../src/Cylon.Frontend/Layout/WorkItemsNavLink.cs
+    title: Root route navigation alias
+  - id: work-item-panel
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemPanel.razor
+    title: Work item dialog panel
+  - id: work-item-details
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemDetails.razor
+    title: Complete existing work item details
+  - id: panel-script
+    resource: ../../src/Cylon.Frontend/wwwroot/js/workItemPanel.js
+    title: Native dialog focus lifecycle
+  - id: knowledge-page
+    resource: ../../src/Cylon.Frontend/Pages/Knowledge.razor
+    title: Read-only Knowledge page
 ---
 
 # Hosting and shell
@@ -31,6 +49,9 @@ This makes published `index.html` reference fingerprinted `_framework` files.
 The API host maps unknown `/api` paths to JSON 404 responses before the frontend fallback.
 The loopback host check runs before static assets pass through without response buffering.
 The shell uses one dark `MudTheme` for palette and typography.
+The header replaces the left drawer with accessible Plans, Work Items, and Knowledge icon links.
+Links provide tooltips and `aria-current` page state.
+`WorkItemsNavLink` also recognizes the root route as Work Items.
 
 # Work Items
 
@@ -38,8 +59,23 @@ The Work Items page filters status and kind through `/api/work-items`.
 The typed client requests every API page before the board displays results.
 Only the latest status or kind filter request can update results, errors, or loading state.
 The board groups items by status in the domain's lifecycle order.
-Selecting an item expands its description, dependencies, verification criteria, and record values.
+Selecting an item opens its complete existing details in a large right-side native dialog.
+`WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.
+The board remains mounted behind the panel.
+The native dialog traps keyboard focus and restores the trigger's focus on close.
+The close button and Escape close the panel.
+The panel fills screens narrower than 768 pixels.
 The page does not expose work-item mutations.
+
+# Knowledge
+
+The Knowledge page reads `/api/knowledge/documents` and `/api/knowledge/documents/by-reference`.
+List pagination uses opaque continuation tokens and retains previous-page tokens.
+Detail reads display escaped Markdown text without rendering HTML.
+Load more content appends ranges from the document's revision-bound continuation token.
+Generation guards prevent superseded reads from changing content, errors, or loading state.
+Loading, empty, error, and retry states cover document browsing.
+The page does not expose search or mutations.
 
 # Plans
 
@@ -50,11 +86,21 @@ Only the current detail selection can update the editor, and Back invalidates pe
 Read timeouts show an explicit error and retain the retry control.
 Page handlers do not request cancellation; generation guards ignore failures from superseded requests.
 Title, body, and checklist mutations send `X-Cylon-Client: browser`, `If-Match`, and `expectedRevision`.
+Accept plan sends the saved revision to `POST /api/plans/{id}/agreement` through the same mutation helper.
+The frontend uses browser attribution and never provisions an actor.
+The API requires its configured active human browser actor.
+Acceptance rejects unsaved title, body, checklist-text, and new-item drafts.
+Draft fields update immediately, so acceptance remains disabled while the user types.
+Busy, terminal, conflict, and refresh-required states also block acceptance.
+Agreement details show actor ID, time, revision, and outdated acceptance after content edits.
+Nonterminal plans support reacceptance of their current saved revision.
 Each successful mutation reloads authoritative plan state and its ETag.
 Failed mutations retain current drafts.
 Stale-version failures require an explicit reload before users can retry.
 Closed and abandoned plans disable all mutation controls.
 Conflicts disable mutation controls until a successful explicit reload.
+HTTP 409 and 412 responses lock mutations for explicit reconciliation.
+Server errors leave mutation outcomes unknown and require an explicit reload.
 Mutation timeouts and connection failures leave the outcome unknown and require a successful explicit reload.
 Failed post-mutation refreshes also lock mutations until an explicit reload succeeds.
 These failures retain drafts and clear the busy state, including when a reload times out.

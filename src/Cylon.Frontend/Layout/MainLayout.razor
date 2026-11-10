@@ -8,30 +8,30 @@
 
 <MudLayout>
     <MudAppBar Elevation="0" Class="app-bar">
-        <MudIconButton Icon="@Icons.Material.Outlined.Menu"
-                       Color="Color.Inherit"
-                       Edge="Edge.Start"
-                       OnClick="ToggleDrawer"
-                       aria-label="Toggle navigation" />
         <MudText Typo="Typo.h6" Class="brand">CYLON</MudText>
         <MudSpacer />
-        <MudText Typo="Typo.caption" Class="app-context">LOCAL OPERATIONS</MudText>
+        <nav aria-label="Main navigation" class="header-navigation">
+            <MudTooltip Text="Plans">
+                <NavLink href="/plans" class="header-link" title="Plans">
+                    <MudIcon Icon="@Icons.Material.Outlined.Assignment" aria-hidden="true" />
+                    <span class="sr-only">Plans</span>
+                </NavLink>
+            </MudTooltip>
+            <MudTooltip Text="Work Items">
+                <WorkItemsNavLink href="/work-items" class="header-link" title="Work Items"
+                         Match="NavLinkMatch.All" ActiveClass="active">
+                    <MudIcon Icon="@Icons.Material.Outlined.ViewKanban" aria-hidden="true" />
+                    <span class="sr-only">Work Items</span>
+                </WorkItemsNavLink>
+            </MudTooltip>
+            <MudTooltip Text="Knowledge">
+                <NavLink href="/knowledge" class="header-link" title="Knowledge">
+                    <MudIcon Icon="@Icons.Material.Outlined.MenuBook" aria-hidden="true" />
+                    <span class="sr-only">Knowledge</span>
+                </NavLink>
+            </MudTooltip>
+        </nav>
     </MudAppBar>
-
-    <MudDrawer @bind-Open="_drawerOpen"
-               Variant="DrawerVariant.Responsive"
-               Breakpoint="Breakpoint.Md"
-               Elevation="0"
-               Class="navigation-drawer">
-        <MudNavMenu>
-            <MudNavLink Href="/work-items" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.ViewKanban">
-                WORK ITEMS
-            </MudNavLink>
-            <MudNavLink Href="/plans" Icon="@Icons.Material.Outlined.Assignment">
-                PLANS
-            </MudNavLink>
-        </MudNavMenu>
-    </MudDrawer>
 
     <MudMainContent Class="main-content">
         <MudContainer MaxWidth="MaxWidth.False" Class="page-container">
@@ -39,9 +39,3 @@
         </MudContainer>
     </MudMainContent>
 </MudLayout>
-
-@code {
-    private bool _drawerOpen = true;
-
-    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
-}

@@ -66,7 +66,7 @@
             @if (AgreementOutdated)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    The acceptance is outdated. Review and accept the current saved revision.
+                    The acceptance is outdated. It does not cover the current saved revision.
                 </MudAlert>
             }
         }
@@ -393,8 +393,12 @@
     private void ShowMutationError(CylonApiException exception)
     {
         _conflict = exception.StatusCode == HttpStatusCode.PreconditionFailed
+            || exception.StatusCode == HttpStatusCode.Conflict
             || exception.Code == "stale_version";
-        _error = _conflict
+        _refreshRequired = (int)exception.StatusCode >= 500;
+        _error = _refreshRequired
+            ? $"The change outcome is unknown. Reload before editing again. {FormatError(exception)}"
+            : _conflict
             ? $"Conflict: the plan changed on the server. No local input was overwritten. {FormatError(exception)}"
             : $"{FormatError(exception)} Your unsaved input remains unchanged.";
     }
