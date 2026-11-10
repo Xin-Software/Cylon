@@ -187,7 +187,36 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 6;
         }
-        else if (version != 6)
+        if (version == 6)
+        {
+            ValidateSchema(command, 6);
+            command.CommandText = "ALTER TABLE audit_entries RENAME TO legacy_audit_entries;";
+            command.ExecuteNonQuery();
+            command.CommandText = ExpectedTableSql("audit_entries", 7);
+            command.ExecuteNonQuery();
+            command.CommandText = """
+                INSERT INTO audit_entries
+                    (sequence, entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
+                     occurred_at, event_type, schema_version, payload)
+                SELECT sequence, entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
+                       occurred_at, event_type, schema_version, payload
+                FROM legacy_audit_entries ORDER BY sequence;
+                UPDATE sqlite_sequence SET seq = MAX(seq,
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'legacy_audit_entries'), 0))
+                WHERE name = 'audit_entries';
+                DROP TABLE legacy_audit_entries;
+                """;
+            command.ExecuteNonQuery();
+            foreach (var trigger in new[] { "audit_entries_no_update", "audit_entries_no_delete", "audit_entries_no_replace" })
+            {
+                command.CommandText = ExpectedTriggerSql(trigger);
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "PRAGMA user_version = 7;";
+            command.ExecuteNonQuery();
+            version = 7;
+        }
+        else if (version != 7)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
@@ -259,7 +288,7 @@ internal sealed class SqliteDatabase
             command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $table";
             command.Parameters.AddWithValue("$table", table);
             if (command.ExecuteScalar() is not string definition
-                || NormalizeSql(definition) != NormalizeSql(ExpectedTableSql(table)))
+                || NormalizeSql(definition) != NormalizeSql(ExpectedTableSql(table, version)))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid table definition for {table}.");
         }
         foreach (var trigger in triggers)
@@ -275,7 +304,7 @@ internal sealed class SqliteDatabase
         command.Parameters.Clear();
     }
 
-    private static string ExpectedTableSql(string name) => name switch
+    private static string ExpectedTableSql(string name, int version) => name switch
     {
         "work_items" => """
             CREATE TABLE work_items (
@@ -289,6 +318,21 @@ internal sealed class SqliteDatabase
                 work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
                 dependency_id TEXT NOT NULL REFERENCES work_items(id),
                 PRIMARY KEY (work_item_id, dependency_id)
+            )
+            """,
+        "audit_entries" when version >= 7 => """
+            CREATE TABLE audit_entries (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_id TEXT NOT NULL UNIQUE,
+                aggregate_type TEXT NOT NULL,
+                aggregate_id TEXT NOT NULL,
+                aggregate_version INTEGER NOT NULL,
+                actor_id TEXT,
+                occurred_at TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                schema_version INTEGER NOT NULL,
+                payload TEXT NOT NULL,
+                attribution TEXT
             )
             """,
         "audit_entries" => """

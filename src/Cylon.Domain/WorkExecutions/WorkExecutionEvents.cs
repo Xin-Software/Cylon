@@ -6,7 +6,7 @@ namespace Cylon.Domain.WorkExecutions;
 public sealed record WorkExecutionStarted : WorkDomainEvent
 {
     public WorkExecutionStarted(WorkExecution execution, MutationContext context)
-        : base(execution.Id.Value, nameof(WorkExecution), context.ActorId, execution.Version, context.Now)
+        : base(execution.Id.Value, nameof(WorkExecution), context, execution.Version)
     {
         WorkItemId = execution.WorkItemId;
         ExecutorId = execution.ExecutorId;
@@ -29,7 +29,7 @@ public sealed record WorkExecutionStarted : WorkDomainEvent
 public sealed record WorkExecutionCompleted : WorkDomainEvent
 {
     public WorkExecutionCompleted(WorkExecution execution, MutationContext context)
-        : base(execution.Id.Value, nameof(WorkExecution), context.ActorId, execution.Version, context.Now)
+        : base(execution.Id.Value, nameof(WorkExecution), context, execution.Version)
     {
         WorkItemId = execution.WorkItemId;
         ExecutorId = execution.ExecutorId;

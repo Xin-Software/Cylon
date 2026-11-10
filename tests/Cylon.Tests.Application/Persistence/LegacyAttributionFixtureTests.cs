@@ -6,6 +6,7 @@ using Cylon.Application.Plans;
 using Cylon.Application.WorkExecutions;
 using Cylon.Application.WorkItems;
 using Cylon.Application.WorkReviews;
+using Cylon.Domain;
 using Cylon.Infrastructure;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
@@ -42,7 +43,11 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
             Assert.Equal(6, Convert.ToInt32(command.ExecuteScalar()));
         }
 
+        var historicalRows = ReadHistoricalRows();
         SqliteDatabaseInitializer.Initialize(_database.Path);
+        Assert.Equal(historicalRows, ReadHistoricalRows());
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        Assert.Equal(historicalRows, ReadHistoricalRows());
 
         using var provider = new ServiceCollection()
             .AddSqlitePersistence(_database.Path)
@@ -96,6 +101,11 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
 
         var auditEntries = await services.GetRequiredService<IAuditLog>().ReadAllAsync();
         Assert.Equal(3, auditEntries.Count);
+        Assert.All(auditEntries, entry =>
+        {
+            Assert.NotNull(entry.ActorId);
+            Assert.Equal(CallerAttribution.UnknownLegacy(), entry.Attribution);
+        });
         Assert.Contains(auditEntries, entry => entry.AggregateId == PlanId
             && entry.SchemaVersion == 1
             && entry.SerializedPayload.Contains("\"AgreedRevision\":4", StringComparison.Ordinal));
@@ -110,5 +120,28 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
         using var verifyCommand = verifyConnection.CreateCommand();
         verifyCommand.CommandText = "SELECT COUNT(*) FROM work_actors";
         Assert.Equal(0L, verifyCommand.ExecuteScalar());
+    }
+
+    private string[] ReadHistoricalRows()
+    {
+        using var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False");
+        connection.Open();
+        var rows = new List<string>();
+        foreach (var table in new[] { "plans", "work_items", "work_executions", "work_reviews", "audit_entries" })
+        {
+            using var command = connection.CreateCommand();
+            var columns = table == "audit_entries"
+                ? "sequence, entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id, occurred_at, event_type, schema_version, payload"
+                : "*";
+            command.CommandText = $"SELECT {columns} FROM {table} ORDER BY rowid";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(table + System.Text.Json.JsonSerializer.Serialize(values));
+            }
+        }
+        return rows.ToArray();
     }
 }

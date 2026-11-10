@@ -10,7 +10,7 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
     private readonly WorkItemId[] _recoveryChildIds;
 
     public WorkReviewRecorded(WorkReview review, MutationContext context)
-        : base(review.Id.Value, nameof(WorkReview), context.ActorId, review.Version, context.Now)
+        : base(review.Id.Value, nameof(WorkReview), context, review.Version)
     {
         WorkItemId = review.WorkItemId;
         ExecutionId = review.ExecutionId;
@@ -47,7 +47,7 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
 public sealed record WorkItemReviewRecorded : WorkDomainEvent
 {
     public WorkItemReviewRecorded(WorkItem item, WorkReview review, MutationContext context)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         ReviewId = review.Id;
         ExecutionId = review.ExecutionId;

@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
 using Cylon.Application.Auditing;
+using Cylon.Domain;
 using Cylon.Domain.WorkActors;
 using Cylon.Infrastructure.Persistence;
 using Cylon.Infrastructure.Persistence.Models;
@@ -22,7 +24,8 @@ internal sealed class SqliteAuditLog(SqliteTransaction transaction) : IAuditLog
             AggregateType = entry.AggregateType,
             AggregateId = entry.AggregateId.ToString(),
             AggregateVersion = entry.AggregateVersion,
-            ActorId = entry.ActorId.Value.ToString(),
+            ActorId = entry.ActorId?.Value.ToString(),
+            Attribution = JsonSerializer.Serialize(entry.Attribution),
             OccurredAt = entry.OccurredAtUtc.ToString("O", CultureInfo.InvariantCulture),
             EventType = entry.EventType,
             SchemaVersion = entry.SchemaVersion,
@@ -46,9 +49,29 @@ internal sealed class SqliteAuditLog(SqliteTransaction transaction) : IAuditLog
             query = query.Where(entry => entry.AggregateId == aggregateId.Value.ToString());
         var entries = query.OrderBy(entry => entry.Sequence).ToArray().Select(entry => new AuditEntry(
             Guid.Parse(entry.EntryId), entry.AggregateType, Guid.Parse(entry.AggregateId),
-            entry.AggregateVersion, new WorkActorId(Guid.Parse(entry.ActorId)),
+            entry.AggregateVersion, entry.ActorId is null ? null : new WorkActorId(Guid.Parse(entry.ActorId)),
             DateTimeOffset.Parse(entry.OccurredAt, CultureInfo.InvariantCulture),
-            entry.EventType, entry.SchemaVersion, entry.Payload)).ToArray();
+            entry.EventType, entry.SchemaVersion, entry.Payload)
+        {
+            Attribution = ReadAttribution(entry.Attribution)
+        }).ToArray();
         return Task.FromResult<IReadOnlyList<AuditEntry>>(entries);
     }
+
+    private static CallerAttribution ReadAttribution(string? payload)
+    {
+        if (payload is null)
+            return CallerAttribution.UnknownLegacy();
+
+        var snapshot = JsonSerializer.Deserialize<AttributionSnapshot>(payload)
+            ?? throw new InvalidOperationException("The audit attribution snapshot is missing.");
+        return (snapshot.Source switch
+        {
+            AttributionSource.Caller => CallerAttribution.CreateCaller(snapshot.Kind, snapshot.Label),
+            AttributionSource.Legacy => CallerAttribution.CreateLegacy(snapshot.Kind, snapshot.Label),
+            _ => throw new InvalidOperationException("The audit attribution source is invalid.")
+        }).ToValueOrThrow();
+    }
+
+    private sealed record AttributionSnapshot(AttributionKind Kind, string? Label, AttributionSource Source);
 }

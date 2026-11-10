@@ -35,7 +35,8 @@ sources:
 
 # Mutation context
 
-Every operation receives a `MutationContext` with a `WorkActorId` and a `Now` value.
+Current business operations still require a legacy actor ID and operation time in `MutationContext`.
+Shared event constructors also accept caller contexts, but this does not change business mutation validation.
 Create uses `context.Now` for `CreatedAt`.
 State-changing mutations use `context.Now` for `UpdatedAt`.
 Invalid contexts return a validation error without changing the aggregate.
@@ -112,7 +113,10 @@ It accepts non-`Backlog` statuses because it restores persisted state.
 # Events
 
 Every work item event derives from `WorkDomainEvent`.
-It records the aggregate ID and type, actor ID, version, and `OccurredAtUtc`.
+It records the aggregate ID and type, version, and `OccurredAtUtc`.
+Legacy contexts retain actor IDs; caller contexts snapshot supplied attribution without an actor ID.
+Legacy serialization omits attribution, and caller serialization omits the absent actor ID.
+The audit handler preserves legacy payload version 1 and uses version 2 for caller events.
 The occurrence time equals `MutationContext.Now`.
 `WorkItemCreated` carries a full creation snapshot.
 The snapshot includes the optional `PlanId`.

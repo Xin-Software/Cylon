@@ -7,7 +7,7 @@ public sealed record PlanCreated : WorkDomainEvent
     private readonly PlanChecklistItem[] _checklist;
 
     public PlanCreated(Plan plan, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         Title = plan.Title;
@@ -38,7 +38,7 @@ public sealed record PlanCreated : WorkDomainEvent
 public sealed record PlanTitleChanged : WorkDomainEvent
 {
     public PlanTitleChanged(Plan plan, string oldTitle, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         PreviousRevision = plan.Revision - 1;
@@ -57,7 +57,7 @@ public sealed record PlanTitleChanged : WorkDomainEvent
 public sealed record PlanBodyChanged : WorkDomainEvent
 {
     public PlanBodyChanged(Plan plan, string oldBody, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         PreviousRevision = plan.Revision - 1;
@@ -80,7 +80,7 @@ public abstract record PlanChecklistChanged : WorkDomainEvent
 
     protected PlanChecklistChanged(
         Plan plan, PlanChecklistItem[] oldChecklist, PlanChecklistItem[] newChecklist, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         PreviousRevision = plan.Revision - 1;
@@ -171,7 +171,7 @@ public sealed record PlanAgreed : WorkDomainEvent
         WorkActorId? previousAgreedBy,
         DateTimeOffset? previousAgreedAt,
         MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         OldStatus = oldStatus;
@@ -203,7 +203,7 @@ public sealed record PlanAgreementWithdrawn : WorkDomainEvent
         WorkActorId previousAgreedBy,
         DateTimeOffset previousAgreedAt,
         MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         OldStatus = PlanStatus.Agreed;
@@ -224,7 +224,7 @@ public sealed record PlanAgreementWithdrawn : WorkDomainEvent
 public sealed record PlanClosed : WorkDomainEvent
 {
     public PlanClosed(Plan plan, PlanStatus oldStatus, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         OldStatus = oldStatus;
@@ -245,7 +245,7 @@ public sealed record PlanClosed : WorkDomainEvent
 public sealed record PlanAbandoned : WorkDomainEvent
 {
     public PlanAbandoned(Plan plan, PlanStatus oldStatus, MutationContext context)
-        : base(plan.Id.Value, nameof(Plan), context.ActorId, plan.Version, context.Now)
+        : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
         OldStatus = oldStatus;
