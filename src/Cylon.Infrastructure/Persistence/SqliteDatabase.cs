@@ -24,10 +24,10 @@ internal sealed class SqliteDatabase
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version";
         var version = Convert.ToInt32(command.ExecuteScalar());
-        var foreignKeysDisabled = version < 8;
+        var foreignKeysDisabled = version < 9;
         if (foreignKeysDisabled)
         {
-            // SQLite requires foreign-key enforcement to be off while migration 8 rebuilds executions.
+            // SQLite requires foreign-key enforcement to be off while migrations rebuild snapshot tables.
             command.CommandText = "PRAGMA foreign_keys = OFF";
             command.ExecuteNonQuery();
         }
@@ -260,15 +260,51 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 8;
         }
-        else if (version != 8)
+        if (version == 8)
+        {
+            ValidateSchema(command, 8);
+            command.CommandText = """
+                CREATE TABLE work_reviews_caller_upgrade AS
+                    SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+                    FROM work_reviews;
+                DROP TABLE work_reviews;
+                CREATE TABLE work_reviews (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL CHECK (version = 1),
+                    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                    execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                    executor_id TEXT,
+                    reviewer_id TEXT,
+                    payload TEXT NOT NULL
+                );
+                INSERT INTO work_reviews
+                    (id, version, work_item_id, execution_id, executor_id, reviewer_id, payload)
+                SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+                FROM work_reviews_caller_upgrade;
+                DROP TABLE work_reviews_caller_upgrade;
+                CREATE TRIGGER reviews_no_update BEFORE UPDATE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_delete BEFORE DELETE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
+                WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
+                BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END;
+                PRAGMA user_version = 9;
+                """;
+            command.ExecuteNonQuery();
+            version = 9;
+        }
+        else if (version != 9)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
         {
-            command.CommandText = "PRAGMA foreign_key_check(work_executions)";
-            using var reader = command.ExecuteReader();
-            if (reader.Read())
-                throw new InvalidOperationException("The migrated execution schema contains invalid work-item references.");
+            command.CommandText = """
+                SELECT (SELECT COUNT(*) FROM pragma_foreign_key_check('work_executions'))
+                    + (SELECT COUNT(*) FROM pragma_foreign_key_check('work_reviews'))
+                """;
+            if (Convert.ToInt64(command.ExecuteScalar()) != 0)
+                throw new InvalidOperationException("The migrated execution or review schema contains invalid references.");
         }
         transaction.Commit();
         if (foreignKeysDisabled)
@@ -443,6 +479,17 @@ internal sealed class SqliteDatabase
                 completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
                 payload TEXT NOT NULL,
                 UNIQUE (work_item_id, attempt_number)
+            )
+            """,
+        "work_reviews" when version >= 9 => """
+            CREATE TABLE work_reviews (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL CHECK (version = 1),
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                executor_id TEXT,
+                reviewer_id TEXT,
+                payload TEXT NOT NULL
             )
             """,
         "work_reviews" => """

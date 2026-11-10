@@ -86,6 +86,46 @@ internal sealed class SqliteTestDatabase : IDisposable
         transaction.Commit();
     }
 
+    public void RestoreLegacyReviewSchema()
+    {
+        using var connection = new SqliteConnection($"Data Source={Path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys = OFF";
+        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE work_reviews_legacy_copy AS
+                SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+                FROM work_reviews;
+            DROP TABLE work_reviews;
+            CREATE TABLE work_reviews (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL CHECK (version = 1),
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                executor_id TEXT NOT NULL REFERENCES work_actors(id),
+                reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
+                payload TEXT NOT NULL
+            );
+            INSERT INTO work_reviews
+                (id, version, work_item_id, execution_id, executor_id, reviewer_id, payload)
+            SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+            FROM work_reviews_legacy_copy;
+            DROP TABLE work_reviews_legacy_copy;
+            CREATE TRIGGER reviews_no_update BEFORE UPDATE ON work_reviews
+            BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+            CREATE TRIGGER reviews_no_delete BEFORE DELETE ON work_reviews
+            BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+            CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
+            WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
+            BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     public void Dispose()
     {
         foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })

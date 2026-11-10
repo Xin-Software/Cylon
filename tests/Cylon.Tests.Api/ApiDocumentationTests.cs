@@ -134,6 +134,8 @@ public sealed class ApiDocumentationTests
             AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             if (path == "/api/plans/{id}" && method == "get")
                 AssertPlanAgreementAttributionSchema(root, operation, successStatus);
+            if (path == "/api/work-items/{id}/reviews" && method == "get")
+                AssertReviewHistorySchema(root, operation, successStatus);
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
             AssertPathParameters(operation, path);
@@ -374,6 +376,22 @@ public sealed class ApiDocumentationTests
             .Select(property => property.GetString()!).Order(StringComparer.Ordinal));
     }
 
+    private static void AssertReviewHistorySchema(JsonElement root, JsonElement operation, string status)
+    {
+        var responseSchema = operation.GetProperty("responses").GetProperty(status)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        responseSchema = ResolveSchema(root, responseSchema);
+        var reviewItems = responseSchema.GetProperty("properties").GetProperty("items")
+            .GetProperty("items");
+        var reviewSchema = ResolveSchema(root, reviewItems);
+        var properties = reviewSchema.GetProperty("properties");
+
+        AssertNullableSchema(root, properties.GetProperty("executorId"), "string");
+        AssertNullableSchema(root, properties.GetProperty("reviewerId"), "string");
+        AssertNullableSchema(root, properties.GetProperty("isSelfReview"), "boolean");
+        AssertNullableSchema(root, properties.GetProperty("reviewAttribution"), "object");
+    }
+
     private static void AssertStringEnum(JsonElement root, JsonElement schema, string[] expectedValues)
     {
         schema = ResolveSchema(root, schema);
@@ -387,6 +405,12 @@ public sealed class ApiDocumentationTests
     {
         Assert.Equal(["null", "string"], schema.GetProperty("type").EnumerateArray()
             .Select(type => type.GetString()!).ToArray());
+    }
+
+    private static void AssertNullableSchema(JsonElement root, JsonElement schema, string type)
+    {
+        Assert.True(SchemaHasType(root, schema, type), schema.ToString());
+        Assert.True(SchemaHasType(root, schema, "null"), schema.ToString());
     }
 
     private static void AssertRequestSchema(

@@ -20,6 +20,15 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkReviews/
     title: Work review tests
+  - id: persistence
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkReviewStore.cs
+    title: SQLite work review snapshots
+  - id: history
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkReviewReader.cs
+    title: Persisted review history
+  - id: schema
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
+    title: Review storage migration
 ---
 
 # Review identity and state
@@ -86,8 +95,13 @@ Both operation paths require the matching current execution ID, item, and attemp
 The operation clears that reference after it validates both the review and item states.
 It returns no aggregates or events and changes neither state on failure.
 Storage must enforce one review per execution and protect item updates with compare-and-swap.
-Application handlers and review persistence still use legacy identity requirements.
+Application review handlers still load legacy reviewer actors.
 Their caller-attributed migration remains pending.
+Persistence stores caller review claims without reviewer actor IDs or actor lookups.
+Review history preserves legacy executor and reviewer IDs when they exist.
+It returns unknown legacy attribution when old snapshots lack reviewer role data.
+It preserves legacy self-review values and returns null for new caller reviews.
+Schema version 9 removes review actor foreign keys and keeps item and execution references.
 
 All item content edits fail during execution and pending review.
 The review stores copied criterion snapshots so later item edits cannot change its basis.
@@ -99,6 +113,6 @@ Each event records aggregate identity, available legacy actor IDs, caller attrib
 The review event stores copied criterion snapshots, review links, nullable historical self-review claim, verdict, and recovery details.
 Coordinated recovery then returns `WorkItemDecomposed`, ordered child creation events, and `WorkItemDependenciesChanged`.
 All parent events use the final parent version, with one increase per loaded parent.
-Every event uses the same reviewer actor and mutation time.
+Every event uses the same mutation context and time.
 
 See [work execution](work-execution.md) and [work item lifecycle](work-item-status-lifecycle.md).

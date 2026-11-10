@@ -9,8 +9,8 @@ internal sealed class WorkReviewModel
     public int Version { get; set; }
     public required string WorkItemId { get; init; }
     public required string ExecutionId { get; init; }
-    public required string ExecutorId { get; init; }
-    public required string ReviewerId { get; init; }
+    public string? ExecutorId { get; init; }
+    public string? ReviewerId { get; init; }
     public required string Payload { get; set; }
 }
 
@@ -26,18 +26,14 @@ internal sealed class WorkReviewModelConfiguration : IEntityTypeConfiguration<Wo
             .IsRequired().IsConcurrencyToken();
         builder.Property(review => review.WorkItemId).HasColumnName("work_item_id").HasColumnType("TEXT").IsRequired();
         builder.Property(review => review.ExecutionId).HasColumnName("execution_id").HasColumnType("TEXT").IsRequired();
-        builder.Property(review => review.ExecutorId).HasColumnName("executor_id").HasColumnType("TEXT").IsRequired();
-        builder.Property(review => review.ReviewerId).HasColumnName("reviewer_id").HasColumnType("TEXT").IsRequired();
+        builder.Property(review => review.ExecutorId).HasColumnName("executor_id").HasColumnType("TEXT");
+        builder.Property(review => review.ReviewerId).HasColumnName("reviewer_id").HasColumnType("TEXT");
         builder.Property(review => review.Payload).HasColumnName("payload").HasColumnType("TEXT")
             .IsRequired().IsConcurrencyToken();
         builder.HasIndex(review => review.ExecutionId).IsUnique();
         builder.HasOne<WorkItemModel>().WithMany().HasForeignKey(review => review.WorkItemId)
             .OnDelete(DeleteBehavior.NoAction);
         builder.HasOne<WorkExecutionModel>().WithMany().HasForeignKey(review => review.ExecutionId)
-            .OnDelete(DeleteBehavior.NoAction);
-        builder.HasOne<WorkActorModel>().WithMany().HasForeignKey(review => review.ExecutorId)
-            .OnDelete(DeleteBehavior.NoAction);
-        builder.HasOne<WorkActorModel>().WithMany().HasForeignKey(review => review.ReviewerId)
             .OnDelete(DeleteBehavior.NoAction);
     }
 }

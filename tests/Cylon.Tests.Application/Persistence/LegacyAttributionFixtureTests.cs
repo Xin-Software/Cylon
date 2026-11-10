@@ -115,6 +115,9 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
         Assert.Equal(HistoricalActorId, historicalReview.ExecutorId);
         Assert.Equal(HistoricalActorId, historicalReview.ReviewerId);
         Assert.True(historicalReview.CriterionResults.Single().Passed);
+        Assert.Equal(new Cylon.Application.Contracts.CallerAttribution(
+            Cylon.Application.Contracts.AttributionKind.Unknown, null,
+            Cylon.Application.Contracts.AttributionSource.Legacy), historicalReview.ReviewAttribution);
 
         var auditEntries = await services.GetRequiredService<IAuditLog>().ReadAllAsync();
         Assert.Equal(3, auditEntries.Count);

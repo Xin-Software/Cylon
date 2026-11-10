@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Cylon.Infrastructure;
+using Cylon.Application.WorkExecutions;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Cylon.Tests.Application.Persistence;
@@ -14,18 +17,24 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
     [Theory]
     [InlineData(6)]
     [InlineData(7)]
-    public void Migration_PreservesLegacyHistoryAndConstraints(int sourceVersion)
+    [InlineData(8)]
+    public async Task Migration_PreservesLegacyHistoryAndConstraints(int sourceVersion)
     {
         LoadFixture();
         if (sourceVersion == 7)
             SetExecutionSchemaToSeven();
+        if (sourceVersion == 8)
+        {
+            SetReviewSchemaToEight();
+            AddCallerExecutionClaims();
+        }
         Sql("UPDATE sqlite_sequence SET seq = 200 WHERE name = 'audit_entries'");
         var historyBefore = ReadHistory();
 
         SqliteDatabaseInitializer.Initialize(_database.Path);
         SqliteDatabaseInitializer.Initialize(_database.Path);
 
-        Assert.Equal(8L, Sql("PRAGMA user_version"));
+        Assert.Equal(9L, Sql("PRAGMA user_version"));
         Assert.Equal(historyBefore, ReadHistory());
         Assert.Equal(200L, Sql("SELECT seq FROM sqlite_sequence WHERE name = 'audit_entries'"));
         Assert.Equal(4L, Sql("SELECT json_extract(payload, '$.Revision') FROM plans WHERE id = '10000000-0000-4000-8000-000000000001'"));
@@ -34,12 +43,51 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_list('work_executions') WHERE \"table\" = 'work_actors'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_list('work_executions') WHERE \"table\" = 'work_items'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_list('work_reviews') WHERE \"table\" = 'work_executions'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_list('work_reviews') WHERE \"table\" = 'work_items'"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_list('work_reviews') WHERE \"table\" = 'work_actors'"));
+        Assert.Equal(0L, Sql("SELECT \"notnull\" FROM pragma_table_info('work_reviews') WHERE name = 'reviewer_id'"));
         Assert.Equal(2L, Sql("SELECT COUNT(*) FROM pragma_index_list('work_executions') WHERE \"unique\" = 1"));
         Assert.Equal(2L, Sql("SELECT COUNT(*) FROM pragma_index_list('work_reviews') WHERE \"unique\" = 1"));
         Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'work_executions'"));
+        Assert.Equal(3L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'work_reviews'"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_check('work_executions')"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM pragma_foreign_key_check('work_reviews')"));
+        Assert.Equal("12000000-0000-4000-8000-000000000003",
+            Sql("SELECT executor_id FROM work_reviews WHERE id = '40000000-0000-4000-8000-000000000001'"));
+        Assert.Equal("12000000-0000-4000-8000-000000000003",
+            Sql("SELECT reviewer_id FROM work_reviews WHERE id = '40000000-0000-4000-8000-000000000001'"));
         Assert.Throws<SqliteException>(() => Sql("DELETE FROM work_executions WHERE id = '30000000-0000-4000-8000-000000000001'"));
         Assert.Throws<SqliteException>(() => Sql("UPDATE work_executions SET payload = '{}' WHERE id = '30000000-0000-4000-8000-000000000002'"));
+        Assert.Throws<SqliteException>(() => Sql("UPDATE work_reviews SET payload = '{}'"));
+        Assert.Throws<SqliteException>(() => Sql("DELETE FROM work_reviews"));
+        Assert.Throws<SqliteException>(() => Sql("""
+            INSERT OR REPLACE INTO work_reviews
+            SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload FROM work_reviews
+            """));
+        if (sourceVersion == 8)
+        {
+            Assert.Equal("starter", Sql("""
+                SELECT json_extract(payload, '$.StartAttribution.Label')
+                FROM work_executions WHERE id = '30000000-0000-4000-8000-000000000001'
+                """));
+            Assert.Equal("completer", Sql("""
+                SELECT json_extract(payload, '$.CompletionAttribution.Label')
+                FROM work_executions WHERE id = '30000000-0000-4000-8000-000000000002'
+                """));
+            using var provider = new ServiceCollection()
+                .AddSqlitePersistence(_database.Path)
+                .BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            var executions = scope.ServiceProvider.GetRequiredService<IWorkExecutionReadStore>();
+            var active = Assert.Single((await executions.ReadForWorkItemAsync(
+                Guid.Parse("20000000-0000-4000-8000-000000000001"))).Value!);
+            Assert.Equal("starter", active.StartAttribution!.Label);
+            Assert.Null(active.CompletionAttribution);
+            var completed = Assert.Single((await executions.ReadForWorkItemAsync(
+                Guid.Parse("20000000-0000-4000-8000-000000000002"))).Value!);
+            Assert.Equal("starter", completed.StartAttribution!.Label);
+            Assert.Equal("completer", completed.CompletionAttribution!.Label);
+        }
     }
 
     [Fact]
@@ -57,6 +105,22 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Assert.Equal(historyBefore, ReadHistory());
     }
 
+    [Fact]
+    public void MigrationFailure_RollsBackReviewRebuildFromVersionEight()
+    {
+        LoadFixture();
+        SetReviewSchemaToEight();
+        Sql("CREATE TABLE work_reviews_caller_upgrade (id TEXT)");
+        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        var historyBefore = ReadHistory();
+
+        Assert.Throws<SqliteException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
+
+        Assert.Equal(8L, Sql("PRAGMA user_version"));
+        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+        Assert.Equal(historyBefore, ReadHistory());
+    }
+
     private void LoadFixture() => Sql(File.ReadAllText(
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql")));
 
@@ -64,7 +128,44 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
     {
         SqliteDatabaseInitializer.Initialize(_database.Path);
         _database.RestoreLegacyExecutionSchema();
+        _database.RestoreLegacyReviewSchema();
         Sql("PRAGMA user_version = 7");
+    }
+
+    private void SetReviewSchemaToEight()
+    {
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        _database.RestoreLegacyReviewSchema();
+        Sql("PRAGMA user_version = 8");
+    }
+
+    private void AddCallerExecutionClaims()
+    {
+        Sql("""
+            DROP TRIGGER executions_no_completed_update;
+            UPDATE work_executions
+            SET executor_id = NULL,
+                payload = json_set(payload,
+                    '$.ExecutorId', NULL,
+                    '$.ExecutorKind', NULL,
+                    '$.StartAttribution',
+                        json('{"Kind":20,"Label":"starter","Source":10}'),
+                    '$.CompletionAttribution', NULL)
+            WHERE id = '30000000-0000-4000-8000-000000000001';
+            UPDATE work_executions
+            SET executor_id = NULL,
+                payload = json_set(payload,
+                    '$.ExecutorId', NULL,
+                    '$.ExecutorKind', NULL,
+                    '$.StartAttribution',
+                        json('{"Kind":20,"Label":"starter","Source":10}'),
+                    '$.CompletionAttribution',
+                        json('{"Kind":10,"Label":"completer","Source":10}'))
+            WHERE id = '30000000-0000-4000-8000-000000000002';
+            CREATE TRIGGER executions_no_completed_update BEFORE UPDATE ON work_executions
+            WHEN OLD.completed = 1
+            BEGIN SELECT RAISE(ABORT, 'Completed executions are immutable'); END;
+            """);
     }
 
     private string[] ReadHistory()
