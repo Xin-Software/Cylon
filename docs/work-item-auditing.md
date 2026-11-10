@@ -1,7 +1,7 @@
 # Work item mutation events
 
 Each work item mutation receives a `MutationContext`.
-The context contains the acting `WorkActorId` and the operation time, `Now`.
+Current business mutations still require the acting `WorkActorId` and the operation time, `Now`.
 Callers must provide the time; domain code does not read the system clock.
 
 Creation uses `Now` for `CreatedAt` and emits `WorkItemCreated`.
@@ -31,12 +31,32 @@ Event collection properties also return fresh array copies.
 An unchanged value returns no event and does not change the version or timestamps.
 An invalid context or state change returns a validation error without changing the aggregate.
 
-`AuditEventHandler` receives `Event` and writes each `WorkDomainEvent` to `IAuditLog`.
+`AuditEventHandler` receives `Event` and writes work and knowledge domain events to `IAuditLog`.
 It rejects other event types so the dispatcher cannot silently skip an event.
 
 Each `AuditEntry` stores an ID, aggregate type and ID, aggregate version, actor, UTC time, event type, schema version, and concrete JSON payload.
-The application uses schema version `1`.
+Legacy events retain payload version `1` and their existing actor fields.
 The audit log exposes append and read operations only.
+
+## Caller audit foundation
+
+Work event constructors accept `MutationContext.ForCaller(attribution, serverTime)` without requiring a legacy actor ID.
+Knowledge event constructors provide the same context overload alongside their existing `KnowledgeMutationContext` overloads.
+The events snapshot the supplied claims and operation time.
+The audit handler writes caller events with payload version `2`.
+Caller events include `Attribution` and omit absent legacy actor fields during serialization.
+Caller labels need not contain GUIDs, and callers may omit labels.
+
+Audit entries store caller kind, label, and source without actor lookups or role inference.
+Their legacy `ActorId` is nullable.
+Historical entries without claims project unknown legacy attribution.
+They retain their original actor IDs and raw event JSON.
+The handler never rewrites historical payloads to add claims.
+
+This foundation does not change business validation, handlers, HTTP contracts, or execution and review lifecycle rules.
+Those business adaptations remain pending.
+Plan, execution, review, and knowledge revision snapshots retain their existing legacy formats.
+Their later snapshot migration remains separate from this audit migration.
 
 ## SQLite persistence
 
@@ -44,12 +64,13 @@ Register persistence with `services.AddSqlitePersistence(databasePath)`.
 The path must identify a file-backed database.
 The registration rejects blank paths and `:memory:`, then resolves the path to an absolute path.
 
-On first resolution, the database initializes an empty file and upgrades through schema versions 1, 2, and 3 transactionally.
+On first resolution, the database initializes an empty file and upgrades supported schemas transactionally through version 7.
 Version 0 with existing tables fails because version metadata is missing.
 Version 1 upgrades without changing existing item, dependency, or audit rows.
 Version 2 upgrades without changing existing execution, actor, profile, item, dependency, or audit rows.
-Version 3 opens without changing the schema.
-Any other schema version fails.
+Versions 3 through 6 upgrade through the existing knowledge and plan migrations before the audit migration.
+Version 7 opens without changing the schema.
+Unsupported schema versions fail.
 Before migration, the initializer validates the complete declared source schema.
 It validates supported existing schemas before committing initialization.
 It compares normalized table and safety trigger SQL with the exact definitions generated for supported schema versions.
@@ -60,6 +81,10 @@ These checks detect malformed schemas; they do not protect against privileged sc
 The initializer supports the known generated definitions, not arbitrary equivalent SQL or externally modified table layouts.
 The schema includes work items, dependencies, audit entries, executions, actors, agent profiles, and reviews.
 It also creates triggers that reject audit updates, deletes, and replacement inserts for existing entry IDs or sequence values.
+Schema 7 rebuilds only `audit_entries` to allow a nullable actor ID and add nullable attribution JSON.
+The migration preserves all historical columns, sequence values, and the sequence counter.
+It restores the same append-only triggers within the initialization transaction.
+Initialization validates exact version-specific table definitions and safety triggers before committing.
 Execution triggers reject completed-row updates and all execution deletes or replacement inserts.
 Review triggers reject updates, deletes, and replacement inserts.
 Each execution can have only one review.

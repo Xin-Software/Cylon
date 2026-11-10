@@ -347,8 +347,8 @@ public sealed class WorkItemApiTests
         var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
         var entries = await auditLog.ReadAllAsync();
         Assert.Equal(2, entries.Count);
-        Assert.Equal(Guid.Parse("22222222-2222-4222-8222-222222222222"), entries[0].ActorId.Value);
-        Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), entries[1].ActorId.Value);
+        Assert.Equal(Guid.Parse("22222222-2222-4222-8222-222222222222"), entries[0].ActorId!.Value.Value);
+        Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), entries[1].ActorId!.Value.Value);
     }
 
     [Theory]

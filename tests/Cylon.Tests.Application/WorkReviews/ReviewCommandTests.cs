@@ -503,6 +503,7 @@ public sealed class ReviewCommandTests : IDisposable
             profileRows = (string?)Sql("SELECT group_concat(payload) FROM agent_profiles");
             dependencyRows = (string?)Sql("SELECT group_concat(work_item_id || ':' || dependency_id) FROM work_item_dependencies");
         }
+        _database.RestoreLegacyAuditSchema();
         Sql("""
             DROP TABLE knowledge_documents_fts;
             DROP TABLE knowledge_corpus_meta;
@@ -523,7 +524,7 @@ public sealed class ReviewCommandTests : IDisposable
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(6L, Sql("PRAGMA user_version"));
+        Assert.Equal(7L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

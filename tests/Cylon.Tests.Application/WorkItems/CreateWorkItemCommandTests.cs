@@ -41,7 +41,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         Assert.Equal(item.Id.Value, entry.AggregateId);
         Assert.Equal(nameof(WorkItem), entry.AggregateType);
         Assert.Equal(item.Version, entry.AggregateVersion);
-        Assert.Equal(command.Context.ActorId, entry.ActorId.Value);
+        Assert.Equal(command.Context.ActorId, entry.ActorId!.Value.Value);
         Assert.Equal(command.Context.Now, entry.OccurredAtUtc);
         Assert.Equal(typeof(WorkItemCreated).FullName, entry.EventType);
         Assert.Equal(1, entry.SchemaVersion);

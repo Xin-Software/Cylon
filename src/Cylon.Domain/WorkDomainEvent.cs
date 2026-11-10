@@ -1,9 +1,24 @@
 using Cylon.Domain.WorkActors;
+using System.Text.Json.Serialization;
 
 namespace Cylon.Domain;
 
 public abstract record WorkDomainEvent : Event
 {
+    protected WorkDomainEvent(
+        Guid aggregateId,
+        string aggregateType,
+        MutationContext context,
+        int version)
+    {
+        AggregateId = aggregateId;
+        AggregateType = aggregateType;
+        ActorId = context.LegacyActorId;
+        Attribution = context.Attribution;
+        Version = version;
+        OccurredAtUtc = context.Now;
+    }
+
     protected WorkDomainEvent(
         Guid aggregateId,
         string aggregateType,
@@ -20,6 +35,9 @@ public abstract record WorkDomainEvent : Event
 
     public Guid AggregateId { get; }
     public string AggregateType { get; }
-    public WorkActorId ActorId { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkActorId? ActorId { get; }
     public int Version { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CallerAttribution? Attribution { get; }
 }

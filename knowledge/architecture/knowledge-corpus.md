@@ -57,6 +57,10 @@ Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation and expected revisions.
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
+The shared knowledge event constructors and audit storage also support caller claims without GUID actor IDs.
+Legacy knowledge events retain their original actor strings and payload version 1.
+Caller audit events use payload version 2 and preserve supplied claims and operation time.
+Knowledge business handlers and revision snapshots still use legacy actors; their caller-attribution adaptations remain pending.
 Concept writes do not require work records or a running embedding model.
 Moves preserve prior references as aliases and update current edge references.
 Bundle imports ignore old paths that now resolve through move aliases.
