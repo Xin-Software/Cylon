@@ -138,7 +138,7 @@ public sealed class KnowledgeApiTests
         using var client = factory.CreateClient();
         using var createRequest = AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/write-flow","markdown":"# Original","metadata":{"customField":"keep","verified":true},"conceptType":"guidance","lifecycle":"stable"}""");
+            """{"reference":"concept:api/write-flow","markdown":"# Original","metadata":{"customField":"keep","verified":true},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""");
         using var created = await client.SendAsync(createRequest);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.Equal("\"1\"", created.Headers.ETag?.Tag);
@@ -147,13 +147,13 @@ public sealed class KnowledgeApiTests
 
         using var duplicateRequest = AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/write-flow","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""");
+            """{"reference":"concept:api/write-flow","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""");
         using var duplicate = await client.SendAsync(duplicateRequest);
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
 
         using var updateRequest = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Updated","metadata":{"title":"Updated"},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Updated","metadata":{"title":"Updated"},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""",
             "\"1\"");
         using var updated = await client.SendAsync(updateRequest);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
@@ -161,7 +161,7 @@ public sealed class KnowledgeApiTests
 
         using var moveRequest = AgentPost(
             $"/api/knowledge/concepts/{id:D}/move",
-            """{"newReference":"concept:api/renamed-flow"}""");
+            """{"newReference":"concept:api/renamed-flow","attribution":{"kind":"agent","label":"api test"}}""");
         moveRequest.Headers.TryAddWithoutValidation("If-Match", "\"2\"");
         using var moved = await client.SendAsync(moveRequest);
         Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
@@ -176,7 +176,7 @@ public sealed class KnowledgeApiTests
 
         using var staleRequest = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Stale","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Stale","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""",
             "\"2\"");
         using var stale = await client.SendAsync(staleRequest);
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
@@ -189,7 +189,7 @@ public sealed class KnowledgeApiTests
         using var client = factory.CreateClient();
         using var createRequest = AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/concurrent-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""");
+            """{"reference":"concept:api/concurrent-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""");
         using var created = await client.SendAsync(createRequest);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
@@ -197,11 +197,11 @@ public sealed class KnowledgeApiTests
 
         using var firstRequest = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# First","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# First","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""",
             "\"1\"");
         using var secondRequest = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Second","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Second","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":"api test"}}""",
             "\"1\"");
         var updates = await Task.WhenAll(client.SendAsync(firstRequest), client.SendAsync(secondRequest));
         var responses = await Task.WhenAll(updates.Select(async response =>
@@ -217,7 +217,9 @@ public sealed class KnowledgeApiTests
 
     private static async Task<HttpResponseMessage> ImportAsync(HttpClient client)
     {
-        using var request = AgentPost("/api/knowledge/imports", "{}");
+        using var request = AgentPost(
+            "/api/knowledge/imports",
+            """{"attribution":{"kind":"agent","label":"api test"}}""");
         return await client.SendAsync(request);
     }
 

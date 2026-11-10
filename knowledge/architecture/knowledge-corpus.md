@@ -66,8 +66,11 @@ Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation and expected revisions.
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
-Concept mutations and current bundle imports accept common caller attribution without actor IDs or actor lookups.
-They also accept explicit legacy actor contexts while older API callers remain in use.
+Concept mutations and current bundle imports require root caller attribution without actor IDs or actor lookups.
+Their HTTP requests accept `human` or `agent` claims with an optional label and do not require `X-Cylon-Client`.
+Query-only POST routes require the matching Origin but do not require caller attribution or a client label.
+The shared audited-request parser validates writes before the knowledge handlers receive them.
+Application commands retain explicit legacy actor contexts for existing internal compatibility.
 Caller audit events use payload version 2 and preserve supplied claims and operation time.
 Caller-attributed imports publish per-document change events inside the same unit of work.
 Unchanged imports publish no change events.
@@ -115,7 +118,7 @@ Retrieval scores indicate similarity, not factual confidence.
 
 # Current implementation limits
 
-The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
+Knowledge import and concept routes do not use `X-Cylon-Client` for attribution.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.
