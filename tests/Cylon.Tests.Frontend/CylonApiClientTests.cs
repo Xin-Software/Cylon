@@ -59,6 +59,36 @@ public sealed class CylonApiClientTests
     }
 
     [Fact]
+    public async Task PlanTerminalMutations_SendBrowserClientAndCurrentConcurrencyValues()
+    {
+        var requests = new List<CapturedRequest>();
+        using var http = CreateHttpClient(request =>
+        {
+            requests.Add(Capture(request));
+            return JsonResponse("""{"id":"11111111-1111-4111-8111-111111111111"}""");
+        });
+        var client = new CylonApiClient(http);
+        var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+
+        await client.ClosePlanAsync(planId, 4, "\"8\"");
+        await client.AbandonPlanAsync(planId, 4, "\"8\"");
+
+        Assert.Equal([HttpMethod.Post, HttpMethod.Post], requests.Select(request => request.Method));
+        Assert.Equal(
+            [
+                "/api/plans/11111111-1111-4111-8111-111111111111/close",
+                "/api/plans/11111111-1111-4111-8111-111111111111/abandon"
+            ],
+            requests.Select(request => request.Path));
+        Assert.All(requests, request =>
+        {
+            Assert.Equal("browser", request.Headers["X-Cylon-Client"]);
+            Assert.Equal("\"8\"", request.Headers["If-Match"]);
+            Assert.Equal("{\"expectedRevision\":4}", request.Body);
+        });
+    }
+
+    [Fact]
     public async Task ListAllWorkItems_FetchesEveryApiPage()
     {
         var requests = new List<string>();

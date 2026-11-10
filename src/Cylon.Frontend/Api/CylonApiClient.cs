@@ -131,6 +131,16 @@ public sealed class CylonApiClient(HttpClient httpClient)
         MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/agreement",
             new { expectedRevision = revision }, etag, cancellationToken);
 
+    public Task ClosePlanAsync(
+        Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/close",
+            new { expectedRevision = revision }, etag, cancellationToken);
+
+    public Task AbandonPlanAsync(
+        Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/abandon",
+            new { expectedRevision = revision }, etag, cancellationToken);
+
     public Task SetPlanBodyAsync(
         Guid id, string body, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/body",
