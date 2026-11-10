@@ -26,6 +26,8 @@ Build the package from the repository root:
 dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg
 ```
 
+The `scripts/repack.sh` script runs the same pack command and copies the package to `~/.nupkg`.
+
 Register the package folder as a NuGet source one time if it is not registered:
 
 ```sh
