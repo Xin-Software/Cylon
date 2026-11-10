@@ -59,10 +59,37 @@ internal static class IfMatchOpenApi
             return Task.CompletedTask;
         });
 
+    public static RouteHandlerBuilder DescribeCallerAttribution(this RouteHandlerBuilder endpoint) =>
+        endpoint
+            .DescribeOriginHeader()
+            .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json");
+
     public static RouteHandlerBuilder DescribeIfMatch(
         this RouteHandlerBuilder endpoint, string resource = "work item") =>
         endpoint
             .DescribeClientHeader()
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                operation.Parameters ??= [];
+                operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
+                {
+                    Name = "If-Match",
+                    In = Microsoft.OpenApi.ParameterLocation.Header,
+                    Required = true,
+                    Description = $"One quoted, positive {resource} version.",
+                    Schema = new Microsoft.OpenApi.OpenApiSchema
+                    {
+                        Type = Microsoft.OpenApi.JsonSchemaType.String,
+                        Pattern = PositiveInt32Pattern
+                    }
+                });
+                return Task.CompletedTask;
+            });
+
+    public static RouteHandlerBuilder DescribeCallerIfMatch(
+        this RouteHandlerBuilder endpoint, string resource = "work item") =>
+        endpoint
+            .DescribeCallerAttribution()
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
                 operation.Parameters ??= [];

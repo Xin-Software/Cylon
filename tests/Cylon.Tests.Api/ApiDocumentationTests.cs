@@ -143,14 +143,18 @@ public sealed class ApiDocumentationTests
 
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
-            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true)]),
+            ("/api/work-items", "post", [
+                ("title", "string", true), ("description", "string", true), ("kind", "string", true),
+                ("attribution", "object", true)]),
             ("/api/work-actors/humans", "post", [("displayName", "string", true)]),
             ("/api/work-actors/browser", "put", [("actorId", "string", true)]),
-            ("/api/work-items/{id}/ready", "post", []),
-            ("/api/work-items/{id}/cancel", "post", [("reason", "string", true)]),
-            ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true)]),
-            ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true)]),
-            ("/api/work-items/{id}/decomposition", "post", [("children", "array", true)]),
+            ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
+            ("/api/work-items/{id}/unblock", "post", [("attribution", "object", true)]),
+            ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/verification-criteria", "put", [
+                ("verificationCriteria", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/decomposition", "post", [("children", "array", true), ("attribution", "object", true)]),
             ("/api/plans", "post", [("title", "string", true), ("body", "string", true)]),
             ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true)]),
             ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true)]),
@@ -211,7 +215,8 @@ public sealed class ApiDocumentationTests
         AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
-        AssertUnsafeApiHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        AssertUnsafeApiHeaders(
+            paths, "/api/work-items", "post", requiresIfMatch: false, requiresClientLabel: false);
         AssertUnsafeApiHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
         AssertUnsafeApiHeaders(
             paths,
@@ -258,12 +263,19 @@ public sealed class ApiDocumentationTests
         {
             var isQueryOnlyPost = path.StartsWith("/api/knowledge/relationships/", StringComparison.Ordinal)
                 || path == "/api/knowledge/search";
+            var isCallerAttributedWorkItemWrite = path is "/api/work-items"
+                or "/api/work-items/{id}/ready"
+                or "/api/work-items/{id}/unblock"
+                or "/api/work-items/{id}/cancel"
+                or "/api/work-items/{id}/dependencies"
+                or "/api/work-items/{id}/verification-criteria"
+                or "/api/work-items/{id}/decomposition";
             AssertUnsafeApiHeaders(
                 paths,
                 path,
                 method,
                 requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal),
-                requiresClientLabel: !isQueryOnlyPost);
+                requiresClientLabel: !isQueryOnlyPost && !isCallerAttributedWorkItemWrite);
         }
 
         AssertResponseHeader(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"), "200", "ETag");
