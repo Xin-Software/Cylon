@@ -22,6 +22,9 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.cs
     title: WorkItemMutationTests.cs
+  - id: caller-tests
+    resource: ../../tests/Cylon.Tests.Domain/WorkItems/CallerWorkItemMutationTests.cs
+    title: CallerWorkItemMutationTests.cs
   - id: lifecycle-tests
     resource: ../../tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.cs
     title: WorkItemLifecycleTests.cs
@@ -35,8 +38,10 @@ sources:
 
 # Mutation context
 
-Current business operations still require a legacy actor ID and operation time in `MutationContext`.
-Shared event constructors also accept caller contexts, but this does not change business mutation validation.
+Work item operations accept either a legacy actor ID or caller attribution in `MutationContext`.
+Caller contexts use `MutationContext.ForCaller` and require `AttributionSource.Caller`.
+The domain does not require caller attribution to identify a registered actor.
+Legacy contexts retain their actor ID and existing call sites.
 Create uses `context.Now` for `CreatedAt`.
 State-changing mutations use `context.Now` for `UpdatedAt`.
 Invalid contexts return a validation error without changing the aggregate.
@@ -137,8 +142,10 @@ The tests confirm these rules:[^tests]
 * Terminal items reject edits before materializing sequences, including null inputs.
 * State-changing mutations set `UpdatedAt` from the supplied context.
 * Lifecycle intent methods enforce their allowed transitions, reasons, and terminal immutability.
+* Caller contexts record human or agent claims on ordinary work-item events without an actor ID.[^caller-tests]
 
 [^mutations]: WorkItemMutations.cs
 [^events]: WorkItemEvents.cs
 [^tests]: WorkItemMutationTests.cs
+[^caller-tests]: CallerWorkItemMutationTests.cs
 [^lifecycle-tests]: WorkItemLifecycleTests.cs
