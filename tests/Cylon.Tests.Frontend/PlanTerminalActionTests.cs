@@ -85,6 +85,12 @@ public sealed class PlanTerminalActionTests
         await InvokeAsync(editor, action);
 
         Assert.Equal(0, calls);
+        Assert.Equal(state == "title" ? "Unsaved title" : "Title", Field<string>(editor, "_titleDraft"));
+        Assert.Equal(state == "body" ? "Unsaved body" : "Body", Field<string>(editor, "_bodyDraft"));
+        Assert.Equal(state == "new-item" ? "New item" : "", Field<string>(editor, "_newChecklistDraft"));
+        Assert.Equal(
+            state == "checklist" ? "Edited item" : "Unchecked criterion",
+            Field<Dictionary<Guid, string>>(editor, "_checklistDrafts")[ItemId]);
     }
 
     [Theory]
