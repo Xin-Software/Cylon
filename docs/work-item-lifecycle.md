@@ -48,7 +48,9 @@ The API checks that version again inside the transaction.
 Every unsafe `/api` request also requires exactly one Origin matching the API scheme, host, and effective port.
 Ready, unblock, and cancel writes require root caller attribution.
 They ignore `X-Cylon-Client` and do not require configured actors.
-Execution and review routes retain their legacy actor rules during the partial migration.
+Execution start and completion also require root caller attribution.
+They ignore `X-Cylon-Client` and do not look up actors or profiles.
+Review routes retain their legacy request contract during this partial migration.
 
 | Action | Route |
 |---|---|
@@ -61,21 +63,22 @@ Execution and review routes retain their legacy actor rules during the partial m
 | Cancel safely | `POST /api/work-items/{id}/cancel` |
 | Inspect attempts and reviews | `GET /api/work-items/{id}/executions` and `/reviews` |
 
-Start requires a `Ready` or `Rejected` item, an active executor, and completed dependencies.
+Start requires a `Ready` or `Rejected` item and completed dependencies.
+Agent starts require provider and model snapshots in the request.
+Human starts omit provider and model, or send both as null.
 Every completion outcome requires review before another attempt can start.
+Any caller can complete the current attempt with a separate attribution claim.
+The execution, item, and attempt must match.
 Successful review reaches `Done` only after all criteria pass and every child branch closes.
 Failed or abandoned review supports retry, unresolved blocking, safe cancellation, or atomic decomposition.
 The API does not provide an execution provider or autonomous worker.
 
-Execution and review HTTP writes use the configured actor selected by `X-Cylon-Client`.
-The label remains a temporary requirement for those handlers.
-The browser selection must identify an active Human.
-The selected actor must be active to start work.
-Only the owning executor can complete an attempt through the current HTTP handler.
-A deactivated owner can complete an existing attempt.
-Current HTTP review handlers still require an active reviewer.
+Review HTTP writes still construct their legacy actor context.
+They do not yet pass caller claims to their application handlers.
+Do not rely on HTTP review routes for caller-only attempts before H4.
 The domain also provides caller-attributed review operations without reviewer identity enforcement.
-Those caller operations are not yet connected to application handlers or review persistence.
+The application and persistence support caller-attributed reviews.
+The HTTP review routes do not yet accept those claims.
 The client label provides attribution only and does not authenticate a caller.
 The API returns actionable ProblemDetails for invalid, stale, and conflicting requests.
 See [Local work item HTTP API](local-work-item-api.md) for request bodies, recovery requirements, and errors.
@@ -85,9 +88,11 @@ See [Local work item HTTP API](local-work-item-api.md) for request bodies, recov
 Select an item on the Work Items board to open its details.
 The panel loads the current item, its version, execution history, and review history.
 Its lifecycle section explains the current status.
-Execution and review actions use the configured browser actor.
-Ready, unblock, and cancel actions send caller attribution instead.
-The panel does not create actors or change the browser selection.
+Execution start and completion send caller attribution.
+The current UI also sends caller claims for review actions.
+The HTTP review routes still reject that contract until H4.
+Ready, unblock, and cancel actions send caller attribution.
+The panel does not create actors or select caller identities.
 
 | Status | Available action |
 |---|---|

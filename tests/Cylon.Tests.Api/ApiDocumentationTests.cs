@@ -134,6 +134,8 @@ public sealed class ApiDocumentationTests
             AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             if (path == "/api/plans/{id}" && method == "get")
                 AssertPlanAgreementAttributionSchema(root, operation, successStatus);
+            if (path == "/api/work-items/{id}/executions" && method == "get")
+                AssertExecutionHistorySchema(root, operation, successStatus);
             if (path == "/api/work-items/{id}/reviews" && method == "get")
                 AssertReviewHistorySchema(root, operation, successStatus);
             AssertProblemSchema(operation, "400");
@@ -160,6 +162,10 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/unblock", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/executions", "post", [
+                ("provider", "string", false), ("model", "string", false), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/executions/{executionId}/complete", "post", [
+                ("outcome", "string", true), ("summary", "string", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/verification-criteria", "put", [
                 ("verificationCriteria", "array", true), ("attribution", "object", true)]),
@@ -249,8 +255,6 @@ public sealed class ApiDocumentationTests
         {
             ("/api/work-items/{id}/ready", "post"),
             ("/api/work-items/{id}/unblock", "post"),
-            ("/api/work-items/{id}/executions", "post"),
-            ("/api/work-items/{id}/executions/{executionId}/complete", "post"),
             ("/api/work-items/{id}/executions/{executionId}/review/success", "post"),
             ("/api/work-items/{id}/executions/{executionId}/review/failure", "post"),
             ("/api/work-items/{id}/executions/{executionId}/review/decompose", "post"),
@@ -287,6 +291,8 @@ public sealed class ApiDocumentationTests
             var isCallerAttributedWorkItemWrite = path is "/api/work-items"
                 or "/api/work-items/{id}/ready"
                 or "/api/work-items/{id}/unblock"
+                or "/api/work-items/{id}/executions"
+                or "/api/work-items/{id}/executions/{executionId}/complete"
                 or "/api/work-items/{id}/cancel"
                 or "/api/work-items/{id}/dependencies"
                 or "/api/work-items/{id}/verification-criteria"
@@ -427,6 +433,51 @@ public sealed class ApiDocumentationTests
         AssertNullableSchema(root, properties.GetProperty("reviewerId"), "string");
         AssertNullableSchema(root, properties.GetProperty("isSelfReview"), "boolean");
         AssertNullableSchema(root, properties.GetProperty("reviewAttribution"), "object");
+    }
+
+    private static void AssertExecutionHistorySchema(JsonElement root, JsonElement operation, string status)
+    {
+        var responseSchema = operation.GetProperty("responses").GetProperty(status)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        responseSchema = ResolveSchema(root, responseSchema);
+        var executionItems = responseSchema.GetProperty("properties").GetProperty("items")
+            .GetProperty("items");
+        var executionSchema = ResolveSchema(root, executionItems);
+        AssertSchemaProperties(root, executionSchema,
+        [
+            "id", "workItemId", "executorId", "executorKind", "attemptNumber", "provider", "model",
+            "version", "startedAt", "completedAt", "outcome", "summary", "startAttribution",
+            "completionAttribution"
+        ]);
+        var properties = executionSchema.GetProperty("properties");
+        AssertNullableSchema(root, properties.GetProperty("executorId"), "string");
+        var executorKind = properties.GetProperty("executorKind");
+        Assert.True(SchemaHasType(root, executorKind, "null"), executorKind.ToString());
+        var executorKindReference = Assert.Single(executorKind.GetProperty("oneOf").EnumerateArray(),
+            alternative => alternative.TryGetProperty("$ref", out _));
+        var executorKindValues = ResolveSchema(root, executorKindReference).GetProperty("enum")
+            .EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String)
+            .Select(value => value.GetString()!).Order(StringComparer.Ordinal);
+        Assert.Equal(["agent", "human"], executorKindValues);
+        AssertNullableSchema(root, properties.GetProperty("completionAttribution"), "object");
+        AssertCallerAttributionSchema(root, properties.GetProperty("startAttribution"));
+        var completionAlternatives = properties.GetProperty("completionAttribution")
+            .GetProperty("oneOf").EnumerateArray().ToArray();
+        var completionAttribution = Assert.Single(completionAlternatives,
+            alternative => alternative.TryGetProperty("$ref", out _));
+        AssertCallerAttributionSchema(root, completionAttribution);
+    }
+
+    private static void AssertCallerAttributionSchema(JsonElement root, JsonElement schema)
+    {
+        schema = ResolveSchema(root, schema);
+        AssertSchemaProperties(root, schema, ["kind", "label", "source"]);
+        var properties = schema.GetProperty("properties");
+        AssertStringEnum(root, properties.GetProperty("kind"), ["unknown", "human", "agent"]);
+        AssertNullableString(properties.GetProperty("label"));
+        AssertStringEnum(root, properties.GetProperty("source"), ["caller", "legacy"]);
+        Assert.Equal(["kind", "label", "source"], schema.GetProperty("required").EnumerateArray()
+            .Select(property => property.GetString()!).Order(StringComparer.Ordinal));
     }
 
     private static void AssertStringEnum(JsonElement root, JsonElement schema, string[] expectedValues)

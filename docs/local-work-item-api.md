@@ -87,8 +87,15 @@ The server assigns timestamps and does not infer a kind from headers or transpor
 These routes ignore `X-Cylon-Client`.
 They reject `actorId`, `executorId`, `reviewerId`, and `agreedBy` with `400 legacy_attribution_not_supported`.
 Missing or invalid attribution returns `400 invalid_attribution`.
-Execution and review routes remain outside this partial migration.
-Do not assume their actor and request rules match ordinary work-item routes.
+Execution start and completion also require root caller attribution.
+They ignore `X-Cylon-Client` and do not load configured actors or profiles.
+Agent execution starts require explicit nonblank provider and model values.
+Human starts may omit both values or send them as null.
+Completion records a separate caller claim and accepts any caller for the current attempt.
+Execution history preserves caller claims and nullable legacy executor fields.
+Review routes remain outside this migration.
+They still read the legacy `X-Cylon-Client` context instead of caller claims.
+The current UI sends caller claims, so review requests need H4 before they work through this API.
 Query-only POST requests and browser actor selection do not require caller attribution.
 
 The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
@@ -168,14 +175,18 @@ Ready and unblock requests use a root `attribution` object.
 
 Start an attempt only when the item is `Ready` or `Rejected`.
 Every declared dependency must be `Done`.
-The configured actor must be active and must match the mutation context.
-An agent start must include the provider and model that the attempt will use.
-A Human start must omit both values.
+Include a root `attribution` object in every start and completion request.
+Use lowercase `human` or `agent` for `attribution.kind`.
+The optional `label` must contain non-whitespace text.
+An agent start must include the actual provider and model for that attempt.
+A human start may omit both metadata fields or send both as null.
 The API records an attempt; it does not run an execution provider or worker.
 
 Complete an attempt with `outcome` set to `succeeded`, `failed`, or `abandoned`.
 Include a nonblank `summary`.
-The owning executor must complete the attempt.
+Use completion attribution that describes this caller, not the starting caller.
+The caller can differ from the start claim.
+The current execution ID, item ID, and attempt number must match.
 All outcomes move the item to `AwaitingReview`.
 The item retains its current execution ID until a review succeeds.
 Do not retry an attempt after an uncertain response.
@@ -200,18 +211,56 @@ It creates the review, recovery children, prerequisite links, and audit events i
 Every recovery child must become `Done` before the parent can start again.
 Cancelled prerequisites do not satisfy this rule.
 
-Execution and review routes remain outside this partial migration.
-Their existing actor and identity rules remain separate from ordinary work-item writes.
-The browser selection must identify an active Human for those legacy handlers.
-Completion requires the recorded executor, even if that executor has since become inactive.
-The owning executor can review their own attempt.
+Review routes remain outside this partial migration.
+They still construct a legacy context from `X-Cylon-Client`.
+Their handlers do not accept the caller claims that the current UI sends.
+Review does not use completion attribution.
 Client labels and actor IDs do not authenticate a caller.
-Use the existing actor selection API to change the browser actor.
+Do not use the review routes for caller-only attempts until H4.
 
 History responses contain an `items` array.
-Execution entries include actor, attempt, provider/model, start/completion time, outcome, and summary.
+Execution entries include nullable legacy executor fields, attempt metadata, outcome, and summary.
+Each execution entry includes separate `startAttribution` and nullable `completionAttribution` objects.
+Old completed executions without a reliable completion claim expose `unknown` legacy attribution.
 Review entries include the reviewer, verdict, criterion snapshots, recovery details, and recovery child IDs.
 An unknown item returns 404.
+
+An agent start request uses this JSON body:
+
+```json
+{
+  "provider": "example-provider",
+  "model": "example-model",
+  "attribution": {
+    "kind": "agent",
+    "label": "build worker"
+  }
+}
+```
+
+Human starts may omit provider and model:
+
+```json
+{
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```
+
+Completion supplies its own caller claim:
+
+```json
+{
+  "outcome": "succeeded",
+  "summary": "The attempt passed.",
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```
 
 Successful review request:
 
@@ -302,15 +351,16 @@ Therefore, a successful mutation returns an identifier without a new `ETag`.
 | Stale item version | 412 | `stale_version` |
 | Invalid input or domain validation | 400 | `invalid_request` |
 | Missing or invalid caller attribution | 400 | `invalid_attribution` |
-| Obsolete actor identity field in an ordinary work-item write | 400 | `legacy_attribution_not_supported` |
+| Agent metadata is missing, or a human start supplies metadata | 400 | `invalid_execution_metadata` |
+| Obsolete actor identity field in an audited write | 400 | `legacy_attribution_not_supported` |
 | Business rule violation | 409 | `business_rule_violation` |
 | Missing item or route | 404 | `not_found` |
-| Missing configured execution or review actor | 404 | `configured_actor_missing` |
 | Unsupported request content type | 415 | `json_required` |
 | Unexpected server error | 500 | `internal_error` |
 
 Every error uses ProblemDetails with `code` and `traceId` fields.
 Unexpected errors do not expose internal messages.
+Execution start and completion do not return `configured_actor_missing`.
 The production OpenAPI document is available at `/openapi/v1.json`.
 
 The API does not make creation idempotent.

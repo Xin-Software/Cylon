@@ -48,7 +48,9 @@ public sealed class WorkItemLifecycleTests
                     new WorkExecutionReadModel(executionId, item.Id, Guid.NewGuid(),
                         Cylon.Application.Contracts.WorkActors.WorkActorKind.Human, 1, null, null, 1,
                         DateTimeOffset.UtcNow, outcome is null ? null : DateTimeOffset.UtcNow, outcome,
-                        outcome is null ? null : "Attempt complete")
+                        outcome is null ? null : "Attempt complete",
+                        new(Cylon.Application.Contracts.AttributionKind.Human, null,
+                            Cylon.Application.Contracts.AttributionSource.Caller))
                 } }));
             if (request.RequestUri.AbsolutePath.EndsWith("/reviews"))
                 return Task.FromResult(Json(new { items = Array.Empty<object>() }));
