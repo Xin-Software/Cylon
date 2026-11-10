@@ -5,6 +5,9 @@ using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkReviews;
 using DomainMutationContext = Cylon.Domain.MutationContext;
+using DomainAttributionKind = Cylon.Domain.AttributionKind;
+using DomainAttributionSource = Cylon.Domain.AttributionSource;
+using DomainCallerAttribution = Cylon.Domain.CallerAttribution;
 using DomainWorkActorId = Cylon.Domain.WorkActors.WorkActorId;
 using DomainWorkActorKind = Cylon.Domain.WorkActors.WorkActorKind;
 using DomainWorkExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
@@ -42,7 +45,10 @@ public sealed class ContractMappingsTests
         var itemId = Guid.Parse("00000000-0000-0000-0000-000000000002");
         var criterionId = Guid.Parse("00000000-0000-0000-0000-000000000003");
         var now = new DateTimeOffset(2026, 11, 9, 10, 0, 0, TimeSpan.Zero);
-        Assert.Equal(new DomainMutationContext(new DomainWorkActorId(actorId), now), new MutationContext(actorId, now).ToDomain());
+        var domainContext = new MutationContext(actorId, now).ToDomain();
+        Assert.Equal(new DomainMutationContext(new DomainWorkActorId(actorId), now), domainContext);
+        Assert.Equal(new DomainWorkActorId(actorId), domainContext.LegacyActorId);
+        Assert.Null(domainContext.Attribution);
 
         var criterion = new ContractVerificationCriterion
         {
@@ -70,6 +76,52 @@ public sealed class ContractMappingsTests
         Assert.Equal(new DomainVerificationCriterionId(Guid.Empty), input!.CriterionId);
         Assert.True(input.Passed);
         Assert.Null(((WorkReviewCriterionInput?)null).ToDomain());
+    }
+
+    [Fact]
+    public void CallerAttributionMappings_PreserveClaimsAndUnknownLegacyValues()
+    {
+        var caller = new CallerAttribution(AttributionKind.Agent, "copilot", AttributionSource.Caller);
+        var domainCaller = caller.ToDomain();
+
+        Assert.True(domainCaller.IsSuccess);
+        var callerValue = domainCaller.Value!;
+        Assert.Equal(DomainAttributionKind.Agent, callerValue.Kind);
+        Assert.Equal("copilot", callerValue.Label);
+        Assert.Equal(DomainAttributionSource.Caller, callerValue.Source);
+        Assert.Equal(caller, callerValue.ToContract());
+
+        var unknown = DomainCallerAttribution.UnknownLegacy();
+        var contractUnknown = unknown.ToContract();
+        Assert.Equal(AttributionKind.Unknown, contractUnknown.Kind);
+        Assert.Null(contractUnknown.Label);
+        Assert.Equal(AttributionSource.Legacy, contractUnknown.Source);
+        Assert.Equal(unknown, contractUnknown.ToDomain().Value);
+    }
+
+    [Fact]
+    public void CallerAttributionMappings_RejectInvalidCallerClaims()
+    {
+        Assert.True(new CallerAttribution(AttributionKind.Unknown, null, AttributionSource.Caller)
+            .ToDomain().IsFailure);
+        Assert.True(new CallerAttribution(AttributionKind.Agent, " ", AttributionSource.Caller)
+            .ToDomain().IsFailure);
+        Assert.True(new CallerAttribution(AttributionKind.Agent, null, (AttributionSource)999)
+            .ToDomain().IsFailure);
+    }
+
+    [Fact]
+    public void MutationContext_ToDomain_PreservesCallerAttributionAndServerTime()
+    {
+        var attribution = new CallerAttribution(AttributionKind.Human, "operator", AttributionSource.Caller);
+        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var contractContext = MutationContext.ForCaller(attribution, now);
+
+        var domainContext = contractContext.ToDomain();
+
+        Assert.Equal(attribution.ToDomain().Value, domainContext.Attribution);
+        Assert.Null(domainContext.LegacyActorId);
+        Assert.Equal(now, domainContext.Now);
     }
 
     [Fact]

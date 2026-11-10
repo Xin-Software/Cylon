@@ -11,6 +11,9 @@ sources:
   - id: work-event
     resource: ../../src/Cylon.Domain/WorkDomainEvent.cs
     title: WorkDomainEvent.cs
+  - id: attribution
+    resource: ../../src/Cylon.Domain/CallerAttribution.cs
+    title: CallerAttribution.cs
   - id: sink
     resource: ../../libs/Xin.Libs.Framework/IEventSink.cs
     title: IEventSink.cs
@@ -29,7 +32,10 @@ sources:
 
 `Event` is an abstract record.[^event]
 It has one property, `OccurredAtUtc`. The default value is `DateTimeOffset.UtcNow` at construction.
-`WorkDomainEvent` derives from `Event` and sets `OccurredAtUtc` from the supplied mutation context.
+`WorkDomainEvent` derives from `Event` and sets `OccurredAtUtc` from the supplied event time.
+It supports explicit caller attribution or a legacy actor ID.
+Existing event constructors still supply the legacy actor ID.
+The base event does not infer caller attribution from a legacy actor ID.[^work-event][^attribution]
 See [work item events](/domain/work-item-mutations.md).
 
 # Event sink
@@ -74,6 +80,8 @@ The key is the `TEvent` type.
 A handler for a base event type also receives derived events.
 
 [^event]: Event.cs
+[^work-event]: WorkDomainEvent.cs
+[^attribution]: CallerAttribution.cs
 [^sink]: IEventSink.cs
 [^handler]: IEventHandler.cs
 [^dispatch]: DispatchEventsMiddleware.cs
