@@ -65,6 +65,9 @@ Reload discovery and repeat the read-only capability check.
 Cylon is authoritative for implementation plans and work records, not simple questions.
 Agents cannot create actors or perform human agreement.
 The current HTTP contract cannot start executions, submit reviews, mark work done, or set work-item `PlanId`.
+Ordinary work-item writes require a root caller `attribution` claim and do not require the client header.
+They still require JSON, a matching `Origin`, and `If-Match` for existing-item mutations.
+Unmigrated execution, review, plan, knowledge, and human-provisioning writes retain applicable legacy client-label requirements.
 The client header provides attribution, not authentication.
 There are no idempotency keys.
 Agents must report conflicts, uncertain writes, and blocked operations explicitly.

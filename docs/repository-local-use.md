@@ -157,7 +157,10 @@ It does not select the default Human automatically.
 Use `GET /api/work-actors/browser` to inspect the saved selection and effective actor.
 Use `PUT /api/work-actors/browser` with `{"actorId":"<guid>"}` to select an actor.
 The API accepts only an existing, active Human actor.
-Browser mutations require `X-Cylon-Client: browser` and a same-origin `Origin` header.
+Browser actor selection requires JSON and a matching `Origin` header, but no client label.
+Ordinary work-item writes require a root caller `attribution` claim and do not require `X-Cylon-Client`.
+These writes also require JSON and a matching `Origin`; existing-item mutations require `If-Match`.
+Unmigrated execution, review, plan, knowledge, and human-provisioning writes retain their applicable legacy client-label requirements.
 The client label provides audit attribution and does not authenticate the caller.
 The API saves the selection to `.cylon/config.json`.
 The running API keeps its current actor until restart.
