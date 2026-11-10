@@ -106,20 +106,18 @@ They reject obsolete actor fields before claim validation and do not read `X-Cyl
 `WorkItemEndpointSupport` creates caller contexts with server time and no actor ID.[^caller-attribution]
 The claim records audit attribution only; it does not authenticate the caller.
 
-Execution, review, plan, knowledge, and actor provisioning writes retain their current handlers.
-Those writes remain outside this partial migration.
-Some legacy audited handlers still describe `X-Cylon-Client` values `browser` and `agent`.
-Query-only POST routes do not need this label.
-The label does not authenticate the caller.
+Execution, review, plan, and knowledge audited writes require root caller attribution.
+They use server time and do not load configured actors or profiles.
+Execution start, completion, and review claims remain separate action records.
+Actor provisioning and selection routes retain their legacy behavior until H6.
+Query-only POST routes do not need attribution.
+The client label does not authenticate the caller.
 
-Legacy handlers obtain actor IDs from configuration and timestamps from `TimeProvider`.
-They create `Cylon.Application.Contracts.MutationContext` with the selected ID and time.
-Application converts that context into its domain counterpart.
-The default IDs are stable and nonempty.
+Remaining actor provisioning and selection routes obtain actor IDs from configuration.
+They retain their legacy behavior until H6 retires them.
 `cylon init` creates the reserved default Human through the application command pipeline.
 API startup does not create actors or select that Human.
-The default browser context ID remains reserved for non-human audit attribution.
-It is not a provisioned actor and does not authenticate callers.
+Configured actor IDs do not authenticate callers.
 
 The API exposes human actor provisioning and actor reads under `/api/work-actors`.
 `GET /api/work-actors/browser` reports the persisted selection, effective actor, and restart requirement.
@@ -141,16 +139,17 @@ There is no direct block endpoint or application command.
 The unblock endpoint returns those items to Ready after resolution.
 `GET /api/work-items/{id}/reviews` returns immutable criterion and recovery snapshots.
 All lifecycle mutations require the current item's quoted ETag.
-The application preserves actor, dependency, hierarchy, and pending-review domain checks.
+The application preserves dependency, hierarchy, and pending-review domain checks.
 Item, execution, review, recovery children, and audit changes share the existing SQLite transaction.
+Each review write uses the shared audited-request parser.
+It rejects missing or invalid caller attribution and obsolete actor identity fields.
 The API adds no provider or autonomous worker.
 
 Plan routes use `/api/plans`.
 They support creation, detail reads, filtered paged reads, title and body changes, checklist changes, agreement, withdrawal, closure, and abandonment.
 Plan mutation bodies include the expected content `revision`.
-The API supplies `If-Match` aggregate versions and server-created mutation context.
-Agreement and withdrawal load the configured actor from persistence.
-Missing, inactive, and non-Human configured actors return actionable errors.
+The API supplies `If-Match` aggregate versions and server-created caller context.
+Agreement and withdrawal use caller attribution without actor lookup or role authorization.
 Plan snapshots and audit events commit in the same SQLite transaction.
 
 # Error responses

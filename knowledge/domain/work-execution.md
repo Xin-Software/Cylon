@@ -53,6 +53,9 @@ sources:
   - id: http-endpoints
     resource: ../../src/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.cs
     title: Caller-attributed execution HTTP routes
+  - id: review-http
+    resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
+    title: Caller-attributed review HTTP routes
   - id: http-tests
     resource: ../../tests/Cylon.Tests.Api/WorkItemLifecycleApiTests.cs
     title: Execution lifecycle HTTP tests
@@ -128,7 +131,8 @@ HTTP start and completion routes require root caller attribution and do not load
 They use server time, current item versions, and the shared audited-request parser.
 Their OpenAPI contract requires attribution and `If-Match`, but not `X-Cylon-Client`.[^openapi-tests]
 History exposes separate action claims beside nullable legacy executor fields.[^http-tests]
-HTTP review routes still use their legacy request context and remain a separate migration.
+HTTP reviews require caller attribution and do not load reviewer actors.
+Review history keeps its separate claim beside nullable legacy reviewer and self-review fields.
 Application review command tests use production actor-free execution handlers.
 The schema-upgrade test keeps a legacy execution fixture for compatibility coverage.
 
@@ -228,7 +232,8 @@ History keeps legacy executor IDs and kinds nullable.
 It preserves legacy start roles with `source: legacy`.
 Old completed attempts without a completion claim return unknown legacy completion attribution.
 Caller-only attempts return null legacy executor fields and separate caller claims.[^http-tests][^openapi-tests]
-Review HTTP routes have not moved to caller attribution.
+Review routes use the shared audited-request parser and quoted item version.
+Review history returns separate `reviewAttribution` and preserves legacy self-review claims.
 
 [^exec]: WorkExecution.cs
 [^operations]: WorkExecutionOperations.cs

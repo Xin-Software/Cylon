@@ -1,8 +1,9 @@
 # Work item mutation events
 
 Each work item mutation receives a `MutationContext`.
-Current business mutations still require the acting `WorkActorId` and the operation time, `Now`.
-Callers must provide the time; domain code does not read the system clock.
+Audited API writes use caller attribution and server time.
+Legacy domain overloads still accept `WorkActorId` values for historical compatibility.
+Domain code does not read the system clock.
 
 Creation uses `Now` for `CreatedAt` and emits `WorkItemCreated`.
 The creation event contains the full work item snapshot.
@@ -53,11 +54,10 @@ Historical entries without claims project unknown legacy attribution.
 They retain their original actor IDs and raw event JSON.
 The handler never rewrites historical payloads to add claims.
 
-This foundation does not change application handlers, HTTP contracts, or persistence lifecycle rules.
-Caller-attributed execution and review domain operations now bypass actor identity checks.
-Application review handlers and review persistence still require legacy identities.
-Plan, execution, review, and knowledge revision snapshots retain their existing legacy formats.
-Their later snapshot migration remains separate from this audit migration.
+Application handlers and persistence now support caller-attributed reviews without actor lookups.
+Review snapshots retain nullable legacy reviewer fields and separate caller attribution.
+Legacy review snapshots preserve their reviewer IDs and historical self-review values.
+Schema version 9 removes review actor foreign keys without rewriting historical payloads.
 
 ## SQLite persistence
 
@@ -65,7 +65,7 @@ Register persistence with `services.AddSqlitePersistence(databasePath)`.
 The path must identify a file-backed database.
 The registration rejects blank paths and `:memory:`, then resolves the path to an absolute path.
 
-On first resolution, the database initializes an empty file and upgrades supported schemas transactionally through version 7.
+On first resolution, the database initializes an empty file and upgrades supported schemas transactionally through version 9.
 Version 0 with existing tables fails because version metadata is missing.
 Version 1 upgrades without changing existing item, dependency, or audit rows.
 Version 2 upgrades without changing existing execution, actor, profile, item, dependency, or audit rows.
@@ -82,9 +82,10 @@ These checks detect malformed schemas; they do not protect against privileged sc
 The initializer supports the known generated definitions, not arbitrary equivalent SQL or externally modified table layouts.
 The schema includes work items, dependencies, audit entries, executions, actors, agent profiles, and reviews.
 It also creates triggers that reject audit updates, deletes, and replacement inserts for existing entry IDs or sequence values.
-Schema 7 rebuilds only `audit_entries` to allow a nullable actor ID and add nullable attribution JSON.
-The migration preserves all historical columns, sequence values, and the sequence counter.
-It restores the same append-only triggers within the initialization transaction.
+Schema 7 allows nullable audit actor IDs and stores caller attribution.
+Schema 8 allows caller-only execution snapshots without an actor foreign key.
+Schema 9 allows caller-only review snapshots without actor foreign keys.
+The migrations preserve historical IDs, payloads, sequence values, and pending work.
 Initialization validates exact version-specific table definitions and safety triggers before committing.
 Execution triggers reject completed-row updates and all execution deletes or replacement inserts.
 Review triggers reject updates, deletes, and replacement inserts.
@@ -161,7 +162,7 @@ Use that GUID to load the review and obtain its generated `RecoveryChildIds` in 
 These IDs replace each temporary child reference in the submitted specifications.
 Recovery accepts only direct children of the reviewed item.
 
-The handler loads the authoritative item, completed execution, active reviewer, and complete hierarchy within one unit of work.
+The handler loads the authoritative item, completed execution, and complete hierarchy within one unit of work.
 The execution must match the item's current failed or abandoned attempt.
 The domain requires a clear resolution and nonblank cause, recommendation, and recovery reason.
 It validates all children and the final parent prerequisite graph before changing any aggregate.
@@ -182,8 +183,8 @@ The dispatcher writes these audit events in domain order:
 4. Each child `WorkItemCreated`, in specification order
 5. `WorkItemDependenciesChanged`
 
-The review event retains the exact cause, recommendation, reason, criterion snapshots, reviewer identity, and recovery child IDs.
-It also records whether the reviewer is the executor.
+The review event retains the exact cause, recommendation, reason, criterion snapshots, caller attribution, and recovery child IDs.
+New reviews do not derive self-review from caller kind or label.
 The decomposition event retains full child snapshots.
 The dependency event retains the exact old and new prerequisite arrays.
 Every parent event uses the same final parent version and context time.

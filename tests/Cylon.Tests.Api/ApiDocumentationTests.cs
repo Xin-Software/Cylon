@@ -131,6 +131,14 @@ public sealed class ApiDocumentationTests
             Assert.False(string.IsNullOrWhiteSpace(summary.GetString()), $"{method} {path} has an empty summary.");
             Assert.True(operation.TryGetProperty("description", out var description), $"{method} {path} has no description.");
             Assert.False(string.IsNullOrWhiteSpace(description.GetString()), $"{method} {path} has an empty description.");
+            if (path.Contains("/review/", StringComparison.Ordinal))
+            {
+                Assert.Contains("caller attribution", description.GetString(), StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("lowercase human or agent kind", description.GetString(), StringComparison.Ordinal);
+                Assert.Contains("optional nonblank label", description.GetString(), StringComparison.Ordinal);
+                Assert.Contains("invalid_attribution", description.GetString(), StringComparison.Ordinal);
+                Assert.Contains("legacy_attribution_not_supported", description.GetString(), StringComparison.Ordinal);
+            }
             AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             if (path == "/api/plans/{id}" && method == "get")
                 AssertPlanAgreementAttributionSchema(root, operation, successStatus);
@@ -166,6 +174,16 @@ public sealed class ApiDocumentationTests
                 ("provider", "string", false), ("model", "string", false), ("attribution", "object", true)]),
             ("/api/work-items/{id}/executions/{executionId}/complete", "post", [
                 ("outcome", "string", true), ("summary", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/executions/{executionId}/review/success", "post", [
+                ("criterionResults", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/executions/{executionId}/review/failure", "post", [
+                ("recoveryDecision", "string", true), ("cause", "string", true),
+                ("recommendation", "string", true), ("recoveryReason", "string", false),
+                ("attribution", "object", true)]),
+            ("/api/work-items/{id}/executions/{executionId}/review/decompose", "post", [
+                ("cause", "string", true), ("recommendation", "string", true),
+                ("recoveryReason", "string", true), ("resolutionIsClear", "boolean", true),
+                ("children", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/verification-criteria", "put", [
                 ("verificationCriteria", "array", true), ("attribution", "object", true)]),
@@ -229,7 +247,10 @@ public sealed class ApiDocumentationTests
             Assert.True(requestBody.GetProperty("required").GetBoolean(), $"{method} {path} must require its JSON body.");
             AssertRequestSchema(root, requestBody.GetProperty("content").GetProperty("application/json")
                 .GetProperty("schema"), properties, $"{method} {path}");
-            if (path is "/api/knowledge/imports"
+            if (path is "/api/work-items/{id}/executions/{executionId}/review/success"
+                or "/api/work-items/{id}/executions/{executionId}/review/failure"
+                or "/api/work-items/{id}/executions/{executionId}/review/decompose"
+                or "/api/knowledge/imports"
                 or "/api/knowledge/concepts"
                 or "/api/knowledge/concepts/{id}"
                 or "/api/knowledge/concepts/{id}/move")
@@ -248,10 +269,10 @@ public sealed class ApiDocumentationTests
                     .Select(property => property.GetString()));
                 Assert.True(SchemaHasType(root, attributionProperties.GetProperty("kind"), "string"));
                 Assert.True(SchemaHasType(root, attributionProperties.GetProperty("label"), "string"));
-                Assert.DoesNotContain("label", attributionSchema.GetProperty("required").EnumerateArray()
-                    .Select(property => property.GetString()));
                 Assert.DoesNotContain("source", attributionProperties.EnumerateObject()
                     .Select(property => property.Name));
+                Assert.DoesNotContain("label", attributionSchema.GetProperty("required").EnumerateArray()
+                    .Select(property => property.GetString()));
             }
         }
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
@@ -318,6 +339,9 @@ public sealed class ApiDocumentationTests
                 or "/api/work-items/{id}/unblock"
                 or "/api/work-items/{id}/executions"
                 or "/api/work-items/{id}/executions/{executionId}/complete"
+                or "/api/work-items/{id}/executions/{executionId}/review/success"
+                or "/api/work-items/{id}/executions/{executionId}/review/failure"
+                or "/api/work-items/{id}/executions/{executionId}/review/decompose"
                 or "/api/work-items/{id}/cancel"
                 or "/api/work-items/{id}/dependencies"
                 or "/api/work-items/{id}/verification-criteria"
@@ -462,7 +486,11 @@ public sealed class ApiDocumentationTests
         AssertNullableSchema(root, properties.GetProperty("executorId"), "string");
         AssertNullableSchema(root, properties.GetProperty("reviewerId"), "string");
         AssertNullableSchema(root, properties.GetProperty("isSelfReview"), "boolean");
-        AssertNullableSchema(root, properties.GetProperty("reviewAttribution"), "object");
+        var reviewAttribution = properties.GetProperty("reviewAttribution");
+        AssertNullableSchema(root, reviewAttribution, "object");
+        var callerAttribution = Assert.Single(reviewAttribution.GetProperty("oneOf").EnumerateArray(),
+            alternative => alternative.TryGetProperty("$ref", out _));
+        AssertCallerAttributionSchema(root, callerAttribution);
     }
 
     private static void AssertExecutionHistorySchema(JsonElement root, JsonElement operation, string status)

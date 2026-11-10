@@ -15,8 +15,9 @@ var result = item.ReviewFailedExecutionAndDecompose(
 ```
 
 The operation returns `Result<(WorkItem, WorkReview, WorkItem[], Event[])>`.
-The reviewer must be active and match the mutation actor.
-The executor can review their own attempt.
+The legacy overload requires an active reviewer who matches the mutation actor.
+The caller overload requires caller attribution and does not check reviewer identity.
+New caller reviews do not infer self-review from kind or label.
 The execution must match the item's pending review, item ID, and attempt number.
 The review time must not precede either aggregate's latest change.
 
@@ -67,7 +68,7 @@ The operation returns events in this order:
 4. One `WorkItemCreated` for each child, in specification order.
 5. `WorkItemDependenciesChanged`, with complete old and new prerequisite snapshots.
 
-Every event uses the supplied reviewer actor and time.
+Every event uses the supplied caller attribution or legacy actor and operation time.
 All parent events use the same final version.
 The operation follows the existing one-increase-per-loaded-parent version rule.
 
