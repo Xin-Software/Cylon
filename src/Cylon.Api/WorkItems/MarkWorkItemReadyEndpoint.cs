@@ -12,7 +12,7 @@ internal static class MarkWorkItemReadyEndpoint
         group.MapPost("/{id}/ready", Handle)
             .WithName("MarkWorkItemReady")
             .WithSummary("Mark a work item ready")
-            .WithDescription("Move a work item to ready using an empty JSON object. Supply its current version in If-Match to prevent a stale update.")
+            .WithDescription("Move a work item to ready with a JSON body containing required root caller attribution. Supply its current version in If-Match to prevent a stale update.")
             .Accepts<ReadyWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

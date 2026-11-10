@@ -141,6 +141,15 @@ public sealed class ApiDocumentationTests
             AssertPathParameters(operation, path);
         }
 
+        Assert.Contains(
+            "caller attribution",
+            paths.GetProperty("/api/work-items").GetProperty("post").GetProperty("description").GetString(),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "caller attribution",
+            paths.GetProperty("/api/work-items/{id}/ready").GetProperty("post").GetProperty("description").GetString(),
+            StringComparison.OrdinalIgnoreCase);
+
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
             ("/api/work-items", "post", [
