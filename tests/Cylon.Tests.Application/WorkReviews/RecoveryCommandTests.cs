@@ -556,6 +556,10 @@ public sealed class RecoveryCommandTests : IDisposable
         services.AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly);
         services.AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddSqlitePersistence(_database.Path);
+        services.AddScoped<ICommandHandler<StartWorkExecutionCommand, WorkExecutionIdResponse>,
+            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
+        services.AddScoped<ICommandHandler<CompleteWorkExecutionCommand, WorkExecutionIdResponse>,
+            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
         configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
