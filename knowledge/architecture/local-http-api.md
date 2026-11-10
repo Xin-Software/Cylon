@@ -19,6 +19,9 @@ sources:
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
+  - id: caller-attribution
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointSupport.cs
+    title: Caller validation for ordinary work item writes
   - id: knowledge-routes
     resource: ../../src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.cs
     title: Explicit knowledge route registration
@@ -98,16 +101,19 @@ Mutation requests still require a JSON content type.
 Control routes remain outside the unsafe `/api` Origin check and retain their control-token validation.
 The host check still rejects non-loopback request hosts before route handling.
 
-Legacy audited handlers temporarily require exactly one `X-Cylon-Client` value: `browser` or `agent`.
-They reject a missing or unsupported value with `400 invalid_client` while constructing the audit context.
-They do not infer `agent` when the label is missing or unsupported.
-Query-only POST routes do not need this label.
-This downstream compatibility check does not change the boundary's transport decisions.
-The client label does not authenticate the caller.
+Ordinary work item writes require a root `attribution` object with a `human` or `agent` kind.
+They reject obsolete actor fields before claim validation and do not read `X-Cylon-Client`.
+`WorkItemEndpointSupport` creates caller contexts with server time and no actor ID.[^caller-attribution]
+The claim records audit attribution only; it does not authenticate the caller.
 
-The server obtains mutation timestamps from `TimeProvider`.
-It chooses browser or agent actor IDs from configuration.
-It creates `Cylon.Application.Contracts.MutationContext` with the selected GUID and timestamp.
+Execution, review, plan, knowledge, and actor provisioning writes retain their current handlers.
+Those writes remain outside this partial migration.
+Some legacy audited handlers still describe `X-Cylon-Client` values `browser` and `agent`.
+Query-only POST routes do not need this label.
+The label does not authenticate the caller.
+
+Legacy handlers obtain actor IDs from configuration and timestamps from `TimeProvider`.
+They create `Cylon.Application.Contracts.MutationContext` with the selected ID and time.
 Application converts that context into its domain counterpart.
 The default IDs are stable and nonempty.
 `cylon init` creates the reserved default Human through the application command pipeline.
@@ -153,3 +159,5 @@ The API returns ProblemDetails with stable `code` and `traceId` fields.
 It maps typed validation, business-rule, missing-item, and concurrency errors.
 Unexpected exceptions return a generic 500 response without internal messages.
 Middleware normalizes binding errors and unmatched routes to the same ProblemDetails shape.
+
+[^caller-attribution]: WorkItemEndpointSupport.cs

@@ -46,7 +46,9 @@ Read the current item before every mutation.
 Send its quoted version in `If-Match`.
 The API checks that version again inside the transaction.
 Every unsafe `/api` request also requires exactly one Origin matching the API scheme, host, and effective port.
-The audited lifecycle writes temporarily require the valid legacy `X-Cylon-Client` label.
+Ready, unblock, and cancel writes require root caller attribution.
+They ignore `X-Cylon-Client` and do not require configured actors.
+Execution and review routes retain their legacy actor rules during the partial migration.
 
 | Action | Route |
 |---|---|
@@ -65,8 +67,8 @@ Successful review reaches `Done` only after all criteria pass and every child br
 Failed or abandoned review supports retry, unresolved blocking, safe cancellation, or atomic decomposition.
 The API does not provide an execution provider or autonomous worker.
 
-Audited HTTP writes use the configured actor selected by `X-Cylon-Client`.
-The label remains a temporary requirement for audited handlers.
+Execution and review HTTP writes use the configured actor selected by `X-Cylon-Client`.
+The label remains a temporary requirement for those handlers.
 The browser selection must identify an active Human.
 The selected actor must be active to start work.
 Only the owning executor can complete an attempt through the current HTTP handler.
@@ -74,7 +76,7 @@ A deactivated owner can complete an existing attempt.
 Current HTTP review handlers still require an active reviewer.
 The domain also provides caller-attributed review operations without reviewer identity enforcement.
 Those caller operations are not yet connected to application handlers or review persistence.
-The client label provides attribution and does not authenticate a caller.
+The client label provides attribution only and does not authenticate a caller.
 The API returns actionable ProblemDetails for invalid, stale, and conflicting requests.
 See [Local work item HTTP API](local-work-item-api.md) for request bodies, recovery requirements, and errors.
 
@@ -83,7 +85,8 @@ See [Local work item HTTP API](local-work-item-api.md) for request bodies, recov
 Select an item on the Work Items board to open its details.
 The panel loads the current item, its version, execution history, and review history.
 Its lifecycle section explains the current status.
-Actions use the configured browser actor.
+Execution and review actions use the configured browser actor.
+Ready, unblock, and cancel actions send caller attribution instead.
 The panel does not create actors or change the browser selection.
 
 | Status | Available action |

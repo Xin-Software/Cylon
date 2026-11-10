@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -21,7 +22,7 @@ internal static class DecomposeWorkItemEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
     }
 
     private static async Task<IResult> Handle(
@@ -34,7 +35,11 @@ internal static class DecomposeWorkItemEndpoint
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
 
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<DecomposeWorkItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<DecomposeWorkItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+
+        var request = auditedRequest.Body;
         if (request?.Children is null || request.Children.Length == 0 || request.Children.Any(child =>
                 child is null
                 || child.ReferenceId == Guid.Empty
@@ -54,7 +59,7 @@ internal static class DecomposeWorkItemEndpoint
         var command = new DecomposeWorkItemCommand(
             id,
             children,
-            WorkItemEndpointSupport.CreateMutationContext(context),
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
             expectedVersion);
         var result = await commandBus.SendAsync<DecomposeWorkItemCommand, WorkItemIdsResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var ids))
@@ -63,7 +68,9 @@ internal static class DecomposeWorkItemEndpoint
         return TypedResults.Ok(new WorkItemIdsApiResponse(ids.Ids));
     }
 
-    private sealed record DecomposeWorkItemRequest(ChildRequest[]? Children);
+    private sealed record DecomposeWorkItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        ChildRequest[]? Children);
 
     private sealed record ChildRequest(
         Guid ReferenceId,

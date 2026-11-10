@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -11,14 +12,14 @@ internal static class CreateWorkItemEndpoint
         group.MapPost("/", Handle)
             .WithName("CreateWorkItem")
             .WithSummary("Create a work item")
-            .WithDescription("Create a backlog work item from its title, description, and kind. The response includes the new ID and a Location header.")
+            .WithDescription("Create a backlog work item from its title, description, kind, and required root caller attribution. The response includes the new ID and a Location header.")
             .Accepts<CreateWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>(StatusCodes.Status201Created)
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeClientHeader()
+            .DescribeCallerAttribution()
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
                 operation.Responses ??= [];
@@ -39,7 +40,11 @@ internal static class CreateWorkItemEndpoint
         HttpContext context,
         ICommandBus commandBus)
     {
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<CreateWorkItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CreateWorkItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+
+        var request = auditedRequest.Body;
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
 
@@ -47,7 +52,7 @@ internal static class CreateWorkItemEndpoint
             request.Title ?? string.Empty,
             request.Description ?? string.Empty,
             request.Kind,
-            WorkItemEndpointSupport.CreateMutationContext(context));
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await commandBus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var id))
             return ApiProblems.FromError(context, result.Error);
@@ -57,6 +62,7 @@ internal static class CreateWorkItemEndpoint
     }
 
     private sealed record CreateWorkItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
         string? Title,
         string? Description,
         WorkItemKind Kind);
