@@ -41,6 +41,12 @@ sources:
   - id: schema
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
     title: Review storage migration
+  - id: http
+    resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
+    title: Caller-attributed review endpoints
+  - id: http-tests
+    resource: ../../tests/Cylon.Tests.Api/WorkItemLifecycleApiTests.cs
+    title: Caller-attributed review API tests
 ---
 
 # Review identity and state
@@ -115,7 +121,10 @@ Review history preserves legacy executor and reviewer IDs when they exist.
 It returns unknown legacy attribution when old snapshots lack reviewer role data.
 It preserves legacy self-review values and returns null for new caller reviews.
 Schema version 9 removes review actor foreign keys and keeps item and execution references.
-HTTP review routes still use their earlier request contract.
+HTTP success, failure, and decomposition routes require root caller attribution.
+They use the shared audited-request parser and server time.
+They do not load reviewer actors, compare caller claims, or infer self-review.
+Review attribution remains separate from execution start and completion attribution.
 
 All item content edits fail during execution and pending review.
 The review stores copied criterion snapshots so later item edits cannot change its basis.

@@ -1,6 +1,6 @@
 # Caller attribution wire contract
 
-**Status:** Partially implemented. Plan, ordinary work-item, execution start and completion, and knowledge import and concept writes use caller attribution. Execution history exposes separate claims. Review writes remain unmigrated.
+**Status:** Business writes use caller attribution across plans, work items, executions, reviews, and knowledge. Actor provisioning and selection routes remain pending H6.
 
 This document defines the target HTTP contract. It does not describe the live API.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
@@ -221,6 +221,7 @@ For an open execution, `completionAttribution` is `null`.
 For a plan without a current agreement, `agreementAttribution` is `null`.
 For a completed legacy execution without reliable completion attribution, return `unknown`.
 For a legacy review, preserve `isSelfReview` as a historical claim.
+New reviews return `isSelfReview: null` and separate `reviewAttribution`.
 Do not copy the executor's attribution into a completion or review attribution field.
 Keep `provider` and `model` unchanged in execution history.
 
@@ -421,6 +422,10 @@ Knowledge revision ETags and existing conditional-write rules remain active.
 
 Execution start and completion require caller attribution and do not load actors or profiles.
 Execution history exposes separate start and completion claims with nullable legacy executor fields.
-Review writes remain outside this HTTP migration.
-Actor provisioning and browser selection also remain active.
-Do not treat the endpoint inventory as fully implemented until all routes and domain paths migrate.
+Success, failure, and decomposition review writes use the shared audited-request parser.
+They require root caller attribution and do not load a reviewer, actor, or profile.
+Review history preserves legacy reviewer IDs and self-review values.
+New reviews return a null legacy reviewer ID and self-review claim.
+Their `reviewAttribution` remains separate from execution start and completion claims.
+Actor provisioning and browser selection remain active until H6 retires those routes.
+No other business write family remains outside this caller-attribution migration.

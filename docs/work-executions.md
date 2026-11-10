@@ -9,8 +9,9 @@ The domain, execution application commands, and SQLite execution storage support
 HTTP start and completion routes use caller claims, and history preserves both action claims.
 Start requires explicit agent metadata and never loads actors or profiles.
 Completion accepts a separate caller claim and supports current legacy attempts without actors.
-HTTP review routes still use their legacy request contract and do not yet support caller-only attempts.
-Do not pass caller-only executions to legacy review operations before their migration.
+HTTP review routes use a separate caller claim without loading actors or profiles.
+Review history preserves legacy reviewer IDs and self-review values.
+New reviews leave `reviewerId` and `isSelfReview` null.
 
 ## Start an attempt
 
@@ -196,22 +197,23 @@ Direct store writes remain a trusted boundary and do not create audit entries au
 Import `Cylon.Application.Contracts.WorkReviews` for review commands, responses, criterion inputs, and recovery enums.
 
 ```csharp
-var legacyReviewContext = new MutationContext(reviewerId, DateTimeOffset.UtcNow);
+var reviewContext = MutationContext.ForCaller(
+    new CallerAttribution(AttributionKind.Agent, "quality reviewer", AttributionSource.Caller),
+    DateTimeOffset.UtcNow);
 await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
-    new(itemId, executionId, criterionResults, legacyReviewContext));
+    new(itemId, executionId, criterionResults, reviewContext));
 await bus.SendAsync<RecordFailedWorkReviewCommand, WorkReviewIdResponse>(
-    new(itemId, executionId, recovery, cause, recommendation, reason, legacyReviewContext));
+    new(itemId, executionId, recovery, cause, recommendation, reason, reviewContext));
 ```
 
 The item, execution, and criterion IDs are GUIDs.
 `criterionResults` contains contract `WorkReviewCriterionInput` values.
 `recovery` uses the contract `WorkRecoveryDecision` enum.
-Both review handlers still load the stored item, execution, and reviewer identified by `legacyReviewContext.ActorId`.
-Legacy domain review operations require an active reviewer.
-Caller-attributed domain review operations do not require a reviewer actor or matching mutation actor.
-Those operations determine the verdict from criterion results and preserve nullable legacy review fields.
-Application handlers and review persistence do not yet support caller-attributed reviews.
-The success handler loads the complete authoritative hierarchy inside the transaction.
+Both handlers load the authoritative item and execution without resolving a reviewer actor.
+The success handler also loads the complete authoritative hierarchy inside the transaction.
+Caller-attributed review operations do not compare caller identity with execution attribution.
+They determine the verdict from criterion results and preserve nullable legacy review fields.
+Legacy domain overloads retain their historical active-reviewer checks.
 Neither command accepts a verdict, actor snapshot, hierarchy inventory, or selected child subset.
 The transaction persists the review, item update, and both audit events together.
 Legacy reviews preserve criterion descriptions, methods, hints, results, recovery details, and their historical self-review claim.
@@ -225,10 +227,10 @@ await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdRespo
     new(itemId, executionId, cause, recommendation, reason, true, childSpecifications, context));
 ```
 
-The handler loads the authoritative item, failed or abandoned execution, active reviewer, and complete hierarchy.
+The handler loads the authoritative item, failed or abandoned execution, and complete hierarchy.
 It generates new child IDs and invokes `ReviewFailedExecutionAndDecompose`.
 The transaction inserts children, saves parent prerequisites, inserts the review, and appends all domain events.
-The caller-attributed domain overload is not yet connected to this application handler or review persistence.
+The caller attribution is stored separately from execution start and completion claims.
 Use the successful response's `Id` to load the review and read its immutable `RecoveryChildIds`.
 `childSpecifications` contains contract `WorkItemChildSpecification` values from `Cylon.Application.Contracts.WorkItems`.
 Each child specification uses GUID identities, contract enums, and contract verification criteria.
@@ -250,9 +252,10 @@ See [work item auditing](work-item-auditing.md) for atomic decomposition and hie
 
 Import `Cylon.Domain.WorkReviews` to use the review operations.
 Every completed attempt must be reviewed once while its item is `AwaitingReview`.
-The operation requires the matching current execution, item, attempt number, and an active reviewer.
-The reviewer may be the executor.
-The review records `IsSelfReview` for audit.
+Every review requires the matching current execution, item, and attempt number.
+Caller reviews do not require a registered reviewer.
+Legacy review overloads preserve historical reviewer and self-review claims.
+New caller reviews leave `IsSelfReview` null.
 
 ```csharp
 item.ReviewSuccessfulExecution(execution, reviewer, criterionResults, hierarchy, context);
@@ -286,9 +289,9 @@ Storage must enforce one review per execution and compare-and-swap the pending i
 
 ## HTTP lifecycle routes
 
-The local API exposes start, completion, review, recovery, and history routes.
+The local API exposes start, completion, caller-attributed review, recovery, and history routes.
 Every existing-item mutation requires the item's current quoted version in `If-Match`.
-Start and completion require a root `attribution` object.
+Start, completion, and all three review routes require root `attribution`.
 These routes ignore `X-Cylon-Client` and do not look up actors or profiles.
 Agent starts require nonblank `provider` and `model` values.
 The server stores those supplied values as immutable attempt snapshots.
@@ -301,17 +304,23 @@ Successful review accepts `criterionResults`.
 Failure review accepts `recoveryDecision`, `cause`, `recommendation`, and an optional `recoveryReason`.
 Use the separate recovery endpoint for `Decompose`.
 The recovery endpoint creates the review, children, prerequisite links, and events atomically.
+The review claim stays separate from execution start and completion claims.
+Missing or invalid attribution returns `400 invalid_attribution`.
+Obsolete actor identity fields return `400 legacy_attribution_not_supported`.
 
 `GET /api/work-items/{id}/executions` returns the ordered attempt history.
 Each history item keeps nullable legacy executor fields and separate start and completion attribution.
 An open attempt has null completion attribution.
 An old completed attempt without a completion claim uses unknown legacy attribution.
 `GET /api/work-items/{id}/reviews` returns reviews with immutable criterion and recovery snapshots.
+Review history keeps nullable legacy reviewer and self-review fields beside `reviewAttribution`.
+New reviews use caller attribution and return null legacy reviewer and self-review values.
+Legacy reviews retain their stored reviewer IDs and historical self-review values.
 History reads return 404 when the work item does not exist.
 All lifecycle writes use the command bus and SQLite unit of work.
 Stale item versions return 412.
 Validation errors return 400, and business-rule conflicts return 409.
-See [Local work item HTTP API](local-work-item-api.md) for HTTP examples and remaining legacy review requirements.
+See [Local work item HTTP API](local-work-item-api.md) for request examples and error details.
 
 An agent start request uses this shape:
 

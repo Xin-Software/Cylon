@@ -50,7 +50,8 @@ Ready, unblock, and cancel writes require root caller attribution.
 They ignore `X-Cylon-Client` and do not require configured actors.
 Execution start and completion also require root caller attribution.
 They ignore `X-Cylon-Client` and do not look up actors or profiles.
-Review routes retain their legacy request contract during this partial migration.
+Success, failure, and decomposition reviews also require root caller attribution.
+They do not require a reviewer actor or compare caller claims.
 
 | Action | Route |
 |---|---|
@@ -73,13 +74,10 @@ Successful review reaches `Done` only after all criteria pass and every child br
 Failed or abandoned review supports retry, unresolved blocking, safe cancellation, or atomic decomposition.
 The API does not provide an execution provider or autonomous worker.
 
-Review HTTP writes still construct their legacy actor context.
-They do not yet pass caller claims to their application handlers.
-Do not rely on HTTP review routes for caller-only attempts before H4.
-The domain also provides caller-attributed review operations without reviewer identity enforcement.
-The application and persistence support caller-attributed reviews.
-The HTTP review routes do not yet accept those claims.
-The client label provides attribution only and does not authenticate a caller.
+Review claims remain separate from execution start and completion claims.
+New reviews leave `reviewerId` and `isSelfReview` null.
+Review history preserves historical reviewer IDs and self-review values.
+The client label provides no identity or permission.
 The API returns actionable ProblemDetails for invalid, stale, and conflicting requests.
 See [Local work item HTTP API](local-work-item-api.md) for request bodies, recovery requirements, and errors.
 
@@ -89,8 +87,8 @@ Select an item on the Work Items board to open its details.
 The panel loads the current item, its version, execution history, and review history.
 Its lifecycle section explains the current status.
 Execution start and completion send caller attribution.
-The current UI also sends caller claims for review actions.
-The HTTP review routes still reject that contract until H4.
+The current UI sends caller claims for review actions.
+The HTTP review routes accept those claims without actor lookup.
 Ready, unblock, and cancel actions send caller attribution.
 The panel does not create actors or select caller identities.
 

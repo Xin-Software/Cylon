@@ -93,9 +93,11 @@ Agent execution starts require explicit nonblank provider and model values.
 Human starts may omit both values or send them as null.
 Completion records a separate caller claim and accepts any caller for the current attempt.
 Execution history preserves caller claims and nullable legacy executor fields.
-Review routes remain outside this migration.
-They still read the legacy `X-Cylon-Client` context instead of caller claims.
-The current UI sends caller claims, so review requests need H4 before they work through this API.
+Success, failure, and decomposition reviews also require root caller attribution.
+They use the shared audited-request parser and do not look up reviewers or actors.
+Review attribution stays separate from execution start and completion attribution.
+New reviews return null legacy reviewer and self-review fields.
+Review history preserves historical reviewer IDs and self-review claims.
 Query-only POST requests and browser actor selection do not require caller attribution.
 
 The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
@@ -211,18 +213,23 @@ It creates the review, recovery children, prerequisite links, and audit events i
 Every recovery child must become `Done` before the parent can start again.
 Cancelled prerequisites do not satisfy this rule.
 
-Review routes remain outside this partial migration.
-They still construct a legacy context from `X-Cylon-Client`.
-Their handlers do not accept the caller claims that the current UI sends.
-Review does not use completion attribution.
-Client labels and actor IDs do not authenticate a caller.
-Do not use the review routes for caller-only attempts until H4.
+Each review route requires a root `attribution` object.
+Use lowercase `human` or `agent` for `attribution.kind`.
+The optional `label` must contain non-whitespace text.
+The claim records who made the review request.
+It does not authenticate a reviewer or compare the review claim with earlier claims.
+The review history exposes `reviewAttribution` separately from execution start and completion claims.
+New reviews return null for legacy `reviewerId` and `isSelfReview`.
+Historical reviews preserve their stored reviewer ID and self-review value.
 
 History responses contain an `items` array.
 Execution entries include nullable legacy executor fields, attempt metadata, outcome, and summary.
 Each execution entry includes separate `startAttribution` and nullable `completionAttribution` objects.
 Old completed executions without a reliable completion claim expose `unknown` legacy attribution.
-Review entries include the reviewer, verdict, criterion snapshots, recovery details, and recovery child IDs.
+Review entries preserve nullable legacy executor and reviewer IDs plus historical `isSelfReview`.
+They expose separate `reviewAttribution` with `kind`, `label`, and `source`.
+New reviews use `source: "caller"` and null legacy reviewer and self-review values.
+Legacy reviews retain stored IDs and self-review claims with `source: "legacy"`.
 An unknown item returns 404.
 
 An agent start request uses this JSON body:
@@ -268,7 +275,11 @@ Successful review request:
 {
   "criterionResults": [
     { "criterionId": "11111111-1111-4111-8111-111111111111", "passed": true }
-  ]
+  ],
+  "attribution": {
+    "kind": "agent",
+    "label": "quality reviewer"
+  }
 }
 ```
 
@@ -282,7 +293,11 @@ Failure review request:
   "recoveryDecision": "unresolved",
   "cause": "The required service is unavailable",
   "recommendation": "Restore the service before another attempt",
-  "recoveryReason": "External input is missing"
+  "recoveryReason": "External input is missing",
+  "attribution": {
+    "kind": "human",
+    "label": "recovery reviewer"
+  }
 }
 ```
 
@@ -294,6 +309,10 @@ Recovery decomposition request:
   "recommendation": "Correct the defect before retrying",
   "recoveryReason": "The correction has a clear scope",
   "resolutionIsClear": true,
+  "attribution": {
+    "kind": "agent",
+    "label": "recovery reviewer"
+  },
   "children": [
     {
       "id": "22222222-2222-4222-8222-222222222222",
@@ -314,6 +333,8 @@ Each `id` is a unique client reference, not a persisted child ID.
 The application assigns persisted IDs and remaps child references.
 Read `recoveryChildIds` from the saved review to identify the resulting children.
 The recovery endpoint uses `id`, unlike normal decomposition's `referenceId`.
+All three review routes reject missing or invalid attribution with `400 invalid_attribution`.
+They reject `actorId`, `executorId`, `reviewerId`, or `agreedBy` with `400 legacy_attribution_not_supported`.
 
 The Work Items panel exposes these lifecycle actions and history.
 See [Work item lifecycle](work-item-lifecycle.md#work-items-ui) for controls and reconciliation rules.
