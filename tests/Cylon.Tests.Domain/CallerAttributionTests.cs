@@ -91,43 +91,4 @@ public sealed class CallerAttributionTests
             CallerAttribution.UnknownLegacy(), context.Now));
     }
 
-    [Fact]
-    public void WorkDomainEvent_StoresCallerAttributionWithoutLegacyActorIdentity()
-    {
-        var attribution = CallerAttribution.CreateCaller(AttributionKind.Agent, "copilot").Value!;
-        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
-        var domainEvent = new TestDomainEvent(attribution, now);
-
-        Assert.Null(domainEvent.LegacyActorId);
-        Assert.Equal(attribution, domainEvent.Attribution);
-        Assert.Equal(now, domainEvent.OccurredAtUtc);
-        Assert.Throws<InvalidOperationException>(() => _ = domainEvent.ActorId);
-    }
-
-    [Fact]
-    public void WorkDomainEvent_WithLegacyActor_DoesNotManufactureCallerAttribution()
-    {
-        var actorId = new WorkActorId(Guid.Parse("00000000-0000-0000-0000-000000000002"));
-        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
-        var domainEvent = new TestDomainEvent(actorId, now);
-
-        Assert.Equal(actorId, domainEvent.LegacyActorId);
-        Assert.Null(domainEvent.Attribution);
-        Assert.Equal(now, domainEvent.OccurredAtUtc);
-    }
-
-    private sealed record TestDomainEvent : WorkDomainEvent
-    {
-        public TestDomainEvent(CallerAttribution attribution, DateTimeOffset occurredAtUtc)
-            : base(Guid.Parse("00000000-0000-0000-0000-000000000001"),
-                nameof(TestDomainEvent), attribution, 1, occurredAtUtc)
-        {
-        }
-
-        public TestDomainEvent(WorkActorId actorId, DateTimeOffset occurredAtUtc)
-            : base(Guid.Parse("00000000-0000-0000-0000-000000000001"),
-                nameof(TestDomainEvent), actorId, 1, occurredAtUtc)
-        {
-        }
-    }
 }

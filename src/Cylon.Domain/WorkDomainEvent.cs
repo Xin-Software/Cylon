@@ -13,30 +13,13 @@ public abstract record WorkDomainEvent : Event
     {
         AggregateId = aggregateId;
         AggregateType = aggregateType;
-        LegacyActorId = actorId;
-        Version = version;
-        OccurredAtUtc = occurredAtUtc;
-    }
-
-    protected WorkDomainEvent(
-        Guid aggregateId,
-        string aggregateType,
-        CallerAttribution attribution,
-        int version,
-        DateTimeOffset occurredAtUtc)
-    {
-        AggregateId = aggregateId;
-        AggregateType = aggregateType;
-        Attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
+        ActorId = actorId;
         Version = version;
         OccurredAtUtc = occurredAtUtc;
     }
 
     public Guid AggregateId { get; }
     public string AggregateType { get; }
-    public WorkActorId? LegacyActorId { get; }
-    public WorkActorId ActorId => LegacyActorId
-        ?? throw new InvalidOperationException("Caller attribution does not contain a legacy actor ID.");
-    public CallerAttribution? Attribution { get; }
+    public WorkActorId ActorId { get; }
     public int Version { get; }
 }

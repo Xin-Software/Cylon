@@ -45,6 +45,7 @@ public sealed class AuditEventHandlerTests
         Assert.Equal(typeof(WorkItemCreated).FullName, entry.EventType);
         Assert.Equal(1, entry.SchemaVersion);
         Assert.Contains("\"Title\":\"Title\"", entry.SerializedPayload);
+        Assert.Contains($"\"ActorId\":{{\"Value\":\"{actorId.Value}\"}}", entry.SerializedPayload);
     }
 
     [Fact]
