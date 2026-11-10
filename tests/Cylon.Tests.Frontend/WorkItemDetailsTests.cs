@@ -14,7 +14,7 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemDetailsTests
 {
     [Fact]
-    public async Task Card_EmphasizesTitleWithoutFullIdentifierAndSelectsTheCorrectItem()
+    public async Task Card_EmphasizesTitleWithoutFullIdentifierAndShowsSelection()
     {
         var item = new WorkItemReadModel(Guid.Parse("11111111-1111-4111-8111-111111111111"), null,
             "A long title with <escaped content> that must remain readable without competing identifiers",
@@ -44,14 +44,6 @@ public sealed class WorkItemDetailsTests
         Assert.Contains("work-item-card-selected", html);
         Assert.Contains("Implementation", html);
         Assert.Contains("aria-haspopup=\"dialog\"", html);
-
-        WorkItemReadModel? selected = null;
-        var section = new WorkItemStatusSection();
-        typeof(WorkItemStatusSection).GetProperty("OnItemSelected")!.SetValue(section,
-            EventCallback.Factory.Create<WorkItemReadModel>(new object(), value => selected = value));
-        await (Task)typeof(WorkItemStatusSection).GetMethod("SelectAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(section, [item])!;
-        Assert.Same(item, selected);
     }
 
     [Fact]

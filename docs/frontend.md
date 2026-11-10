@@ -81,3 +81,20 @@ Run the frontend regression tests with:
 ```sh
 dotnet test tests/Cylon.Tests.Frontend/Cylon.Tests.Frontend.csproj
 ```
+
+The browser interaction regression uses the available Playwright MCP tool without additional packages.
+Start the application from the implementation worktree.
+Navigate the browser to that host's `/work-items` route.
+Run `browser_run_code_unsafe` with `filename` set to the absolute path of this file:
+
+```text
+tests/Cylon.Tests.Frontend/Browser/work-items-interactions.js
+```
+
+If the MCP file root excludes the worktree, pass the file contents through the tool's `code` parameter instead.
+The test intercepts work item reads with isolated fixtures.
+It rejects mutation requests and removes its route handler after execution.
+It activates rendered controls with Enter, Space, and mouse clicks.
+It checks independent expansion, visible counts, and each selected card's title and full identifier in details.
+Assertion failures fail the tool call.
+Success returns `result: "PASS"`.
