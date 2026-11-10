@@ -6,9 +6,11 @@ Completion records separate attribution and never replaces the start claim.
 Caller claims do not identify or authenticate an executor.
 
 The domain, execution application commands, and SQLite execution storage support caller attribution.
-Review operations and HTTP execution routes still use their legacy interfaces.
+HTTP start and completion routes use caller claims, and history preserves both action claims.
+Start requires explicit agent metadata and never loads actors or profiles.
+Completion accepts a separate caller claim and supports current legacy attempts without actors.
+HTTP review routes still use their legacy request contract and do not yet support caller-only attempts.
 Do not pass caller-only executions to legacy review operations before their migration.
-Legacy HTTP execution contexts receive validation failures until the HTTP migration.
 
 ## Start an attempt
 
@@ -286,18 +288,64 @@ Storage must enforce one review per execution and compare-and-swap the pending i
 
 The local API exposes start, completion, review, recovery, and history routes.
 Every existing-item mutation requires the item's current quoted version in `If-Match`.
-Start accepts optional `provider` and `model` fields for an agent attempt.
-Human attempts require both values to be null.
-Completion accepts `outcome` and a nonblank `summary`.
+Start and completion require a root `attribution` object.
+These routes ignore `X-Cylon-Client` and do not look up actors or profiles.
+Agent starts require nonblank `provider` and `model` values.
+The server stores those supplied values as immutable attempt snapshots.
+Human starts may omit `provider` and `model`, or send both as null.
+Human starts reject non-null provider or model values.
+Completion accepts `outcome`, a nonblank `summary`, and a separate caller claim.
+Any caller can complete the current attempt, including a pending legacy attempt.
+The current execution, item, and attempt must match.
 Successful review accepts `criterionResults`.
 Failure review accepts `recoveryDecision`, `cause`, `recommendation`, and an optional `recoveryReason`.
 Use the separate recovery endpoint for `Decompose`.
 The recovery endpoint creates the review, children, prerequisite links, and events atomically.
 
 `GET /api/work-items/{id}/executions` returns the ordered attempt history.
+Each history item keeps nullable legacy executor fields and separate start and completion attribution.
+An open attempt has null completion attribution.
+An old completed attempt without a completion claim uses unknown legacy attribution.
 `GET /api/work-items/{id}/reviews` returns reviews with immutable criterion and recovery snapshots.
 History reads return 404 when the work item does not exist.
 All lifecycle writes use the command bus and SQLite unit of work.
 Stale item versions return 412.
 Validation errors return 400, and business-rule conflicts return 409.
-See [Local work item HTTP API](local-work-item-api.md) for request examples and actor requirements.
+See [Local work item HTTP API](local-work-item-api.md) for HTTP examples and remaining legacy review requirements.
+
+An agent start request uses this shape:
+
+```json
+{
+  "provider": "example-provider",
+  "model": "example-model",
+  "attribution": {
+    "kind": "agent",
+    "label": "build worker"
+  }
+}
+```
+
+A human start may omit `provider` and `model`:
+
+```json
+{
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```
+
+Completion supplies its own attribution:
+
+```json
+{
+  "outcome": "succeeded",
+  "summary": "The attempt passed.",
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```

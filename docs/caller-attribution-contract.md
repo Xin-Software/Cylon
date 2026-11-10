@@ -1,6 +1,6 @@
 # Caller attribution wire contract
 
-**Status:** Partially implemented. Plan, ordinary work-item, and knowledge import/concept writes use this contract.
+**Status:** Partially implemented. Plan, ordinary work-item, execution start and completion, and knowledge import and concept writes use caller attribution. Execution history exposes separate claims. Review writes remain unmigrated.
 
 This document defines the target HTTP contract. It does not describe the live API.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
@@ -248,7 +248,7 @@ Responses contain `type`, `title`, `status`, `code`, and `traceId`.
 | Condition | Status and code |
 |---|---|
 | Missing or invalid `attribution`, without an obsolete identity field | `400 invalid_attribution`. |
-| Agent start lacks a nonblank provider or model | `400 invalid_execution_metadata`. |
+| Execution metadata has an invalid type or value for its attribution kind | `400 invalid_execution_metadata`. |
 | An audited write contains `actorId`, `executorId`, `reviewerId`, or `agreedBy` | `400 legacy_attribution_not_supported`, whether or not `attribution` is present. |
 | Invalid work-item or plan data | `400 invalid_request`. |
 | Invalid knowledge data | `400 invalid_knowledge_request`. |
@@ -419,7 +419,8 @@ They use the shared audited-request parser and do not require configured actor l
 Query-only knowledge POST routes still require matching Origin but do not require caller attribution.
 Knowledge revision ETags and existing conditional-write rules remain active.
 
-Execution and review writes remain outside this HTTP migration.
+Execution start and completion require caller attribution and do not load actors or profiles.
+Execution history exposes separate start and completion claims with nullable legacy executor fields.
+Review writes remain outside this HTTP migration.
 Actor provisioning and browser selection also remain active.
 Do not treat the endpoint inventory as fully implemented until all routes and domain paths migrate.
-Do not migrate execution or review routes through this work-item implementation.

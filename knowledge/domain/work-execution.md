@@ -50,6 +50,15 @@ sources:
   - id: schema
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
     title: Execution schema migration
+  - id: http-endpoints
+    resource: ../../src/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.cs
+    title: Caller-attributed execution HTTP routes
+  - id: http-tests
+    resource: ../../tests/Cylon.Tests.Api/WorkItemLifecycleApiTests.cs
+    title: Execution lifecycle HTTP tests
+  - id: openapi-tests
+    resource: ../../tests/Cylon.Tests.Api/ApiDocumentationTests.cs
+    title: Execution HTTP OpenAPI tests
 ---
 
 # State
@@ -115,8 +124,11 @@ They share the same lifecycle and dependency implementation with caller operatio
 Execution application handlers now use caller operations without actor or profile stores.
 SQLite execution storage now persists caller start and completion claims.
 Caller-only attempts leave legacy executor fields null.
-HTTP review and execution routes still require later migrations.
-Legacy HTTP contexts receive validation failures from the migrated execution handlers.
+HTTP start and completion routes require root caller attribution and do not load actors or profiles.[^http-endpoints]
+They use server time, current item versions, and the shared audited-request parser.
+Their OpenAPI contract requires attribution and `If-Match`, but not `X-Cylon-Client`.[^openapi-tests]
+History exposes separate action claims beside nullable legacy executor fields.[^http-tests]
+HTTP review routes still use their legacy request context and remain a separate migration.
 Application review command tests use production actor-free execution handlers.
 The schema-upgrade test keeps a legacy execution fixture for compatibility coverage.
 
@@ -204,6 +216,20 @@ Caller-only execution snapshots persist separate start and completion attributio
 Legacy payloads without attribution data retain their explicit legacy projection.
 Store and history hydration do not read actor or profile records.
 
+## HTTP start, completion, and history
+
+Start and completion use `ReadAuditedRequestAsync` and the caller-aware `If-Match` OpenAPI helper.[^http-endpoints]
+The shared parser rejects missing, malformed, and obsolete actor claims before command dispatch.
+The endpoint creates caller context with the server `TimeProvider`.
+Agent starts require nonblank provider and model snapshots.
+Human starts accept omitted or null metadata and reject non-null values.
+Completion requires its own caller claim and can differ from the start claim.
+History keeps legacy executor IDs and kinds nullable.
+It preserves legacy start roles with `source: legacy`.
+Old completed attempts without a completion claim return unknown legacy completion attribution.
+Caller-only attempts return null legacy executor fields and separate caller claims.[^http-tests][^openapi-tests]
+Review HTTP routes have not moved to caller attribution.
+
 [^exec]: WorkExecution.cs
 [^operations]: WorkExecutionOperations.cs
 [^events]: WorkExecutionEvents.cs
@@ -217,3 +243,6 @@ Store and history hydration do not read actor or profile records.
 [^application-guards]: ExecutionHandlerGuardTests.cs
 [^start-handler]: StartWorkExecutionHandler.cs
 [^complete-handler]: CompleteWorkExecutionHandler.cs
+[^http-endpoints]: WorkExecutionEndpointRegistration.cs
+[^http-tests]: WorkItemLifecycleApiTests.cs
+[^openapi-tests]: ApiDocumentationTests.cs

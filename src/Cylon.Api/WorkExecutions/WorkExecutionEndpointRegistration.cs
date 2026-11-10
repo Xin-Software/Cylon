@@ -1,4 +1,7 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using Cylon.Api.WorkItems;
+using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.WorkExecutions;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -12,7 +15,7 @@ internal static class WorkExecutionEndpointRegistration
         group.MapPost("/{id}/executions", Start)
             .WithName("StartWorkExecution")
             .WithSummary("Start a work item execution")
-            .WithDescription("Start an attempt for a ready or rejected work item. Supply its current version in If-Match.")
+            .WithDescription("Start an attempt with caller attribution. Agent starts require provider and model snapshots. Supply the current item version in If-Match.")
             .Accepts<StartWorkExecutionRequest>("application/json")
             .Produces<WorkExecutionIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
@@ -22,12 +25,12 @@ internal static class WorkExecutionEndpointRegistration
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
 
         group.MapPost("/{id}/executions/{executionId}/complete", Complete)
             .WithName("CompleteWorkExecution")
             .WithSummary("Complete a work item execution")
-            .WithDescription("Record a succeeded, failed, or abandoned attempt. Every outcome moves the item to awaiting review.")
+            .WithDescription("Complete an attempt with separate caller attribution. Every outcome moves the item to awaiting review.")
             .Accepts<CompleteWorkExecutionRequest>("application/json")
             .Produces<WorkExecutionIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
@@ -37,12 +40,12 @@ internal static class WorkExecutionEndpointRegistration
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
 
         group.MapGet("/{id}/executions", GetHistory)
             .WithName("GetWorkExecutionHistory")
             .WithSummary("Read work item execution history")
-            .WithDescription("Read persisted attempts in attempt order, including executor identity, outcome, and summary.")
+            .WithDescription("Read persisted attempts in attempt order, including legacy executor fields, separate caller claims, outcome, and summary.")
             .Produces<WorkExecutionHistoryApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
@@ -58,16 +61,69 @@ internal static class WorkExecutionEndpointRegistration
             return problem;
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<StartWorkExecutionRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<StartWorkExecutionRequest>(
+            context, (body, attribution) => ValidateStartMetadata(context, body, attribution.Kind));
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
+        var attribution = auditedRequest.Attribution!;
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
         var command = new StartWorkExecutionCommand(id, request.Provider, request.Model,
-            WorkItemEndpointSupport.CreateMutationContext(context), expectedVersion);
+            WorkItemEndpointSupport.CreateMutationContext(context, attribution), expectedVersion);
         var result = await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
             command, context.RequestAborted);
         return result.IsSuccessGetValue(out var execution)
             ? TypedResults.Ok(execution)
             : WorkItemLifecycleApiProblems.FromError(context, result.Error);
+    }
+
+    private static IResult? ValidateStartMetadata(
+        HttpContext context,
+        JsonElement body,
+        AttributionKind kind)
+    {
+        var provider = ReadMetadataString(body, "provider", out var providerValid);
+        var model = ReadMetadataString(body, "model", out var modelValid);
+        if (!providerValid || !modelValid
+            || kind == AttributionKind.Agent
+                && (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
+            || kind == AttributionKind.Human
+                && (provider is not null || model is not null))
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
+                "invalid_execution_metadata", "Execution provider and model must match the caller attribution kind.");
+
+        return null;
+    }
+
+    private static string? ReadMetadataString(
+        JsonElement body,
+        string name,
+        out bool valid)
+    {
+        var matches = body.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length > 1)
+        {
+            valid = false;
+            return null;
+        }
+
+        if (matches.Length == 0 || matches[0].Value.ValueKind == JsonValueKind.Null)
+        {
+            valid = true;
+            return null;
+        }
+
+        if (matches[0].Value.ValueKind == JsonValueKind.String)
+        {
+            valid = true;
+            return matches[0].Value.GetString();
+        }
+
+        valid = false;
+        return null;
     }
 
     private static async Task<IResult> Complete(
@@ -80,14 +136,17 @@ internal static class WorkExecutionEndpointRegistration
             return problem;
         if (id == Guid.Empty || executionId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item and execution IDs must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<CompleteWorkExecutionRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CompleteWorkExecutionRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request is null
             || !WorkItemEndpointSupport.TryEnum<WorkExecutionOutcome>(request.Outcome, out var outcome)
             || string.IsNullOrWhiteSpace(request.Summary))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request",
                 "A valid outcome and nonblank summary are required.");
         var command = new CompleteWorkExecutionCommand(id, executionId, outcome, request.Summary,
-            WorkItemEndpointSupport.CreateMutationContext(context), expectedVersion);
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), expectedVersion);
         var result = await commandBus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
             command, context.RequestAborted);
         return result.IsSuccessGetValue(out var execution)
@@ -106,8 +165,15 @@ internal static class WorkExecutionEndpointRegistration
             : ApiProblems.FromError(context, result.Error, "work item");
     }
 
-    private sealed record StartWorkExecutionRequest(string? Provider, string? Model);
-    private sealed record CompleteWorkExecutionRequest(string? Outcome, string? Summary);
+    private sealed record StartWorkExecutionRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        string? Provider = null,
+        string? Model = null);
+
+    private sealed record CompleteWorkExecutionRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        [property: Required] string? Outcome,
+        [property: Required] string? Summary);
 }
 
 internal sealed record WorkExecutionHistoryApiResponse(WorkExecutionReadModel[] Items);
