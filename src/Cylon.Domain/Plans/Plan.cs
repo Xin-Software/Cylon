@@ -31,6 +31,7 @@ public sealed class Plan
     public int? AgreedRevision => CurrentState.AgreedRevision;
     public WorkActorId? AgreedBy => CurrentState.AgreedBy;
     public DateTimeOffset? AgreedAt => CurrentState.AgreedAt;
+    public CallerAttribution? AgreementAttribution => CurrentState.AgreementAttribution;
     public DateTimeOffset CreatedAt => CurrentState.CreatedAt;
     public DateTimeOffset? UpdatedAt => CurrentState.UpdatedAt;
 
@@ -53,7 +54,8 @@ public sealed class Plan
         WorkActorId? agreedBy,
         DateTimeOffset? agreedAt,
         DateTimeOffset createdAt,
-        DateTimeOffset? updatedAt)
+        DateTimeOffset? updatedAt,
+        CallerAttribution? agreementAttribution = null)
     {
         if (id.Value == Guid.Empty)
             return Error.Validation("A plan ID must not be empty.").ToFailureResult<Plan>();
@@ -70,6 +72,7 @@ public sealed class Plan
             agreedRevision,
             agreedBy,
             agreedAt,
+            agreementAttribution,
             createdAt,
             updatedAt);
         var validation = state.Validate();
@@ -106,6 +109,7 @@ public sealed class Plan
         int? AgreedRevision,
         WorkActorId? AgreedBy,
         DateTimeOffset? AgreedAt,
+        CallerAttribution? AgreementAttribution,
         DateTimeOffset CreatedAt,
         DateTimeOffset? UpdatedAt)
     {
@@ -130,8 +134,15 @@ public sealed class Plan
             if (AgreedBy?.Value == Guid.Empty || (AgreedAt.HasValue && AgreedAt.Value == default))
                 return Error.Validation("Plan agreement identity and time must be valid.")
                     .ToFailureResult<Unit>();
+            if (AgreementAttribution is { } attribution
+                && (attribution.Source != AttributionSource.Caller
+                    || attribution.Kind is not (AttributionKind.Human or AttributionKind.Agent)
+                    || attribution.Label is not null && string.IsNullOrWhiteSpace(attribution.Label)))
+                return Error.Validation("Plan agreement attribution must be a valid caller claim.")
+                    .ToFailureResult<Unit>();
 
-            var hasAgreement = AgreedRevision.HasValue || AgreedBy.HasValue || AgreedAt.HasValue;
+            var hasAgreement = AgreedRevision.HasValue || AgreedBy.HasValue
+                || AgreedAt.HasValue || AgreementAttribution is not null;
             if (hasAgreement != (AgreedRevision.HasValue && AgreedAt.HasValue)
                 || (hasAgreement && (AgreedRevision < 1 || AgreedRevision > Revision
                     || AgreedAt < CreatedAt || !UpdatedAt.HasValue || AgreedAt > UpdatedAt))

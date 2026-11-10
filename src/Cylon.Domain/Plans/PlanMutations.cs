@@ -220,6 +220,7 @@ public static class PlanMutations
             AgreedRevision = plan.Revision,
             AgreedBy = context.LegacyActorId,
             AgreedAt = context.Now,
+            AgreementAttribution = context.Attribution,
             UpdatedAt = context.Now
         });
         if (commit.IsFailure)
@@ -256,6 +257,7 @@ public static class PlanMutations
             AgreedRevision = null,
             AgreedBy = null,
             AgreedAt = null,
+            AgreementAttribution = null,
             UpdatedAt = context.Now
         });
         if (commit.IsFailure)

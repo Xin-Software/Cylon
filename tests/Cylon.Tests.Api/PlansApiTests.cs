@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text;
 using Cylon.Application.Auditing;
+using Cylon.Api.Plans;
 using Cylon.Domain.WorkActors;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
@@ -14,6 +16,40 @@ public sealed class PlansApiTests
 {
     private const string Root = "/api/plans";
     private static readonly Guid BrowserActorId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+
+    [Fact]
+    public void PlanResponse_IncludesAgreementAttributionWithTheContractShape()
+    {
+        var agreedAt = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var attribution = new Cylon.Application.Contracts.CallerAttribution(
+            Cylon.Application.Contracts.AttributionKind.Agent,
+            "copilot",
+            Cylon.Application.Contracts.AttributionSource.Caller);
+        var plan = new Cylon.Application.Contracts.Plans.PlanReadModel(
+            Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            "Plan",
+            "Body",
+            [],
+            Cylon.Application.Contracts.Plans.PlanStatus.Agreed,
+            2,
+            1,
+            1,
+            null,
+            agreedAt,
+            agreedAt.AddMinutes(-1),
+            agreedAt,
+            attribution);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+
+        var json = JsonSerializer.SerializeToElement(PlanApiResponse.From(plan), options);
+        var agreementAttribution = json.GetProperty("agreementAttribution");
+
+        Assert.Equal(3, agreementAttribution.EnumerateObject().Count());
+        Assert.Equal("agent", agreementAttribution.GetProperty("kind").GetString());
+        Assert.Equal("copilot", agreementAttribution.GetProperty("label").GetString());
+        Assert.Equal("caller", agreementAttribution.GetProperty("source").GetString());
+    }
 
     [Fact]
     public async Task CreateAndRead_ReturnsPlanAndVersion()
