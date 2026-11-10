@@ -1,6 +1,6 @@
 # Caller attribution wire contract
 
-**Status:** Partially implemented. Plan writes and ordinary work-item mutations use this contract.
+**Status:** Partially implemented. Plan, ordinary work-item, and knowledge import/concept writes use this contract.
 
 This document defines the target HTTP contract. It does not describe the live API.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
@@ -414,7 +414,12 @@ Plan reads preserve historical `agreedBy` values and expose `agreementAttributio
 Every plan mutation accepts caller context without configured actor lookup.
 The plan domain preserves legacy actor contexts and records caller attribution on audit events.
 
-Execution, review, and knowledge writes remain outside this HTTP migration.
+Knowledge import and concept create, update, and move routes require root caller attribution.
+They use the shared audited-request parser and do not require configured actor lookup.
+Query-only knowledge POST routes still require matching Origin but do not require caller attribution.
+Knowledge revision ETags and existing conditional-write rules remain active.
+
+Execution and review writes remain outside this HTTP migration.
 Actor provisioning and browser selection also remain active.
 Do not treat the endpoint inventory as fully implemented until all routes and domain paths migrate.
 Do not migrate execution or review routes through this work-item implementation.

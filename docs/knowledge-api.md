@@ -7,9 +7,12 @@ Every unsafe `/api` request must include exactly one `Origin` header that matche
 Missing Origin returns `400 same_origin_required`.
 Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
 Send JSON content on every POST, PUT, PATCH, or DELETE request.
-The audited import and concept writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-This legacy label selects a configured audit actor; it does not authenticate the caller.
-Query-only POST requests do not require `X-Cylon-Client`.
+Audited import and concept writes require a root `attribution` object.
+The object requires `kind` with the value `human` or `agent`.
+It accepts an optional nonblank `label`.
+The claim records caller-supplied attribution and does not authenticate the caller.
+These writes do not require `X-Cylon-Client` or a configured actor.
+Query-only POST requests do not require attribution or `X-Cylon-Client`.
 
 ## Import and read
 
@@ -35,9 +38,9 @@ Pass `continuationToken` to read the next range from the same revision.
 ## Search and relationships
 
 `POST /api/knowledge/search` accepts a `SearchKnowledgeQuery` JSON body.
-The import endpoint requires a JSON object with an optional `confirm` field.
+The import endpoint requires a JSON object with caller attribution and accepts an optional `confirm` field.
 The current import handler does not use the `confirm` value.
-Send the matching API `Origin` on the search and relationship POST requests.
+Send the matching API `Origin` on every import, search, and relationship POST request.
 These query-only POST requests do not require the legacy client label.
 `literal` mode searches exact text without embedding inference.
 `keyword` mode uses SQLite FTS5 and BM25 without embedding inference.
@@ -79,6 +82,7 @@ They report partial results when traversal reaches its 500-result bound.
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
 The API rejects stale revisions with `412 Precondition Failed`.
+Create, update, and move request bodies include root caller attribution.
 Writes store document revisions, change-feed entries, indexing requests, and audit events in one SQLite transaction.
 Each changed imported document creates an audit event; identical imports create no event.
 An audit failure rolls back the import.
