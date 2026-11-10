@@ -247,12 +247,13 @@ Responses contain `type`, `title`, `status`, `code`, and `traceId`.
 
 | Condition | Status and code |
 |---|---|
-| Missing or invalid `attribution` | `400 invalid_attribution`. |
+| Missing or invalid `attribution`, without an obsolete identity field | `400 invalid_attribution`. |
 | Agent start lacks a nonblank provider or model | `400 invalid_execution_metadata`. |
-| A legacy actor field is supplied instead of attribution | `400 invalid_attribution`. |
-| A legacy actor field conflicts with supplied attribution | `400 legacy_attribution_not_supported`. |
+| An audited write contains `actorId`, `executorId`, `reviewerId`, or `agreedBy` | `400 legacy_attribution_not_supported`, whether or not `attribution` is present. |
 | Invalid work-item or plan data | `400 invalid_request`. |
 | Invalid knowledge data | `400 invalid_knowledge_request`. |
+| An unsafe request omits `Origin` | `400 same_origin_required`. |
+| An unsafe request has duplicate, malformed, or nonmatching `Origin` values | `400 cross_origin_request`. |
 | Missing `If-Match` | `428 precondition_required`. |
 | Malformed `If-Match` | `400 invalid_precondition`. |
 | Stale work-item version or plan aggregate version | `412 stale_version`. |
@@ -263,11 +264,12 @@ Responses contain `type`, `title`, `status`, `code`, and `traceId`.
 | Missing knowledge document | `404 knowledge_not_found`. |
 | Unsupported JSON content type | `415 json_required`. |
 | Retired actor provisioning or selection route | `410 actor_api_retired`. |
-| Rejected host or cross-origin request | `400 invalid_host` or `400 cross_origin_request`. |
+| Rejected request host | `400 invalid_host`. |
 | Unexpected operation failure | `500 internal_error` or `500 knowledge_error`. |
 
 The server does not return `configured_actor_missing` for new attribution writes.
-The server rejects invalid attribution before persistence, with no partial state or audit write.
+The server checks for obsolete identity fields before other attribution validation.
+It rejects invalid attribution before persistence, with no partial state or audit write.
 
 ## Endpoint inventory
 
@@ -375,6 +377,7 @@ Neither category accepts attribution.
 `X-Cylon-Client` becomes optional and has no effect on attribution or permissions.
 The server ignores its value and does not infer a role from it.
 An old write without the JSON `attribution` object fails with `400 invalid_attribution`.
+This code applies when the request contains none of the obsolete identity fields.
 An old header cannot replace the required request field.
 Ignore configured browser and agent actor selections for new writes.
 Do not delete existing actor rows or selection configuration during migration.
@@ -382,13 +385,17 @@ Do not delete existing actor rows or selection configuration during migration.
 Keep loopback binding, allowed-host validation, JSON content-type checks, and control-token checks.
 Require exactly one `Origin` header on every unsafe API request.
 Require that `Origin` match the request scheme, host, and effective port.
-Reject missing, duplicate, malformed, or cross-origin `Origin` values.
+Reject a missing `Origin` with `400 same_origin_required`.
+Reject duplicate, malformed, or nonmatching `Origin` values with `400 cross_origin_request`.
 Apply this rule without checking `X-Cylon-Client` or attribution.
-Browsers supply `Origin` on unsafe requests; other clients must send the API origin.
+All clients, including browsers and command-line clients, must send the API origin.
 Treat `Origin` only as a cross-origin request signal, never as authentication or identity.
 The current boundary has no `Sec-Fetch-Site` check.
 Do not make Fetch Metadata a requirement for this contract.
 Do not use `Origin` or another transport property to choose `kind`.
+Reject `actorId`, `executorId`, `reviewerId`, and `agreedBy` in audited write bodies.
+Reject each field whether or not the request also contains `attribution`.
+Do not compare these legacy fields with caller attribution or look up their actors.
 Keep current `If-Match`, aggregate-version, plan-revision, and knowledge-revision checks.
 Keep lifecycle, dependency, hierarchy, recovery, immutable-attempt, and one-review rules.
 Keep audit writes atomic with their existing state changes.
