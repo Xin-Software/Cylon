@@ -5,10 +5,16 @@ namespace Cylon.Application.Contracts.WorkExecutions;
 
 public sealed record WorkExecutionIdResponse(Guid Id);
 
+/// <summary>
+/// Starts an attempt with caller attribution and supplied provider/model snapshots, without actor or profile lookup.
+/// </summary>
 public sealed record StartWorkExecutionCommand(
     Guid WorkItemId, string? Provider, string? Model, MutationContext Context, int? ExpectedVersion = null)
     : ICommand<WorkExecutionIdResponse>;
 
+/// <summary>
+/// Completes the current attempt with a separate caller claim, which can differ from its start attribution.
+/// </summary>
 public sealed record CompleteWorkExecutionCommand(
     Guid WorkItemId, Guid ExecutionId, WorkExecutionOutcome Outcome,
     string Summary, MutationContext Context, int? ExpectedVersion = null) : ICommand<WorkExecutionIdResponse>;

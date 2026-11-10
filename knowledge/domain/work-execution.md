@@ -29,6 +29,18 @@ sources:
   - id: integration
     resource: ../../tests/Cylon.Tests.Application/WorkExecutions/ExecutionCommandTests.cs
     title: ExecutionCommandTests.cs
+  - id: application-callers
+    resource: ../../tests/Cylon.Tests.Application/WorkExecutions/CallerExecutionCommandTests.cs
+    title: Actor-free command persistence and history tests
+  - id: application-guards
+    resource: ../../tests/Cylon.Tests.Application/WorkExecutions/ExecutionHandlerGuardTests.cs
+    title: Execution relationship and dependency guards
+  - id: start-handler
+    resource: ../../src/Cylon.Application/WorkExecutions/StartWorkExecutionHandler.cs
+    title: Caller-attributed execution start handler
+  - id: complete-handler
+    resource: ../../src/Cylon.Application/WorkExecutions/CompleteWorkExecutionHandler.cs
+    title: Caller-attributed execution completion handler
   - id: contracts
     resource: ../../src/Cylon.Application.Contracts/WorkExecutions/WorkExecutionContracts.cs
     title: Execution commands and history contracts
@@ -98,12 +110,14 @@ The item retains its current execution ID until a review records and clears the 
 # Partial rollout compatibility
 
 Legacy overloads still accept an executor and legacy mutation context.
-They retain legacy activity, context matching, and completion ownership checks until application handlers migrate.
+They retain legacy activity, context matching, and completion ownership checks for legacy domain callers.
 They share the same lifecycle and dependency implementation with caller operations.
-Existing application handlers and review consumers still require these legacy interfaces.
+Execution application handlers now use caller operations without actor or profile stores.
 SQLite execution storage now persists caller start and completion claims.
 Caller-only attempts leave legacy executor fields null.
-Application handlers, review consumers, and live execution routes still require later migrations.
+Review consumers and HTTP execution routes still require later migrations.
+Legacy HTTP contexts receive validation failures from the migrated execution handlers.
+The application review tests use explicit historical execution fixtures until review migration.
 
 # Atomicity and versions
 
@@ -114,7 +128,6 @@ Expected failures return no aggregates or events.
 These guarantees cover synchronous domain operations, not database transactions.
 The application must persist both aggregates and their events within one transaction.
 It must also protect dependency reads against concurrent changes.
-Legacy application handlers must still protect executor activity.
 
 Both aggregates increase their version only once per loaded instance.
 Hydrated executions increase their stored version on completion.
@@ -160,13 +173,17 @@ See [execution documentation](../../docs/work-executions.md) and [item lifecycle
 
 `StartWorkExecutionCommand` accepts an item ID, explicit provider and model, and a mutation context.[^integration]
 `CompleteWorkExecutionCommand` accepts item and execution IDs, outcome, summary, and mutation context.
-Both handlers load the authoritative actor instead of accepting caller-supplied actor flags.
+Both handlers require a caller context created with the contract `MutationContext.ForCaller` factory.[^start-handler][^complete-handler]
+Missing contexts and legacy actor contexts return validation errors without storage writes.
+Neither handler resolves actor or profile storage.[^application-callers]
 Both commands accept an optional expected item version.
 HTTP callers must supply that version through `If-Match`.
 Handlers check it before domain mutation within the transaction.
-Start loads every declared dependency and requires an active actor.
-Completion preserves the domain rule that a deactivated owner can settle an existing attempt.
-The host must authenticate the context actor; an actor ID alone provides no authentication.
+Start loads every declared dependency from authoritative item storage.
+Completion loads the execution and checks its item link, current reference, and attempt number.[^application-guards]
+Any caller can complete the current execution, including a historical attempt without a stored actor.
+The handlers preserve separate start and completion claims and the supplied provider and model.
+Caller attribution does not authenticate a caller.
 
 Schema version 2 adds execution, actor, and profile stores through `AddSqlitePersistence`.[^persistence]
 The version 1 migration preserves existing item and audit rows.
@@ -195,3 +212,7 @@ Store and history hydration do not read actor or profile records.
 [^persistence]: SqliteWorkExecutionStore.cs
 [^schema]: SqliteDatabase.cs
 [^integration]: ExecutionCommandTests.cs
+[^application-callers]: CallerExecutionCommandTests.cs
+[^application-guards]: ExecutionHandlerGuardTests.cs
+[^start-handler]: StartWorkExecutionHandler.cs
+[^complete-handler]: CompleteWorkExecutionHandler.cs

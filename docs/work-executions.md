@@ -5,9 +5,10 @@ Its identity, item link, attempt number, start time, and agent metadata remain f
 Completion records separate attribution and never replaces the start claim.
 Caller claims do not identify or authenticate an executor.
 
-The domain and SQLite execution storage support caller attribution.
-Application commands and review operations still use their legacy interfaces.
-Do not pass caller-only executions to those interfaces before their migration.
+The domain, execution application commands, and SQLite execution storage support caller attribution.
+Review operations and HTTP execution routes still use their legacy interfaces.
+Do not pass caller-only executions to legacy review operations before their migration.
+Legacy HTTP execution contexts receive validation failures until the HTTP migration.
 
 ## Start an attempt
 
@@ -60,7 +61,7 @@ The completion event preserves both start and completion attribution.
 
 ## Legacy domain compatibility
 
-The overloads with a `WorkActor executor` parameter preserve legacy behavior until application handlers migrate.
+The overloads with a `WorkActor executor` parameter preserve behavior for legacy domain callers.
 They retain the old active-executor and ownership checks.
 They share lifecycle, dependency, metadata, and completion rules with the caller operations.
 The old hydration overload preserves stored executor fields and projects the known start kind as legacy attribution.
@@ -83,7 +84,6 @@ Versions and attempt numbers cannot overflow.
 
 The application must save every affected aggregate and event within one database transaction.
 It must protect dependency completion during the start transaction.
-Legacy application commands must also protect executor activity.
 Domain prevalidation does not protect database writes or concurrent commands.
 
 `Block`, `Cancel`, and `Unblock` reject items with active executions or pending reviews.
@@ -122,24 +122,31 @@ These commands require this pipeline for atomic state and audit writes.
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.WorkExecutions;
 
-var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
+var context = MutationContext.ForCaller(
+    new CallerAttribution(AttributionKind.Agent, "copilot", AttributionSource.Caller),
+    DateTimeOffset.UtcNow);
+var completionContext = MutationContext.ForCaller(
+    new CallerAttribution(AttributionKind.Human, "operator", AttributionSource.Caller),
+    DateTimeOffset.UtcNow);
 
 await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
     new(itemId, actualProvider, actualModel, context));
 await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
-    new(itemId, executionId, outcome, summary, context));
+    new(itemId, executionId, outcome, summary, completionContext));
 ```
 
 Import `Cylon.Application.Contracts.WorkExecutions` for these commands, `WorkExecutionOutcome`, and `WorkExecutionIdResponse`.
-`itemId`, `executionId`, and `actorId` are GUIDs for stored records.
+`itemId` and `executionId` are GUIDs for stored records.
 Use the successful start response's `Id` as `executionId` when completing that attempt.
-Import `Cylon.Application.Contracts` for the application `MutationContext`, which accepts an actor GUID and timestamp.
-Both commands load the authoritative item and actor identified by `context.ActorId`.
+Import `Cylon.Application.Contracts` for the application `MutationContext` and attribution types.
+Use `MutationContext.ForCaller` with caller attribution and the operation time.
+The handlers reject missing contexts and legacy actor contexts with validation errors.
+Both commands load the authoritative item without resolving actor or profile storage.
 Start loads every declared dependency from the item store.
-It requires an active actor and completed dependencies.
-Completion loads the authoritative execution and requires its owning actor.
-A deactivated owner may complete an existing attempt, as the domain permits.
-Neither command accepts actor activity flags, actor kinds, or dependency snapshots.
+It requires completed dependencies.
+Completion loads the authoritative execution and checks its item link, current reference, and attempt number.
+A different caller can complete the current attempt, including a pending legacy execution.
+Neither command accepts actor activity flags or dependency snapshots.
 Start preserves the supplied provider and model exactly.
 It never substitutes agent profile defaults.
 Human starts require null provider and model.
@@ -152,9 +159,8 @@ The commands return `AgentProfileIdResponse` and `WorkActorIdResponse`, respecti
 A null profile creates a human actor.
 An existing profile creates an agent actor.
 Both commands persist their aggregate and factory event within one transaction.
-The host must restrict provisioning and supply an authenticated mutation actor.
-Loading an actor by ID does not authenticate a caller.
-The HTTP lifecycle routes do not implement authentication.
+These legacy provisioning commands remain separate from execution commands.
+Execution callers do not need provisioning.
 
 `AddSqlitePersistence` registers `IStore` instances for executions, items, actors, profiles, and immutable reviews.
 The stores validate hydration, loaded-instance provenance, identity, and version.
@@ -188,16 +194,17 @@ Direct store writes remain a trusted boundary and do not create audit entries au
 Import `Cylon.Application.Contracts.WorkReviews` for review commands, responses, criterion inputs, and recovery enums.
 
 ```csharp
+var legacyReviewContext = new MutationContext(reviewerId, DateTimeOffset.UtcNow);
 await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
-    new(itemId, executionId, criterionResults, context));
+    new(itemId, executionId, criterionResults, legacyReviewContext));
 await bus.SendAsync<RecordFailedWorkReviewCommand, WorkReviewIdResponse>(
-    new(itemId, executionId, recovery, cause, recommendation, reason, context));
+    new(itemId, executionId, recovery, cause, recommendation, reason, legacyReviewContext));
 ```
 
 The item, execution, and criterion IDs are GUIDs.
 `criterionResults` contains contract `WorkReviewCriterionInput` values.
 `recovery` uses the contract `WorkRecoveryDecision` enum.
-Both handlers load the exact stored item, execution, and reviewer identified by `context.ActorId`.
+Both review handlers still load the stored item, execution, and reviewer identified by `legacyReviewContext.ActorId`.
 The domain requires an active reviewer and determines the verdict from the criterion results.
 The success handler loads the complete authoritative hierarchy inside the transaction.
 Neither command accepts a verdict, actor snapshot, hierarchy inventory, or selected child subset.
