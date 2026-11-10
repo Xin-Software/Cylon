@@ -351,6 +351,31 @@ public sealed class WorkItemApiTests
         Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), entries[1].ActorId.Value);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("forged")]
+    public async Task AuditedMutation_RejectsMissingOrUnsupportedClientLabel(string? clientLabel)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var request = Mutation(
+            HttpMethod.Post,
+            Root,
+            """{"title":"Rejected item","description":"No legacy label","kind":"general"}""",
+            includeVersion: false,
+            clientLabel: clientLabel ?? string.Empty,
+            includeClientLabel: clientLabel is not null);
+        using var response = await client.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_client");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
     [Fact]
     public async Task Mutations_RequireJsonContentTypeWithoutClientLabel()
     {

@@ -98,8 +98,11 @@ Mutation requests still require a JSON content type.
 Control routes remain outside the unsafe `/api` Origin check and retain their control-token validation.
 The host check still rejects non-loopback request hosts before route handling.
 
-Legacy endpoint handlers may still use `X-Cylon-Client` to select configured audit actors.
-That downstream actor plumbing does not change the boundary's transport decisions.
+Legacy audited handlers temporarily require exactly one `X-Cylon-Client` value: `browser` or `agent`.
+They reject a missing or unsupported value with `400 invalid_client` while constructing the audit context.
+They do not infer `agent` when the label is missing or unsupported.
+Query-only POST routes do not need this label.
+This downstream compatibility check does not change the boundary's transport decisions.
 The client label does not authenticate the caller.
 
 The server obtains mutation timestamps from `TimeProvider`.
