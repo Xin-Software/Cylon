@@ -75,10 +75,15 @@
         <MudStack Spacing="3">
             @foreach (var status in Statuses)
             {
-                <WorkItemStatusSection Status="status"
-                                       Items="@ItemsFor(status)"
-                                       SelectedItemId="@_selectedItemId"
-                                       OnItemSelected="ToggleDetails" />
+                var items = ItemsFor(status);
+                @if (items.Count > 0)
+                {
+                    <WorkItemStatusSection @key="status"
+                                           Status="status"
+                                           Items="items"
+                                           SelectedItemId="@_selectedItemId"
+                                           OnItemSelected="ToggleDetails" />
+                }
             }
         </MudStack>
     }

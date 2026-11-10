@@ -12,12 +12,6 @@
             </MudChip>
         </MudStack>
 
-        @if (Items.Count == 0)
-        {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">No work items in this status.</MudText>
-        }
-        else
-        {
             <MudStack Spacing="1">
                 @foreach (var item in Items)
                 {
@@ -43,7 +37,6 @@
                     </MudPaper>
                 }
             </MudStack>
-        }
     </MudStack>
 </MudPaper>
 
