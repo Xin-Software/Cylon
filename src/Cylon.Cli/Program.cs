@@ -19,6 +19,8 @@ internal static class Program
             {
                 var databasePath = RepositoryInitializer.Initialize(workingDirectory);
                 output.WriteLine($"Cylon database is ready at '{databasePath}'.");
+                output.WriteLine(
+                    $"Default Human actor ID: {Cylon.Application.WorkActors.EnsureDefaultHumanHandler.DefaultHumanActorId}");
                 return 0;
             }
 

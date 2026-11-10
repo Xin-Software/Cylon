@@ -1,7 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using Cylon.Application.Auditing;
+using Cylon.Application.Contracts.WorkActors;
+using Cylon.Application.WorkActors;
+using Cylon.Infrastructure;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
 
 namespace Cylon.Cli;
 
@@ -10,7 +16,7 @@ internal static class RepositoryInitializer
     private const string ExcludeRule = "/.cylon/";
     private const string DatabaseRelativePath = ".cylon/work-items.sqlite";
 
-    public static string Initialize(string workingDirectory)
+    public static string Initialize(string workingDirectory, bool provisionDefaultHuman = true)
     {
         var repository = ResolveRepository(workingDirectory);
 
@@ -22,6 +28,8 @@ internal static class RepositoryInitializer
         {
             Directory.CreateDirectory(Path.GetDirectoryName(repository.DatabasePath)!);
             SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
+            if (provisionDefaultHuman)
+                EnsureDefaultHuman(repository.DatabasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidOperationException or SqliteException)
@@ -30,6 +38,26 @@ internal static class RepositoryInitializer
         }
 
         return repository.DatabasePath;
+    }
+
+    private static void EnsureDefaultHuman(string databasePath)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddSqlitePersistence(databasePath);
+        services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+        services.AddApplicationFrameworkServices()
+            .AddApplicationFrameworkMiddleware()
+            .AddCommandHandlersFromAssembly(typeof(CreateWorkActorHandler).Assembly)
+            .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var result = scope.ServiceProvider.GetRequiredService<ICommandBus>()
+            .SendAsync<EnsureDefaultHumanCommand, WorkActorIdResponse>(new EnsureDefaultHumanCommand())
+            .GetAwaiter().GetResult();
+        if (result.IsFailure)
+            throw new InitializationException($"Default Human provisioning failed: {result.Error?.Message}");
     }
 
     public static string ResolveDatabasePath(string workingDirectory) =>

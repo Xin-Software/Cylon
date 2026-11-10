@@ -64,6 +64,7 @@ public sealed class ContractsArchitectureTests
             typeof(SetWorkItemDependenciesCommand), typeof(SetWorkItemVerificationCriteriaCommand),
             typeof(DecomposeWorkItemCommand), typeof(GetWorkItemQuery), typeof(ListWorkItemsQuery),
             typeof(CreateWorkActorCommand), typeof(CreateAgentProfileCommand),
+            typeof(GetWorkActorQuery), typeof(EnsureDefaultHumanCommand),
             typeof(StartWorkExecutionCommand), typeof(CompleteWorkExecutionCommand),
             typeof(RecordSuccessfulWorkReviewCommand), typeof(RecordFailedWorkReviewCommand),
             typeof(RecordFailedWorkReviewAndDecomposeCommand),

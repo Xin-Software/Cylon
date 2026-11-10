@@ -2,12 +2,13 @@ namespace Cylon.Domain.WorkActors;
 
 public static class WorkActorMutations
 {
-    public static Result<(WorkActor, Event[])> CreateHuman(string displayName, MutationContext context) =>
-        Create(WorkActorKind.Human, displayName, null, context);
+    public static Result<(WorkActor, Event[])> CreateHuman(
+        string displayName, MutationContext context, WorkActorId? id = null) =>
+        Create(WorkActorKind.Human, displayName, null, context, id);
 
     public static Result<(WorkActor, Event[])> CreateAgent(
-        string displayName, AgentProfileId profileId, MutationContext context) =>
-        Create(WorkActorKind.Agent, displayName, profileId, context);
+        string displayName, AgentProfileId profileId, MutationContext context, WorkActorId? id = null) =>
+        Create(WorkActorKind.Agent, displayName, profileId, context, id);
 
     public static Result<(WorkActor, Event[])> Deactivate(
         this WorkActor workActor, MutationContext context)
@@ -42,14 +43,15 @@ public static class WorkActorMutations
         WorkActorKind kind,
         string displayName,
         AgentProfileId? profileId,
-        MutationContext context)
+        MutationContext context,
+        WorkActorId? id)
     {
         var contextError = ValidateContext(context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkActor, Event[])>();
 
         var createResult = WorkActor.New(
-            new WorkActorId(GuidFactory.New()), kind, displayName, profileId, 1, true);
+            id ?? new WorkActorId(GuidFactory.New()), kind, displayName, profileId, 1, true);
         if (!createResult.IsSuccessGetValue(out var workActor))
             return createResult.Error.ToFailureResult<(WorkActor, Event[])>();
 

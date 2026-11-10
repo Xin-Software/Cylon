@@ -22,9 +22,10 @@ public sealed class CreateWorkActorHandler(
             if (profile.IsFailure)
                 return profile.Error.ToFailureResult<WorkActorIdResponse>();
         }
+        var actorId = command.Id is { } requestedId ? new WorkActorId(requestedId) : (WorkActorId?)null;
         var creation = command.ProfileId is { } id
-            ? WorkActorMutations.CreateAgent(command.DisplayName, new AgentProfileId(id), command.Context.ToDomain())
-            : WorkActorMutations.CreateHuman(command.DisplayName, command.Context.ToDomain());
+            ? WorkActorMutations.CreateAgent(command.DisplayName, new AgentProfileId(id), command.Context.ToDomain(), actorId)
+            : WorkActorMutations.CreateHuman(command.DisplayName, command.Context.ToDomain(), actorId);
         if (!creation.IsSuccessGetValue(out var created))
             return creation.Error.ToFailureResult<WorkActorIdResponse>();
         var (actor, events) = created;

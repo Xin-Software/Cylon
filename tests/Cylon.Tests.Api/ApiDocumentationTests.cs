@@ -70,6 +70,8 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
             ("/api/work-items/{id}/decomposition", "post", "200"),
+            ("/api/work-actors/humans", "post", "201"),
+            ("/api/work-actors/{id}", "get", "200"),
             ("/api/plans", "get", "200"),
             ("/api/plans", "post", "201"),
             ("/api/plans/{id}", "get", "200"),
@@ -128,6 +130,7 @@ public sealed class ApiDocumentationTests
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true)]),
+            ("/api/work-actors/humans", "post", [("displayName", "string", true)]),
             ("/api/work-items/{id}/ready", "post", []),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true)]),
@@ -194,6 +197,7 @@ public sealed class ApiDocumentationTests
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
@@ -252,6 +256,10 @@ public sealed class ApiDocumentationTests
 
     private static string[] SuccessFields(string path, string method)
     {
+        if (path == "/api/work-actors/humans")
+            return ["id"];
+        if (path == "/api/work-actors/{id}")
+            return ["id", "kind", "displayName", "profileId", "isActive", "version"];
         if (path == "/api/work-items")
             return method == "get"
                 ? ["page", "pageSize", "totalCount", "unfilteredTotalCount", "totalPages", "items"]

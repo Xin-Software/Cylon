@@ -6,6 +6,7 @@ using Cylon.Api;
 using Cylon.Api.Knowledge;
 using Cylon.Api.Plans;
 using Cylon.Api.WorkItems;
+using Cylon.Api.WorkActors;
 using Cylon.Infrastructure;
 using Cylon.Infrastructure.Knowledge;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -84,6 +85,7 @@ try
     app.MapWorkItemsEndpoints();
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
+    app.MapWorkActorsEndpoints();
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");

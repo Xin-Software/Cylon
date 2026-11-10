@@ -31,6 +31,21 @@ sources:
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkActors/
     title: Work actor tests
+  - id: creation-handler
+    resource: ../../src/Cylon.Application/WorkActors/CreateWorkActorHandler.cs
+    title: Actor creation command handler
+  - id: default-handler
+    resource: ../../src/Cylon.Application/WorkActors/EnsureDefaultHumanHandler.cs
+    title: Default Human initialization handler
+  - id: read-handler
+    resource: ../../src/Cylon.Application/WorkActors/GetWorkActorHandler.cs
+    title: Actor read handler
+  - id: endpoints
+    resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
+    title: Human provisioning and actor inspection
+  - id: initializer
+    resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
+    title: Repository initialization
 ---
 
 # WorkActor
@@ -42,6 +57,9 @@ The actor has a generated `WorkActorId`, a display name, an active state, and a 
 `WorkActor.New(...)` validates an ID and a complete state.
 Use it to rehydrate an actor.
 Use `WorkActorMutations.CreateHuman` or `CreateAgent` to create an actor with an event.
+The factories accept an optional explicit actor ID.
+They generate an ID through `GuidFactory` when the caller omits it.
+`CreateWorkActorCommand` passes its optional `Id` through the same validation and event mechanisms.
 
 | Property      | Type                 | Rule |
 |---------------|----------------------|------|
@@ -86,3 +104,32 @@ This domain does not add execution or review operations.
 
 * `WorkActorId` wraps a `Guid`.
 * `AgentProfileId` wraps a `Guid`.
+
+# Default Human provisioning
+
+Explicit repository initialization sends `EnsureDefaultHumanCommand` through the application command pipeline.
+The handler uses the reserved Human ID `33333333-3333-4333-8333-333333333333`.
+It creates an active Human named `Human` through `CreateWorkActorCommand` when that ID does not exist.
+It reuses the existing active Human at that ID without another creation event.
+It refuses an inactive or non-human actor at that ID.
+The unit of work serializes the existence check and creation within the same SQLite transaction.
+Other actor IDs remain unchanged.
+
+Creation uses the reserved non-human bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
+This audit identity has no Human actor record and cannot represent human approval.
+Initialization prints the default Human ID but does not select a browser actor.
+The CLI startup path must call initialization with `provisionDefaultHuman: false`.
+
+# HTTP and read contracts
+
+`POST /api/work-actors/humans` accepts a nonblank `displayName` and returns an actor ID with status `201`.
+The endpoint creates only Humans and never accepts a caller-selected ID or profile.
+The command pipeline commits the actor and its audit event together.
+The local API boundary still validates client headers, JSON content types, and browser origins.
+The POST has no idempotency guarantee; repeated requests create different actors.
+An unknown outcome requires reconciliation, not an automatic retry.
+See `docs/work-actors.md` for the operator recovery rules.
+
+`GET /api/work-actors/{id}` uses `GetWorkActorQuery(Guid Id)`.
+`WorkActorReadModel` exposes `Id`, `Kind`, `DisplayName`, `ProfileId`, `IsActive`, and `Version`.
+Unknown IDs return `404`.
