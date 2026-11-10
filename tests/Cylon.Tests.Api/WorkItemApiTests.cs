@@ -281,20 +281,55 @@ public sealed class WorkItemApiTests
     }
 
     [Fact]
-    public async Task BrowserMutation_AllowsSameOriginAndRejectsCrossOrigin()
+    public async Task UnsafeApiRequests_RequireOneMatchingOriginRegardlessOfClientLabel()
     {
         using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
-        var id = await CreateItemAsync(client);
+        using var client = factory.CreateClientWithoutOrigin();
 
-        using var sameOrigin = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", "\"1\"", "http://localhost", clientLabel: "browser");
-        using var accepted = await client.SendAsync(sameOrigin);
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        using var missingWithoutLabel = Mutation(
+            HttpMethod.Post, "/api/missing", "{}", includeVersion: false, origin: null, includeClientLabel: false);
+        using var missingWithoutLabelResponse = await client.SendAsync(missingWithoutLabel);
+        await AssertProblemAsync(missingWithoutLabelResponse, HttpStatusCode.BadRequest, "same_origin_required");
 
-        using var crossOrigin = Mutation(HttpMethod.Post, $"{Root}/{id}/cancel",
-            """{"reason":"stop"}""", "\"2\"", "https://evil.example");
-        using var rejected = await client.SendAsync(crossOrigin);
-        await AssertProblemAsync(rejected, HttpStatusCode.BadRequest, "cross_origin_request");
+        foreach (var clientLabel in new[] { "browser", "agent", "forged" })
+        {
+            using var missingOrigin = Mutation(
+                HttpMethod.Post,
+                "/api/missing",
+                "{}",
+                includeVersion: false,
+                origin: null,
+                clientLabel: clientLabel);
+            using var missingOriginResponse = await client.SendAsync(missingOrigin);
+            await AssertProblemAsync(missingOriginResponse, HttpStatusCode.BadRequest, "same_origin_required");
+        }
+
+        using var duplicateOrigin = Mutation(
+            HttpMethod.Post, "/api/missing", "{}", includeVersion: false, origin: null, clientLabel: "agent");
+        duplicateOrigin.Headers.TryAddWithoutValidation(
+            "Origin",
+            new[] { "http://localhost", "http://localhost" });
+        using var duplicateOriginResponse = await client.SendAsync(duplicateOrigin);
+        await AssertProblemAsync(duplicateOriginResponse, HttpStatusCode.BadRequest, "cross_origin_request");
+
+        using var malformedOrigin = Mutation(
+            HttpMethod.Post, "/api/missing", "{}", includeVersion: false, origin: "not-an-origin");
+        using var malformedOriginResponse = await client.SendAsync(malformedOrigin);
+        await AssertProblemAsync(malformedOriginResponse, HttpStatusCode.BadRequest, "cross_origin_request");
+
+        using var nonmatchingOrigin = Mutation(
+            HttpMethod.Post, "/api/missing", "{}", includeVersion: false, origin: "https://evil.example");
+        using var nonmatchingOriginResponse = await client.SendAsync(nonmatchingOrigin);
+        await AssertProblemAsync(nonmatchingOriginResponse, HttpStatusCode.BadRequest, "cross_origin_request");
+
+        using var matchingOriginWithoutLabel = Mutation(
+            HttpMethod.Post,
+            "/api/knowledge/search",
+            """{"text":"_baseVersion","mode":"literal","pageSize":10}""",
+            includeVersion: false,
+            includeClientLabel: false);
+        using var matchingOriginResponse = await client.SendAsync(matchingOriginWithoutLabel);
+        Assert.Equal(HttpStatusCode.OK, matchingOriginResponse.StatusCode);
     }
 
     [Fact]
@@ -316,23 +351,41 @@ public sealed class WorkItemApiTests
         Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), entries[1].ActorId.Value);
     }
 
-    [Fact]
-    public async Task Mutations_RequireClientLabelAndJsonContentType()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("forged")]
+    public async Task AuditedMutation_RejectsMissingOrUnsupportedClientLabel(string? clientLabel)
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
-        var id = await CreateItemAsync(client);
 
-        using var missingClient = new HttpRequestMessage(HttpMethod.Post, $"{Root}/{id}/ready")
+        using var request = Mutation(
+            HttpMethod.Post,
+            Root,
+            """{"title":"Rejected item","description":"No legacy label","kind":"general"}""",
+            includeVersion: false,
+            clientLabel: clientLabel ?? string.Empty,
+            includeClientLabel: clientLabel is not null);
+        using var response = await client.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_client");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
+    [Fact]
+    public async Task Mutations_RequireJsonContentTypeWithoutClientLabel()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var form = new HttpRequestMessage(HttpMethod.Post, "/api/missing")
         {
-            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            Content = new StringContent("field=value", Encoding.UTF8, "application/x-www-form-urlencoded")
         };
-        missingClient.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
-        using var missingClientResponse = await client.SendAsync(missingClient);
-        await AssertProblemAsync(missingClientResponse, HttpStatusCode.BadRequest, "invalid_client");
-
-        using var form = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", "\"1\"");
-        form.Content = new StringContent("field=value", Encoding.UTF8, "application/x-www-form-urlencoded");
         using var formResponse = await client.SendAsync(form);
         await AssertProblemAsync(formResponse, HttpStatusCode.UnsupportedMediaType, "json_required");
     }
@@ -365,8 +418,15 @@ public sealed class WorkItemApiTests
 
         using var untrustedHost = new HttpRequestMessage(HttpMethod.Get, Root);
         untrustedHost.Headers.Host = "rebind.example";
+        untrustedHost.Headers.TryAddWithoutValidation("X-Cylon-Client", "agent");
         using var hostResponse = await client.SendAsync(untrustedHost);
         await AssertProblemAsync(hostResponse, HttpStatusCode.BadRequest, "invalid_host");
+
+        using var untrustedMutation = Mutation(
+            HttpMethod.Post, "/api/missing", "{}", includeVersion: false, origin: null, clientLabel: "browser");
+        untrustedMutation.Headers.Host = "rebind.example";
+        using var untrustedMutationResponse = await client.SendAsync(untrustedMutation);
+        await AssertProblemAsync(untrustedMutationResponse, HttpStatusCode.BadRequest, "invalid_host");
 
         using var malformed = Mutation(HttpMethod.Post, Root, "{", includeVersion: false);
         using var malformedResponse = await client.SendAsync(malformed);
@@ -529,15 +589,17 @@ public sealed class WorkItemApiTests
         string path,
         string body,
         string? ifMatch = null,
-        string origin = "http://localhost",
+        string? origin = "http://localhost",
         bool includeVersion = true,
-        string clientLabel = "agent")
+        string clientLabel = "agent",
+        bool includeClientLabel = true)
     {
         var request = new HttpRequestMessage(method, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.TryAddWithoutValidation("X-Cylon-Client", clientLabel);
+        if (includeClientLabel)
+            request.Headers.TryAddWithoutValidation("X-Cylon-Client", clientLabel);
         if (origin is not null)
             request.Headers.TryAddWithoutValidation("Origin", origin);
         if (includeVersion && ifMatch is not null)

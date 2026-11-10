@@ -86,10 +86,13 @@ The endpoint does not accept a caller-selected actor ID through its request cont
 Actor storage and its creation audit event commit in one transaction.
 Invalid requests or audit failures do not leave partial actor records.
 
-Mutations require `Content-Type: application/json` and `X-Cylon-Client: browser` or `agent`.
-Browser mutations also require the API's same-origin `Origin` header.
-These local boundary controls do not authenticate a person.
-The configured client identity supplies audit attribution for HTTP provisioning.
+Every unsafe `/api` request requires exactly one `Origin` header matching the API scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
+The audited Human provisioning POST temporarily requires JSON and `X-Cylon-Client: browser` or `agent`.
+The API rejects a missing or unsupported label instead of defaulting to agent.
+The label selects a legacy audit actor and does not authenticate a person.
+The browser selection PUT requires Origin and JSON but does not require `X-Cylon-Client`.
 Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
 This fallback does not select the default Human or record human approval.
 Provisioning does not approve any plan or select the new browser actor.

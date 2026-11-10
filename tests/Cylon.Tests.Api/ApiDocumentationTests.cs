@@ -207,9 +207,14 @@ public sealed class ApiDocumentationTests
         AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
-        AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
-        AssertMutationHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
-        AssertMutationHeaders(paths, "/api/work-actors/browser", "put", requiresIfMatch: false);
+        AssertUnsafeApiHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        AssertUnsafeApiHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
+        AssertUnsafeApiHeaders(
+            paths,
+            "/api/work-actors/browser",
+            "put",
+            requiresIfMatch: false,
+            requiresClientLabel: false);
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
@@ -246,7 +251,16 @@ public sealed class ApiDocumentationTests
             ("/api/knowledge/concepts/{id}", "put"),
             ("/api/knowledge/concepts/{id}/move", "post")
         })
-            AssertMutationHeaders(paths, path, method, requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal));
+        {
+            var isQueryOnlyPost = path.StartsWith("/api/knowledge/relationships/", StringComparison.Ordinal)
+                || path == "/api/knowledge/search";
+            AssertUnsafeApiHeaders(
+                paths,
+                path,
+                method,
+                requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal),
+                requiresClientLabel: !isQueryOnlyPost);
+        }
 
         AssertResponseHeader(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"), "200", "ETag");
         var createConcept = paths.GetProperty("/api/knowledge/concepts").GetProperty("post");
@@ -441,17 +455,39 @@ public sealed class ApiDocumentationTests
         }
     }
 
-    private static void AssertMutationHeaders(JsonElement paths, string path, string method, bool requiresIfMatch)
+    private static void AssertUnsafeApiHeaders(
+        JsonElement paths,
+        string path,
+        string method,
+        bool requiresIfMatch,
+        bool requiresClientLabel = true)
     {
-        var parameters = paths.GetProperty(path).GetProperty(method).GetProperty("parameters").EnumerateArray();
-        Assert.Contains(parameters, parameter =>
+        var parameters = paths.GetProperty(path).GetProperty(method).GetProperty("parameters").EnumerateArray().ToArray();
+        var clientLabels = parameters.Where(parameter =>
             parameter.GetProperty("name").GetString() == "X-Cylon-Client"
-            && parameter.GetProperty("in").GetString() == "header"
-            && parameter.GetProperty("required").GetBoolean());
+            && parameter.GetProperty("in").GetString() == "header").ToArray();
+        if (requiresClientLabel)
+        {
+            var clientLabel = Assert.Single(clientLabels);
+            Assert.True(clientLabel.GetProperty("required").GetBoolean());
+            Assert.Equal(
+                new[] { "browser", "agent" },
+                clientLabel.GetProperty("schema").GetProperty("enum").EnumerateArray()
+                    .Select(value => value.GetString()).ToArray());
+            Assert.Contains(
+                "legacy audit attribution",
+                clientLabel.GetProperty("description").GetString(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            Assert.Empty(clientLabels);
+        }
+
         var origin = Assert.Single(parameters, parameter =>
             parameter.GetProperty("name").GetString() == "Origin"
             && parameter.GetProperty("in").GetString() == "header");
-        Assert.False(origin.TryGetProperty("required", out var originRequired) && originRequired.GetBoolean());
+        Assert.True(origin.TryGetProperty("required", out var originRequired) && originRequired.GetBoolean());
         Assert.Equal(requiresIfMatch, parameters.Any(parameter =>
             parameter.GetProperty("name").GetString() == "If-Match"
             && parameter.GetProperty("in").GetString() == "header"

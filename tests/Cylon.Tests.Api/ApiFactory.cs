@@ -53,6 +53,18 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment(Environment);
     }
 
+    protected override void ConfigureClient(HttpClient client)
+    {
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Origin", "http://localhost");
+    }
+
+    public HttpClient CreateClientWithoutOrigin()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Remove("Origin");
+        return client;
+    }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);

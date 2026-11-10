@@ -19,14 +19,22 @@ Use `/scalar` at the same address for the interactive reference.
 
 The API uses camel-case JSON properties and string enum values.
 Record identifiers use GUID strings.
-The client label selects configured audit attribution; it does not authenticate callers.
+Every unsafe `/api` request requires exactly one `Origin` header that matches the API scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
+Legacy audited writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+This label selects configured audit attribution; it does not authenticate callers.
+Query-only POST requests do not require the client label.
+The browser actor-selection PUT also does not require the client label.
 Never change the label to impersonate a human.
 Never send a control token to work, plan, or knowledge routes.
 
 ## Requests
 
-Send `X-Cylon-Client: agent` and `Content-Type: application/json` with every mutation.
-Send these headers for JSON search and relationship POST requests too.
+Send the matching `Origin` with every unsafe API request, regardless of its client label.
+Send `Content-Type: application/json` with every JSON POST, PUT, PATCH, or DELETE request.
+Send the legacy client label only with audited writes.
+Do not send it with query-only POST requests.
 Send `{}` when an operation requires an empty JSON object.
 Capture the HTTP status, response headers, and body.
 The examples use `curl -i` to expose them.

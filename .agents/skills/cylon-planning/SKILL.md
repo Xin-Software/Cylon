@@ -52,7 +52,7 @@ Create a draft:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/plans" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
   -d '{"title":"Improve validation","body":"Scope: validate input. Exclusion: storage changes."}'
 ```
 
@@ -75,7 +75,7 @@ Add a criterion:
 
 ```sh
 curl -i --silent --show-error -X POST "$CYLON_URL/api/plans/$PLAN_ID/checklist" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
   -H "If-Match: $PLAN_ETAG" \
   -d "{\"text\":\"Invalid input has a passing rejection test.\",\"expectedRevision\":$PLAN_REVISION}"
 ```

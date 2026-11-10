@@ -41,6 +41,17 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         {
             throw;
         }
+        catch (WorkItemEndpointSupport.InvalidLegacyClientLabelException)
+        {
+            buffer.SetLength(0);
+            buffer.Position = 0;
+            context.Response.StatusCode = 400;
+            await WriteProblemAsync(
+                context,
+                400,
+                "invalid_client",
+                "A valid X-Cylon-Client header is required for audited writes.");
+        }
         catch (BadHttpRequestException)
         {
             buffer.SetLength(0);
@@ -101,13 +112,6 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
 
     private static async Task<bool> ValidateMutationAsync(HttpContext context)
     {
-        var clientHeader = context.Request.Headers["X-Cylon-Client"];
-        if (clientHeader.Count != 1 || clientHeader[0] is not ("browser" or "agent"))
-        {
-            await WriteProblemAsync(context, 400, "invalid_client", "A valid X-Cylon-Client header is required.");
-            return false;
-        }
-
         var contentType = context.Request.ContentType;
         var mediaType = contentType?.Split(';', 2)[0].Trim();
         if (mediaType is null
@@ -119,17 +123,28 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
             return false;
         }
 
-        var origin = context.Request.Headers.Origin;
-        if (origin.Count == 0 && clientHeader[0] == "browser")
+        if (context.Request.Path.StartsWithSegments("/api"))
         {
-            await WriteProblemAsync(context, 400, "same_origin_required", "Browser mutations require a same-origin request.");
-            return false;
-        }
+            var origin = context.Request.Headers.Origin;
+            if (origin.Count == 0)
+            {
+                await WriteProblemAsync(
+                    context,
+                    400,
+                    "same_origin_required",
+                    "Unsafe API requests require an Origin header.");
+                return false;
+            }
 
-        if (origin.Count > 0 && !IsSameOrigin(context, origin))
-        {
-            await WriteProblemAsync(context, 400, "cross_origin_request", "Cross-origin mutations are not allowed.");
-            return false;
+            if (!IsSameOrigin(context, origin))
+            {
+                await WriteProblemAsync(
+                    context,
+                    400,
+                    "cross_origin_request",
+                    "The Origin header is not a valid same-origin value.");
+                return false;
+            }
         }
 
         return true;

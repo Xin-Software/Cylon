@@ -55,13 +55,12 @@ curl -i http://localhost:5280/_cylon/health \
 ```
 
 `POST /_cylon/shutdown` returns 202 and requests graceful host shutdown after the response completes.
-The existing mutation middleware still applies.
-Send `X-Cylon-Client: agent` and a JSON content type:
+The control route requires its token and a JSON content type.
+It does not require `Origin` or `X-Cylon-Client`:
 
 ```sh
 curl -i -X POST http://localhost:5280/_cylon/shutdown \
   -H 'X-Cylon-Control-Token: YOUR_RANDOM_TOKEN' \
-  -H 'X-Cylon-Client: agent' \
   -H 'Content-Type: application/json' \
   -d '{}'
 ```
@@ -76,9 +75,15 @@ The server creates the containing directory when required.
 
 ## Audit attribution
 
-Every mutation requires `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-The server selects the actor ID from its configuration.
-It does not accept an actor ID from the request body.
+Every unsafe `/api` request requires exactly one matching `Origin` header.
+The Origin must match the request scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
+Audited writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+The server selects a legacy audit actor from its configuration.
+It rejects a missing or unsupported label instead of defaulting to agent.
+The request body cannot select an actor ID.
+Query-only POST requests and browser actor selection do not require this label.
 
 The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
 The default agent actor ID is `22222222-2222-4222-8222-222222222222`.
@@ -88,9 +93,8 @@ These stable IDs provide local audit attribution only.
 They do not identify or authenticate a caller.
 The API does not seed actor records for these IDs.
 
-Browser mutations must include a same-origin `Origin` header.
-The server rejects cross-origin mutations.
-Mutations also require a JSON content type and the custom client header.
+All unsafe API requests require the matching Origin, regardless of client label.
+Audited writes also require a JSON content type and the temporary legacy client label.
 These requirements block ordinary cross-site form submissions.
 They do not replace authentication or protect against code already running on the local machine.
 
@@ -262,6 +266,7 @@ Example create request:
 ```sh
 curl -i http://localhost:5280/api/work-items \
   -H 'Content-Type: application/json' \
+  -H 'Origin: http://localhost:5280' \
   -H 'X-Cylon-Client: agent' \
   -d '{"title":"Review API","description":"Review the local API","kind":"general"}'
 ```
@@ -271,6 +276,7 @@ Example conditional mutation:
 ```sh
 curl -i -X POST http://localhost:5280/api/work-items/ITEM_ID/ready \
   -H 'Content-Type: application/json' \
+  -H 'Origin: http://localhost:5280' \
   -H 'X-Cylon-Client: agent' \
   -H 'If-Match: "1"' \
   -d '{}'

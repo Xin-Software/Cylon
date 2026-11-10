@@ -113,7 +113,7 @@ public sealed class WorkActorsApiTests
         string? clientHeader, string? origin, HttpStatusCode expected)
     {
         using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
+        using var client = factory.CreateClientWithoutOrigin();
         using var request = Provision("""{"displayName":"Operator"}""");
         request.Headers.Remove("X-Cylon-Client");
         if (clientHeader is not null)
@@ -124,6 +124,10 @@ public sealed class WorkActorsApiTests
         using var response = await client.SendAsync(request);
 
         Assert.Equal(expected, response.StatusCode);
+        using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal(
+            origin is null ? "same_origin_required" : "cross_origin_request",
+            problem.RootElement.GetProperty("code").GetString());
         using var scope = factory.Services.CreateScope();
         Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
     }

@@ -31,12 +31,18 @@ internal static class WorkItemEndpointSupport
 
     public static MutationContext CreateMutationContext(HttpContext context)
     {
-        var client = context.Request.Headers["X-Cylon-Client"][0];
+        var clients = context.Request.Headers["X-Cylon-Client"];
+        if (clients.Count != 1 || clients[0] is not ("browser" or "agent"))
+            throw new InvalidLegacyClientLabelException();
+
+        var client = clients[0];
         var actors = context.RequestServices.GetRequiredService<LocalActorIds>();
         var actor = client == "browser" ? actors.Browser : actors.Agent;
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
         return new MutationContext(actor.Value, now);
     }
+
+    internal sealed class InvalidLegacyClientLabelException : Exception;
 
     public static IResult? ValidateIfMatch(HttpContext context, out int expectedVersion)
     {
