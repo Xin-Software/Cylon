@@ -1,6 +1,8 @@
-using Cylon.Api.WorkItems;
-using Cylon.Application.Contracts.WorkExecutions;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using Cylon.Api.WorkItems;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkExecutions;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -59,19 +61,14 @@ internal static class WorkExecutionEndpointRegistration
             return problem;
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
-        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<StartWorkExecutionRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<StartWorkExecutionRequest>(
+            context, (body, attribution) => ValidateStartMetadata(context, body, attribution.Kind));
         if (auditedRequest.Error is not null)
             return auditedRequest.Error;
         var request = auditedRequest.Body;
         var attribution = auditedRequest.Attribution!;
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
-        if (attribution.Kind == Cylon.Application.Contracts.AttributionKind.Agent
-                && (string.IsNullOrWhiteSpace(request.Provider) || string.IsNullOrWhiteSpace(request.Model))
-            || attribution.Kind == Cylon.Application.Contracts.AttributionKind.Human
-                && (request.Provider is not null || request.Model is not null))
-            return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
-                "invalid_execution_metadata", "Execution provider and model must match the caller attribution kind.");
         var command = new StartWorkExecutionCommand(id, request.Provider, request.Model,
             WorkItemEndpointSupport.CreateMutationContext(context, attribution), expectedVersion);
         var result = await commandBus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
@@ -79,6 +76,54 @@ internal static class WorkExecutionEndpointRegistration
         return result.IsSuccessGetValue(out var execution)
             ? TypedResults.Ok(execution)
             : WorkItemLifecycleApiProblems.FromError(context, result.Error);
+    }
+
+    private static IResult? ValidateStartMetadata(
+        HttpContext context,
+        JsonElement body,
+        AttributionKind kind)
+    {
+        var provider = ReadMetadataString(body, "provider", out var providerValid);
+        var model = ReadMetadataString(body, "model", out var modelValid);
+        if (!providerValid || !modelValid
+            || kind == AttributionKind.Agent
+                && (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
+            || kind == AttributionKind.Human
+                && (provider is not null || model is not null))
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
+                "invalid_execution_metadata", "Execution provider and model must match the caller attribution kind.");
+
+        return null;
+    }
+
+    private static string? ReadMetadataString(
+        JsonElement body,
+        string name,
+        out bool valid)
+    {
+        var matches = body.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length > 1)
+        {
+            valid = false;
+            return null;
+        }
+
+        if (matches.Length == 0 || matches[0].Value.ValueKind == JsonValueKind.Null)
+        {
+            valid = true;
+            return null;
+        }
+
+        if (matches[0].Value.ValueKind == JsonValueKind.String)
+        {
+            valid = true;
+            return matches[0].Value.GetString();
+        }
+
+        valid = false;
+        return null;
     }
 
     private static async Task<IResult> Complete(

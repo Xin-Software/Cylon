@@ -39,7 +39,9 @@ internal static class WorkItemEndpointSupport
         }
     }
 
-    public static async Task<AuditedRequest<T>> ReadAuditedRequestAsync<T>(HttpContext context)
+    public static async Task<AuditedRequest<T>> ReadAuditedRequestAsync<T>(
+        HttpContext context,
+        Func<JsonElement, CallerAttribution, IResult?>? validateRoot = null)
         where T : class
     {
         JsonDocument document;
@@ -83,6 +85,9 @@ internal static class WorkItemEndpointSupport
                     StatusCodes.Status400BadRequest,
                     "invalid_attribution",
                     "Attribution is required and must be valid."));
+
+            if (validateRoot?.Invoke(root, attribution) is { } validationError)
+                return new(null, attribution, validationError);
 
             T? body;
             try
