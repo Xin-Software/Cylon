@@ -132,6 +132,8 @@ public sealed class ApiDocumentationTests
             Assert.True(operation.TryGetProperty("description", out var description), $"{method} {path} has no description.");
             Assert.False(string.IsNullOrWhiteSpace(description.GetString()), $"{method} {path} has an empty description.");
             AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
+            if (path == "/api/plans/{id}" && method == "get")
+                AssertPlanAgreementAttributionSchema(root, operation, successStatus);
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
             AssertPathParameters(operation, path);
@@ -313,7 +315,7 @@ public sealed class ApiDocumentationTests
                 : ["id"];
         if (path == "/api/plans/{id}")
             return ["id", "title", "body", "checklist", "status", "version", "revision", "agreedRevision",
-                "agreedBy", "agreedAt", "createdAt", "updatedAt"];
+                "agreedBy", "agreedAt", "createdAt", "updatedAt", "agreementAttribution"];
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
         if (path == "/api/knowledge/imports")
@@ -348,6 +350,43 @@ public sealed class ApiDocumentationTests
         var schema = operation.GetProperty("responses").GetProperty(status)
             .GetProperty("content").GetProperty("application/json").GetProperty("schema");
         AssertSchemaProperties(root, schema, expectedProperties);
+    }
+
+    private static void AssertPlanAgreementAttributionSchema(JsonElement root, JsonElement operation, string status)
+    {
+        var responseSchema = operation.GetProperty("responses").GetProperty(status)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        responseSchema = ResolveSchema(root, responseSchema);
+        var attributionReference = responseSchema.GetProperty("properties").GetProperty("agreementAttribution");
+        var attributionAlternatives = attributionReference.GetProperty("oneOf").EnumerateArray().ToArray();
+        Assert.Equal(2, attributionAlternatives.Length);
+        Assert.Equal("null", attributionAlternatives[0].GetProperty("type").GetString());
+        Assert.Equal("#/components/schemas/CallerAttribution",
+            attributionAlternatives[1].GetProperty("$ref").GetString());
+        var attribution = ResolveSchema(root, attributionAlternatives[1]);
+        AssertSchemaProperties(root, attribution, ["kind", "label", "source"]);
+
+        var properties = attribution.GetProperty("properties");
+        AssertStringEnum(root, properties.GetProperty("kind"), ["unknown", "human", "agent"]);
+        AssertNullableString(properties.GetProperty("label"));
+        AssertStringEnum(root, properties.GetProperty("source"), ["unspecified", "caller", "legacy"]);
+        Assert.Equal(["kind", "label", "source"], attribution.GetProperty("required").EnumerateArray()
+            .Select(property => property.GetString()!).Order(StringComparer.Ordinal));
+    }
+
+    private static void AssertStringEnum(JsonElement root, JsonElement schema, string[] expectedValues)
+    {
+        schema = ResolveSchema(root, schema);
+        Assert.True(SchemaHasType(root, schema, "string"), schema.ToString());
+        Assert.True(schema.TryGetProperty("enum", out var values), schema.ToString());
+        Assert.Equal(expectedValues.Order(StringComparer.Ordinal),
+            values.EnumerateArray().Select(value => value.GetString()!).Order(StringComparer.Ordinal));
+    }
+
+    private static void AssertNullableString(JsonElement schema)
+    {
+        Assert.Equal(["null", "string"], schema.GetProperty("type").EnumerateArray()
+            .Select(type => type.GetString()!).ToArray());
     }
 
     private static void AssertRequestSchema(
