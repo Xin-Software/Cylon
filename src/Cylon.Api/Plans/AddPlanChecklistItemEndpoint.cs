@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class AddPlanChecklistItemEndpoint
         group.MapPost("/{id}/checklist", Handle)
             .WithName("AddPlanChecklistItem")
             .WithSummary("Add a plan checklist item")
-            .WithDescription("Append a checklist item with the supplied text at the expected content revision. The server creates the item ID; send the current aggregate version in If-Match.")
+            .WithDescription("Append a checklist item with caller attribution and supplied text at the expected content revision. The server creates the item ID; send the current aggregate version in If-Match.")
             .Accepts<AddPlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -21,14 +22,20 @@ internal static class AddPlanChecklistItemEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<AddPlanChecklistItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<AddPlanChecklistItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.Text is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "Checklist text and positive expected revision are required.");
         return await PlanEndpointSupport.SendMutationAsync(
             new AddPlanChecklistItemCommand(id, GuidFactory.New(), request.Text, revision,
-                WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version), context, commandBus);
     }
 
-    private sealed record AddPlanChecklistItemRequest(string? Text, int? ExpectedRevision);
+    private sealed record AddPlanChecklistItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        string? Text,
+        int? ExpectedRevision);
 }

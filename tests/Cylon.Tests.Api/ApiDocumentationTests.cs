@@ -291,12 +291,16 @@ public sealed class ApiDocumentationTests
                 or "/api/work-items/{id}/dependencies"
                 or "/api/work-items/{id}/verification-criteria"
                 or "/api/work-items/{id}/decomposition";
+            var isCallerAttributedPlanWrite = path == "/api/plans"
+                || path.StartsWith("/api/plans/{id}/", StringComparison.Ordinal);
             AssertUnsafeApiHeaders(
                 paths,
                 path,
                 method,
                 requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal),
-                requiresClientLabel: !isQueryOnlyPost && !isCallerAttributedWorkItemWrite);
+                requiresClientLabel: !isQueryOnlyPost
+                    && !isCallerAttributedWorkItemWrite
+                    && !isCallerAttributedPlanWrite);
         }
 
         AssertResponseHeader(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"), "200", "ETag");
