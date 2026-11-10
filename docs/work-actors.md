@@ -53,22 +53,19 @@ The caller decides how to publish them.
 
 ## Repository initialization
 
-Run `cylon init` to create the repository database and its default active Human actor.
-The actor's display name is `Human`.
-The command prints the actor ID.
+Run `cylon init` to create or validate the repository database.
+The command does not create, select, or report an actor.
 Initialization uses the main checkout database, including initialization from linked worktrees.
-Repeated or concurrent initialization reuses the same default actor.
-Initialization preserves other actors and their audit records.
-Initialization refuses to replace an inactive or non-human actor at the reserved default ID.
+Repeated or concurrent initialization preserves existing actors and their audit records.
 
 The default Human ID is `33333333-3333-4333-8333-333333333333`.
 This ID identifies a local work actor, not an authenticated person.
-The CLI still provisions this Human during `cylon init`.
-H6 does not change that separate CLI initialization behavior.
+The application still supports explicit default-Human provisioning.
+The CLI does not invoke that application command.
 API startup does not create actors.
 Caller-attributed API writes do not require this actor.
 
-Default creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
+Explicit default-Human creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This ID represents non-human initialization activity.
 It has no Human actor record and never represents human approval.
 

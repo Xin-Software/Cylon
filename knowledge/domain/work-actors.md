@@ -36,7 +36,7 @@ sources:
     title: Actor creation command handler
   - id: default-handler
     resource: ../../src/Cylon.Application/WorkActors/EnsureDefaultHumanHandler.cs
-    title: Default Human initialization handler
+    title: Default Human command handler
   - id: read-handler
     resource: ../../src/Cylon.Application/WorkActors/GetWorkActorHandler.cs
     title: Actor read handler
@@ -106,9 +106,9 @@ This domain does not add execution or review operations.
 * `WorkActorId` wraps a `Guid`.
 * `AgentProfileId` wraps a `Guid`.
 
-# Default Human provisioning
+# Default Human command
 
-Explicit repository initialization sends `EnsureDefaultHumanCommand` through the application command pipeline.
+The application command pipeline supports `EnsureDefaultHumanCommand`.
 The handler uses the reserved Human ID `33333333-3333-4333-8333-333333333333`.
 It creates an active Human named `Human` through `CreateWorkActorCommand` when that ID does not exist.
 It reuses the existing active Human at that ID without another creation event.
@@ -118,9 +118,7 @@ Other actor IDs remain unchanged.
 
 Creation uses the reserved non-human bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This audit identity has no Human actor record and cannot represent human approval.
-Initialization prints the default Human ID but does not select a browser actor.
-The CLI still provisions this default Human during `cylon init`; H6 does not change that behavior.
-The CLI startup path must call initialization with `provisionDefaultHuman: false`.
+The CLI does not invoke the command during `cylon init` and does not report its actor ID.
 
 # HTTP and read contracts
 
