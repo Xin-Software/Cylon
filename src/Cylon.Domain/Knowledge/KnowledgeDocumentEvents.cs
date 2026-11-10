@@ -34,6 +34,20 @@ public abstract record KnowledgeDomainEvent : Event
         OccurredAtUtc = occurredAtUtc;
     }
 
+    protected KnowledgeDomainEvent(
+        KnowledgeDocumentId documentId,
+        KnowledgeReference reference,
+        KnowledgeMutationContext context,
+        int revision)
+    {
+        DocumentId = documentId;
+        Reference = reference;
+        Actor = context.Attribution is null ? context.Actor : null;
+        Attribution = context.Attribution;
+        Revision = revision;
+        OccurredAtUtc = context.Now;
+    }
+
     public KnowledgeDocumentId DocumentId { get; }
     public KnowledgeReference Reference { get; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -57,7 +71,7 @@ public sealed record KnowledgeDocumentCreated : KnowledgeDomainEvent
     }
 
     public KnowledgeDocumentCreated(KnowledgeDocument document, KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         Kind = document.Kind;
         Markdown = document.Markdown;
@@ -108,7 +122,7 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
         string? previousConceptType,
         KnowledgeDocumentLifecycle previousLifecycle,
         KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         PreviousRevision = document.Revision - 1;
         PreviousMarkdown = previousMarkdown;
@@ -151,10 +165,29 @@ public sealed record KnowledgeDocumentMoved : KnowledgeDomainEvent
         KnowledgeDocument document,
         KnowledgeReference previousReference,
         KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         PreviousReference = previousReference;
     }
 
     public KnowledgeReference PreviousReference { get; }
+}
+
+public sealed record KnowledgeDocumentImported : KnowledgeDomainEvent
+{
+    public KnowledgeDocumentImported(
+        Guid documentId,
+        KnowledgeReference reference,
+        int revision,
+        string operation,
+        string contentHash,
+        KnowledgeMutationContext context)
+        : base(new KnowledgeDocumentId(documentId), reference, context, revision)
+    {
+        Operation = operation;
+        ContentHash = contentHash;
+    }
+
+    public string Operation { get; }
+    public string ContentHash { get; }
 }

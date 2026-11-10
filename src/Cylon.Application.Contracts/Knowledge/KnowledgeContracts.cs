@@ -5,7 +5,7 @@ using Xin.Libs.Framework;
 namespace Cylon.Application.Contracts.Knowledge;
 
 public sealed record ImportKnowledgeCommand(MutationContext Context)
-    : ICommand<KnowledgeImportResponse>, IOutsideUnitOfWorkCommand;
+    : ICommand<KnowledgeImportResponse>;
 
 public sealed record GetKnowledgeDocumentQuery(
     string Reference,

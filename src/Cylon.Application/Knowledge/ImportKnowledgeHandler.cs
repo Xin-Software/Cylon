@@ -8,7 +8,7 @@ namespace Cylon.Application.Knowledge;
 public sealed class ImportKnowledgeHandler(
     IKnowledgeBundleReader bundleReader,
     IKnowledgeCorpusStore corpusStore,
-    IUnitOfWork unitOfWork,
+    IEventSink eventSink,
     KnowledgeCorpusOptions options)
     : ICommandHandler<ImportKnowledgeCommand, KnowledgeImportResponse>
 {
@@ -16,20 +16,19 @@ public sealed class ImportKnowledgeHandler(
         ImportKnowledgeCommand command,
         CancellationToken cancellationToken = default)
     {
-        if (command.Context is null || command.Context.ActorId == Guid.Empty
-            || command.Context.Now == default || command.Context.Now.Offset != TimeSpan.Zero)
-            return Error.Validation("A knowledge import requires an actor and UTC timestamp.")
+        if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
+            return Error.Validation("A knowledge import requires valid caller attribution or a legacy actor and UTC time.")
                 .ToFailureResult<KnowledgeImportResponse>();
 
         var readResult = await bundleReader.ReadAsync(options.BundlePath, cancellationToken);
         if (!readResult.IsSuccessGetValue(out var batch))
             return readResult.Error.ToFailureResult<KnowledgeImportResponse>();
 
-        return await unitOfWork.ExecuteAsync(
-            ct => corpusStore.ImportAsync(
-                batch,
-                new KnowledgeMutationContext(command.Context.ActorId.ToString("D"), command.Context.Now),
-                ct),
-            cancellationToken);
+        var result = await corpusStore.ImportAsync(batch, context, cancellationToken);
+        if (!result.IsSuccessGetValue(out var imported))
+            return result.Error.ToFailureResult<KnowledgeImportResponse>();
+
+        eventSink.AddRange(imported.Events);
+        return imported.Response.ToResult();
     }
 }

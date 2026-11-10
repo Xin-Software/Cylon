@@ -266,7 +266,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
     }
 
-    public Task<Result<KnowledgeImportResponse>> ImportAsync(
+    public Task<Result<KnowledgeImportStoreResult>> ImportAsync(
         KnowledgeImportBatch batch,
         KnowledgeMutationContext context,
         CancellationToken cancellationToken = default)
@@ -274,20 +274,23 @@ internal sealed class SqliteKnowledgeCorpusStore(
         cancellationToken.ThrowIfCancellationRequested();
         if (!transaction.IsActive)
             return Task.FromResult(Error.Validation("Knowledge imports require an active unit of work.")
-                .ToFailureResult<KnowledgeImportResponse>());
+                .ToFailureResult<KnowledgeImportStoreResult>());
         if (context is null || string.IsNullOrWhiteSpace(context.Actor)
+            || (context.Attribution is not null
+                && context.Attribution.Source != AttributionSource.Caller)
             || context.Now == default || context.Now.Offset != TimeSpan.Zero)
-            return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
-                .ToFailureResult<KnowledgeImportResponse>());
+            return Task.FromResult(Error.Validation("A knowledge import requires valid attribution and UTC time.")
+                .ToFailureResult<KnowledgeImportStoreResult>());
 
         var validation = ValidateBatch(batch);
         if (validation is not null)
-            return Task.FromResult(validation.ToFailureResult<KnowledgeImportResponse>());
+            return Task.FromResult(validation.ToFailureResult<KnowledgeImportStoreResult>());
 
         var imported = 0;
         var updated = 0;
         var unchanged = 0;
         var changedReferences = new HashSet<string>(StringComparer.Ordinal);
+        var events = new List<Event>();
         foreach (var document in batch.Documents)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -311,6 +314,13 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 InsertRevision(id, document, 1, context.Actor, context.Now, "imported");
                 AddChange("imported", document.Reference, 1, "content", context.Now);
                 QueueIndexingJob(id, 1, document, context.Now);
+                events.Add(new KnowledgeDocumentImported(
+                    id,
+                    ImportReference(document),
+                    1,
+                    "imported",
+                    document.ContentHash,
+                    context));
                 changedReferences.Add(document.Reference);
                 imported++;
             }
@@ -326,6 +336,13 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 InsertRevision(existing.Id, document, revision, context.Actor, context.Now, "updated");
                 AddChange("updated", document.Reference, revision, "content", context.Now);
                 QueueIndexingJob(existing.Id, revision, document, context.Now);
+                events.Add(new KnowledgeDocumentImported(
+                    existing.Id,
+                    ImportReference(document),
+                    revision,
+                    "updated",
+                    document.ContentHash,
+                    context));
                 changedReferences.Add(document.Reference);
                 updated++;
             }
@@ -364,8 +381,10 @@ internal sealed class SqliteKnowledgeCorpusStore(
         MarkMissingSourcesUnavailable(batch.Documents, context.Now);
 
         var snapshot = Snapshot();
-        return Task.FromResult(new KnowledgeImportResponse(
-            imported, updated, unchanged, relationships, unresolved, snapshot).ToResult());
+        return Task.FromResult(new KnowledgeImportStoreResult(
+            new KnowledgeImportResponse(
+                imported, updated, unchanged, relationships, unresolved, snapshot),
+            events.ToArray()).ToResult());
     }
 
     public Task<Result<KnowledgeDocumentReadModel>> GetAsync(
@@ -1696,6 +1715,22 @@ internal sealed class SqliteKnowledgeCorpusStore(
             MetadataText(metadata, "title") ?? ReadTitle(frontmatter, document.Reference.ToString()),
             MetadataText(metadata, "description") ?? ReadFrontmatterScalar(frontmatter, "description") ?? string.Empty,
             MetadataText(metadata, "tags") ?? ReadFrontmatterScalar(frontmatter, "tags") ?? string.Empty);
+    }
+
+    private static KnowledgeReference ImportReference(KnowledgeImportDocument document)
+    {
+        var kind = Enum.Parse<KnowledgeDocumentKind>(document.Kind, ignoreCase: true);
+        var value = document.Reference[(document.Reference.IndexOf(':') + 1)..];
+        var reference = kind switch
+        {
+            KnowledgeDocumentKind.Concept => KnowledgeReference.Concept(value),
+            KnowledgeDocumentKind.Index => KnowledgeReference.Index(value),
+            KnowledgeDocumentKind.Log => KnowledgeReference.Log(value),
+            KnowledgeDocumentKind.Source => KnowledgeReference.RepositorySource(value),
+            _ => Error.Validation("The imported knowledge document kind is invalid.")
+                .ToFailureResult<KnowledgeReference>()
+        };
+        return reference.ToValueOrThrow();
     }
 
     private static string CreateFrontmatter(

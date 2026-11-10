@@ -16,9 +16,18 @@ sources:
   - id: domain
     resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.cs
     title: Knowledge document mutations
+  - id: context
+    resource: ../../src/Cylon.Domain/Knowledge/KnowledgeMutationContext.cs
+    title: Knowledge mutation attribution context
+  - id: events
+    resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentEvents.cs
+    title: Knowledge document mutation events
   - id: contracts
     resource: ../../src/Cylon.Application.Contracts/Knowledge/KnowledgeContracts.cs
     title: Knowledge API contracts
+  - id: import-handler
+    resource: ../../src/Cylon.Application/Knowledge/ImportKnowledgeHandler.cs
+    title: Current bundle importer command handler
   - id: audit
     resource: ../../src/Cylon.Application/Auditing/AuditEventHandler.cs
     title: Knowledge audit event handling
@@ -57,10 +66,15 @@ Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation and expected revisions.
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
-The shared knowledge event constructors and audit storage also support caller claims without GUID actor IDs.
-Legacy knowledge events retain their original actor strings and payload version 1.
+Concept mutations and current bundle imports accept common caller attribution without actor IDs or actor lookups.
+They also accept explicit legacy actor contexts while older API callers remain in use.
 Caller audit events use payload version 2 and preserve supplied claims and operation time.
-Knowledge business handlers and revision snapshots still use legacy actors; their caller-attribution adaptations remain pending.
+Caller-attributed imports publish per-document change events inside the same unit of work.
+Unchanged imports publish no change events.
+Caller-attributed revision rows use `unknown` in the legacy actor column; audit entries retain the caller claim.
+Legacy knowledge events and revision rows retain their original actor values and payloads.
+The importer requires a valid supplied context and does not invent a caller or human claim.
+Knowledge alias and relationship mutations retain their existing legacy context.
 Concept writes do not require work records or a running embedding model.
 Moves preserve prior references as aliases and update current edge references.
 Bundle imports ignore old paths that now resolve through move aliases.

@@ -1,5 +1,6 @@
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Domain.Knowledge;
+using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
@@ -36,6 +37,10 @@ public sealed record KnowledgeImportEdge(
     string? OriginalTarget,
     bool IsResolved);
 
+public sealed record KnowledgeImportStoreResult(
+    KnowledgeImportResponse Response,
+    Event[] Events);
+
 public interface IKnowledgeBundleReader
 {
     Task<Result<KnowledgeImportBatch>> ReadAsync(
@@ -66,7 +71,7 @@ public interface IKnowledgeCorpusStore
         string actor,
         CancellationToken cancellationToken = default);
 
-    Task<Result<KnowledgeImportResponse>> ImportAsync(
+    Task<Result<KnowledgeImportStoreResult>> ImportAsync(
         KnowledgeImportBatch batch,
         KnowledgeMutationContext context,
         CancellationToken cancellationToken = default);
