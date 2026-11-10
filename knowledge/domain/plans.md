@@ -99,6 +99,8 @@ Checklist events return defensive copies of both ordered snapshots.
 `Cylon.Application.Contracts.Plans` defines plan messages, read models, and its own `PlanStatus` enum.
 Contracts expose GUID values and do not reference domain types.
 Application handlers convert contract values, load aggregates through `IStore<Plan, PlanId>`, and add events only after saves succeed.
+Agreement and withdrawal handlers accept caller attribution without loading or requiring an actor store.
+They retain the legacy mutation context for existing HTTP callers without inferring an actor role.
 Plan reads use `PlanReadModel` and paged query contracts.
 
 # Persistence and HTTP
@@ -112,8 +114,7 @@ The schema initializer upgrades prior schema versions without changing existing 
 The HTTP API maps plans under `/api/plans`.
 Existing-plan mutation routes require one quoted positive `If-Match` aggregate version.
 Every existing-plan mutation body must include a positive `expectedRevision`.
-Agreement and withdrawal handlers still load configured actors.
-Caller-attributed agreement handling at the HTTP boundary remains pending.
+Caller-attributed agreement and withdrawal at the HTTP boundary remain pending.
 
 # Work item boundary
 

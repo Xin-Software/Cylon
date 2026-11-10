@@ -6,6 +6,7 @@ using Cylon.Domain.WorkActors;
 using Cylon.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Middleware;
 using Xin.Libs.Results;
@@ -133,6 +134,143 @@ public sealed class PlanCommandTests : IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM work_actors";
         Assert.Equal(0L, command.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData(ContractAttributionKind.Human, "human caller")]
+    [InlineData(ContractAttributionKind.Agent, "agent caller")]
+    public async Task DecisionCommands_UseCallerAttributionWithoutActors(
+        ContractAttributionKind kind, string label)
+    {
+        using var provider = CreateProvider(
+            services => services.RemoveAll<IStore<WorkActor, WorkActorId>>());
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var id = Guid.NewGuid();
+        var store = services.GetRequiredService<IStore<Plan, PlanId>>();
+        var plan = Plan.New(new PlanId(id), "Plan", "Body", [], DomainPlanStatus.Draft,
+            1, 1, null, null, null, now, null).Value!;
+        Assert.True((await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(
+            _ => Task.FromResult(store.Add(plan)))).IsSuccess);
+        var attribution = new ContractCallerAttribution(kind, label, ContractAttributionSource.Caller);
+        var context = ContractMutationContext.ForCaller(attribution, now.AddMinutes(1));
+        var bus = services.GetRequiredService<ICommandBus>();
+
+        var staleVersion = await bus.SendAsync<AgreePlanCommand, PlanIdResponse>(
+            new(id, 1, context, 2));
+        Assert.IsType<ConcurrencyError>(staleVersion.Error);
+        var staleRevision = await bus.SendAsync<AgreePlanCommand, PlanIdResponse>(
+            new(id, 2, context, 1));
+        Assert.IsType<ValidationError>(staleRevision.Error);
+
+        Assert.True((await bus.SendAsync<AgreePlanCommand, PlanIdResponse>(new(id, 1, context, 1))).IsSuccess);
+        var read = (await new GetPlanHandler(store).HandleAsync(new(id))).Value!;
+        Assert.Equal(attribution, read.AgreementAttribution);
+        Assert.Null(read.AgreedBy);
+        Assert.Equal(now.AddMinutes(1), read.AgreedAt);
+        Assert.Equal(2, read.Version);
+        Assert.Equal(1, read.AgreedRevision);
+
+        Assert.IsType<ConcurrencyError>((await bus.SendAsync<WithdrawPlanAgreementCommand, PlanIdResponse>(
+            new(id, 1, context, 1))).Error);
+        Assert.IsType<ValidationError>((await bus.SendAsync<WithdrawPlanAgreementCommand, PlanIdResponse>(
+            new(id, 2, context, 2))).Error);
+        var withdrawalContext = ContractMutationContext.ForCaller(attribution, now.AddMinutes(2));
+        Assert.True((await bus.SendAsync<WithdrawPlanAgreementCommand, PlanIdResponse>(
+            new(id, 1, withdrawalContext, 2))).IsSuccess);
+        read = (await new GetPlanHandler(store).HandleAsync(new(id))).Value!;
+        Assert.Equal(3, read.Version);
+        Assert.Equal(1, read.Revision);
+        Assert.Null(read.AgreementAttribution);
+        Assert.Null(read.AgreedRevision);
+        var entries = await services.GetRequiredService<IAuditLog>().ReadAsync(id);
+        Assert.Equal(new[] { "PlanAgreed", "PlanAgreementWithdrawn" },
+            entries.Select(entry => entry.EventType.Split('.').Last()));
+        Assert.All(entries, entry =>
+        {
+            Assert.Null(entry.ActorId);
+            Assert.Equal((DomainAttributionKind)kind, entry.Attribution.Kind);
+            Assert.Equal(label, entry.Attribution.Label);
+        });
+        Assert.Equal(new[] { now.AddMinutes(1), now.AddMinutes(2) },
+            entries.Select(entry => entry.OccurredAtUtc));
+    }
+
+    [Fact]
+    public async Task DecisionCommands_LegacyContextPreservesIdWithoutInferringCaller()
+    {
+        using var provider = CreateProvider(
+            services => services.RemoveAll<IStore<WorkActor, WorkActorId>>());
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var id = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var plan = Plan.New(new PlanId(id), "Plan", "Body", [], DomainPlanStatus.Draft,
+            1, 1, null, null, null, now, null).Value!;
+        var store = services.GetRequiredService<IStore<Plan, PlanId>>();
+        Assert.True((await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(
+            _ => Task.FromResult(store.Add(plan)))).IsSuccess);
+        var bus = services.GetRequiredService<ICommandBus>();
+        var context = new ContractMutationContext(actorId, now.AddMinutes(1));
+
+        Assert.True((await bus.SendAsync<AgreePlanCommand, PlanIdResponse>(new(id, 1, context, 1))).IsSuccess);
+        var read = (await new GetPlanHandler(store).HandleAsync(new(id))).Value!;
+        Assert.Equal(actorId, read.AgreedBy);
+        Assert.Equal(new ContractCallerAttribution(
+            ContractAttributionKind.Unknown, null, ContractAttributionSource.Legacy), read.AgreementAttribution);
+        Assert.True((await bus.SendAsync<WithdrawPlanAgreementCommand, PlanIdResponse>(
+            new(id, 1, context, 2))).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecisionCommands_AuditFailureRollsBackState(bool withdraw)
+    {
+        using var provider = CreateProvider(services =>
+        {
+            services.AddScoped<FailingAuditLog>();
+            services.AddScoped<IAuditLog>(sp => sp.GetRequiredService<FailingAuditLog>());
+        });
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var id = Guid.NewGuid();
+        var plan = Plan.New(new PlanId(id), "Plan", "Body", [], DomainPlanStatus.Draft,
+            1, 1, null, null, null, now, null).Value!;
+        var caller = DomainCallerAttribution.CreateCaller(DomainAttributionKind.Agent, "agent").Value!;
+        var store = services.GetRequiredService<IStore<Plan, PlanId>>();
+        Assert.True((await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(
+            _ => Task.FromResult(store.Add(plan)))).IsSuccess);
+        if (withdraw)
+        {
+            var seeded = await services.GetRequiredService<IUnitOfWork>().ExecuteAsync(async cancellationToken =>
+            {
+                var loaded = (await store.LoadAsync(new PlanId(id), cancellationToken)).Value!;
+                var agreement = loaded.Agree(1, DomainMutationContext.ForCaller(caller, now.AddMinutes(1)));
+                if (agreement.IsFailure)
+                    return agreement.Error.ToFailureResult<Unit>();
+                return await store.SaveAsync(loaded, cancellationToken);
+            });
+            Assert.True(seeded.IsSuccess);
+        }
+        var expectedVersion = withdraw ? 2 : 1;
+        var context = ContractMutationContext.ForCaller(
+            new ContractCallerAttribution(ContractAttributionKind.Agent, "agent", ContractAttributionSource.Caller),
+            now.AddMinutes(2));
+        var bus = services.GetRequiredService<ICommandBus>();
+        var result = withdraw
+            ? await bus.SendAsync<WithdrawPlanAgreementCommand, PlanIdResponse>(new(id, 1, context, expectedVersion))
+            : await bus.SendAsync<AgreePlanCommand, PlanIdResponse>(new(id, 1, context, expectedVersion));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(id, services.GetRequiredService<FailingAuditLog>().AggregateId);
+        var persisted = (await store.LoadAsync(new PlanId(id))).Value!;
+        Assert.Equal(expectedVersion, persisted.Version);
+        Assert.Equal(withdraw ? DomainPlanStatus.Agreed : DomainPlanStatus.Draft, persisted.Status);
+        Assert.Equal(withdraw ? caller : null, persisted.AgreementAttribution);
     }
 
     [Fact]
