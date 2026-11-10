@@ -74,6 +74,7 @@ No-op content changes and repeated agreement emit no events.
 | `WithdrawAgreement` | Requires an agreed plan and matching active human actor. |
 | `Close` / `Abandon` | Accepts either nonterminal status. |
 
+Closing and abandonment require neither current agreement nor checklist or work completion.
 Agreement preserves `AgreedRevision`, `AgreedBy`, and `AgreedAt` during later content edits.
 Reagreement records the current content revision.
 Withdrawal clears all three current agreement fields.

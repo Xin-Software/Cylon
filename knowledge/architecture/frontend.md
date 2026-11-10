@@ -125,6 +125,8 @@ The page does not expose search or mutations.
 
 The Plans page uses API page controls and a status filter.
 Only the latest page request can update plans, totals, errors, or loading state.
+The page labels the existing `Closed` status as `Completed` in rows and status filters.
+The editor uses the same label and preserves the `Closed` API value.
 Selecting a row loads its authoritative detail and quoted ETag.
 Only the current detail selection can update the editor, and Back invalidates pending detail loads.
 Read timeouts show an explicit error and retain the retry control.
@@ -139,6 +141,10 @@ Busy, terminal, conflict, and refresh-required states also block acceptance.
 Agreement details show actor ID, time, revision, and outdated acceptance after content edits.
 Nonterminal plans support reacceptance of their current saved revision.
 Each successful mutation reloads authoritative plan state and its ETag.
+Complete closes a Draft or Agreed plan; Abandon abandons either status.
+Neither action requires agreement, checklist completion, or completed work items.
+Both actions use browser attribution, the current plan ETag, and its saved revision.
+Unsaved drafts, busy state, terminal plans, conflicts, and required refreshes disable both actions.
 Failed mutations retain current drafts.
 Stale-version failures require an explicit reload before users can retry.
 Closed and abandoned plans disable all mutation controls.

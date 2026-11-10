@@ -27,11 +27,21 @@ Use Retry after a failed read.
 The page does not provide search or mutations.
 
 The Plans page lists plans by API page.
-Use the status filter to find closed or abandoned plans.
+Use the status filter to find completed or abandoned plans.
+The interface labels the existing `Closed` status as `Completed`.
+The API and stored status remain `Closed`.
 Select a plan to view its revision, status, and checklist progress.
 Save the title and body separately.
 Add, edit, remove, reorder, and check checklist items.
 Closed and abandoned plans remain read-only.
+
+Use Complete plan to close a Draft or Agreed plan.
+Use Abandon plan to abandon a Draft or Agreed plan.
+Neither action requires agreement, checklist completion, or completed work items.
+Save or discard title, body, checklist, and new-item drafts before either action.
+Busy mutations, terminal plans, unresolved conflicts, and required refreshes disable both actions.
+Each action uses browser attribution, the current quoted ETag, and the saved revision.
+The page reloads authoritative plan state after each successful action.
 
 Use Accept plan to record human acceptance of the current saved revision.
 Save or discard title, body, checklist, and new-item drafts before acceptance.

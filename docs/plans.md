@@ -5,6 +5,8 @@ Its statuses are `Draft`, `Agreed`, `Closed`, and `Abandoned`.
 The plan aggregate does not create, load, validate, or change work items.
 It does not check whether a referenced plan exists or whether that plan is agreed.
 Plans do not store knowledge-document relationships.
+The Plans interface labels `Closed` as `Completed`.
+The interface keeps the `Closed` API and stored status value unchanged.
 
 ## Plan lifecycle and revisions
 
@@ -39,7 +41,7 @@ Agreement without content changes is a no-op.
 Withdrawal returns the plan to `Draft` and clears current agreement fields.
 The withdrawal event retains the previous actor, revision, and time.
 Closing and abandonment work from either nonterminal status.
-Closing does not require checked checklist entries or completed work items.
+Neither action requires agreement, checked checklist entries, or completed work items.
 Closed and abandoned plans reject every mutation, including no-op requests.
 
 Every plan event derives from `WorkDomainEvent`.
