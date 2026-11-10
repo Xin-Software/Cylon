@@ -14,4 +14,5 @@ okf_version: "0.2"
 * [Application framework](framework/) - The Xin.Libs.Framework CQRS buses, middleware, events, and unit of work.
 * [Domain](domain/) - The Cylon.Domain aggregates: plans, work items, work actors, and work executions.
 * [Conventions](conventions/) - Coding, documentation, and testing conventions for this repository.
+  * [Agent workflows](conventions/agent-guidelines.md#cylon-workflows) - Portable Cylon skills and adoption rules.
 * [Playbooks](playbooks/) - Step-by-step procedures for common tasks.

@@ -18,6 +18,14 @@ Check their sources against the current code before using their claims.
 Update affected concepts when your changes alter their rules or code locations.
 Keep agent knowledge in `knowledge/` and human documentation in `docs/`.
 
+# Cylon workflows
+
+Use `.agents/skills/using-cylon/SKILL.md` when implementation needs plans, work records, or knowledge retrieval.
+Cylon holds the authoritative implementation plan and work records.
+Simple questions do not require Cylon records.
+Follow the selected skill's API discovery, human agreement, and failure rules.
+See `docs/agent-skills.md` for local testing and copying.
+
 
 # Delegation
 

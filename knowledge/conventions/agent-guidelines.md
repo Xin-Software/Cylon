@@ -35,4 +35,16 @@ Write all responses in ASD-STE100 Simplified Technical English.[^agents]
 Write new concepts in this bundle in the same style.
 Record observed gaps in [known gaps](/architecture/known-gaps.md). Do not fix them without a request.
 
+# Cylon workflows
+
+The root instructions adopt four portable skills under `.agents/skills/`.
+Start with [using-cylon](../../.agents/skills/using-cylon/SKILL.md).
+The other skills cover planning, work management, and knowledge.
+Cylon holds authoritative implementation plans and work records.
+Simple questions do not require records.
+Skills must discover the running API contract before requests.
+Skills must preserve human agreement boundaries and report unsupported operations.
+Copy all four directories together to preserve their relative resources.
+The [local testing guide](../../docs/agent-skills.md) explains adoption and isolated testing.
+
 [^agents]: AGENTS.md
