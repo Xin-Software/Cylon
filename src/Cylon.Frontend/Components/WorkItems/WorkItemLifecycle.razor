@@ -77,13 +77,14 @@
                     }
                     else if (execution.Outcome is WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned)
                     {
+                        <MudText Typo="Typo.body2">Record an Unresolved review to block this item after the execution discovered a blocker.</MudText>
                         <MudTextField T="string" Label="Failure cause" @bind-Value="_cause" Immediate="true" Disabled="@Disabled" />
                         <MudTextField T="string" Label="Recovery recommendation" @bind-Value="_recommendation" Immediate="true" Disabled="@Disabled" />
                         <label class="lifecycle-select">
                             Recovery decision
                             <select @bind="_recovery" disabled="@Disabled">
                                 <option value="@WorkRecoveryDecision.Retry">Retry after correction</option>
-                                <option value="@WorkRecoveryDecision.Unresolved">Block unresolved work</option>
+                                <option value="@WorkRecoveryDecision.Unresolved">Unresolved: block after this execution</option>
                                 <option value="@WorkRecoveryDecision.Cancel">Cancel work</option>
                                 <option value="@WorkRecoveryDecision.Decompose">Create recovery children</option>
                             </select>

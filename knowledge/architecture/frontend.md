@@ -89,6 +89,10 @@ The close button and Escape close the panel.
 The panel fills screens narrower than 768 pixels.
 The panel reloads authoritative item details, a quoted ETag, and execution and review histories.
 It exposes readiness, execution start and completion, review, recovery, cancellation, and unblocking.
+Blocking requires a failed or abandoned execution followed by an Unresolved failure review.
+The UI labels this decision "Unresolved: block after this execution".
+It exposes no direct block action.
+Blocked items can return to Ready through unblocking after the cause is resolved.
 Successful review closes an item as Done; no direct close action bypasses review.
 Terminal items expose inspection only.
 Every mutation uses browser attribution and the current item's ETag.

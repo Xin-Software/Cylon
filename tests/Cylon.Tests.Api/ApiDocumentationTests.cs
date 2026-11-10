@@ -66,7 +66,6 @@ public sealed class ApiDocumentationTests
             ("/api/work-items", "post", "201"),
             ("/api/work-items/{id}", "get", "200"),
             ("/api/work-items/{id}/ready", "post", "200"),
-            ("/api/work-items/{id}/block", "post", "200"),
             ("/api/work-items/{id}/unblock", "post", "200"),
             ("/api/work-items/{id}/executions", "get", "200"),
             ("/api/work-items/{id}/executions", "post", "200"),
@@ -214,7 +213,6 @@ public sealed class ApiDocumentationTests
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
-            ("/api/work-items/{id}/block", "post"),
             ("/api/work-items/{id}/unblock", "post"),
             ("/api/work-items/{id}/executions", "post"),
             ("/api/work-items/{id}/executions/{executionId}/complete", "post"),

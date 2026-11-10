@@ -118,6 +118,10 @@ The command handler checks the version inside the transaction.
 
 Execution routes expose start, completion, and ordered attempt history under `/api/work-items/{id}/executions`.
 Review routes expose success, failure, and atomic decomposition under each execution's `/review` route.
+An Unresolved failure review moves a failed or abandoned attempt's item to Blocked.
+It requires the failure cause, recommendation, and recovery reason.
+There is no direct block endpoint or application command.
+The unblock endpoint returns those items to Ready after resolution.
 `GET /api/work-items/{id}/reviews` returns immutable criterion and recovery snapshots.
 All lifecycle mutations require the current item's quoted ETag.
 The application preserves actor, dependency, hierarchy, and pending-review domain checks.

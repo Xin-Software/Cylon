@@ -8,14 +8,13 @@ Public status changes express intent:
 | Operation | Transition |
 |-----------|------------|
 | `MarkReady(context)` | `Backlog` → `Ready` |
-| `Block(reason, context)` | Rejects active executions; existing `Blocked` items return a no-op. |
 | `Unblock(context)` | `Blocked` → `Ready` |
 | `Cancel(reason, context)` | Non-terminal items without an execution or pending review → `Cancelled` |
 
-`Block` and `Cancel` require a non-empty reason.
+`Cancel` requires a non-empty reason.
 Each operation emits a specific event with its actor, time, version, old status, and new status.
-The block and cancel events also record the reason.
-Repeated ready, blocked, or unblocked intents return a no-op without changing the version or time.
+The cancel event also records the reason.
+Repeated ready or unblocked intents return a no-op without changing the version or time.
 `Done` and `Cancelled` reject all mutations.
 
 No public status setter exists.
@@ -29,7 +28,7 @@ Failed criteria reject to `Rejected`.
 Failed and abandoned executions require a cause, recommendation, and recovery decision.
 See [work executions](work-executions.md) for the contracts.
 
-`Block`, `Cancel`, and `Unblock` reject items with an active execution or pending review.
+`Cancel` and `Unblock` reject items with an active execution or pending review.
 An item-only change would leave an execution active or discard its required review.
 The domain rejects these unsafe intents instead of introducing unrequested cancellation or review operations.
 `Blocked` items without an execution can still return to `Ready`.
@@ -50,7 +49,7 @@ The API checks that version again inside the transaction.
 | Action | Route |
 |---|---|
 | Mark ready | `POST /api/work-items/{id}/ready` |
-| Block or unblock | `POST /api/work-items/{id}/block` or `/unblock` |
+| Unblock after recovery | `POST /api/work-items/{id}/unblock` |
 | Start or complete an attempt | `POST /api/work-items/{id}/executions` or `.../{executionId}/complete` |
 | Review a successful attempt | `POST /api/work-items/{id}/executions/{executionId}/review/success` |
 | Recover a failed attempt | `POST /api/work-items/{id}/executions/{executionId}/review/failure` |
@@ -106,8 +105,13 @@ Use the API for complete child specifications.
 The parent receives each recovery child as a prerequisite.
 Every prerequisite must reach Done before the parent can restart.
 
-The domain does not support direct blocking of an active attempt.
-Complete it as failed or abandoned, then choose unresolved recovery after review.
+An execution must discover the blocker before the item can become Blocked.
+Complete that attempt as failed or abandoned.
+Choose **Unresolved: block after this execution** in its failure review.
+Supply the cause, recommendation, and recovery reason, then record the review.
+This review moves the item to Blocked and preserves the completed attempt.
+Resolve the blocker, then select **Unblock to ready**.
+The API and UI do not expose a direct block action.
 Do not cancel an active attempt or discard a pending review.
 
 Controls remain disabled while an action runs.

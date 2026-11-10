@@ -28,7 +28,7 @@ internal static class WorkReviewEndpointRegistration
         group.MapPost("/{id}/executions/{executionId}/review/failure", ReviewFailure)
             .WithName("RecordFailedWorkReview")
             .WithSummary("Review a failed execution")
-            .WithDescription("Choose retry, unresolved, or cancel recovery. Decomposition uses the atomic recovery endpoint.")
+            .WithDescription("Review a failed or abandoned execution. Choose unresolved with a recovery reason to block the item after execution. Retry and cancel are also supported. Decomposition uses the atomic recovery endpoint.")
             .Accepts<FailedReviewRequest>("application/json")
             .Produces<WorkReviewIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

@@ -61,7 +61,7 @@ public sealed class ContractsArchitectureTests
         Type[] messages =
         [
             typeof(CreateWorkItemCommand), typeof(CancelWorkItemCommand), typeof(MarkWorkItemReadyCommand),
-            typeof(BlockWorkItemCommand), typeof(UnblockWorkItemCommand),
+            typeof(UnblockWorkItemCommand),
             typeof(SetWorkItemDependenciesCommand), typeof(SetWorkItemVerificationCriteriaCommand),
             typeof(DecomposeWorkItemCommand), typeof(GetWorkItemQuery), typeof(ListWorkItemsQuery),
             typeof(CreateWorkActorCommand), typeof(CreateAgentProfileCommand),

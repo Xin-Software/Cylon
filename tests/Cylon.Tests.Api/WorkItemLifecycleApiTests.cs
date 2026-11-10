@@ -22,7 +22,6 @@ public sealed class WorkItemLifecycleApiTests
     [InlineData("executions/{execution}/review/success", """{"criterionResults":[]}""")]
     [InlineData("executions/{execution}/review/failure", """{"recoveryDecision":"retry","cause":"Cause","recommendation":"Fix"}""")]
     [InlineData("executions/{execution}/review/decompose", """{"children":[{"id":"11111111-1111-4111-8111-111111111111","parentId":"22222222-2222-4222-8222-222222222222","title":"Child","description":"","kind":"general","dependencies":[],"verificationCriteria":[]}]}""")]
-    [InlineData("block", """{"reason":"Blocked"}""")]
     [InlineData("unblock", "{}")]
     [InlineData("cancel", """{"reason":"Stopped"}""")]
     public async Task LifecycleMutations_RequireCurrentVersionAndLeaveNoPartialState(string action, string body)
@@ -53,6 +52,24 @@ public sealed class WorkItemLifecycleApiTests
             using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             Assert.Empty(json.RootElement.GetProperty("items").EnumerateArray());
         }
+    }
+
+    [Fact]
+    public async Task DirectBlock_IsNotAvailableOrAdvertised()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block",
+            """{"reason":"An execution must discover the blocker"}""", "\"1\"");
+
+        using var response = await client.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.MethodNotAllowed, "method_not_allowed");
+        await AssertStatusAsync(client, itemId, "backlog");
+        using var openApi = await client.GetAsync("/openapi/v1.json");
+        using var json = await JsonDocument.ParseAsync(await openApi.Content.ReadAsStreamAsync());
+        Assert.False(json.RootElement.GetProperty("paths").TryGetProperty($"{Root}/{{id}}/block", out _));
     }
 
     [Fact]
@@ -235,8 +252,10 @@ public sealed class WorkItemLifecycleApiTests
         Assert.True(criterion.GetProperty("passed").GetBoolean());
     }
 
-    [Fact]
-    public async Task FailedAttempts_RequireReviewAndSupportRetryBlockUnblockAndCancel()
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("abandoned")]
+    public async Task FailedAttempts_UnresolvedReviewBlocksAndSupportsUnblockAndCancel(string outcome)
     {
         var actorId = Guid.NewGuid();
         using var factory = new ApiFactory(browserActorId: actorId.ToString());
@@ -275,9 +294,10 @@ public sealed class WorkItemLifecycleApiTests
 
         using var secondComplete = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{secondExecutionId}/complete",
-            """{"outcome":"abandoned","summary":"The attempt stopped."}""", "\"6\"");
+            $$"""{"outcome":"{{outcome}}","summary":"The attempt discovered a blocker."}""", "\"6\"");
         using var secondCompleteResponse = await client.SendAsync(secondComplete);
         Assert.Equal(HttpStatusCode.OK, secondCompleteResponse.StatusCode);
+        await AssertStatusAsync(client, itemId, "awaitingReview");
 
         using var unresolvedReview = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{secondExecutionId}/review/failure",
@@ -286,10 +306,18 @@ public sealed class WorkItemLifecycleApiTests
         using var unresolvedReviewResponse = await client.SendAsync(unresolvedReview);
         Assert.Equal(HttpStatusCode.OK, unresolvedReviewResponse.StatusCode);
         await MarkReadyStatusAsync(client, itemId, "blocked");
+        using var blockedItem = await client.GetAsync($"{Root}/{itemId}");
+        using var blockedJson = await JsonDocument.ParseAsync(await blockedItem.Content.ReadAsStreamAsync());
+        Assert.Equal(8, blockedJson.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(JsonValueKind.Null, blockedJson.RootElement.GetProperty("currentExecutionId").ValueKind);
+        using var blockedRetry = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"8\"");
+        using var blockedRetryResponse = await client.SendAsync(blockedRetry);
+        await AssertProblemAsync(blockedRetryResponse, HttpStatusCode.BadRequest, "invalid_request");
 
         using var unblock = Mutation(HttpMethod.Post, $"{Root}/{itemId}/unblock", "{}", "\"8\"");
         using var unblockResponse = await client.SendAsync(unblock);
         Assert.Equal(HttpStatusCode.OK, unblockResponse.StatusCode);
+        await AssertStatusAsync(client, itemId, "ready");
 
         using var cancel = Mutation(HttpMethod.Post, $"{Root}/{itemId}/cancel",
             """{"reason":"The operator stopped the work"}""", "\"9\"");
@@ -304,6 +332,19 @@ public sealed class WorkItemLifecycleApiTests
         using var reviews = await client.GetAsync($"{Root}/{itemId}/reviews");
         using var reviewsJson = await JsonDocument.ParseAsync(await reviews.Content.ReadAsStreamAsync());
         Assert.Equal(2, reviewsJson.RootElement.GetProperty("items").GetArrayLength());
+        var unresolved = Assert.Single(reviewsJson.RootElement.GetProperty("items").EnumerateArray(),
+            review => review.GetProperty("executionId").GetGuid() == secondExecutionId);
+        Assert.Equal("unresolved", unresolved.GetProperty("recoveryDecision").GetString());
+        Assert.Equal(outcome, unresolved.GetProperty("executionOutcome").GetString());
+        Assert.Equal("The issue remains", unresolved.GetProperty("cause").GetString());
+        Assert.Equal("Investigate the cause", unresolved.GetProperty("recommendation").GetString());
+        Assert.Equal("External input is missing", unresolved.GetProperty("recoveryReason").GetString());
+        using var auditScope = factory.Services.CreateScope();
+        var audit = await auditScope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAsync(itemId);
+        Assert.Contains(audit, entry => entry.EventType == "Cylon.Domain.WorkReviews.WorkItemReviewRecorded"
+            && entry.AggregateVersion == 8);
+        Assert.Contains(audit, entry => entry.EventType == "Cylon.Domain.WorkItems.WorkItemUnblocked"
+            && entry.AggregateVersion == 9);
     }
 
     [Fact]

@@ -120,7 +120,6 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 | `GET /api/work-items/{id}` | Read one item. | 200 with the item and a quoted version `ETag`. |
 | `GET /api/work-items` | Read a page of items. | 200 with `page`, `pageSize`, `totalCount`, `unfilteredTotalCount`, `totalPages`, and `items`. |
 | `POST /api/work-items/{id}/ready` | Mark an item ready. | 200, `{ "id": "..." }`. |
-| `POST /api/work-items/{id}/block` | Block an eligible item with a reason. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/unblock` | Return a blocked item to ready. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/cancel` | Safely cancel an item. | 200, `{ "id": "..." }`. |
 | `PUT /api/work-items/{id}/dependencies` | Replace dependencies. | 200, `{ "id": "..." }`. |
@@ -177,7 +176,10 @@ An open child prevents approval and preserves the pending review.
 
 Failure review requires `recoveryDecision`, `cause`, and `recommendation`.
 `retry` returns the item to `Ready`.
-`unresolved` blocks the item and requires `recoveryReason`.
+`unresolved` blocks the item after a failed or abandoned execution and requires `recoveryReason`.
+The execution discovers the blocker; its failure review records the blocking decision.
+The API has no direct block operation.
+Use `POST /api/work-items/{id}/unblock` after resolving the blocker to return the item to `Ready`.
 `cancel` cancels the item and requires `recoveryReason`.
 `decompose` uses the separate `review/decompose` endpoint.
 That endpoint requires a clear resolution, a recovery reason, and complete child specifications.

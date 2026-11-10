@@ -74,6 +74,12 @@ public sealed class WorkItemLifecycleTests
         Assert.Contains(expected, html);
         Assert.Contains("EXECUTION HISTORY", html);
         Assert.Contains("REVIEW HISTORY", html);
+        Assert.DoesNotContain(">Block work item<", html);
+        if (status == WorkItemStatus.AwaitingReview && outcome is WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned)
+        {
+            Assert.Contains("Unresolved: block after this execution", html);
+            Assert.Contains("Record an Unresolved review to block this item after the execution discovered a blocker.", html);
+        }
         if (status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview)
         {
             Assert.Contains("<select", html);
