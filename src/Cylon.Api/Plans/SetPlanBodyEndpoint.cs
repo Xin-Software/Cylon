@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class SetPlanBodyEndpoint
         group.MapPut("/{id}/body", Handle)
             .WithName("SetPlanBody")
             .WithSummary("Set a plan body")
-            .WithDescription("Replace the plan body at the supplied expected content revision. Send the current aggregate version in If-Match.")
+            .WithDescription("Replace the plan body with caller attribution at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<SetPlanBodyRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -21,14 +22,20 @@ internal static class SetPlanBodyEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetPlanBodyRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<SetPlanBodyRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.Body is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A body and positive expected revision are required.");
         return await PlanEndpointSupport.SendMutationAsync(
             new SetPlanBodyCommand(id, request.Body, revision,
-                WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version), context, commandBus);
     }
 
-    private sealed record SetPlanBodyRequest(string? Body, int? ExpectedRevision);
+    private sealed record SetPlanBodyRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        string? Body,
+        int? ExpectedRevision);
 }

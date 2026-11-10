@@ -19,7 +19,7 @@ internal static class PlanEndpointSupport
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch("plan");
+            .DescribeCallerIfMatch("plan");
 
     public static IResult? ValidateMutation(HttpContext context, Guid id, out int expectedVersion)
     {
@@ -51,24 +51,5 @@ internal static class PlanEndpointSupport
     }
 
     private static IResult MutationError(HttpContext context, Error? error) =>
-        error switch
-        {
-            NotFoundError { ResourceName: var resource }
-                when resource.StartsWith("Configured plan actor ", StringComparison.Ordinal) =>
-                ApiProblems.Create(context, StatusCodes.Status404NotFound,
-                    "configured_actor_missing", "The configured plan actor does not exist.",
-                    "For browser requests, select an active Human at PUT /api/work-actors/browser, then restart the API. "
-                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
-            ValidationError { Message: "The configured plan actor is not a Human." } =>
-                ApiProblems.Create(context, StatusCodes.Status400BadRequest,
-                    "configured_actor_not_human", "The configured plan actor is not a Human.",
-                    "The configured actor is not a Human. Select an active Human at PUT /api/work-actors/browser, then restart the API. "
-                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
-            ValidationError { Message: "The configured plan actor is inactive." } =>
-                ApiProblems.Create(context, StatusCodes.Status400BadRequest,
-                    "configured_actor_inactive", "The configured plan actor is inactive.",
-                    "The configured actor is inactive. Select another active Human at PUT /api/work-actors/browser, then restart the API. "
-                    + "For agent requests, set Cylon:Api:AgentActorId to an active Human and restart the API."),
-            _ => ApiProblems.FromError(context, error, "plan")
-        };
+        ApiProblems.FromError(context, error, "plan");
 }

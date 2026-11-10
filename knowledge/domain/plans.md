@@ -75,7 +75,7 @@ No-op content changes and repeated agreement emit no events.
 | `SetChecklistItemChecked` | Checks or unchecks an existing item. |
 | `Agree` | Stores caller attribution without a `WorkActor`; legacy actor IDs remain optional history. |
 | `WithdrawAgreement` | Requires an agreed plan, accepts caller attribution, and clears current agreement attribution. |
-| `Close` / `Abandon` | Accepts either nonterminal status. |
+| `Close` / `Abandon` | Accepts either nonterminal status and either caller or legacy actor context. |
 
 Agreement preserves `AgreedRevision`, `AgreedBy`, `AgreedAt`, and caller attribution during later content edits.
 Reagreement records the current content revision.
@@ -85,6 +85,8 @@ The prior agreement event retains its caller attribution in audit history.
 Legacy snapshots without caller attribution remain readable.
 Their read model reports `unknown` legacy attribution without inferring a role or label from `AgreedBy`.
 Closed and abandoned plans reject all mutations.
+Creation, content changes, agreement, withdrawal, closure, and abandonment accept caller attribution.
+Legacy actor contexts remain supported and do not become caller claims.
 
 # Events
 
@@ -99,8 +101,8 @@ Checklist events return defensive copies of both ordered snapshots.
 `Cylon.Application.Contracts.Plans` defines plan messages, read models, and its own `PlanStatus` enum.
 Contracts expose GUID values and do not reference domain types.
 Application handlers convert contract values, load aggregates through `IStore<Plan, PlanId>`, and add events only after saves succeed.
-Agreement and withdrawal handlers accept caller attribution without loading or requiring an actor store.
-They retain the legacy mutation context for existing HTTP callers without inferring an actor role.
+Plan mutation handlers pass caller attribution without loading or requiring an actor store.
+They retain legacy mutation contexts for existing callers without inferring an actor role.
 Plan reads use `PlanReadModel` and paged query contracts.
 
 # Persistence and HTTP
@@ -112,9 +114,12 @@ Plan reads expose caller attribution or explicit unknown legacy attribution in `
 The SQLite store checks aggregate version and snapshot payload in the active transaction.
 The schema initializer upgrades prior schema versions without changing existing work item or audit data.
 The HTTP API maps plans under `/api/plans`.
+Every plan write request requires top-level caller attribution.
+The plan routes ignore `X-Cylon-Client` and require the existing `Origin` boundary.
 Existing-plan mutation routes require one quoted positive `If-Match` aggregate version.
 Every existing-plan mutation body must include a positive `expectedRevision`.
-Caller-attributed agreement and withdrawal at the HTTP boundary remain pending.
+Every plan mutation accepts caller attribution without configured actor lookup.
+Plan responses preserve historical `agreedBy` and expose current `agreementAttribution`.
 
 # Work item boundary
 

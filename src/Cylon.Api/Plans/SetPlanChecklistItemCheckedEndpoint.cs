@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class SetPlanChecklistItemCheckedEndpoint
         group.MapPut("/{id}/checklist/{itemId}/checked", Handle)
             .WithName("SetPlanChecklistItemChecked")
             .WithSummary("Set a plan checklist item state")
-            .WithDescription("Set one checklist item's checked state at the expected content revision. Send the current aggregate version in If-Match.")
+            .WithDescription("Set one checklist item's checked state with caller attribution at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<SetPlanChecklistItemCheckedRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -24,15 +25,21 @@ internal static class SetPlanChecklistItemCheckedEndpoint
         if (itemId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checklist item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetPlanChecklistItemCheckedRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<SetPlanChecklistItemCheckedRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.IsChecked is null
             || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checked state and a positive expected revision are required.");
         return await PlanEndpointSupport.SendMutationAsync(
             new SetPlanChecklistItemCheckedCommand(id, itemId, request.IsChecked.Value, revision,
-                WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version), context, commandBus);
     }
 
-    private sealed record SetPlanChecklistItemCheckedRequest(bool? IsChecked, int? ExpectedRevision);
+    private sealed record SetPlanChecklistItemCheckedRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        bool? IsChecked,
+        int? ExpectedRevision);
 }

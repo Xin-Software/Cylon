@@ -204,7 +204,7 @@ public static class PlanMutations
     public static Result<(Plan, Event[])> Agree(
         this Plan plan, int expectedRevision, MutationContext context)
     {
-        var error = ValidateMutation(plan, expectedRevision, context, allowCallerAttribution: true);
+        var error = ValidateMutation(plan, expectedRevision, context);
         if (error is not null)
             return error.ToFailureResult<(Plan, Event[])>();
         if (plan.Status == PlanStatus.Agreed && plan.AgreedRevision == plan.Revision)
@@ -241,7 +241,7 @@ public static class PlanMutations
     public static Result<(Plan, Event[])> WithdrawAgreement(
         this Plan plan, int expectedRevision, MutationContext context)
     {
-        var error = ValidateMutation(plan, expectedRevision, context, allowCallerAttribution: true);
+        var error = ValidateMutation(plan, expectedRevision, context);
         if (error is not null)
             return error.ToFailureResult<(Plan, Event[])>();
         if (plan.Status != PlanStatus.Agreed)
@@ -283,14 +283,14 @@ public static class PlanMutations
         ChangeTerminalStatus(plan, expectedRevision, PlanStatus.Abandoned, context);
 
     internal static ValidationError? ValidateContext(
-        MutationContext? context, Plan? plan = null, bool allowCallerAttribution = false)
+        MutationContext? context, Plan? plan = null)
     {
         if (context is null)
             return Error.Validation("A mutation context is required.");
         if (context.LegacyActorId?.Value == Guid.Empty)
             return Error.Validation("The mutation actor ID must not be empty.");
         if (context.LegacyActorId is null
-            && (!allowCallerAttribution || context.Attribution is null))
+            && context.Attribution is null)
             return Error.Validation("A mutation actor or caller attribution is required.");
         if (context.Now == default)
             return Error.Validation("The mutation time must not be default.");
@@ -302,9 +302,9 @@ public static class PlanMutations
     }
 
     private static ValidationError? ValidateMutation(
-        Plan plan, int expectedRevision, MutationContext context, bool allowCallerAttribution = false)
+        Plan plan, int expectedRevision, MutationContext context)
     {
-        var contextError = ValidateContext(context, plan, allowCallerAttribution);
+        var contextError = ValidateContext(context, plan);
         return contextError ?? ValidateRevision(plan, expectedRevision);
     }
 

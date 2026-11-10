@@ -1,6 +1,6 @@
 # Caller attribution wire contract
 
-**Status:** Partially implemented. Ordinary work-item mutation routes use this contract.
+**Status:** Partially implemented. Plan writes and ordinary work-item mutations use this contract.
 
 This document defines the target HTTP contract. It does not describe the live API.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
@@ -404,12 +404,17 @@ Attribution does not make writes idempotent or safe to retry after an unknown re
 ## Current implementation boundary
 
 Work-item creation, readiness, unblocking, cancellation, dependency replacement,
-verification-criteria replacement, and decomposition now require root caller attribution.
+verification-criteria replacement, and decomposition require root caller attribution.
 These routes ignore `X-Cylon-Client` and do not infer or load an actor.
-Their OpenAPI request bodies expose the required claim and their existing `Origin` protections.
 Their conditional mutations retain the quoted `If-Match` version check.
 
-Execution, review, plan, and knowledge writes remain outside this partial migration.
+Plan create and mutation routes now parse root caller attribution.
+Their OpenAPI metadata describes the required claim, same-origin boundary, and quoted `If-Match`.
+Plan reads preserve historical `agreedBy` values and expose `agreementAttribution`.
+Every plan mutation accepts caller context without configured actor lookup.
+The plan domain preserves legacy actor contexts and records caller attribution on audit events.
+
+Execution, review, and knowledge writes remain outside this HTTP migration.
 Actor provisioning and browser selection also remain active.
-Do not treat the endpoint inventory as fully implemented until those routes migrate.
+Do not treat the endpoint inventory as fully implemented until all routes and domain paths migrate.
 Do not migrate execution or review routes through this work-item implementation.
