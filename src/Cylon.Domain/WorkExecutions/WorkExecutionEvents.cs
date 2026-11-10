@@ -9,8 +9,9 @@ public sealed record WorkExecutionStarted : WorkDomainEvent
         : base(execution.Id.Value, nameof(WorkExecution), context, execution.Version)
     {
         WorkItemId = execution.WorkItemId;
-        ExecutorId = execution.ExecutorId;
-        ExecutorKind = execution.ExecutorKind;
+        ExecutorId = execution.LegacyExecutorId;
+        ExecutorKind = execution.LegacyExecutorKind;
+        StartAttribution = execution.StartAttribution;
         AttemptNumber = execution.AttemptNumber;
         Provider = execution.Provider;
         Model = execution.Model;
@@ -18,8 +19,9 @@ public sealed record WorkExecutionStarted : WorkDomainEvent
     }
 
     public WorkItemId WorkItemId { get; }
-    public WorkActorId ExecutorId { get; }
-    public WorkActorKind ExecutorKind { get; }
+    public WorkActorId? ExecutorId { get; }
+    public WorkActorKind? ExecutorKind { get; }
+    public CallerAttribution StartAttribution { get; }
     public int AttemptNumber { get; }
     public string? Provider { get; }
     public string? Model { get; }
@@ -32,8 +34,10 @@ public sealed record WorkExecutionCompleted : WorkDomainEvent
         : base(execution.Id.Value, nameof(WorkExecution), context, execution.Version)
     {
         WorkItemId = execution.WorkItemId;
-        ExecutorId = execution.ExecutorId;
-        ExecutorKind = execution.ExecutorKind;
+        ExecutorId = execution.LegacyExecutorId;
+        ExecutorKind = execution.LegacyExecutorKind;
+        StartAttribution = execution.StartAttribution;
+        CompletionAttribution = execution.CompletionAttribution!;
         AttemptNumber = execution.AttemptNumber;
         Provider = execution.Provider;
         Model = execution.Model;
@@ -44,8 +48,10 @@ public sealed record WorkExecutionCompleted : WorkDomainEvent
     }
 
     public WorkItemId WorkItemId { get; }
-    public WorkActorId ExecutorId { get; }
-    public WorkActorKind ExecutorKind { get; }
+    public WorkActorId? ExecutorId { get; }
+    public WorkActorKind? ExecutorKind { get; }
+    public CallerAttribution StartAttribution { get; }
+    public CallerAttribution CompletionAttribution { get; }
     public int AttemptNumber { get; }
     public string? Provider { get; }
     public string? Model { get; }

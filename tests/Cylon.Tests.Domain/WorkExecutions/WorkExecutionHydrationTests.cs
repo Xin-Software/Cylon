@@ -46,7 +46,8 @@ public class WorkExecutionHydrationTests
         Assert.Equal(completedAt, execution.CompletedAt);
         Assert.Equal(outcome, execution.Outcome);
         Assert.Equal("Stored summary", execution.Summary);
-        Assert.True(execution.PrepareCompletion(WorkExecutionOutcome.Failed, "Changed", completedAt).IsFailure);
+        Assert.True(execution.PrepareCompletion(WorkExecutionOutcome.Failed, "Changed", completedAt,
+            CallerAttribution.UnknownLegacy()).IsFailure);
         Assert.Equal(41, execution.Version);
         Assert.Equal(outcome, execution.Outcome);
         Assert.Equal("Stored summary", execution.Summary);

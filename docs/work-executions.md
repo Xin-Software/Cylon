@@ -1,25 +1,36 @@
 # Work executions
 
-A `WorkExecution` records one attempt by one work actor.
-Its identity, item link, executor link, attempt number, start time, and agent metadata remain fixed.
+A `WorkExecution` records one attempt with immutable start attribution.
+Its identity, item link, attempt number, start time, and agent metadata remain fixed.
+Completion records separate attribution and never replaces the start claim.
+Caller claims do not identify or authenticate an executor.
+
+The domain supports caller attribution during this partial rollout.
+Application commands, SQLite execution storage, and review operations still use their legacy interfaces.
+Do not pass caller-only executions to those interfaces before their migration.
+Legacy execution storage does not restore caller claims.
+Do not persist caller starts or caller completions through that storage before its migration.
 
 ## Start an attempt
 
 ```csharp
-var result = item.StartExecution(executor, dependencies, provider, model, context);
+var attribution = CallerAttribution.CreateCaller(AttributionKind.Agent, "copilot").ToValueOrThrow();
+var context = MutationContext.ForCaller(attribution, DateTimeOffset.UtcNow);
+var result = item.StartExecution(dependencies, provider, model, context);
 ```
 
 Import `Cylon.Domain.WorkExecutions` to use the extension methods.
 Each operation returns `Result<(WorkItem, WorkExecution, Event[])>`.
 Start requires a `Ready` or `Rejected` item without an execution or pending review.
-The executor must be active and match the context actor.
+The context must contain caller attribution and a valid time.
+The caller operation requires no actor or profile lookup.
 Supply every declared dependency exactly once.
 All dependencies must exist and be `Done`, including dependencies in other trees.
 Start rejects extra dependency items.
 
 Agent attempts require the actual provider and model, not profile defaults.
 Human attempts require null provider and model values.
-The execution and started event retain their metadata after actor or profile changes.
+The execution and started event retain the supplied metadata without changes.
 
 Start sets `InProgress`, increments `AttemptCount`, and stores `CurrentExecutionId`.
 It emits `WorkExecutionStarted` and `WorkItemExecutionStarted`, in that order.
@@ -27,13 +38,14 @@ It emits `WorkExecutionStarted` and `WorkItemExecutionStarted`, in that order.
 ## Complete an attempt
 
 ```csharp
-var result = item.CompleteExecution(execution, executor, outcome, summary, context);
+var result = item.CompleteExecution(execution, outcome, summary, completionContext);
 ```
 
 The outcome must be `Succeeded`, `Failed`, or `Abandoned`.
 The summary must contain non-whitespace text.
-Only the owning executor, with the matching context actor and recorded kind, can complete the attempt.
-Deactivation prevents starts but permits the owner to settle an existing attempt.
+`completionContext` contains the completing caller's attribution and the completion time.
+Any caller kind can complete the current attempt, including a legacy attempt.
+Completion needs no actor, profile, or ownership lookup.
 The item's current execution reference and attempt number must match the execution.
 The item must remain `InProgress`.
 
@@ -44,8 +56,23 @@ No new attempt can start before review.
 Only an approved review sets `Done`.
 
 Completion emits `WorkExecutionCompleted` and `WorkItemExecutionCompleted`, in that order.
-The events retain actor, version, time, attempt links, outcome, and summary.
+The events retain the action attribution, version, time, attempt links, outcome, and summary.
 Execution events also retain the actual agent metadata.
+The completion event preserves both start and completion attribution.
+
+## Legacy domain compatibility
+
+The overloads with a `WorkActor executor` parameter preserve legacy behavior until application handlers migrate.
+They retain the old active-executor and ownership checks.
+They share lifecycle, dependency, metadata, and completion rules with the caller operations.
+The old hydration overload preserves stored executor fields and projects the known start kind as legacy attribution.
+It uses no label and projects completed historical attribution as unknown.
+
+`LegacyExecutorId` and `LegacyExecutorKind` contain stored historical values, or null for caller-only attempts.
+The old `ExecutorId` and `ExecutorKind` accessors support legacy consumers only.
+They throw when a caller-only attempt has no corresponding stored value.
+Aggregate JSON keeps the legacy `ExecutorId` and `ExecutorKind` field names.
+These adapters do not create actor IDs or derive labels.
 
 ## Safety and storage
 
@@ -57,7 +84,8 @@ Times cannot move backwards.
 Versions and attempt numbers cannot overflow.
 
 The application must save every affected aggregate and event within one database transaction.
-It must protect dependency completion and executor activity during the start transaction.
+It must protect dependency completion during the start transaction.
+Legacy application commands must also protect executor activity.
 Domain prevalidation does not protect database writes or concurrent commands.
 
 `Block`, `Cancel`, and `Unblock` reject items with active executions or pending reviews.
@@ -69,12 +97,17 @@ These guards prevent that inconsistency without inventing cross-aggregate cancel
 `WorkExecution.New` restores stored state and emits no events:
 
 ```csharp
+WorkExecution.New(id, workItemId, startAttribution, attemptNumber,
+    provider, model, version, startedAt, completedAt, outcome, summary, completionAttribution);
+
+// The legacy overload preserves the stored executor fields.
 WorkExecution.New(id, workItemId, executorId, executorKind, attemptNumber,
     provider, model, version, startedAt, completedAt, outcome, summary);
 ```
 
-Open attempts require null completion time, outcome, and summary.
-Completed attempts require all three fields together and a time at or after their start.
+Open attempts require null completion time, outcome, summary, and completion attribution.
+Completed attempts require all four fields together and a time at or after their start.
+The attribution overload accepts optional legacy executor fields when restoring migrated historical records.
 
 `WorkItem.New` now requires two final arguments after `updatedAt`: `currentExecutionId` and `attemptCount`.
 New items use null and zero.
