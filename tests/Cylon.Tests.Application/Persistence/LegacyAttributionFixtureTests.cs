@@ -81,6 +81,10 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
         Assert.Equal("legacy-provider", activeExecution.Provider);
         Assert.Equal("legacy-model", activeExecution.Model);
         Assert.Equal(Guid.Parse("12000000-0000-4000-8000-000000000001"), activeExecution.ExecutorId);
+        Assert.Equal(new Cylon.Application.Contracts.CallerAttribution(
+            Cylon.Application.Contracts.AttributionKind.Agent, null,
+            Cylon.Application.Contracts.AttributionSource.Legacy), activeExecution.StartAttribution);
+        Assert.Null(activeExecution.CompletionAttribution);
         Assert.Null(activeExecution.CompletedAt);
 
         var pendingExecutions = await services.GetRequiredService<IWorkExecutionReadStore>()
@@ -88,6 +92,9 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
         var pendingExecution = Assert.Single(pendingExecutions.Value!);
         Assert.Equal(WorkExecutionOutcome.Succeeded, pendingExecution.Outcome);
         Assert.Equal("legacy-review-model", pendingExecution.Model);
+        Assert.Equal(new Cylon.Application.Contracts.CallerAttribution(
+            Cylon.Application.Contracts.AttributionKind.Unknown, null,
+            Cylon.Application.Contracts.AttributionSource.Legacy), pendingExecution.CompletionAttribution);
         Assert.Empty((await services.GetRequiredService<IWorkReviewReadStore>()
             .ReadForWorkItemAsync(PendingReviewItemId)).Value!);
 

@@ -21,11 +21,18 @@ internal sealed class SqliteDatabase
         }.ToString();
 
         using var connection = Open();
-        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = "PRAGMA user_version";
         var version = Convert.ToInt32(command.ExecuteScalar());
+        var foreignKeysDisabled = version < 8;
+        if (foreignKeysDisabled)
+        {
+            // SQLite requires foreign-key enforcement to be off while migration 8 rebuilds executions.
+            command.CommandText = "PRAGMA foreign_keys = OFF";
+            command.ExecuteNonQuery();
+        }
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
         if (version == 0)
         {
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'";
@@ -216,10 +223,60 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 7;
         }
-        else if (version != 7)
+        if (version == 7)
+        {
+            ValidateSchema(command, 7);
+            command.CommandText = """
+                CREATE TABLE work_executions_attribution_upgrade AS
+                    SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                    FROM work_executions;
+                DROP TABLE work_executions;
+                CREATE TABLE work_executions (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL,
+                    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                    executor_id TEXT,
+                    attempt_number INTEGER NOT NULL,
+                    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                    payload TEXT NOT NULL,
+                    UNIQUE (work_item_id, attempt_number)
+                );
+                INSERT INTO work_executions
+                    (id, version, work_item_id, executor_id, attempt_number, completed, payload)
+                SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                FROM work_executions_attribution_upgrade;
+                DROP TABLE work_executions_attribution_upgrade;
+                CREATE TRIGGER executions_no_completed_update BEFORE UPDATE ON work_executions
+                WHEN OLD.completed = 1
+                BEGIN SELECT RAISE(ABORT, 'Completed executions are immutable'); END;
+                CREATE TRIGGER executions_no_delete BEFORE DELETE ON work_executions
+                BEGIN SELECT RAISE(ABORT, 'Executions cannot be deleted'); END;
+                CREATE TRIGGER executions_no_replace BEFORE INSERT ON work_executions
+                WHEN EXISTS (SELECT 1 FROM work_executions WHERE id = NEW.id
+                    OR (work_item_id = NEW.work_item_id AND attempt_number = NEW.attempt_number))
+                BEGIN SELECT RAISE(ABORT, 'Executions cannot be replaced'); END;
+                PRAGMA user_version = 8;
+                """;
+            command.ExecuteNonQuery();
+            version = 8;
+        }
+        else if (version != 8)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
+        if (foreignKeysDisabled)
+        {
+            command.CommandText = "PRAGMA foreign_key_check(work_executions)";
+            using var reader = command.ExecuteReader();
+            if (reader.Read())
+                throw new InvalidOperationException("The migrated execution schema contains invalid work-item references.");
+        }
         transaction.Commit();
+        if (foreignKeysDisabled)
+        {
+            command.Transaction = null;
+            command.CommandText = "PRAGMA foreign_keys = ON";
+            command.ExecuteNonQuery();
+        }
         using var journalModeCommand = connection.CreateCommand();
         journalModeCommand.CommandText = "PRAGMA journal_mode = WAL";
         var journalMode = Convert.ToString(journalModeCommand.ExecuteScalar());
@@ -362,6 +419,18 @@ internal sealed class SqliteDatabase
                 version INTEGER NOT NULL,
                 profile_id TEXT REFERENCES agent_profiles(id),
                 payload TEXT NOT NULL
+            )
+            """,
+        "work_executions" when version >= 8 => """
+            CREATE TABLE work_executions (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                executor_id TEXT,
+                attempt_number INTEGER NOT NULL,
+                completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                payload TEXT NOT NULL,
+                UNIQUE (work_item_id, attempt_number)
             )
             """,
         "work_executions" => """

@@ -5,11 +5,9 @@ Its identity, item link, attempt number, start time, and agent metadata remain f
 Completion records separate attribution and never replaces the start claim.
 Caller claims do not identify or authenticate an executor.
 
-The domain supports caller attribution during this partial rollout.
-Application commands, SQLite execution storage, and review operations still use their legacy interfaces.
+The domain and SQLite execution storage support caller attribution.
+Application commands and review operations still use their legacy interfaces.
 Do not pass caller-only executions to those interfaces before their migration.
-Legacy execution storage does not restore caller claims.
-Do not persist caller starts or caller completions through that storage before its migration.
 
 ## Start an attempt
 
@@ -163,6 +161,8 @@ The stores validate hydration, loaded-instance provenance, identity, and version
 Changed execution saves allow completion only and use version-plus-payload compare-and-swap.
 Unchanged repeated saves are no-ops.
 Execution snapshots preserve all identity, model, timing, outcome, and summary fields.
+Execution snapshots also preserve separate start and completion attribution.
+Caller-only executions store null legacy executor fields.
 Completed execution rows reject updates.
 All execution rows reject deletes and replacement inserts.
 These triggers cannot protect against privileged schema changes or file access.
@@ -177,6 +177,11 @@ Version 0 files with existing tables fail because they lack metadata.
 Unsupported versions fail without changes.
 The initializer also rejects supported versions with missing tables, required columns, uniqueness, foreign keys, or safety triggers.
 It validates the declared source schema before each upgrade.
+Schema version 8 makes `work_executions.executor_id` nullable and removes its actor foreign key.
+It preserves the work-item foreign key, attempt uniqueness, execution triggers, and historical execution rows.
+It preserves audit sequence values, pending reviews, and agreed plan revisions.
+The migration validates execution work-item references before commit.
+History reads restore caller claims without actor or profile lookups.
 Execution, item, and audit changes roll back together on failure, exception, cancellation, or later event-handler failure.
 Direct store writes remain a trusted boundary and do not create audit entries automatically.
 
