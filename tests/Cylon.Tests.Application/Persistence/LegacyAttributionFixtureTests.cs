@@ -11,6 +11,9 @@ using Cylon.Infrastructure;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using ContractAttributionKind = Cylon.Application.Contracts.AttributionKind;
+using ContractAttributionSource = Cylon.Application.Contracts.AttributionSource;
+using ContractCallerAttribution = Cylon.Application.Contracts.CallerAttribution;
 
 namespace Cylon.Tests.Application.Persistence;
 
@@ -59,9 +62,16 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
             .ReadPageAsync(0, 10, PlanStatus.Agreed);
         var plan = Assert.Single(plans.Value!.Items);
         Assert.Equal(PlanId, plan.Id);
+        Assert.Equal(7, plan.Version);
         Assert.Equal(4, plan.Revision);
         Assert.Equal(plan.Revision, plan.AgreedRevision);
         Assert.Equal(Guid.Parse("11000000-0000-4000-8000-000000000001"), plan.AgreedBy);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:00:00+00:00"), plan.AgreedAt);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T09:00:00+00:00"), plan.CreatedAt);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:00:00+00:00"), plan.UpdatedAt);
+        Assert.Equal(new ContractCallerAttribution(
+                ContractAttributionKind.Unknown, null, ContractAttributionSource.Legacy),
+            plan.AgreementAttribution);
 
         var workItems = await services.GetRequiredService<IWorkItemReadStore>()
             .ReadPageAsync(0, 10, null, null, null);
@@ -104,7 +114,7 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
         Assert.All(auditEntries, entry =>
         {
             Assert.NotNull(entry.ActorId);
-            Assert.Equal(CallerAttribution.UnknownLegacy(), entry.Attribution);
+            Assert.Equal(Cylon.Domain.CallerAttribution.UnknownLegacy(), entry.Attribution);
         });
         Assert.Contains(auditEntries, entry => entry.AggregateId == PlanId
             && entry.SchemaVersion == 1

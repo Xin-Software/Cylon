@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Cylon.Domain;
 using Cylon.Domain.Plans;
 using Cylon.Domain.WorkActors;
 using Microsoft.EntityFrameworkCore;
@@ -86,17 +87,27 @@ internal sealed class SqlitePlanStore(SqliteTransaction transaction) : IStore<Pl
     {
         var snapshot = JsonSerializer.Deserialize<PlanSnapshot>(payload)
             ?? throw new InvalidOperationException("The stored plan is invalid.");
+        var agreementAttribution = snapshot.AgreementAttribution is { } storedAttribution
+            ? CallerAttribution.CreateCaller(storedAttribution.Kind, storedAttribution.Label).Value
+                ?? throw new InvalidOperationException("The stored plan attribution is invalid.")
+            : null;
         var result = Plan.New(snapshot.Id, snapshot.Title, snapshot.Body, snapshot.Checklist,
             snapshot.Status, snapshot.Version, snapshot.Revision, snapshot.AgreedRevision,
-            snapshot.AgreedBy, snapshot.AgreedAt, snapshot.CreatedAt, snapshot.UpdatedAt);
+            snapshot.AgreedBy, snapshot.AgreedAt, snapshot.CreatedAt, snapshot.UpdatedAt,
+            agreementAttribution);
         return result.Value ?? throw new InvalidOperationException("The stored plan is invalid.");
     }
 
     private static string Serialize(Plan plan) => JsonSerializer.Serialize(new PlanSnapshot(
         plan.Id, plan.Title, plan.Body, plan.Checklist, plan.Status, plan.Version, plan.Revision,
-        plan.AgreedRevision, plan.AgreedBy, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt));
+        plan.AgreedRevision, plan.AgreedBy, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt,
+        plan.AgreementAttribution is { } attribution
+            ? new AttributionSnapshot(attribution.Kind, attribution.Label)
+            : null));
 
     private sealed record Provenance(string Payload, int Version);
+
+    private sealed record AttributionSnapshot(AttributionKind Kind, string? Label);
 
     private sealed record PlanSnapshot(
         PlanId Id,
@@ -110,5 +121,6 @@ internal sealed class SqlitePlanStore(SqliteTransaction transaction) : IStore<Pl
         WorkActorId? AgreedBy,
         DateTimeOffset? AgreedAt,
         DateTimeOffset CreatedAt,
-        DateTimeOffset? UpdatedAt);
+        DateTimeOffset? UpdatedAt,
+        AttributionSnapshot? AgreementAttribution = null);
 }

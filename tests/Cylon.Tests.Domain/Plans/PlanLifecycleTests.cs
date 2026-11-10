@@ -113,22 +113,29 @@ public class PlanLifecycleTests
         Assert.Equal(PlanStatus.Agreed, plan.Status);
         Assert.Equal(1, plan.AgreedRevision);
         Assert.Null(plan.AgreedBy);
+        Assert.Equal(attribution, plan.AgreementAttribution);
         Assert.Equal(attribution, agreementEvent.Attribution);
         Assert.Null(agreementEvent.ActorId);
         Assert.Null(agreementEvent.AgreedBy);
         Assert.Equal(Context.Now, agreementEvent.OccurredAtUtc);
 
+        plan.SetBody(1, "Changed after agreement", Context with { Now = Context.Now.AddMinutes(1) })
+            .ToValueOrThrow();
+        Assert.Equal(1, plan.AgreedRevision);
+        Assert.Equal(attribution, plan.AgreementAttribution);
+
         var withdrawn = plan.WithdrawAgreement(
-            1, MutationContext.ForCaller(attribution, Context.Now.AddMinutes(1))).ToValueOrThrow();
+            2, MutationContext.ForCaller(attribution, Context.Now.AddMinutes(2))).ToValueOrThrow();
         var withdrawalEvent = Assert.IsType<PlanAgreementWithdrawn>(Assert.Single(withdrawn.Item2));
         Assert.Equal(PlanStatus.Draft, plan.Status);
         Assert.Null(plan.AgreedRevision);
         Assert.Null(plan.AgreedBy);
         Assert.Null(plan.AgreedAt);
+        Assert.Null(plan.AgreementAttribution);
         Assert.Null(withdrawalEvent.PreviousAgreedBy);
         Assert.Equal(attribution, withdrawalEvent.Attribution);
         Assert.Null(withdrawalEvent.ActorId);
-        Assert.Equal(Context.Now.AddMinutes(1), withdrawalEvent.OccurredAtUtc);
+        Assert.Equal(Context.Now.AddMinutes(2), withdrawalEvent.OccurredAtUtc);
         Assert.Equal(2, plan.Version);
     }
 

@@ -29,6 +29,9 @@ sources:
   - id: endpoints
     resource: ../../src/Cylon.Api/Plans/
     title: Plans HTTP endpoints
+  - id: response
+    resource: ../../src/Cylon.Api/Plans/PlanApiResponses.cs
+    title: Plan HTTP response mapping
 ---
 
 # State
@@ -46,7 +49,7 @@ The aggregate copies checklist arrays during hydration and returns defensive cop
 | `Status` | `Draft = 10`, `Agreed = 20`, `Closed = 80`, or `Abandoned = 99`. |
 | `Version` | Nonnegative aggregate version. |
 | `Revision` | Positive content revision. |
-| Agreement fields | Revision and time must appear together; the legacy actor ID is optional. |
+| Agreement fields | Revision and time must appear together; legacy actor ID and caller attribution are optional. |
 | Timestamps | Creation is nondefault; update and agreement times cannot precede creation. |
 
 `Plan.New` validates rehydrated state and does not emit events.[^plan]
@@ -70,14 +73,17 @@ No-op content changes and repeated agreement emit no events.
 | `RemoveChecklistItem` | Removes an existing item. |
 | `ReorderChecklist` | Requires every current item ID exactly once. |
 | `SetChecklistItemChecked` | Checks or unchecks an existing item. |
-| `Agree` | Accepts caller attribution without a `WorkActor`; legacy actor IDs remain optional history. |
-| `WithdrawAgreement` | Requires an agreed plan and accepts caller attribution without a `WorkActor`. |
+| `Agree` | Stores caller attribution without a `WorkActor`; legacy actor IDs remain optional history. |
+| `WithdrawAgreement` | Requires an agreed plan, accepts caller attribution, and clears current agreement attribution. |
 | `Close` / `Abandon` | Accepts either nonterminal status. |
 
-Agreement preserves `AgreedRevision`, `AgreedBy`, and `AgreedAt` during later content edits.
+Agreement preserves `AgreedRevision`, `AgreedBy`, `AgreedAt`, and caller attribution during later content edits.
 Reagreement records the current content revision.
-Withdrawal clears all three current agreement fields.
-Its audit event preserves their former values.
+Withdrawal clears all current agreement fields.
+The withdrawal event preserves the former revision, legacy actor ID, and agreement time.
+The prior agreement event retains its caller attribution in audit history.
+Legacy snapshots without caller attribution remain readable.
+Their read model reports `unknown` legacy attribution without inferring a role or label from `AgreedBy`.
 Closed and abandoned plans reject all mutations.
 
 # Events
@@ -98,14 +104,16 @@ Plan reads use `PlanReadModel` and paged query contracts.
 # Persistence and HTTP
 
 Infrastructure stores plan snapshots in the versioned SQLite `plans` table.
+New snapshots include caller agreement attribution.
+Older snapshots omit that property and retain their agreement IDs, timestamps, versions, and revisions.
+Plan reads expose caller attribution or explicit unknown legacy attribution in `agreementAttribution`.
 The SQLite store checks aggregate version and snapshot payload in the active transaction.
 The schema initializer upgrades prior schema versions without changing existing work item or audit data.
 The HTTP API maps plans under `/api/plans`.
 Existing-plan mutation routes require one quoted positive `If-Match` aggregate version.
 Every existing-plan mutation body must include a positive `expectedRevision`.
-Application handlers still load the configured context actor for agreement and withdrawal.
-The domain also accepts caller-attributed decisions without a `WorkActor`.
-HTTP and persistence adapters have not yet exposed caller-attributed plan decisions.
+Agreement and withdrawal handlers still load configured actors.
+Caller-attributed agreement handling at the HTTP boundary remains pending.
 
 # Work item boundary
 

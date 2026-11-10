@@ -267,7 +267,15 @@ public static class PlanContractMappings
         new(plan.Id.Value, plan.Title, plan.Body,
             plan.Checklist.Select(item => new PlanChecklistItemReadModel(item.Id.Value, item.Text, item.IsChecked)).ToArray(),
             (ContractPlanStatus)plan.Status, plan.Version, plan.Revision, plan.AgreedRevision,
-            plan.AgreedBy?.Value, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt);
+            plan.AgreedBy?.Value, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt,
+            MapAgreementAttribution(plan));
+
+    private static Cylon.Application.Contracts.CallerAttribution? MapAgreementAttribution(Plan plan) =>
+        plan.AgreementAttribution is { } attribution
+            ? ContractMappings.ToContract(attribution)
+            : plan.AgreedRevision.HasValue
+                ? ContractMappings.ToContract(Cylon.Domain.CallerAttribution.UnknownLegacy())
+                : null;
 
     public static DomainPlanStatus ToDomain(this ContractPlanStatus status) => (DomainPlanStatus)status;
 }
