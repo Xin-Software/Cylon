@@ -188,7 +188,7 @@ public sealed class ApiDocumentationTests
                 ("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/abandon", "post", [
                 ("expectedRevision", "integer", true), ("attribution", "object", true)]),
-            ("/api/knowledge/imports", "post", [("confirm", "boolean", false)]),
+            ("/api/knowledge/imports", "post", [("confirm", "boolean", false), ("attribution", "object", true)]),
             ("/api/knowledge/search", "post", [
                 ("text", "string", true), ("mode", "string", false), ("pathPrefix", "string", false),
                 ("conceptType", "string", false), ("lifecycle", "string", false), ("pageSize", "integer", false),
@@ -222,6 +222,23 @@ public sealed class ApiDocumentationTests
             Assert.True(requestBody.GetProperty("required").GetBoolean(), $"{method} {path} must require its JSON body.");
             AssertRequestSchema(root, requestBody.GetProperty("content").GetProperty("application/json")
                 .GetProperty("schema"), properties, $"{method} {path}");
+            if (path == "/api/knowledge/imports" && method == "post")
+            {
+                var importSchema = ResolveSchema(root, requestBody.GetProperty("content")
+                    .GetProperty("application/json").GetProperty("schema"));
+                var attributionSchema = ResolveSchema(root,
+                    importSchema.GetProperty("properties").GetProperty("attribution"));
+                if (attributionSchema.TryGetProperty("oneOf", out var attributionVariants))
+                    attributionSchema = ResolveSchema(root, attributionVariants.EnumerateArray()
+                        .First(variant => variant.TryGetProperty("$ref", out _)));
+                var attributionProperties = attributionSchema.GetProperty("properties");
+                Assert.Contains("kind", attributionSchema.GetProperty("required").EnumerateArray()
+                    .Select(property => property.GetString()));
+                Assert.True(SchemaHasType(root, attributionProperties.GetProperty("kind"), "string"));
+                Assert.True(SchemaHasType(root, attributionProperties.GetProperty("label"), "string"));
+                Assert.DoesNotContain("label", attributionSchema.GetProperty("required").EnumerateArray()
+                    .Select(property => property.GetString()));
+            }
         }
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
             ("pathPrefix", "string", false), ("pageSize", "integer", false), ("continuationToken", "string", false));
