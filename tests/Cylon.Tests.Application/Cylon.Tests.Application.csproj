@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures\LegacyAttribution.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Cylon.Application\Cylon.Application.csproj" />
     <ProjectReference Include="..\..\src\Cylon.Domain\Cylon.Domain.csproj" />
     <ProjectReference Include="..\..\src\Cylon.Infrastructure\Cylon.Infrastructure.csproj" />
