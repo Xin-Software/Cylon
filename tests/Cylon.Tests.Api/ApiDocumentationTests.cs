@@ -72,6 +72,8 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/decomposition", "post", "200"),
             ("/api/work-actors/humans", "post", "201"),
             ("/api/work-actors/{id}", "get", "200"),
+            ("/api/work-actors/browser", "get", "200"),
+            ("/api/work-actors/browser", "put", "200"),
             ("/api/plans", "get", "200"),
             ("/api/plans", "post", "201"),
             ("/api/plans/{id}", "get", "200"),
@@ -131,6 +133,7 @@ public sealed class ApiDocumentationTests
         {
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true)]),
             ("/api/work-actors/humans", "post", [("displayName", "string", true)]),
+            ("/api/work-actors/browser", "put", [("actorId", "string", true)]),
             ("/api/work-items/{id}/ready", "post", []),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true)]),
@@ -198,6 +201,7 @@ public sealed class ApiDocumentationTests
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/work-actors/browser", "put", requiresIfMatch: false);
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
@@ -258,6 +262,8 @@ public sealed class ApiDocumentationTests
     {
         if (path == "/api/work-actors/humans")
             return ["id"];
+        if (path == "/api/work-actors/browser")
+            return ["browserActorId", "effectiveActorId", "restartRequired"];
         if (path == "/api/work-actors/{id}")
             return ["id", "kind", "displayName", "profileId", "isActive", "version"];
         if (path == "/api/work-items")

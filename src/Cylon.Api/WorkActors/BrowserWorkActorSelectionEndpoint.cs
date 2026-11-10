@@ -18,7 +18,9 @@ internal static class BrowserWorkActorSelectionEndpoint
                 GetSelection(context, repositoryConfigPath, actors))
             .WithName("GetBrowserWorkActorSelection")
             .WithSummary("Inspect browser actor selection")
+            .WithDescription("Read the persisted browser selection and the actor effective in this API process.")
             .Produces<BrowserWorkActorSelectionResponse>()
+            .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
         group.MapPut("/browser", (HttpContext context, IUnitOfWork unitOfWork,
                 IStore<WorkActor, WorkActorId> actors, LocalActorIds currentActors) =>
@@ -31,7 +33,8 @@ internal static class BrowserWorkActorSelectionEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
-            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
+            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
+            .DescribeClientHeader();
         return endpoints;
     }
 

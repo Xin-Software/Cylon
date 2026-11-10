@@ -86,6 +86,7 @@ try
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapWorkActorsEndpoints();
+    app.MapBrowserWorkActorSelection(LocalApiConfiguration.GetRepositoryConfigPath(builder.Configuration));
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");
