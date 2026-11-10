@@ -1,5 +1,4 @@
 using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkReviews;
@@ -13,7 +12,6 @@ namespace Cylon.Application.WorkReviews;
 public sealed class RecordSuccessfulWorkReviewHandler(
     IStore<WorkItem, WorkItemId> items,
     IStore<WorkExecution, WorkExecutionId> executions,
-    IStore<WorkActor, WorkActorId> actors,
     IStore<WorkReview, WorkReviewId> reviews,
     IWorkItemHierarchyStore hierarchyStore,
     IEventSink eventSink) : ICommandHandler<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>
@@ -36,9 +34,6 @@ public sealed class RecordSuccessfulWorkReviewHandler(
         var executionResult = await executions.LoadAsync(new WorkExecutionId(command.ExecutionId), cancellationToken);
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkReviewIdResponse>();
-        var actorResult = await actors.LoadAsync(new WorkActorId(command.Context.ActorId), cancellationToken);
-        if (!actorResult.IsSuccessGetValue(out var reviewer))
-            return actorResult.Error.ToFailureResult<WorkReviewIdResponse>();
         var hierarchyResult = await hierarchyStore.LoadAsync(cancellationToken);
         if (!hierarchyResult.IsSuccessGetValue(out var hierarchy))
             return hierarchyResult.Error.ToFailureResult<WorkReviewIdResponse>();
@@ -46,7 +41,7 @@ public sealed class RecordSuccessfulWorkReviewHandler(
             ? null!
             : Array.ConvertAll(command.CriterionResults, static criterion => criterion.ToDomain()!);
         var result = item.ReviewSuccessfulExecution(
-            execution, reviewer, criterionResults, hierarchy, command.Context.ToDomain());
+            execution, criterionResults, hierarchy, command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var reviewed))
             return result.Error.ToFailureResult<WorkReviewIdResponse>();
         var added = reviews.Add(reviewed.Item2);

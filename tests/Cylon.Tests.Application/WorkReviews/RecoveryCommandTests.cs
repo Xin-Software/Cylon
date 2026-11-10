@@ -22,6 +22,9 @@ using ContractRecoveryDecision = Cylon.Application.Contracts.WorkReviews.WorkRec
 using CreateWorkActorCommand = Cylon.Application.Contracts.WorkActors.CreateWorkActorCommand;
 using CreateWorkItemCommand = Cylon.Application.Contracts.WorkItems.CreateWorkItemCommand;
 using DomainMutationContext = Cylon.Domain.MutationContext;
+using ContractAttributionKind = Cylon.Application.Contracts.AttributionKind;
+using ContractAttributionSource = Cylon.Application.Contracts.AttributionSource;
+using ContractCallerAttribution = Cylon.Application.Contracts.CallerAttribution;
 using DomainRecoveryDecision = Cylon.Domain.WorkReviews.WorkRecoveryDecision;
 using DomainWorkExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
 using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpecification;
@@ -54,43 +57,33 @@ public sealed class RecoveryCommandTests : IDisposable
     public void Dispose() => _database.Dispose();
 
     [Theory]
-    [InlineData(DomainWorkExecutionOutcome.Failed, true)]
-    [InlineData(DomainWorkExecutionOutcome.Abandoned, false)]
+    [InlineData(DomainWorkExecutionOutcome.Failed, false)]
+    [InlineData(DomainWorkExecutionOutcome.Abandoned, true)]
     public async Task Recovery_ReopensExactReviewChildrenDependenciesAndAudit_ThenGatesRetry(
-        DomainWorkExecutionOutcome outcome, bool selfReview)
+        DomainWorkExecutionOutcome outcome, bool agentReviewer)
     {
         WorkItemId parentId;
         WorkExecutionId failedExecutionId;
         WorkReviewId reviewId;
-        WorkActorId executorId;
-        WorkActorId reviewerId;
+        ContractAttributionKind reviewerKind;
         WorkItemId[] childIds;
         VerificationCriterion criterion;
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
         {
             var sp = scope.ServiceProvider;
-            var (parent, executor, failedExecution, parentCriterion) = await Seed(sp, outcome);
+            var (parent, _, failedExecution, parentCriterion) = await Seed(sp, outcome);
             parentId = parent;
-            executorId = executor;
             failedExecutionId = failedExecution;
             criterion = parentCriterion;
             var bus = sp.GetRequiredService<ICommandBus>();
-            if (selfReview)
-                reviewerId = executor;
-            else
-            {
-                var reviewer = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
-                    new("Reviewer", null, ContractContext(Provisioning)));
-                Assert.True(reviewer.IsSuccessGetValue(out var reviewerResponse), reviewer.Error?.ToString());
-                reviewerId = new WorkActorId(reviewerResponse.Id);
-            }
-            var context = Provisioning with { ActorId = reviewerId, Now = Provisioning.Now.AddMinutes(1) };
+            reviewerKind = agentReviewer ? ContractAttributionKind.Agent : ContractAttributionKind.Human;
+            var context = Provisioning with { Now = Provisioning.Now.AddMinutes(1) };
             var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
             var references = Children(parent);
             var result = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
                 new(parent.Value, failedExecution.Value, "Exact cause", "Exact recommendation", "Exact reason", true,
-                    ContractChildren(references), ContractContext(context)));
+                    ContractChildren(references), ContractContext(context, reviewerKind, "recovery reviewer")));
             Assert.True(result.IsSuccessGetValue(out var reviewResponse), result.Error?.ToString());
             reviewId = new WorkReviewId(reviewResponse.Id);
             var review = (await sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>().LoadAsync(reviewId)).Value!;
@@ -107,13 +100,18 @@ public sealed class RecoveryCommandTests : IDisposable
             Assert.Equal([reviewId.Value, parent.Value, parent.Value, childIds[0].Value, childIds[1].Value, parent.Value],
                 events.Select(entry => entry.AggregateId));
             Assert.Equal([1, 6, 6, 1, 1, 6], events.Select(entry => entry.AggregateVersion));
-            Assert.All(events, entry => Assert.Equal(context.ActorId, entry.ActorId));
+            Assert.All(events, entry =>
+            {
+                Assert.Null(entry.ActorId);
+                Assert.Equal("recovery reviewer", entry.Attribution.Label);
+                Assert.Equal(reviewerKind, (ContractAttributionKind)entry.Attribution.Kind);
+            });
             Assert.All(events, entry => Assert.Equal(context.Now, entry.OccurredAtUtc));
             using var reviewPayload = JsonDocument.Parse(events[0].SerializedPayload);
             Assert.Equal("Exact cause", reviewPayload.RootElement.GetProperty("Cause").GetString());
             Assert.Equal("Exact recommendation", reviewPayload.RootElement.GetProperty("Recommendation").GetString());
             Assert.Equal("Exact reason", reviewPayload.RootElement.GetProperty("RecoveryReason").GetString());
-            Assert.Equal(selfReview, reviewPayload.RootElement.GetProperty("IsSelfReview").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, reviewPayload.RootElement.GetProperty("IsSelfReview").ValueKind);
             Assert.Equal(2, reviewPayload.RootElement.GetProperty("RecoveryChildIds").GetArrayLength());
             Assert.Equal(childIds[0].Value, reviewPayload.RootElement.GetProperty("RecoveryChildIds")[0].GetProperty("Value").GetGuid());
             using var decompositionPayload = JsonDocument.Parse(events[2].SerializedPayload);
@@ -134,9 +132,11 @@ public sealed class RecoveryCommandTests : IDisposable
         var durableReview = (await reviews.LoadAsync(reviewId)).Value!;
         Assert.Equal(childIds, durableReview.RecoveryChildIds);
         Assert.Equal(failedExecutionId, durableReview.ExecutionId);
-        Assert.Equal(executorId, durableReview.ExecutorId);
-        Assert.Equal(reviewerId, durableReview.ReviewerId);
-        Assert.Equal(selfReview, durableReview.IsSelfReview);
+        Assert.Null(durableReview.LegacyExecutorId);
+        Assert.Null(durableReview.LegacyReviewerId);
+        Assert.Null(durableReview.IsSelfReview);
+        Assert.Equal("recovery reviewer", durableReview.ReviewAttribution!.Label);
+        Assert.Equal((Cylon.Domain.AttributionKind)reviewerKind, durableReview.ReviewAttribution.Kind);
         Assert.Equal(outcome, durableReview.ExecutionOutcome);
         Assert.Equal(DomainRecoveryDecision.Decompose, durableReview.RecoveryDecision);
         Assert.Equal("Exact cause", durableReview.Cause);
@@ -153,7 +153,7 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(6, parentAfter.Version);
         Assert.Equal([childIds[0]], (await items.LoadAsync(childIds[1])).Value!.Dependencies);
         Assert.Equal(parentId, (await items.LoadAsync(childIds[0])).Value!.ParentId);
-        var retryContext = Provisioning with { ActorId = executorId, Now = Provisioning.Now.AddMinutes(2) };
+        var retryContext = Provisioning with { Now = Provisioning.Now.AddMinutes(2) };
         var commandBus = services.GetRequiredService<ICommandBus>();
         var audit = services.GetRequiredService<IAuditLog>();
         var beforeRetry = await audit.ReadAllAsync();
@@ -365,12 +365,10 @@ public sealed class RecoveryCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("unknown-reviewer")]
-    [InlineData("inactive-reviewer")]
     [InlineData("wrong-item")]
     [InlineData("wrong-execution")]
     [InlineData("succeeded")]
-    public async Task Recovery_UsesExactCurrentExecutionAndAuthoritativeActiveReviewer(string invalid)
+    public async Task Recovery_UsesExactCurrentExecutionWithoutReviewerIdentityChecks(string invalid)
     {
         using var provider = Provider();
         using var scope = provider.CreateScope();
@@ -378,19 +376,7 @@ public sealed class RecoveryCommandTests : IDisposable
         var (parent, actor, execution, _) = await Seed(sp,
             invalid == "succeeded" ? DomainWorkExecutionOutcome.Succeeded : DomainWorkExecutionOutcome.Abandoned);
         var context = Provisioning with { ActorId = actor };
-        if (invalid == "unknown-reviewer")
-            context = Provisioning;
-        else if (invalid == "inactive-reviewer")
-        {
-            var actors = sp.GetRequiredService<IStore<WorkActor, WorkActorId>>();
-            Assert.True((await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(async ct =>
-            {
-                var loaded = (await actors.LoadAsync(actor, ct)).Value!;
-                Assert.True(loaded.Deactivate(context).IsSuccess);
-                return await actors.SaveAsync(loaded, ct);
-            })).IsSuccess);
-        }
-        else if (invalid == "wrong-item")
+        if (invalid == "wrong-item")
         {
             var other = await sp.GetRequiredService<ICommandBus>().SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
                 new("Other", "Description", DomainWorkItemKind.General.ToContract(), ContractContext(context)));
@@ -556,10 +542,6 @@ public sealed class RecoveryCommandTests : IDisposable
         services.AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly);
         services.AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddSqlitePersistence(_database.Path);
-        services.AddScoped<ICommandHandler<StartWorkExecutionCommand, WorkExecutionIdResponse>,
-            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
-        services.AddScoped<ICommandHandler<CompleteWorkExecutionCommand, WorkExecutionIdResponse>,
-            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
         configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
@@ -579,7 +561,7 @@ public sealed class RecoveryCommandTests : IDisposable
     {
         var bus = sp.GetRequiredService<ICommandBus>();
         var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
-            new("Executor", null, ContractContext(Provisioning)));
+            new("Executor", null, new(Provisioning.ActorId.Value, Provisioning.Now)));
         Assert.True(actor.IsSuccessGetValue(out var actorResponse), actor.Error?.ToString());
         var actorId = new WorkActorId(actorResponse.Id);
         var context = Provisioning with { ActorId = actorId };
@@ -620,7 +602,12 @@ public sealed class RecoveryCommandTests : IDisposable
     }
 
     private static ContractMutationContext ContractContext(DomainMutationContext context) =>
-        new(context.ActorId.Value, context.Now);
+        ContractContext(context, ContractAttributionKind.Human, "review operator");
+
+    private static ContractMutationContext ContractContext(
+        DomainMutationContext context, ContractAttributionKind kind, string label) =>
+        ContractMutationContext.ForCaller(
+            new ContractCallerAttribution(kind, label, ContractAttributionSource.Caller), context.Now);
 
     private static ContractVerificationCriterion ContractCriterion(VerificationCriterion criterion) =>
         new()

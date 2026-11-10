@@ -8,7 +8,7 @@ using Xin.Libs.Results;
 
 namespace Cylon.Tests.Application.WorkExecutions;
 
-// Review migration is separate. Its existing tests still need historical executor snapshots.
+// Schema-upgrade coverage uses this fixture to create pre-migration execution snapshots.
 internal sealed class LegacyReviewExecutionFixture(
     IStore<WorkItem, WorkItemId> items,
     IStore<WorkActor, WorkActorId> actors,

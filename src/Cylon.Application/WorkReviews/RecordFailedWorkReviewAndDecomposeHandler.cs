@@ -1,5 +1,4 @@
 using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkReviews;
@@ -14,7 +13,6 @@ namespace Cylon.Application.WorkReviews;
 public sealed class RecordFailedWorkReviewAndDecomposeHandler(
     IStore<WorkItem, WorkItemId> items,
     IStore<WorkExecution, WorkExecutionId> executions,
-    IStore<WorkActor, WorkActorId> actors,
     IStore<WorkReview, WorkReviewId> reviews,
     IWorkItemHierarchyStore hierarchyStore,
     IEventSink eventSink) : ICommandHandler<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>
@@ -43,9 +41,6 @@ public sealed class RecordFailedWorkReviewAndDecomposeHandler(
         var executionResult = await executions.LoadAsync(new WorkExecutionId(command.ExecutionId), cancellationToken);
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkReviewIdResponse>();
-        var actorResult = await actors.LoadAsync(new WorkActorId(command.Context.ActorId), cancellationToken);
-        if (!actorResult.IsSuccessGetValue(out var reviewer))
-            return actorResult.Error.ToFailureResult<WorkReviewIdResponse>();
         var hierarchyResult = await hierarchyStore.LoadAsync(cancellationToken);
         if (!hierarchyResult.IsSuccessGetValue(out var hierarchy))
             return hierarchyResult.Error.ToFailureResult<WorkReviewIdResponse>();
@@ -59,7 +54,7 @@ public sealed class RecordFailedWorkReviewAndDecomposeHandler(
             ParentId = Resolve(child.ParentId),
             Dependencies = child.Dependencies.Select(Resolve).ToArray()
         }).ToArray();
-        var result = item.ReviewFailedExecutionAndDecompose(execution, reviewer, command.Cause,
+        var result = item.ReviewFailedExecutionAndDecompose(execution, command.Cause,
             command.Recommendation, command.RecoveryReason, command.ResolutionIsClear, children,
             hierarchy, command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var recovered))

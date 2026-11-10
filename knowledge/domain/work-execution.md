@@ -115,9 +115,10 @@ They share the same lifecycle and dependency implementation with caller operatio
 Execution application handlers now use caller operations without actor or profile stores.
 SQLite execution storage now persists caller start and completion claims.
 Caller-only attempts leave legacy executor fields null.
-Review consumers and HTTP execution routes still require later migrations.
+HTTP review and execution routes still require later migrations.
 Legacy HTTP contexts receive validation failures from the migrated execution handlers.
-The application review tests use explicit historical execution fixtures until review migration.
+Application review command tests use production actor-free execution handlers.
+The schema-upgrade test keeps a legacy execution fixture for compatibility coverage.
 
 # Atomicity and versions
 
