@@ -42,7 +42,7 @@ Source-code references point to repository files, not stored source copies.
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/documents?pageSize=50"
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/search" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"text":"validation","mode":"keyword","pageSize":10}'
 ```
 
@@ -72,7 +72,7 @@ Query source impact when a source changes:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/relationships/source-impact" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"sourceReference":"source:src/Validator.cs","maxDepth":1}'
 ```
 

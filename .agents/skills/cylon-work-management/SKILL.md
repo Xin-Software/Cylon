@@ -44,7 +44,7 @@ Create one item:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/work-items" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
   -d '{"title":"Validate input","description":"Reject invalid input within the agreed plan scope.","kind":"implementation"}'
 ```
 
@@ -66,7 +66,7 @@ Replace the example GUID before real use:
 ```sh
 curl -i --silent --show-error -X PUT \
   "$CYLON_URL/api/work-items/$ITEM_ID/verification-criteria" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
   -H "If-Match: $ITEM_ETAG" \
   -d '{"verificationCriteria":[{"id":"a16713e1-96aa-49c3-9027-2d21cc9ea844","description":"Invalid input fails the validation test.","verificationMethod":"automated","verificationHint":"Run the focused validation test."}]}'
 ```
@@ -77,7 +77,7 @@ Replace `ITEM_ETAG` with the new quoted ETag before readiness:
 
 ```sh
 curl -i --silent --show-error -X POST "$CYLON_URL/api/work-items/$ITEM_ID/ready" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
   -H "If-Match: $ITEM_ETAG" -d '{}'
 ```
 

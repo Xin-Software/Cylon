@@ -3,8 +3,13 @@
 The local API exposes the SQLite knowledge corpus at `/api/knowledge`.
 The canonical OpenAPI document is available at `/openapi/v1.json`.
 It describes operation purpose, request and response schemas, query parameters, and ProblemDetails errors.
-Every POST or PUT request must include JSON content and `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-For audited writes, this header selects a configured actor; it does not authenticate the caller.
+Every unsafe `/api` request must include exactly one `Origin` header that matches the API scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
+Send JSON content on every POST, PUT, PATCH, or DELETE request.
+The audited import and concept writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+This legacy label selects a configured audit actor; it does not authenticate the caller.
+Query-only POST requests do not require `X-Cylon-Client`.
 
 ## Import and read
 
@@ -32,6 +37,8 @@ Pass `continuationToken` to read the next range from the same revision.
 `POST /api/knowledge/search` accepts a `SearchKnowledgeQuery` JSON body.
 The import endpoint requires a JSON object with an optional `confirm` field.
 The current import handler does not use the `confirm` value.
+Send the matching API `Origin` on the search and relationship POST requests.
+These query-only POST requests do not require the legacy client label.
 `literal` mode searches exact text without embedding inference.
 `keyword` mode uses SQLite FTS5 and BM25 without embedding inference.
 `semantic` and `hybrid` modes use the configured local embedding model.

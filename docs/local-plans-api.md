@@ -45,7 +45,12 @@ Every existing-plan mutation requires a positive expected content revision.
 
 ## Preconditions and actor rules
 
-Every mutation requires `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+Every unsafe `/api` request requires exactly one `Origin` header that matches the API scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin values return `400 cross_origin_request`.
+Every audited plan write temporarily requires `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
+The server rejects a missing or unsupported label instead of defaulting to agent.
+The label selects a legacy audit actor and does not authenticate the caller.
 Every existing-plan mutation also requires one quoted positive 32-bit integer in `If-Match`.
 Use the version from the detail response `ETag`.
 The server checks the version inside the SQLite transaction.
@@ -54,6 +59,7 @@ The domain checks the expected content revision before it changes plan content.
 
 Agreement and withdrawal use the configured actor for the request.
 The request body cannot select an actor or a mutation time.
+The actor lookup is legacy downstream behavior and remains until later attribution handlers replace it.
 The configured actor record must exist and must be an active Human.
 Its ID must match the server-created mutation context.
 Use `GET /api/work-actors/browser` to inspect the browser selection.

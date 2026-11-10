@@ -45,6 +45,8 @@ The local API exposes the supported lifecycle operations.
 Read the current item before every mutation.
 Send its quoted version in `If-Match`.
 The API checks that version again inside the transaction.
+Every unsafe `/api` request also requires exactly one Origin matching the API scheme, host, and effective port.
+The audited lifecycle writes temporarily require the valid legacy `X-Cylon-Client` label.
 
 | Action | Route |
 |---|---|
@@ -63,7 +65,8 @@ Successful review reaches `Done` only after all criteria pass and every child br
 Failed or abandoned review supports retry, unresolved blocking, safe cancellation, or atomic decomposition.
 The API does not provide an execution provider or autonomous worker.
 
-Mutations use the selected actor for `X-Cylon-Client`.
+Audited HTTP writes use the configured actor selected by `X-Cylon-Client`.
+The label remains a temporary requirement for audited handlers.
 The browser selection must identify an active Human.
 The selected actor must be active to start work.
 Only the owning executor can complete an attempt.
