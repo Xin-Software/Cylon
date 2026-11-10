@@ -1,3 +1,4 @@
+using Cylon.Application.WorkItems;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
@@ -20,11 +21,17 @@ public sealed class RecordFailedWorkReviewHandler(
         RecordFailedWorkReviewCommand command, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var versionError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion);
+        if (versionError is not null)
+            return versionError.ToFailureResult<WorkReviewIdResponse>();
         if (command.Context is null)
             return Error.Validation("A mutation context is required.").ToFailureResult<WorkReviewIdResponse>();
         var itemResult = await items.LoadAsync(new WorkItemId(command.WorkItemId), cancellationToken);
         if (!itemResult.IsSuccessGetValue(out var item))
             return itemResult.Error.ToFailureResult<WorkReviewIdResponse>();
+        var concurrencyError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion, item.Version);
+        if (concurrencyError is not null)
+            return concurrencyError.ToFailureResult<WorkReviewIdResponse>();
         var executionResult = await executions.LoadAsync(new WorkExecutionId(command.ExecutionId), cancellationToken);
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkReviewIdResponse>();

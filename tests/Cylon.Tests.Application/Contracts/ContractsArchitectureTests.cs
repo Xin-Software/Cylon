@@ -61,11 +61,13 @@ public sealed class ContractsArchitectureTests
         Type[] messages =
         [
             typeof(CreateWorkItemCommand), typeof(CancelWorkItemCommand), typeof(MarkWorkItemReadyCommand),
+            typeof(BlockWorkItemCommand), typeof(UnblockWorkItemCommand),
             typeof(SetWorkItemDependenciesCommand), typeof(SetWorkItemVerificationCriteriaCommand),
             typeof(DecomposeWorkItemCommand), typeof(GetWorkItemQuery), typeof(ListWorkItemsQuery),
             typeof(CreateWorkActorCommand), typeof(CreateAgentProfileCommand),
             typeof(GetWorkActorQuery), typeof(EnsureDefaultHumanCommand),
             typeof(StartWorkExecutionCommand), typeof(CompleteWorkExecutionCommand),
+            typeof(GetWorkExecutionHistoryQuery), typeof(GetWorkReviewHistoryQuery),
             typeof(RecordSuccessfulWorkReviewCommand), typeof(RecordFailedWorkReviewCommand),
             typeof(RecordFailedWorkReviewAndDecomposeCommand),
             typeof(ImportKnowledgeCommand), typeof(GetKnowledgeDocumentQuery),
@@ -89,7 +91,9 @@ public sealed class ContractsArchitectureTests
             Assert.Same(Contracts, message.Assembly);
             var response = Assert.Single(message.GetInterfaces(), IsMessageInterface).GetGenericArguments()[0];
             AssertPermitted(response);
-            Assert.Same(Contracts, response.IsGenericType ? response.GetGenericArguments()[0].Assembly : response.Assembly);
+            var responseValue = response.HasElementType ? response.GetElementType()!
+                : response.IsGenericType ? response.GetGenericArguments()[0] : response;
+            Assert.Same(Contracts, responseValue.Assembly);
         }
         Assert.DoesNotContain(typeof(CreateWorkItemHandler).Assembly.GetExportedTypes(), IsMessage);
     }

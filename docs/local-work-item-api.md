@@ -120,10 +120,19 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 | `GET /api/work-items/{id}` | Read one item. | 200 with the item and a quoted version `ETag`. |
 | `GET /api/work-items` | Read a page of items. | 200 with `page`, `pageSize`, `totalCount`, `unfilteredTotalCount`, `totalPages`, and `items`. |
 | `POST /api/work-items/{id}/ready` | Mark an item ready. | 200, `{ "id": "..." }`. |
-| `POST /api/work-items/{id}/cancel` | Cancel an item. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/block` | Block an eligible item with a reason. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/unblock` | Return a blocked item to ready. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/cancel` | Safely cancel an item. | 200, `{ "id": "..." }`. |
 | `PUT /api/work-items/{id}/dependencies` | Replace dependencies. | 200, `{ "id": "..." }`. |
 | `PUT /api/work-items/{id}/verification-criteria` | Replace verification criteria. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/decomposition` | Create child items. | 200, `{ "ids": ["..."] }`. |
+| `POST /api/work-items/{id}/executions` | Start an attempt. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/executions/{executionId}/complete` | Record an attempt outcome. | 200, `{ "id": "..." }`. |
+| `GET /api/work-items/{id}/executions` | Read execution history. | 200 with an `items` array. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/success` | Record criterion results. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/failure` | Choose retry, unresolved, or cancel recovery. | 200, `{ "id": "..." }`. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/decompose` | Review failure and create recovery children atomically. | 200, `{ "id": "..." }`. |
+| `GET /api/work-items/{id}/reviews` | Read immutable review history. | 200 with an `items` array. |
 
 List queries accept `page`, `pageSize`, `status`, `kind`, and `parentId`.
 `page` defaults to 1.
@@ -133,7 +142,7 @@ The list order uses creation time descending, then ID descending.
 Filters use enum names such as `status=backlog` and `kind=general`.
 
 The create request uses `title`, `description`, and `kind`.
-The cancel request uses `reason`.
+The cancel and block requests use a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.
 The criteria request uses `verificationCriteria`, an array of objects with `id`, `description`, `verificationMethod`, and optional `verificationHint`.
 The decomposition request uses a `children` array.
@@ -142,6 +151,109 @@ The server replaces each temporary child reference with a new item ID.
 Child parent and dependency references can point to the parent item or another child reference.
 
 The ready route accepts an empty JSON object.
+
+## Execution and review
+
+Start an attempt only when the item is `Ready` or `Rejected`.
+Every declared dependency must be `Done`.
+The configured actor must be active and must match the mutation context.
+An agent start must include the provider and model that the attempt will use.
+A Human start must omit both values.
+The API records an attempt; it does not run an execution provider or worker.
+
+Complete an attempt with `outcome` set to `succeeded`, `failed`, or `abandoned`.
+Include a nonblank `summary`.
+The owning executor must complete the attempt.
+All outcomes move the item to `AwaitingReview`.
+The item retains its current execution ID until a review succeeds.
+Do not retry an attempt after an uncertain response.
+Read the item and execution history before deciding whether to repeat an operation.
+
+Successful review uses `criterionResults`, with one `{ "criterionId": "...", "passed": true }` entry per current criterion.
+The review stores immutable copies of criterion text, method, and hints.
+All passing results move the item to `Done` only when every child branch is closed.
+Any failed result moves the item to `Rejected`.
+An open child prevents approval and preserves the pending review.
+
+Failure review requires `recoveryDecision`, `cause`, and `recommendation`.
+`retry` returns the item to `Ready`.
+`unresolved` blocks the item and requires `recoveryReason`.
+`cancel` cancels the item and requires `recoveryReason`.
+`decompose` uses the separate `review/decompose` endpoint.
+That endpoint requires a clear resolution, a recovery reason, and complete child specifications.
+It creates the review, recovery children, prerequisite links, and audit events in one transaction.
+Every recovery child must become `Done` before the parent can start again.
+Cancelled prerequisites do not satisfy this rule.
+
+Start and review require an active actor selected by `X-Cylon-Client`.
+Completion requires the recorded executor, even if that executor has since become inactive.
+The `browser` client label uses the selected browser actor.
+The `agent` client label uses the configured agent actor.
+The browser selection must identify an active Human.
+The owning executor can review their own attempt.
+Client labels and actor IDs do not authenticate a caller.
+Use the existing actor selection API to change the browser actor.
+
+History responses contain an `items` array.
+Execution entries include actor, attempt, provider/model, start/completion time, outcome, and summary.
+Review entries include the reviewer, verdict, criterion snapshots, recovery details, and recovery child IDs.
+An unknown item returns 404.
+
+Successful review request:
+
+```json
+{
+  "criterionResults": [
+    { "criterionId": "11111111-1111-4111-8111-111111111111", "passed": true }
+  ]
+}
+```
+
+Replace the example criterion ID with the current item's criterion ID.
+Send an empty array when the item has no criteria.
+
+Failure review request:
+
+```json
+{
+  "recoveryDecision": "unresolved",
+  "cause": "The required service is unavailable",
+  "recommendation": "Restore the service before another attempt",
+  "recoveryReason": "External input is missing"
+}
+```
+
+Recovery decomposition request:
+
+```json
+{
+  "cause": "The test found a defect",
+  "recommendation": "Correct the defect before retrying",
+  "recoveryReason": "The correction has a clear scope",
+  "resolutionIsClear": true,
+  "children": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "parentId": "33333333-3333-4333-8333-333333333333",
+      "title": "Correct the defect",
+      "description": "Implement the identified correction",
+      "kind": "implementation",
+      "dependencies": [],
+      "verificationCriteria": []
+    }
+  ]
+}
+```
+
+Replace `parentId` with the reviewed item ID.
+Recovery children must be direct children of that item.
+Each `id` is a unique client reference, not a persisted child ID.
+The application assigns persisted IDs and remaps child references.
+Read `recoveryChildIds` from the saved review to identify the resulting children.
+The recovery endpoint uses `id`, unlike normal decomposition's `referenceId`.
+
+The Work Items panel exposes these lifecycle actions and history.
+See [Work item lifecycle](work-item-lifecycle.md#work-items-ui) for controls and reconciliation rules.
 
 Example create request:
 
@@ -177,6 +289,7 @@ Therefore, a successful mutation returns an identifier without a new `ETag`.
 | Invalid input or domain validation | 400 | `invalid_request` |
 | Business rule violation | 409 | `business_rule_violation` |
 | Missing item or route | 404 | `not_found` |
+| Missing configured execution or review actor | 404 | `configured_actor_missing` |
 | Unsupported request content type | 415 | `json_required` |
 | Unexpected server error | 500 | `internal_error` |
 

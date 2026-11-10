@@ -7,7 +7,7 @@
     <div class="panel-close">
         <MudIconButton Icon="@Icons.Material.Outlined.Close" aria-label="Close work item details" OnClick="CloseAsync" />
     </div>
-    <WorkItemDetails Item="@Item" />
+    <WorkItemLifecycle Item="@Item" OnChanged="@OnChanged" />
 </dialog>
 
 @code {
@@ -16,6 +16,9 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
 
     private ElementReference _dialog;
     private IJSObjectReference? _module;

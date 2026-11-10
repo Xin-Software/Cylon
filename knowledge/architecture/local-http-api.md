@@ -31,6 +31,12 @@ sources:
   - id: work-actor-routes
     resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
     title: Work actor provisioning and reads
+  - id: execution-routes
+    resource: ../../src/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.cs
+    title: Execution start, completion, and history endpoints
+  - id: review-routes
+    resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
+    title: Review, recovery, and history endpoints
   - id: actor-selection-route
     resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
     title: Browser actor selection
@@ -50,7 +56,8 @@ sources:
 `Cylon.Api` registers command and query handlers from `Cylon.Application`.
 It registers SQLite persistence and audit event handling.
 The API maps the work item, knowledge, plan, and work actor features explicitly.
-Each route has a separate endpoint file.
+Work item intent routes have separate endpoint files.
+Execution and review routes have feature registration files.
 OpenAPI metadata describes each business operation's purpose, inputs, success response, and relevant ProblemDetails errors.
 The document excludes the optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
 This exclusion changes documentation only; it does not change route availability or behavior.
@@ -108,6 +115,14 @@ The CLI passes the main checkout's config path, so linked worktrees share the se
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.
 The command handler checks the version inside the transaction.
+
+Execution routes expose start, completion, and ordered attempt history under `/api/work-items/{id}/executions`.
+Review routes expose success, failure, and atomic decomposition under each execution's `/review` route.
+`GET /api/work-items/{id}/reviews` returns immutable criterion and recovery snapshots.
+All lifecycle mutations require the current item's quoted ETag.
+The application preserves actor, dependency, hierarchy, and pending-review domain checks.
+Item, execution, review, recovery children, and audit changes share the existing SQLite transaction.
+The API adds no provider or autonomous worker.
 
 Plan routes use `/api/plans`.
 They support creation, detail reads, filtered paged reads, title and body changes, checklist changes, agreement, withdrawal, closure, and abandonment.

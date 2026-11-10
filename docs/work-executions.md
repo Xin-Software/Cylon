@@ -123,7 +123,7 @@ An existing profile creates an agent actor.
 Both commands persist their aggregate and factory event within one transaction.
 The host must restrict provisioning and supply an authenticated mutation actor.
 Loading an actor by ID does not authenticate a caller.
-This integration does not expose HTTP endpoints or implement authentication.
+The HTTP lifecycle routes do not implement authentication.
 
 `AddSqlitePersistence` registers `IStore` instances for executions, items, actors, profiles, and immutable reviews.
 The stores validate hydration, loaded-instance provenance, identity, and version.
@@ -220,7 +220,8 @@ For a failed or abandoned execution, `ReviewFailedExecution` requires a cause, r
 `Retry` moves the item to `Ready`.
 `Unresolved` moves it to `Blocked` and requires a reason.
 `Cancel` moves it to `Cancelled` and requires a reason.
-`Decompose` fails until one atomic operation can create recovery children and prerequisite links.
+`Decompose` uses `ReviewFailedExecutionAndDecompose` to create recovery children and prerequisite links atomically.
+The ordinary failure review rejects this decision.
 Failure reviews cannot move an item to `Done`.
 All item content changes and normal decomposition reject active executions and pending reviews.
 
@@ -230,3 +231,23 @@ They clear `CurrentExecutionId` only after a valid review is prepared.
 They emit `WorkReviewRecorded` and `WorkItemReviewRecorded`.
 Criterion edits fail during execution and pending review.
 Storage must enforce one review per execution and compare-and-swap the pending item state in the same transaction.
+
+## HTTP lifecycle routes
+
+The local API exposes start, completion, review, recovery, and history routes.
+Every existing-item mutation requires the item's current quoted version in `If-Match`.
+Start accepts optional `provider` and `model` fields for an agent attempt.
+Human attempts require both values to be null.
+Completion accepts `outcome` and a nonblank `summary`.
+Successful review accepts `criterionResults`.
+Failure review accepts `recoveryDecision`, `cause`, `recommendation`, and an optional `recoveryReason`.
+Use the separate recovery endpoint for `Decompose`.
+The recovery endpoint creates the review, children, prerequisite links, and events atomically.
+
+`GET /api/work-items/{id}/executions` returns the ordered attempt history.
+`GET /api/work-items/{id}/reviews` returns reviews with immutable criterion and recovery snapshots.
+History reads return 404 when the work item does not exist.
+All lifecycle writes use the command bus and SQLite unit of work.
+Stale item versions return 412.
+Validation errors return 400, and business-rule conflicts return 409.
+See [Local work item HTTP API](local-work-item-api.md) for request examples and actor requirements.

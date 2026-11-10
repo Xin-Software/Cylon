@@ -66,6 +66,15 @@ public sealed class ApiDocumentationTests
             ("/api/work-items", "post", "201"),
             ("/api/work-items/{id}", "get", "200"),
             ("/api/work-items/{id}/ready", "post", "200"),
+            ("/api/work-items/{id}/block", "post", "200"),
+            ("/api/work-items/{id}/unblock", "post", "200"),
+            ("/api/work-items/{id}/executions", "get", "200"),
+            ("/api/work-items/{id}/executions", "post", "200"),
+            ("/api/work-items/{id}/executions/{executionId}/complete", "post", "200"),
+            ("/api/work-items/{id}/executions/{executionId}/review/success", "post", "200"),
+            ("/api/work-items/{id}/executions/{executionId}/review/failure", "post", "200"),
+            ("/api/work-items/{id}/executions/{executionId}/review/decompose", "post", "200"),
+            ("/api/work-items/{id}/reviews", "get", "200"),
             ("/api/work-items/{id}/cancel", "post", "200"),
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
@@ -205,6 +214,13 @@ public sealed class ApiDocumentationTests
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
+            ("/api/work-items/{id}/block", "post"),
+            ("/api/work-items/{id}/unblock", "post"),
+            ("/api/work-items/{id}/executions", "post"),
+            ("/api/work-items/{id}/executions/{executionId}/complete", "post"),
+            ("/api/work-items/{id}/executions/{executionId}/review/success", "post"),
+            ("/api/work-items/{id}/executions/{executionId}/review/failure", "post"),
+            ("/api/work-items/{id}/executions/{executionId}/review/decompose", "post"),
             ("/api/work-items/{id}/cancel", "post"),
             ("/api/work-items/{id}/dependencies", "put"),
             ("/api/work-items/{id}/verification-criteria", "put"),
@@ -275,6 +291,8 @@ public sealed class ApiDocumentationTests
                 "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount"];
         if (path == "/api/work-items/{id}/decomposition")
             return ["ids"];
+        if (method == "get" && path is "/api/work-items/{id}/executions" or "/api/work-items/{id}/reviews")
+            return ["items"];
         if (path.StartsWith("/api/work-items/", StringComparison.Ordinal))
             return ["id"];
         if (path == "/api/plans")

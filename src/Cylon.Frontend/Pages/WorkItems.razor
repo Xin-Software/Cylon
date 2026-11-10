@@ -86,7 +86,7 @@
 
 @if (_items.FirstOrDefault(item => item.Id == _selectedItemId) is { } selected)
 {
-    <WorkItemPanel @key="selected.Id" Item="selected" OnClose="CloseDetails" />
+    <WorkItemPanel @key="selected.Id" Item="selected" OnClose="CloseDetails" OnChanged="LoadAsync" />
 }
 
 @code {

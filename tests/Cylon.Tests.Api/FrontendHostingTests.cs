@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 
 namespace Cylon.Tests.Api;
 
@@ -84,5 +85,23 @@ public sealed class FrontendHostingTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.StartsWith("text/javascript", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task LifecyclePanelModule_ResolvesItsFingerprintedImport()
+    {
+        using var factory = new ApiFactory(environment: "Production");
+        using var client = factory.CreateClient();
+        var html = await client.GetStringAsync("/");
+        var importMap = Regex.Match(html, """<script type="importmap">(?<json>.*?)</script>""",
+            RegexOptions.Singleline).Groups["json"].Value;
+        using var json = JsonDocument.Parse(importMap);
+        var module = json.RootElement.GetProperty("imports").EnumerateObject()
+            .Single(import => import.Name.EndsWith("/js/workItemPanel.js", StringComparison.Ordinal));
+
+        using var response = await client.GetAsync(module.Value.GetString());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("dialog.showModal()", await response.Content.ReadAsStringAsync());
     }
 }

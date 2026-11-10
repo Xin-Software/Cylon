@@ -79,6 +79,8 @@ try
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
     app.UseBlazorFrameworkFiles();
     app.UseStaticFiles();
+    app.UseRouting();
+    app.MapStaticAssets();
     app.MapOpenApi();
     app.MapOpenApi("/openapi");
     app.MapScalarApiReference();

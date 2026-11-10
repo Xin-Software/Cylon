@@ -26,6 +26,12 @@ sources:
   - id: integration
     resource: ../../tests/Cylon.Tests.Application/WorkExecutions/ExecutionCommandTests.cs
     title: ExecutionCommandTests.cs
+  - id: contracts
+    resource: ../../src/Cylon.Application.Contracts/WorkExecutions/WorkExecutionContracts.cs
+    title: Execution commands and history contracts
+  - id: history
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkExecutionReader.cs
+    title: Ordered persisted execution history
 ---
 
 # State
@@ -122,6 +128,9 @@ See [execution documentation](../../docs/work-executions.md) and [item lifecycle
 `StartWorkExecutionCommand` accepts an item ID, explicit provider and model, and a mutation context.[^integration]
 `CompleteWorkExecutionCommand` accepts item and execution IDs, outcome, summary, and mutation context.
 Both handlers load the authoritative actor instead of accepting caller-supplied actor flags.
+Both commands accept an optional expected item version.
+HTTP callers must supply that version through `If-Match`.
+Handlers check it before domain mutation within the transaction.
 Start loads every declared dependency and requires an active actor.
 Completion preserves the domain rule that a deactivated owner can settle an existing attempt.
 The host must authenticate the context actor; an actor ID alone provides no authentication.
@@ -135,7 +144,8 @@ Completed rows reject updates, and all execution rows reject deletes or replacem
 Actor and profile provisioning commands publish factory events within the same transaction.
 Start and completion publish execution and item events within that transaction.
 Direct store writes do not create audit records automatically.
-Review storage remains outside this integration.
+Review commands use the same transaction boundary and preserve immutable review records.
+Execution history returns persisted attempts ordered by attempt number.
 
 [^exec]: WorkExecution.cs
 [^operations]: WorkExecutionOperations.cs

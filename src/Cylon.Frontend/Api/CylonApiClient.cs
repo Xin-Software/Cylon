@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Application.Contracts.Knowledge;
 
 namespace Cylon.Frontend.Api;
@@ -60,6 +62,47 @@ public sealed class CylonApiClient(HttpClient httpClient)
         Guid id,
         CancellationToken cancellationToken = default) =>
         GetVersionedAsync<WorkItemReadModel>($"api/work-items/{id:D}", cancellationToken);
+
+    public Task<ApiHistory<WorkExecutionReadModel>> GetWorkExecutionsAsync(
+        Guid id, CancellationToken cancellationToken = default) =>
+        GetAsync<ApiHistory<WorkExecutionReadModel>>($"api/work-items/{id:D}/executions", cancellationToken);
+
+    public Task<ApiHistory<WorkReviewReadModel>> GetWorkReviewsAsync(
+        Guid id, CancellationToken cancellationToken = default) =>
+        GetAsync<ApiHistory<WorkReviewReadModel>>($"api/work-items/{id:D}/reviews", cancellationToken);
+
+    public Task MarkWorkItemReadyAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/ready", new { }, etag, cancellationToken);
+
+    public Task UnblockWorkItemAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/unblock", new { }, etag, cancellationToken);
+
+    public Task CancelWorkItemAsync(Guid id, string reason, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/cancel", new { reason }, etag, cancellationToken);
+
+    public Task StartWorkExecutionAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions", new { }, etag, cancellationToken);
+
+    public Task CompleteWorkExecutionAsync(Guid id, Guid executionId, WorkExecutionOutcome outcome,
+        string summary, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/complete",
+            new { outcome, summary }, etag, cancellationToken);
+
+    public Task ReviewSuccessfulExecutionAsync(Guid id, Guid executionId, WorkReviewCriterionInput[] criterionResults,
+        string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/success",
+            new { criterionResults }, etag, cancellationToken);
+
+    public Task ReviewFailedExecutionAsync(Guid id, Guid executionId, WorkRecoveryDecision recoveryDecision,
+        string cause, string recommendation, string? recoveryReason, string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/failure",
+            new { recoveryDecision, cause, recommendation, recoveryReason }, etag, cancellationToken);
+
+    public Task ReviewFailedExecutionAndDecomposeAsync(Guid id, Guid executionId, string cause, string recommendation,
+        string recoveryReason, bool resolutionIsClear, WorkItemChildSpecification[] children,
+        string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/decompose",
+            new { cause, recommendation, recoveryReason, resolutionIsClear, children }, etag, cancellationToken);
 
     public Task<KnowledgeDocumentPage> ListKnowledgeAsync(
         string? continuationToken = null, CancellationToken cancellationToken = default) =>
@@ -202,6 +245,8 @@ public sealed record ApiPage<T>(
     int? UnfilteredTotalCount = null);
 
 public sealed record Versioned<T>(T Value, string ETag);
+
+public sealed record ApiHistory<T>(IReadOnlyList<T> Items);
 
 public sealed class CylonApiException(
     HttpStatusCode statusCode,

@@ -7,6 +7,12 @@ sources:
   - id: frontend-project
     resource: ../../src/Cylon.Frontend/Cylon.Frontend.csproj
     title: Cylon.Frontend project
+  - id: api-host
+    resource: ../../src/Cylon.Api/Program.cs
+    title: Static asset endpoint and middleware order
+  - id: api-settings
+    resource: ../../src/Cylon.Api/appsettings.json
+    title: Static asset fallback configuration
   - id: frontend-api
     resource: ../../src/Cylon.Frontend/Api/CylonApiClient.cs
     title: Typed API client
@@ -31,6 +37,18 @@ sources:
   - id: work-item-details
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemDetails.razor
     title: Complete existing work item details
+  - id: work-item-lifecycle
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemLifecycle.razor
+    title: Lifecycle controls and status explanations
+  - id: work-item-lifecycle-state
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemLifecycle.razor.cs
+    title: Conditional mutations and authoritative refresh
+  - id: work-item-history
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemHistory.razor
+    title: Execution and immutable review history
+  - id: recovery-children
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemRecoveryChildren.razor
+    title: Direct recovery child specifications
   - id: panel-script
     resource: ../../src/Cylon.Frontend/wwwroot/js/workItemPanel.js
     title: Native dialog focus lifecycle
@@ -42,6 +60,10 @@ sources:
 # Hosting and shell
 
 `Cylon.Api` serves the WebAssembly application from the same origin.
+The host maps static asset endpoints so fingerprinted panel module imports resolve.
+Framework and static-file middleware run before explicit routing.
+The static asset catch-all fallback is disabled to preserve unknown-route and disabled-control responses.
+Static-file middleware still serves unlisted physical assets.
 The host loads static web asset manifests in every environment, so build output serves the frontend without `wwwroot`.
 Published API output serves the frontend from `wwwroot` and does not need the source tree.
 The frontend project supplies its source HTML to the hosted publish placeholder step.
@@ -65,7 +87,25 @@ The board remains mounted behind the panel.
 The native dialog traps keyboard focus and restores the trigger's focus on close.
 The close button and Escape close the panel.
 The panel fills screens narrower than 768 pixels.
-The page does not expose work-item mutations.
+The panel reloads authoritative item details, a quoted ETag, and execution and review histories.
+It exposes readiness, execution start and completion, review, recovery, cancellation, and unblocking.
+Successful review closes an item as Done; no direct close action bypasses review.
+Terminal items expose inspection only.
+Every mutation uses browser attribution and the current item's ETag.
+Criterion reviews require an explicit result for every criterion.
+Lifecycle forms use native selects because global popup layers cannot receive input outside a modal native dialog.
+Recovery decomposition requires a clear resolution and direct child specifications.
+The UI creates recovery children without additional criteria or dependencies.
+The API accepts complete child specifications.
+Start and review require an active actor; completion requires the recorded executor.
+The panel does not provision actors.
+Mutations disable controls until the item and both histories refresh.
+Only a successful refresh permits a success notice.
+HTTP 409 and 412 lock mutations until an explicit reload succeeds.
+Transport failures, timeouts, server errors, and failed refreshes also require an explicit reload.
+Rejected actions retain drafts and report the status, problem code, and trace ID.
+Operators must reconcile retained drafts against current state before retrying.
+Successful mutations refresh the board without optimistic status changes.
 
 # Knowledge
 
