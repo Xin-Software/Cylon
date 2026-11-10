@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Components.Plans;
@@ -17,7 +18,7 @@ public sealed class PlanAcceptanceTests
         PlanStatus.Draft, 8, 4, null, null, null, DateTimeOffset.UtcNow, null);
 
     [Fact]
-    public async Task Accept_SendsSavedRevisionBrowserAttributionAndQuotedETagThenRefreshes()
+    public async Task Accept_SendsSavedRevisionCallerAttributionAndQuotedETagThenRefreshes()
     {
         var calls = 0;
         using var http = Client(async request =>
@@ -26,10 +27,12 @@ public sealed class PlanAcceptanceTests
             {
                 Assert.Equal(HttpMethod.Post, request.Method);
                 Assert.Equal($"/api/plans/{Id}/agreement", request.RequestUri!.AbsolutePath);
-                Assert.Equal("browser", Assert.Single(request.Headers.GetValues("X-Cylon-Client")));
+                Assert.False(request.Headers.Contains("X-Cylon-Client"));
                 Assert.Equal("\"8\"", Assert.Single(request.Headers.IfMatch).ToString());
                 Assert.Equal("application/json", request.Content!.Headers.ContentType!.MediaType);
-                Assert.Equal("{\"expectedRevision\":4}", await request.Content.ReadAsStringAsync());
+                using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+                Assert.Equal(4, body.RootElement.GetProperty("expectedRevision").GetInt32());
+                Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
                 return new(HttpStatusCode.OK);
             }
             Assert.Equal(HttpMethod.Get, request.Method);

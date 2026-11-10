@@ -53,7 +53,8 @@ public sealed record WorkReviewReadModel(
     string? RecoveryReason,
     int Version,
     DateTimeOffset ReviewedAt,
-    Guid[] RecoveryChildIds);
+    Guid[] RecoveryChildIds,
+    CallerAttribution? ReviewAttribution = null);
 
 public sealed record WorkReviewCriterionResultReadModel(
     Guid CriterionId,

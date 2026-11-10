@@ -72,7 +72,8 @@ public sealed record PlanReadModel(
     Guid? AgreedBy,
     DateTimeOffset? AgreedAt,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    CallerAttribution? AgreementAttribution = null);
 
 public enum PlanStatus
 {
