@@ -132,7 +132,7 @@ public sealed class Plan
                     .ToFailureResult<Unit>();
 
             var hasAgreement = AgreedRevision.HasValue || AgreedBy.HasValue || AgreedAt.HasValue;
-            if (hasAgreement != (AgreedRevision.HasValue && AgreedBy.HasValue && AgreedAt.HasValue)
+            if (hasAgreement != (AgreedRevision.HasValue && AgreedAt.HasValue)
                 || (hasAgreement && (AgreedRevision < 1 || AgreedRevision > Revision
                     || AgreedAt < CreatedAt || !UpdatedAt.HasValue || AgreedAt > UpdatedAt))
                 || (Status == PlanStatus.Agreed && !hasAgreement)

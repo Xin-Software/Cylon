@@ -46,7 +46,7 @@ The aggregate copies checklist arrays during hydration and returns defensive cop
 | `Status` | `Draft = 10`, `Agreed = 20`, `Closed = 80`, or `Abandoned = 99`. |
 | `Version` | Nonnegative aggregate version. |
 | `Revision` | Positive content revision. |
-| Agreement fields | Revision, actor, and time must appear together. |
+| Agreement fields | Revision and time must appear together; the legacy actor ID is optional. |
 | Timestamps | Creation is nondefault; update and agreement times cannot precede creation. |
 
 `Plan.New` validates rehydrated state and does not emit events.[^plan]
@@ -70,8 +70,8 @@ No-op content changes and repeated agreement emit no events.
 | `RemoveChecklistItem` | Removes an existing item. |
 | `ReorderChecklist` | Requires every current item ID exactly once. |
 | `SetChecklistItemChecked` | Checks or unchecks an existing item. |
-| `Agree` | Requires an active human whose ID matches the context actor. |
-| `WithdrawAgreement` | Requires an agreed plan and matching active human actor. |
+| `Agree` | Accepts caller attribution without a `WorkActor`; legacy actor IDs remain optional history. |
+| `WithdrawAgreement` | Requires an agreed plan and accepts caller attribution without a `WorkActor`. |
 | `Close` / `Abandon` | Accepts either nonterminal status. |
 
 Agreement preserves `AgreedRevision`, `AgreedBy`, and `AgreedAt` during later content edits.
@@ -83,7 +83,8 @@ Closed and abandoned plans reject all mutations.
 # Events
 
 Plan events derive from `WorkDomainEvent`.[^events]
-They record plan identity, actor identity, aggregate version, and occurrence time.
+They record plan identity, aggregate version, and occurrence time.
+They retain a legacy actor ID when one exists and caller attribution when supplied.
 Mutation events preserve old and new values.
 Checklist events return defensive copies of both ordered snapshots.
 
@@ -102,9 +103,9 @@ The schema initializer upgrades prior schema versions without changing existing 
 The HTTP API maps plans under `/api/plans`.
 Existing-plan mutation routes require one quoted positive `If-Match` aggregate version.
 Every existing-plan mutation body must include a positive `expectedRevision`.
-Agreement and withdrawal load the configured context actor from persistence.
-The domain accepts agreement changes only from an active human actor that matches the server context.
-The server does not create actor records.
+Application handlers still load the configured context actor for agreement and withdrawal.
+The domain also accepts caller-attributed decisions without a `WorkActor`.
+HTTP and persistence adapters have not yet exposed caller-attributed plan decisions.
 
 # Work item boundary
 
