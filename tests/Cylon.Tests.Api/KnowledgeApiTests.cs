@@ -55,10 +55,10 @@ public sealed class KnowledgeApiTests
     }
 
     [Fact]
-    public async Task ImportEndpoint_RejectsMissingMutationIdentity()
+    public async Task ImportEndpoint_RejectsMissingOriginBeforeHandler()
     {
         using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
+        using var client = factory.CreateClientWithoutOrigin();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/imports")
         {
             Content = new StringContent("{}", Encoding.UTF8, "application/json")

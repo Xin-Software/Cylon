@@ -88,11 +88,19 @@ It rejects non-loopback DNS names to prevent DNS rebinding through the `Host` he
 
 # Mutation boundary
 
-Every mutation requires `X-Cylon-Client` with the exact value `browser` or `agent`.
-Every mutation requires a JSON content type.
-Browser mutations require a same-origin `Origin` header.
-Any supplied cross-origin header is rejected.
-The client label selects audit attribution and does not authenticate the caller.
+The boundary does not require or interpret `X-Cylon-Client`.
+It does not infer a caller kind from a header or transport property.
+Every unsafe `/api` request requires exactly one `Origin` header matching the request scheme, host, and effective port.
+A missing `Origin` returns `400 same_origin_required`.
+A duplicate, malformed, or nonmatching `Origin` returns `400 cross_origin_request`.
+These Origin checks apply without regard to `X-Cylon-Client`.
+Mutation requests still require a JSON content type.
+Control routes remain outside the unsafe `/api` Origin check and retain their control-token validation.
+The host check still rejects non-loopback request hosts before route handling.
+
+Legacy endpoint handlers may still use `X-Cylon-Client` to select configured audit actors.
+That downstream actor plumbing does not change the boundary's transport decisions.
+The client label does not authenticate the caller.
 
 The server obtains mutation timestamps from `TimeProvider`.
 It chooses browser or agent actor IDs from configuration.

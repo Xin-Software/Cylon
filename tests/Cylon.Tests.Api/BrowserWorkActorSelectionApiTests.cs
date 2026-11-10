@@ -96,7 +96,7 @@ public sealed class BrowserWorkActorSelectionApiTests
     }
 
     [Fact]
-    public async Task PutSelection_ControlTokenDoesNotReplaceMutationBoundaryHeaders()
+    public async Task PutSelection_ControlTokenDoesNotReplaceSelectionValidation()
     {
         using var factory = new ApiFactory(controlToken: "control-token");
         using var client = factory.CreateClient();
@@ -112,9 +112,9 @@ public sealed class BrowserWorkActorSelectionApiTests
 
         using var response = await client.SendAsync(request);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-        Assert.Equal("invalid_client", problem.RootElement.GetProperty("code").GetString());
+        Assert.Equal("actor_not_found", problem.RootElement.GetProperty("code").GetString());
     }
 
     private static string CreateTestDirectory()
