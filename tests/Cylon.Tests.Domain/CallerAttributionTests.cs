@@ -76,6 +76,19 @@ public sealed class CallerAttributionTests
     }
 
     [Fact]
+    public void MutationContext_WithCallerAttribution_RejectsLegacyActorInWithExpression()
+    {
+        var attribution = CallerAttribution.CreateCaller(AttributionKind.Agent, "copilot").Value!;
+        var context = MutationContext.ForCaller(
+            attribution, new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero));
+
+        Assert.Throws<ArgumentException>(() => _ = context with
+        {
+            ActorId = new WorkActorId(Guid.NewGuid())
+        });
+    }
+
+    [Fact]
     public void WorkDomainEvent_StoresCallerAttributionWithoutLegacyActorIdentity()
     {
         var attribution = CallerAttribution.CreateCaller(AttributionKind.Agent, "copilot").Value!;

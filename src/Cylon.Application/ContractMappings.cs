@@ -106,6 +106,10 @@ public static class ContractMappings
         if (context is null)
             return null!;
 
+        if (context.LegacyActorId.HasValue && context.Attribution is not null)
+            throw new ArgumentException(
+                "A mutation context cannot contain caller attribution and a legacy actor ID.", nameof(context));
+
         if (context.LegacyActorId is Guid actorId)
             return new(new Cylon.Domain.WorkActors.WorkActorId(actorId), context.Now);
 

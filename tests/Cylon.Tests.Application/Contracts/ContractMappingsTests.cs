@@ -125,6 +125,22 @@ public sealed class ContractMappingsTests
     }
 
     [Fact]
+    public void MutationContext_WithLegacyActor_RejectsCallerAttributionInInitAndWithExpressions()
+    {
+        var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+        var attribution = new CallerAttribution(AttributionKind.Human, null, AttributionSource.Caller);
+        var legacyContext = new MutationContext(Guid.NewGuid(), now);
+        var callerContext = MutationContext.ForCaller(attribution, now);
+
+        Assert.Throws<ArgumentException>(() => _ = new MutationContext(Guid.NewGuid(), now)
+        {
+            Attribution = attribution
+        });
+        Assert.Throws<ArgumentException>(() => _ = legacyContext with { Attribution = attribution });
+        Assert.Throws<ArgumentException>(() => _ = callerContext with { ActorId = Guid.NewGuid() });
+    }
+
+    [Fact]
     public void MutationContext_WhenNull_PreservesDomainValidationInput()
     {
         Assert.Null(((MutationContext?)null).ToDomain());
