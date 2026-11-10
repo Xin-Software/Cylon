@@ -275,10 +275,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         if (!transaction.IsActive)
             return Task.FromResult(Error.Validation("Knowledge imports require an active unit of work.")
                 .ToFailureResult<KnowledgeImportStoreResult>());
-        if (context is null || string.IsNullOrWhiteSpace(context.Actor)
-            || (context.Attribution is not null
-                && context.Attribution.Source != AttributionSource.Caller)
-            || context.Now == default || context.Now.Offset != TimeSpan.Zero)
+        if (context is null || !context.IsValid)
             return Task.FromResult(Error.Validation("A knowledge import requires valid attribution and UTC time.")
                 .ToFailureResult<KnowledgeImportStoreResult>());
 

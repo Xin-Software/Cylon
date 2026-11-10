@@ -100,7 +100,7 @@ public class KnowledgeRelationshipTests
         var newEvidence = KnowledgeEvidence.New(From, 5, "An author confirms the rule.", anchor: "new").ToValueOrThrow();
         var (updated, events) = original.Update(1, To, From, "implements",
             KnowledgeRelationshipOrigin.AuthoredAssertion, newEvidence,
-            Context with { Actor = "human:author", Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+            new KnowledgeMutationContext("human:author", Context.Now.AddMinutes(1))).ToValueOrThrow();
         var change = Assert.IsType<KnowledgeRelationshipUpdated>(Assert.Single(events));
 
         Assert.NotSame(original, updated);
@@ -124,7 +124,7 @@ public class KnowledgeRelationshipTests
         var equalEvidence = KnowledgeEvidence.New(
             From, 4, Evidence.Context, Evidence.Anchor, originalTarget: Evidence.OriginalTarget).ToValueOrThrow();
         var (noOp, events) = original.Update(1, From, To, "links_to",
-            original.Origin, equalEvidence, Context with { Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+            original.Origin, equalEvidence, At(Context.Now.AddMinutes(1))).ToValueOrThrow();
 
         Assert.Same(original, noOp);
         Assert.Empty(events);
@@ -132,7 +132,7 @@ public class KnowledgeRelationshipTests
         Assert.True(original.Update(0, From, To, "links_to", original.Origin, Evidence, Context).IsFailure);
         Assert.True(original.Update(1, From, To, "depends_on", original.Origin, Evidence, Context).IsFailure);
         Assert.True(original.Update(1, From, To, "links_to", original.Origin, Evidence,
-            Context with { Now = Context.Now.AddMinutes(-1) }).IsFailure);
+            At(Context.Now.AddMinutes(-1))).IsFailure);
         Assert.True(KnowledgeRelationshipOperations.Update(
             null!, 1, From, To, "links_to", original.Origin, Evidence, Context).IsFailure);
         Assert.Equal(1, original.Revision);
@@ -160,10 +160,12 @@ public class KnowledgeRelationshipTests
     {
         foreach (var context in new[]
                  {
-                     null!, Context with { Actor = " " }, Context with { Now = default },
-                     Context with { Now = Context.Now.ToOffset(TimeSpan.FromHours(1)) }
+                     null!, new KnowledgeMutationContext(" ", Context.Now),
+                     At(default), At(Context.Now.ToOffset(TimeSpan.FromHours(1)))
                  })
             Assert.True(KnowledgeRelationshipOperations.Create(From, To,
                 KnowledgeRelationshipOrigin.MarkdownLink, Evidence, context).IsFailure);
     }
+
+    private static KnowledgeMutationContext At(DateTimeOffset now) => new(Context.Actor, now);
 }

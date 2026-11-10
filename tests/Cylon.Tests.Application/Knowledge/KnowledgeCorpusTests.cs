@@ -162,6 +162,17 @@ public sealed class KnowledgeCorpusTests
                     new GetKnowledgeDocumentQuery("concept:caller-import"));
             Assert.True(document.IsSuccess, document.Error?.ToString());
             Assert.Equal("pending", document.Value!.IndexingState);
+
+            using var connection = new SqliteConnection($"Data Source={database.Path}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT actor
+                FROM knowledge_revisions
+                WHERE document_id = $id AND revision = 1
+                """;
+            command.Parameters.AddWithValue("$id", document.Value.Id.ToString("D"));
+            Assert.Equal("unknown", command.ExecuteScalar());
         }
         finally
         {
