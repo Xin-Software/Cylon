@@ -126,6 +126,9 @@ The CLI startup path must call initialization with `provisionDefaultHuman: false
 The endpoint creates only Humans and never accepts a caller-selected ID or profile.
 The command pipeline commits the actor and its audit event together.
 The local API boundary still validates client headers, JSON content types, and browser origins.
+HTTP provisioning uses the configured client identity for audit attribution.
+The unselected browser fallback `11111111-1111-4111-8111-111111111111` represents reserved non-human bootstrap activity.
+It does not represent Human selection or approval.
 The POST has no idempotency guarantee; repeated requests create different actors.
 An unknown outcome requires reconciliation, not an automatic retry.
 See `docs/work-actors.md` for the operator recovery rules.

@@ -89,6 +89,9 @@ Invalid requests or audit failures do not leave partial actor records.
 Mutations require `Content-Type: application/json` and `X-Cylon-Client: browser` or `agent`.
 Browser mutations also require the API's same-origin `Origin` header.
 These local boundary controls do not authenticate a person.
+The configured client identity supplies audit attribution for HTTP provisioning.
+The unselected browser fallback ID `11111111-1111-4111-8111-111111111111` identifies reserved non-human bootstrap activity.
+This fallback does not select the default Human or record human approval.
 Provisioning does not approve any plan or select the new browser actor.
 Provisioning does not provide generic actor management, deactivation, or agent creation.
 
