@@ -164,18 +164,30 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/verification-criteria", "put", [
                 ("verificationCriteria", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/decomposition", "post", [("children", "array", true), ("attribution", "object", true)]),
-            ("/api/plans", "post", [("title", "string", true), ("body", "string", true)]),
-            ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist", "post", [("text", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}", "put", [("text", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}", "delete", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/order", "put", [("itemIds", "array", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}/checked", "put", [("isChecked", "boolean", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/agreement", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/withdrawal", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/close", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/abandon", "post", [("expectedRevision", "integer", true)]),
+            ("/api/plans", "post", [
+                ("title", "string", true), ("body", "string", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/title", "put", [
+                ("title", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/body", "put", [
+                ("body", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist", "post", [
+                ("text", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "put", [
+                ("text", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "delete", [
+                ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/order", "put", [
+                ("itemIds", "array", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}/checked", "put", [
+                ("isChecked", "boolean", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/agreement", "post", [
+                ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/withdrawal", "post", [
+                ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/close", "post", [
+                ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/abandon", "post", [
+                ("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/knowledge/imports", "post", [("confirm", "boolean", false)]),
             ("/api/knowledge/search", "post", [
                 ("text", "string", true), ("mode", "string", false), ("pathPrefix", "string", false),
