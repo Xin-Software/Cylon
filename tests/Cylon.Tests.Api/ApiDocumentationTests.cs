@@ -208,11 +208,12 @@ public sealed class ApiDocumentationTests
                 ("reference", "string", true), ("pageSize", "integer", false), ("continuationToken", "string", false)]),
             ("/api/knowledge/concepts", "post", [
                 ("reference", "string", true), ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", false)]),
+                ("conceptType", "string", true), ("lifecycle", "string", false), ("attribution", "object", true)]),
             ("/api/knowledge/concepts/{id}", "put", [
                 ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", true)]),
-            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true)])
+                ("conceptType", "string", true), ("lifecycle", "string", true), ("attribution", "object", true)]),
+            ("/api/knowledge/concepts/{id}/move", "post", [
+                ("newReference", "string", true), ("attribution", "object", true)])
         };
 
         foreach (var (path, method, properties) in bodyProperties)
@@ -222,22 +223,29 @@ public sealed class ApiDocumentationTests
             Assert.True(requestBody.GetProperty("required").GetBoolean(), $"{method} {path} must require its JSON body.");
             AssertRequestSchema(root, requestBody.GetProperty("content").GetProperty("application/json")
                 .GetProperty("schema"), properties, $"{method} {path}");
-            if (path == "/api/knowledge/imports" && method == "post")
+            if (path is "/api/knowledge/imports"
+                or "/api/knowledge/concepts"
+                or "/api/knowledge/concepts/{id}"
+                or "/api/knowledge/concepts/{id}/move")
             {
-                var importSchema = ResolveSchema(root, requestBody.GetProperty("content")
+                var requestSchema = ResolveSchema(root, requestBody.GetProperty("content")
                     .GetProperty("application/json").GetProperty("schema"));
                 var attributionSchema = ResolveSchema(root,
-                    importSchema.GetProperty("properties").GetProperty("attribution"));
+                    requestSchema.GetProperty("properties").GetProperty("attribution"));
                 if (attributionSchema.TryGetProperty("oneOf", out var attributionVariants))
                     attributionSchema = ResolveSchema(root, attributionVariants.EnumerateArray()
                         .First(variant => variant.TryGetProperty("$ref", out _)));
                 var attributionProperties = attributionSchema.GetProperty("properties");
+                Assert.Equal(["kind", "label"], attributionProperties.EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
                 Assert.Contains("kind", attributionSchema.GetProperty("required").EnumerateArray()
                     .Select(property => property.GetString()));
                 Assert.True(SchemaHasType(root, attributionProperties.GetProperty("kind"), "string"));
                 Assert.True(SchemaHasType(root, attributionProperties.GetProperty("label"), "string"));
                 Assert.DoesNotContain("label", attributionSchema.GetProperty("required").EnumerateArray()
                     .Select(property => property.GetString()));
+                Assert.DoesNotContain("source", attributionProperties.EnumerateObject()
+                    .Select(property => property.Name));
             }
         }
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
@@ -310,6 +318,10 @@ public sealed class ApiDocumentationTests
                 or "/api/work-items/{id}/decomposition";
             var isCallerAttributedPlanWrite = path == "/api/plans"
                 || path.StartsWith("/api/plans/{id}/", StringComparison.Ordinal);
+            var isCallerAttributedKnowledgeWrite = path is "/api/knowledge/imports"
+                or "/api/knowledge/concepts"
+                or "/api/knowledge/concepts/{id}"
+                or "/api/knowledge/concepts/{id}/move";
             AssertUnsafeApiHeaders(
                 paths,
                 path,
@@ -317,7 +329,8 @@ public sealed class ApiDocumentationTests
                 requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal),
                 requiresClientLabel: !isQueryOnlyPost
                     && !isCallerAttributedWorkItemWrite
-                    && !isCallerAttributedPlanWrite);
+                    && !isCallerAttributedPlanWrite
+                    && !isCallerAttributedKnowledgeWrite);
         }
 
         AssertResponseHeader(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"), "200", "ETag");
