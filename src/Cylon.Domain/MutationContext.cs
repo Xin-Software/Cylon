@@ -5,7 +5,6 @@ namespace Cylon.Domain;
 public sealed record MutationContext
 {
     private WorkActorId? _legacyActorId;
-    private CallerAttribution? _attribution;
 
     public MutationContext(WorkActorId actorId, DateTimeOffset now)
     {
@@ -15,9 +14,11 @@ public sealed record MutationContext
 
     private MutationContext(CallerAttribution attribution, DateTimeOffset now)
     {
-        Attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
+        _attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
         Now = now;
     }
+
+    private readonly CallerAttribution? _attribution;
 
     public static MutationContext ForCaller(CallerAttribution attribution, DateTimeOffset now)
     {
@@ -42,17 +43,6 @@ public sealed record MutationContext
         }
     }
 
-    public CallerAttribution? Attribution
-    {
-        get => _attribution;
-        init
-        {
-            if (value is not null && _legacyActorId.HasValue)
-                throw new ArgumentException("A mutation context cannot contain caller attribution and a legacy actor ID.");
-
-            _attribution = value;
-        }
-    }
-
+    public CallerAttribution? Attribution => _attribution;
     public DateTimeOffset Now { get; init; }
 }

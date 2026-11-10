@@ -76,7 +76,7 @@ public sealed class CallerAttributionTests
     }
 
     [Fact]
-    public void MutationContext_WithCallerAttribution_RejectsLegacyActorInWithExpression()
+    public void MutationContext_WithCallerAttribution_RejectsLegacyActorAndCannotReplaceAttribution()
     {
         var attribution = CallerAttribution.CreateCaller(AttributionKind.Agent, "copilot").Value!;
         var context = MutationContext.ForCaller(
@@ -86,6 +86,9 @@ public sealed class CallerAttributionTests
         {
             ActorId = new WorkActorId(Guid.NewGuid())
         });
+        Assert.Null(typeof(MutationContext).GetProperty(nameof(MutationContext.Attribution))!.SetMethod);
+        Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
+            CallerAttribution.UnknownLegacy(), context.Now));
     }
 
     [Fact]

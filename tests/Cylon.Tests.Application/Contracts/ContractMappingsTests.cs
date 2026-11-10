@@ -125,19 +125,20 @@ public sealed class ContractMappingsTests
     }
 
     [Fact]
-    public void MutationContext_WithLegacyActor_RejectsCallerAttributionInInitAndWithExpressions()
+    public void MutationContext_WithCallerAttribution_RejectsLegacyActorUpdatesAndCannotReplaceAttribution()
     {
         var now = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
         var attribution = new CallerAttribution(AttributionKind.Human, null, AttributionSource.Caller);
-        var legacyContext = new MutationContext(Guid.NewGuid(), now);
         var callerContext = MutationContext.ForCaller(attribution, now);
 
-        Assert.Throws<ArgumentException>(() => _ = new MutationContext(Guid.NewGuid(), now)
-        {
-            Attribution = attribution
-        });
-        Assert.Throws<ArgumentException>(() => _ = legacyContext with { Attribution = attribution });
         Assert.Throws<ArgumentException>(() => _ = callerContext with { ActorId = Guid.NewGuid() });
+        Assert.Null(typeof(MutationContext).GetProperty(nameof(MutationContext.Attribution))!.SetMethod);
+        Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
+            attribution with { Source = AttributionSource.Legacy }, now));
+        Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
+            attribution with { Kind = AttributionKind.Unknown }, now));
+        Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
+            attribution with { Label = " " }, now));
     }
 
     [Fact]

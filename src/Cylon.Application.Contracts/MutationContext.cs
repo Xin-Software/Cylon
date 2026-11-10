@@ -3,7 +3,6 @@ namespace Cylon.Application.Contracts;
 public sealed record MutationContext
 {
     private Guid? _legacyActorId;
-    private CallerAttribution? _attribution;
 
     public MutationContext(Guid actorId, DateTimeOffset now)
     {
@@ -13,15 +12,19 @@ public sealed record MutationContext
 
     private MutationContext(CallerAttribution attribution, DateTimeOffset now)
     {
-        Attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
+        _attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
         Now = now;
     }
+
+    private readonly CallerAttribution? _attribution;
 
     public static MutationContext ForCaller(CallerAttribution attribution, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(attribution);
-        if (attribution.Source != AttributionSource.Caller)
-            throw new ArgumentException("A caller mutation context requires caller attribution.", nameof(attribution));
+        if (attribution.Source != AttributionSource.Caller
+            || attribution.Kind is not (AttributionKind.Human or AttributionKind.Agent)
+            || attribution.Label is not null && string.IsNullOrWhiteSpace(attribution.Label))
+            throw new ArgumentException("A mutation context requires valid caller attribution.", nameof(attribution));
 
         return new MutationContext(attribution, now);
     }
@@ -40,17 +43,6 @@ public sealed record MutationContext
         }
     }
 
-    public CallerAttribution? Attribution
-    {
-        get => _attribution;
-        init
-        {
-            if (value is not null && _legacyActorId.HasValue)
-                throw new ArgumentException("A mutation context cannot contain caller attribution and a legacy actor ID.");
-
-            _attribution = value;
-        }
-    }
-
+    public CallerAttribution? Attribution => _attribution;
     public DateTimeOffset Now { get; init; }
 }
