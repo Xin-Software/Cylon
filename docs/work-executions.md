@@ -205,11 +205,15 @@ The item, execution, and criterion IDs are GUIDs.
 `criterionResults` contains contract `WorkReviewCriterionInput` values.
 `recovery` uses the contract `WorkRecoveryDecision` enum.
 Both review handlers still load the stored item, execution, and reviewer identified by `legacyReviewContext.ActorId`.
-The domain requires an active reviewer and determines the verdict from the criterion results.
+Legacy domain review operations require an active reviewer.
+Caller-attributed domain review operations do not require a reviewer actor or matching mutation actor.
+Those operations determine the verdict from criterion results and preserve nullable legacy review fields.
+Application handlers and review persistence do not yet support caller-attributed reviews.
 The success handler loads the complete authoritative hierarchy inside the transaction.
 Neither command accepts a verdict, actor snapshot, hierarchy inventory, or selected child subset.
 The transaction persists the review, item update, and both audit events together.
-Reviews preserve criterion descriptions, methods, hints, results, recovery details, and the self-review flag after reopening.
+Legacy reviews preserve criterion descriptions, methods, hints, results, recovery details, and their historical self-review claim.
+New caller reviews leave that historical claim null.
 Duplicate execution reviews fail without partial writes.
 The basic failure-review command rejects `Decompose`.
 Use the combined recovery command when the resolution needs new child prerequisites:
@@ -222,6 +226,7 @@ await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdRespo
 The handler loads the authoritative item, failed or abandoned execution, active reviewer, and complete hierarchy.
 It generates new child IDs and invokes `ReviewFailedExecutionAndDecompose`.
 The transaction inserts children, saves parent prerequisites, inserts the review, and appends all domain events.
+The caller-attributed domain overload is not yet connected to this application handler or review persistence.
 Use the successful response's `Id` to load the review and read its immutable `RecoveryChildIds`.
 `childSpecifications` contains contract `WorkItemChildSpecification` values from `Cylon.Application.Contracts.WorkItems`.
 Each child specification uses GUID identities, contract enums, and contract verification criteria.

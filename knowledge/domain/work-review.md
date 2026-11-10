@@ -25,16 +25,15 @@ sources:
 # Review identity and state
 
 `WorkReview` is a separate immutable aggregate.
-It links the work item, execution, executor, and reviewer.
-It records the reviewer, `IsSelfReview`, execution outcome, verdict, criterion snapshots, cause, recommendation, and recovery decision.
+It links the work item and execution, and it preserves optional legacy executor and reviewer IDs.
+It records nullable `IsSelfReview`, caller review attribution, execution outcome, verdict, criterion snapshots, cause, recommendation, and recovery decision.
 It also records the recovery reason, recovery child IDs, version, and review time.
 The factory `WorkReview.New(...)` validates stored state and emits no events.
 
-```csharp
-WorkReview.New(id, workItemId, executionId, executorId, reviewerId, isSelfReview,
-    executionOutcome, verdict, criterionResults, cause, recommendation,
-    recoveryDecision, recoveryReason, version, reviewedAt, recoveryChildIds);
-```
+`WorkReview.New(...)` hydrates a legacy review with stored executor and reviewer IDs.
+It preserves the stored self-review Boolean as a historical claim without rechecking identity equality.
+`WorkReview.NewCaller(...)` creates a caller-attributed review with no reviewer ID or self-review claim.
+It may preserve an execution's legacy executor ID but never invents an ID.
 
 The factory accepts `WorkReviewCriterionResult[]`.
 The optional final `WorkItemId[]? recoveryChildIds = null` argument preserves compatibility for reviews without recovery children.
@@ -79,13 +78,16 @@ These explicit prerequisites prevent retries until all recovery children are `Do
 Cancelled recovery children do not satisfy prerequisites.
 See [failure recovery documentation](../../docs/work-recovery.md) for the complete API and transaction boundary.
 
-All review operations require an active reviewer whose ID matches the mutation context.
-The executor can review their own execution.
-The review event records the self-review flag.
-The item must retain the matching current execution ID in `AwaitingReview`.
+Legacy review operations require an active reviewer whose ID matches the mutation context.
+Caller review operations require caller attribution but do not load an actor or check reviewer identity.
+New caller reviews preserve any legacy executor ID, leave reviewer ID null, and leave `IsSelfReview` null.
+They do not infer self-review or independence from attribution kind, label, or equal values.
+Both operation paths require the matching current execution ID, item, and attempt in `AwaitingReview`.
 The operation clears that reference after it validates both the review and item states.
 It returns no aggregates or events and changes neither state on failure.
 Storage must enforce one review per execution and protect item updates with compare-and-swap.
+Application handlers and review persistence still use legacy identity requirements.
+Their caller-attributed migration remains pending.
 
 All item content edits fail during execution and pending review.
 The review stores copied criterion snapshots so later item edits cannot change its basis.
@@ -93,8 +95,8 @@ The review stores copied criterion snapshots so later item edits cannot change i
 # Events
 
 Review operations return `WorkReviewRecorded` and `WorkItemReviewRecorded`.
-Each event records aggregate identity, actor, version, and occurrence time.
-The review event stores copied criterion snapshots, review links, verdict, and recovery details.
+Each event records aggregate identity, available legacy actor IDs, caller attribution, version, and occurrence time.
+The review event stores copied criterion snapshots, review links, nullable historical self-review claim, verdict, and recovery details.
 Coordinated recovery then returns `WorkItemDecomposed`, ordered child creation events, and `WorkItemDependenciesChanged`.
 All parent events use the final parent version, with one increase per loaded parent.
 Every event uses the same reviewer actor and mutation time.

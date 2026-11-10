@@ -81,15 +81,24 @@ public class WorkReviewHydrationTests
     }
 
     [Fact]
-    public void New_RejectsInvalidIdentitiesSelfReviewAndNullCriterion()
+    public void New_RejectsInvalidIdentitiesAndNullCriterion()
     {
         AssertFailure(New(id: new WorkReviewId(Guid.Empty)));
         AssertFailure(New(itemId: new WorkItemId(Guid.Empty)));
         AssertFailure(New(executionId: new WorkExecutionId(Guid.Empty)));
         AssertFailure(New(executorId: new WorkActorId(Guid.Empty)));
         AssertFailure(New(reviewerId: new WorkActorId(Guid.Empty)));
-        AssertFailure(New(selfReview: true, reviewerId: ReviewerId));
         AssertFailure(New(results: [null!]));
+    }
+
+    [Fact]
+    public void New_PreservesHistoricalSelfReviewClaimWithoutRevalidatingIdentity()
+    {
+        var review = New(selfReview: true, reviewerId: ReviewerId).ToValueOrThrow();
+
+        Assert.True(review.IsSelfReview);
+        Assert.Equal(ExecutorId, review.ExecutorId);
+        Assert.Equal(ReviewerId, review.ReviewerId);
     }
 
     [Theory]

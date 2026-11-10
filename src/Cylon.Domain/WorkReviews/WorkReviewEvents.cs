@@ -1,6 +1,7 @@
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
+using System.Text.Json.Serialization;
 
 namespace Cylon.Domain.WorkReviews;
 
@@ -14,8 +15,8 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
     {
         WorkItemId = review.WorkItemId;
         ExecutionId = review.ExecutionId;
-        ExecutorId = review.ExecutorId;
-        ReviewerId = review.ReviewerId;
+        ExecutorId = review.LegacyExecutorId;
+        ReviewerId = review.LegacyReviewerId;
         IsSelfReview = review.IsSelfReview;
         ExecutionOutcome = review.ExecutionOutcome;
         Verdict = review.Verdict;
@@ -30,9 +31,11 @@ public sealed record WorkReviewRecorded : WorkDomainEvent
 
     public WorkItemId WorkItemId { get; }
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
-    public WorkActorId ReviewerId { get; }
-    public bool IsSelfReview { get; }
+    [JsonPropertyName(nameof(ExecutorId))]
+    public WorkActorId? ExecutorId { get; }
+    [JsonPropertyName(nameof(ReviewerId))]
+    public WorkActorId? ReviewerId { get; }
+    public bool? IsSelfReview { get; }
     public WorkExecutionOutcome ExecutionOutcome { get; }
     public WorkReviewVerdict Verdict { get; }
     public WorkReviewCriterionResult[] CriterionResults => _criterionResults.ToArray();
@@ -51,7 +54,7 @@ public sealed record WorkItemReviewRecorded : WorkDomainEvent
     {
         ReviewId = review.Id;
         ExecutionId = review.ExecutionId;
-        ReviewerId = review.ReviewerId;
+        ReviewerId = review.LegacyReviewerId;
         Verdict = review.Verdict;
         RecoveryDecision = review.RecoveryDecision;
         OldStatus = WorkItemStatus.AwaitingReview;
@@ -60,7 +63,7 @@ public sealed record WorkItemReviewRecorded : WorkDomainEvent
 
     public WorkReviewId ReviewId { get; }
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ReviewerId { get; }
+    public WorkActorId? ReviewerId { get; }
     public WorkReviewVerdict Verdict { get; }
     public WorkRecoveryDecision? RecoveryDecision { get; }
     public WorkItemStatus OldStatus { get; }

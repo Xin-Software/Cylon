@@ -69,9 +69,11 @@ Audited HTTP writes use the configured actor selected by `X-Cylon-Client`.
 The label remains a temporary requirement for audited handlers.
 The browser selection must identify an active Human.
 The selected actor must be active to start work.
-Only the owning executor can complete an attempt.
+Only the owning executor can complete an attempt through the current HTTP handler.
 A deactivated owner can complete an existing attempt.
-An active reviewer can review an attempt, including their own.
+Current HTTP review handlers still require an active reviewer.
+The domain also provides caller-attributed review operations without reviewer identity enforcement.
+Those caller operations are not yet connected to application handlers or review persistence.
 The client label provides attribution and does not authenticate a caller.
 The API returns actionable ProblemDetails for invalid, stale, and conflicting requests.
 See [Local work item HTTP API](local-work-item-api.md) for request bodies, recovery requirements, and errors.

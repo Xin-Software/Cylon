@@ -21,6 +21,40 @@ public static class WorkRecoveryOperations
         var contextError = WorkReviewOperations.ValidateContext(item, execution, reviewer, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
+        return ReviewFailedExecutionAndDecomposeCore(item, execution, reviewer, cause, recommendation,
+            recoveryReason, resolutionIsClear, children, hierarchy, context);
+    }
+
+    public static Result<(WorkItem, WorkReview, WorkItem[], Event[])> ReviewFailedExecutionAndDecompose(
+        this WorkItem item,
+        WorkExecution execution,
+        string cause,
+        string recommendation,
+        string recoveryReason,
+        bool resolutionIsClear,
+        IEnumerable<WorkItemChildSpecification> children,
+        WorkItemHierarchySnapshot hierarchy,
+        MutationContext context)
+    {
+        var contextError = WorkReviewOperations.ValidateCallerContext(item, execution, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
+        return ReviewFailedExecutionAndDecomposeCore(item, execution, null, cause, recommendation,
+            recoveryReason, resolutionIsClear, children, hierarchy, context);
+    }
+
+    private static Result<(WorkItem, WorkReview, WorkItem[], Event[])> ReviewFailedExecutionAndDecomposeCore(
+        WorkItem item,
+        WorkExecution execution,
+        WorkActor? reviewer,
+        string cause,
+        string recommendation,
+        string recoveryReason,
+        bool resolutionIsClear,
+        IEnumerable<WorkItemChildSpecification> children,
+        WorkItemHierarchySnapshot hierarchy,
+        MutationContext context)
+    {
         if (execution.Outcome is not (WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned))
             return Error.Validation("Recovery decomposition requires a failed or abandoned execution.")
                 .ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
@@ -65,10 +99,19 @@ public static class WorkRecoveryOperations
         var snapshots = item.VerificationCriteria.Select(criterion => new WorkReviewCriterionResult(
             criterion.Id, criterion.Description, criterion.VerificationMethod, criterion.VerificationHint, null))
             .ToArray();
-        var reviewResult = WorkReview.New(new WorkReviewId(GuidFactory.New()), item.Id, execution.Id,
-            execution.ExecutorId, reviewer.Id, execution.ExecutorId == reviewer.Id, execution.Outcome.Value,
-            WorkReviewVerdict.Failed, snapshots, cause, recommendation, WorkRecoveryDecision.Decompose,
-            recoveryReason, 1, context.Now, recoveryChildIds);
+        var reviewId = new WorkReviewId(GuidFactory.New());
+        var reviewResult = context.Attribution is not null
+            ? WorkReview.NewCaller(reviewId, item.Id, execution.Id, execution.LegacyExecutorId,
+                context.Attribution, execution.Outcome.Value, WorkReviewVerdict.Failed, snapshots,
+                cause, recommendation, WorkRecoveryDecision.Decompose, recoveryReason, 1,
+                context.Now, recoveryChildIds)
+            : reviewer is not null && execution.LegacyExecutorId.HasValue
+                ? WorkReview.New(reviewId, item.Id, execution.Id, execution.LegacyExecutorId.Value,
+                    reviewer.Id, execution.LegacyExecutorId.Value == reviewer.Id, execution.Outcome.Value,
+                    WorkReviewVerdict.Failed, snapshots, cause, recommendation,
+                    WorkRecoveryDecision.Decompose, recoveryReason, 1, context.Now, recoveryChildIds)
+                : Error.Validation("A review requires caller attribution or legacy reviewer identities.")
+                    .ToFailureResult<WorkReview>();
         if (!reviewResult.IsSuccessGetValue(out var review))
             return reviewResult.Error.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
 

@@ -17,6 +17,30 @@ public static class WorkReviewOperations
         var contextError = ValidateContext(item, execution, reviewer, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        return ReviewSuccessfulExecutionCore(item, execution, reviewer, criterionResults, hierarchy, context);
+    }
+
+    public static Result<(WorkItem, WorkReview, Event[])> ReviewSuccessfulExecution(
+        this WorkItem item,
+        WorkExecution execution,
+        IEnumerable<WorkReviewCriterionInput> criterionResults,
+        WorkItemHierarchySnapshot hierarchy,
+        MutationContext context)
+    {
+        var contextError = ValidateCallerContext(item, execution, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        return ReviewSuccessfulExecutionCore(item, execution, null, criterionResults, hierarchy, context);
+    }
+
+    private static Result<(WorkItem, WorkReview, Event[])> ReviewSuccessfulExecutionCore(
+        WorkItem item,
+        WorkExecution execution,
+        WorkActor? reviewer,
+        IEnumerable<WorkReviewCriterionInput> criterionResults,
+        WorkItemHierarchySnapshot hierarchy,
+        MutationContext context)
+    {
         if (hierarchy is null)
             return Error.Validation("An authoritative complete hierarchy is required.")
                 .ToFailureResult<(WorkItem, WorkReview, Event[])>();
@@ -72,6 +96,36 @@ public static class WorkReviewOperations
         var contextError = ValidateContext(item, execution, reviewer, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        return ReviewFailedExecutionCore(item, execution, reviewer, recoveryDecision, cause,
+            recommendation, recoveryReason, context);
+    }
+
+    public static Result<(WorkItem, WorkReview, Event[])> ReviewFailedExecution(
+        this WorkItem item,
+        WorkExecution execution,
+        WorkRecoveryDecision recoveryDecision,
+        string cause,
+        string recommendation,
+        string? recoveryReason,
+        MutationContext context)
+    {
+        var contextError = ValidateCallerContext(item, execution, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, WorkReview, Event[])>();
+        return ReviewFailedExecutionCore(item, execution, null, recoveryDecision, cause,
+            recommendation, recoveryReason, context);
+    }
+
+    private static Result<(WorkItem, WorkReview, Event[])> ReviewFailedExecutionCore(
+        WorkItem item,
+        WorkExecution execution,
+        WorkActor? reviewer,
+        WorkRecoveryDecision recoveryDecision,
+        string cause,
+        string recommendation,
+        string? recoveryReason,
+        MutationContext context)
+    {
         if (execution.Outcome is not (WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned))
             return Error.Validation("Failure review requires a failed or abandoned execution.")
                 .ToFailureResult<(WorkItem, WorkReview, Event[])>();
@@ -110,7 +164,7 @@ public static class WorkReviewOperations
     private static Result<(WorkItem, WorkReview, Event[])> Record(
         WorkItem item,
         WorkExecution execution,
-        WorkActor reviewer,
+        WorkActor? reviewer,
         WorkReviewVerdict verdict,
         WorkReviewCriterionResult[] criterionResults,
         string? cause,
@@ -120,9 +174,17 @@ public static class WorkReviewOperations
         WorkItemStatus nextStatus,
         MutationContext context)
     {
-        var reviewResult = WorkReview.New(new WorkReviewId(GuidFactory.New()), item.Id, execution.Id,
-            execution.ExecutorId, reviewer.Id, execution.ExecutorId == reviewer.Id, execution.Outcome!.Value,
-            verdict, criterionResults, cause, recommendation, recoveryDecision, recoveryReason, 1, context.Now);
+        var reviewId = new WorkReviewId(GuidFactory.New());
+        var reviewResult = context.Attribution is not null
+            ? WorkReview.NewCaller(reviewId, item.Id, execution.Id, execution.LegacyExecutorId,
+                context.Attribution, execution.Outcome!.Value, verdict, criterionResults, cause,
+                recommendation, recoveryDecision, recoveryReason, 1, context.Now)
+            : reviewer is not null && execution.LegacyExecutorId.HasValue
+                ? WorkReview.New(reviewId, item.Id, execution.Id, execution.LegacyExecutorId.Value,
+                    reviewer.Id, execution.LegacyExecutorId.Value == reviewer.Id, execution.Outcome!.Value,
+                    verdict, criterionResults, cause, recommendation, recoveryDecision, recoveryReason, 1, context.Now)
+                : Error.Validation("A review requires caller attribution or legacy reviewer identities.")
+                    .ToFailureResult<WorkReview>();
         if (!reviewResult.IsSuccessGetValue(out var review))
             return reviewResult.Error.ToFailureResult<(WorkItem, WorkReview, Event[])>();
 
@@ -147,16 +209,40 @@ public static class WorkReviewOperations
     internal static ValidationError? ValidateContext(
         WorkItem? item, WorkExecution? execution, WorkActor? reviewer, MutationContext? context)
     {
-        if (context is null)
-            return Error.Validation("A mutation context is required.");
-        if (context.ActorId.Value == Guid.Empty || context.Now == default)
-            return Error.Validation("A nonempty mutation actor and non-default time are required.");
-        if (item is null || execution is null || reviewer is null)
+        var pendingError = ValidatePending(item, execution, context);
+        if (pendingError is not null)
+            return pendingError;
+        if (reviewer is null || context!.LegacyActorId is not { } actorId || actorId.Value == Guid.Empty)
             return Error.Validation("A work item, execution, and reviewer are required.");
-        if (reviewer.Id != context.ActorId)
+        if (!execution!.LegacyExecutorId.HasValue)
+            return Error.Validation("Legacy review requires a stored executor identity.");
+        if (reviewer.Id != actorId)
             return Error.Validation("The reviewer must match the mutation actor.");
         if (!reviewer.IsActive)
             return Error.Validation("An active reviewer is required.");
+        return null;
+    }
+
+    internal static ValidationError? ValidateCallerContext(
+        WorkItem? item, WorkExecution? execution, MutationContext? context)
+    {
+        var pendingError = ValidatePending(item, execution, context);
+        if (pendingError is not null)
+            return pendingError;
+        if (context!.Attribution is not { Source: AttributionSource.Caller })
+            return Error.Validation("Caller review requires caller attribution.");
+        return null;
+    }
+
+    private static ValidationError? ValidatePending(
+        WorkItem? item, WorkExecution? execution, MutationContext? context)
+    {
+        if (context is null)
+            return Error.Validation("A mutation context is required.");
+        if (context.Now == default)
+            return Error.Validation("A non-default mutation time is required.");
+        if (item is null || execution is null)
+            return Error.Validation("A work item and execution are required.");
         if (context.Now < (item.UpdatedAt ?? item.CreatedAt)
             || !execution.CompletedAt.HasValue
             || context.Now < execution.CompletedAt.Value)
