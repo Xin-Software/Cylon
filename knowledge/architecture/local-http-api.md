@@ -33,16 +33,13 @@ sources:
     title: Explicit plan route registration
   - id: work-actor-routes
     resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
-    title: Work actor provisioning and reads
+    title: Retired provisioning routes and legacy actor reads
   - id: execution-routes
     resource: ../../src/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.cs
     title: Execution start, completion, and history endpoints
   - id: review-routes
     resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
     title: Review, recovery, and history endpoints
-  - id: actor-selection-route
-    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
-    title: Browser actor selection
   - id: plan-store
     resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
     title: SQLite plan snapshot store
@@ -109,23 +106,16 @@ The claim records audit attribution only; it does not authenticate the caller.
 Execution, review, plan, and knowledge audited writes require root caller attribution.
 They use server time and do not load configured actors or profiles.
 Execution start, completion, and review claims remain separate action records.
-Actor provisioning and selection routes retain their legacy behavior until H6.
 Query-only POST routes do not need attribution.
-The client label does not authenticate the caller.
-
-Remaining actor provisioning and selection routes obtain actor IDs from configuration.
-They retain their legacy behavior until H6 retires them.
 `cylon init` creates the reserved default Human through the application command pipeline.
 API startup does not create actors or select that Human.
-Configured actor IDs do not authenticate callers.
+Business API writes do not require configured actors or profiles.
 
-The API exposes human actor provisioning and actor reads under `/api/work-actors`.
-`GET /api/work-actors/browser` reports the persisted selection, effective actor, and restart requirement.
-`PUT /api/work-actors/browser` accepts only an existing, active Human actor ID.
-The endpoint writes `.cylon/config.json` atomically and preserves unrelated properties.
-The API applies the persisted browser selection only after a cold restart.
-An explicit `Cylon:Api:BrowserActorId` configuration value overrides the repository selection.
-The CLI passes the main checkout's config path, so linked worktrees share the selection.
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+They do not change actor data, audit history, or repository configuration.
+`GET /api/work-actors/{id}` remains available for legacy actor inspection.
+The API ignores actor ID settings and historical repository selections.
+The CLI still passes its legacy config path, but the API no longer reads it.
 
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.

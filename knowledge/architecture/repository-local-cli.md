@@ -25,12 +25,6 @@ sources:
   - id: api-configuration
     resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
     title: Local API listener configuration
-  - id: repository-actor-configuration
-    resource: ../../src/Cylon.Api/RepositoryLocalActorConfiguration.cs
-    title: Repository-local browser actor selection
-  - id: actor-selection-endpoint
-    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
-    title: Browser actor selection API
   - id: api-control-endpoints
     resource: ../../src/Cylon.Api/LocalApiControlEndpoints.cs
     title: Optional local API lifecycle endpoints
@@ -92,14 +86,10 @@ It retains state and refuses another API when a live process fails health.
 The control token protects lifecycle routes only.
 It does not authenticate work-item API callers.
 
-The API reads `browserActorId` from `.cylon/config.json` during startup.
-An explicit `Cylon:Api:BrowserActorId` configuration value takes precedence.
-The unselected browser fallback ID is `11111111-1111-4111-8111-111111111111`.
-It is reserved for non-human audit attribution.
-It does not represent a provisioned Human or authenticate callers.
-The API derives a missing repository config path from the configured database directory.
-Standalone launches can set an absolute `Cylon:Api:RepositoryConfigPath`.
-The API does not derive this path from its working directory.
+The API ignores historical browser actor selections and actor ID configuration.
+The CLI still passes its legacy repository configuration path to the API.
+H6 removes API use of that path but does not change CLI startup behavior.
+Business writes use caller-supplied attribution without configured actor IDs or profiles.
 
 `status` requires the shared database to exist and does not initialize it.
 It serializes state reads and stale-state cleanup with the start lock.

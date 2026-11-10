@@ -57,11 +57,12 @@ The API serves the frontend from its published `wwwroot` folder.
 
 The database is `.cylon/work-items.sqlite` in the main checkout.
 Linked worktrees use the database of their main checkout.
-The `.cylon/` folder also contains `config.json`, API state, and the start lock.
+The `.cylon/` folder can contain legacy `config.json`, API state, and the start lock.
+The API ignores historical browser actor selection in `config.json`.
 
-The `config.json` file stores an explicit browser actor selection.
+The `config.json` file can retain a historical browser actor selection.
 The CLI points the API to this file in the main checkout.
-Linked worktrees share the same selection.
+Linked worktrees share the legacy file.
 The file is not a secret and remains local to the repository.
 
 To make a backup, stop the API first:
@@ -135,7 +136,8 @@ Starting the API does not create or select an actor.
 
 `cylon start` launches one detached API for the repository and current OS user.
 It resolves the shared database from the main checkout.
-It also passes the main checkout's `.cylon/config.json` path to the API.
+It still passes the main checkout's `.cylon/config.json` path to the API.
+The API ignores this legacy path.
 Linked worktrees reuse the same database and API address.
 The API binds an OS-assigned IPv4 loopback port.
 The CLI discovers the address through a startup file.
@@ -150,31 +152,15 @@ It removes stale state only after the process exits or its start time changes.
 If a live API fails health checks, the CLI reports an error and does not start another API.
 The control token manages lifecycle only. It does not authenticate work-item callers.
 
-## Browser actor selection
+## Legacy actor compatibility
 
-The API starts without a selected browser actor.
-It does not select the default Human automatically.
-Use `GET /api/work-actors/browser` to inspect the saved selection and effective actor.
-Use `PUT /api/work-actors/browser` with `{"actorId":"<guid>"}` to select an actor.
-The API accepts only an existing, active Human actor.
-Browser actor selection requires JSON and a matching `Origin` header, but no client label.
-Ordinary work-item writes require a root caller `attribution` claim and do not require `X-Cylon-Client`.
-These writes also require JSON and a matching `Origin`; existing-item mutations require `If-Match`.
-Unmigrated execution, review, plan, knowledge, and human-provisioning writes retain their applicable legacy client-label requirements.
-The client label provides audit attribution and does not authenticate the caller.
-The API saves the selection to `.cylon/config.json`.
-The running API keeps its current actor until restart.
-The response reports `restartRequired` when the saved and effective actors differ.
-Stop and start the API to apply a saved selection.
-
-An explicit `Cylon:Api:BrowserActorId` configuration value overrides the saved selection.
-The API uses the saved selection when this override is absent.
-The unselected browser fallback ID is `11111111-1111-4111-8111-111111111111`.
-It is reserved for non-human audit attribution and is not a provisioned actor.
-It does not select the default Human, authenticate callers, or authorize requests.
-Standalone API launches can set `Cylon:Api:RepositoryConfigPath` to an absolute path.
-Otherwise, the API derives `config.json` from its configured database directory.
-The API does not derive this path from its working directory.
+The API returns `410 actor_api_retired` for human provisioning and browser selection routes.
+These routes do not change actor records or repository configuration.
+`GET /api/work-actors/{id}` remains available for historical actor reads.
+API business writes use caller-supplied attribution and do not require configured actors.
+The API ignores `Cylon:Api:BrowserActorId`, `Cylon:Api:AgentActorId`, and repository actor selections.
+The CLI still provisions the reserved Human during `cylon init`.
+H6 does not remove this separate CLI behavior.
 
 `cylon status` reports whether the repository is initialized and whether its API is running.
 It reports the API address only after process identity and token-protected health checks pass.

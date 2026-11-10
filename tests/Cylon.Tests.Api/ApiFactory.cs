@@ -11,6 +11,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly string? _previousEmbeddingWorker;
     private readonly string? _previousControlToken;
     private readonly string? _previousBrowserActorId;
+    private readonly string? _previousAgentActorId;
     private readonly string? _previousRepositoryConfigPath;
 
     public ApiFactory(
@@ -19,7 +20,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         bool deleteDatabaseOnDispose = true,
         string? knowledgePath = null,
         string? controlToken = null,
-        string? browserActorId = null)
+        string? browserActorId = null,
+        string? agentActorId = null,
+        string? repositoryConfigPath = null)
     {
         DatabasePath = databasePath ?? Path.Combine(
             AppContext.BaseDirectory,
@@ -31,6 +34,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         _previousEmbeddingWorker = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker");
         _previousControlToken = System.Environment.GetEnvironmentVariable("Cylon__Api__ControlToken");
         _previousBrowserActorId = System.Environment.GetEnvironmentVariable("Cylon__Api__BrowserActorId");
+        _previousAgentActorId = System.Environment.GetEnvironmentVariable("Cylon__Api__AgentActorId");
         _previousRepositoryConfigPath =
             System.Environment.GetEnvironmentVariable("Cylon__Api__RepositoryConfigPath");
         System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", DatabasePath);
@@ -40,9 +44,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         System.Environment.SetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker", "false");
         System.Environment.SetEnvironmentVariable("Cylon__Api__ControlToken", controlToken);
         System.Environment.SetEnvironmentVariable("Cylon__Api__BrowserActorId", browserActorId);
-        System.Environment.SetEnvironmentVariable(
-            "Cylon__Api__RepositoryConfigPath",
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(DatabasePath))!, "config.json"));
+        System.Environment.SetEnvironmentVariable("Cylon__Api__AgentActorId", agentActorId);
+        System.Environment.SetEnvironmentVariable("Cylon__Api__RepositoryConfigPath", repositoryConfigPath);
     }
 
     public string DatabasePath { get; }
@@ -75,6 +78,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             System.Environment.SetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker", _previousEmbeddingWorker);
             System.Environment.SetEnvironmentVariable("Cylon__Api__ControlToken", _previousControlToken);
             System.Environment.SetEnvironmentVariable("Cylon__Api__BrowserActorId", _previousBrowserActorId);
+            System.Environment.SetEnvironmentVariable("Cylon__Api__AgentActorId", _previousAgentActorId);
             System.Environment.SetEnvironmentVariable(
                 "Cylon__Api__RepositoryConfigPath",
                 _previousRepositoryConfigPath);

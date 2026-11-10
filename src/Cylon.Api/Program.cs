@@ -40,7 +40,6 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-    var actors = LocalApiConfiguration.GetActors(builder.Configuration);
     var knowledgePath = builder.Configuration["Cylon:Knowledge:CorpusPath"] ?? Path.GetFullPath("knowledge");
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
@@ -54,7 +53,6 @@ try
             allowIntegerValues: false));
     });
     builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-    builder.Services.AddSingleton(actors);
     builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
     builder.Services.AddHttpClient("KnowledgeEmbedding");
     builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
@@ -88,7 +86,6 @@ try
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapWorkActorsEndpoints();
-    app.MapBrowserWorkActorSelection(LocalApiConfiguration.GetRepositoryConfigPath(builder.Configuration));
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");

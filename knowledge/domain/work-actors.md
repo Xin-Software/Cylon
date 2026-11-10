@@ -42,7 +42,7 @@ sources:
     title: Actor read handler
   - id: endpoints
     resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
-    title: Human provisioning and actor inspection
+    title: Retired provisioning routes and legacy actor inspection
   - id: initializer
     resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
     title: Repository initialization
@@ -87,7 +87,8 @@ An agent actor references an `AgentProfileId`.
 A human actor cannot reference an agent profile.
 The domain checks the identifier shape but does not check profile storage or existence.
 The profile is configuration only.
-Future execution records must snapshot the provider and model that the execution used.
+Agent execution starts receive provider and model from the caller and store both on the attempt.
+The API does not resolve an agent profile for these values.
 
 # Audit events
 
@@ -118,20 +119,16 @@ Other actor IDs remain unchanged.
 Creation uses the reserved non-human bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This audit identity has no Human actor record and cannot represent human approval.
 Initialization prints the default Human ID but does not select a browser actor.
+The CLI still provisions this default Human during `cylon init`; H6 does not change that behavior.
 The CLI startup path must call initialization with `provisionDefaultHuman: false`.
 
 # HTTP and read contracts
 
-`POST /api/work-actors/humans` accepts a nonblank `displayName` and returns an actor ID with status `201`.
-The endpoint creates only Humans and never accepts a caller-selected ID or profile.
-The command pipeline commits the actor and its audit event together.
-The local API boundary still validates client headers, JSON content types, and browser origins.
-HTTP provisioning uses the configured client identity for audit attribution.
-Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
-It does not represent Human selection or approval.
-The POST has no idempotency guarantee; repeated requests create different actors.
-An unknown outcome requires reconciliation, not an automatic retry.
-See `docs/work-actors.md` for the operator recovery rules.
+`POST /api/work-actors/humans`, `GET /api/work-actors/browser`, and `PUT /api/work-actors/browser`
+return `410 actor_api_retired`.
+These routes do not mutate actor data, audit history, or repository configuration.
+Unsafe requests still require JSON and a matching Origin.
+The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 
 `GET /api/work-actors/{id}` uses `GetWorkActorQuery(Guid Id)`.
 `WorkActorReadModel` exposes `Id`, `Kind`, `DisplayName`, `ProfileId`, `IsActive`, and `Version`.
