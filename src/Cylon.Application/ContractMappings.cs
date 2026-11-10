@@ -9,6 +9,9 @@ using ContractWorkItemChildSpecification = Cylon.Application.Contracts.WorkItems
 using ContractWorkItemKind = Cylon.Application.Contracts.WorkItems.WorkItemKind;
 using ContractWorkItemStatus = Cylon.Application.Contracts.WorkItems.WorkItemStatus;
 using DomainActorKind = Cylon.Domain.WorkActors.WorkActorKind;
+using DomainAttributionKind = Cylon.Domain.AttributionKind;
+using DomainAttributionSource = Cylon.Domain.AttributionSource;
+using DomainCallerAttribution = Cylon.Domain.CallerAttribution;
 using DomainExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
 using DomainRecoveryDecision = Cylon.Domain.WorkReviews.WorkRecoveryDecision;
 using DomainReviewCriterionInput = Cylon.Domain.WorkReviews.WorkReviewCriterionInput;
@@ -20,6 +23,7 @@ using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpe
 using DomainWorkItemId = Cylon.Domain.WorkItems.WorkItemId;
 using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
 using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
+using Xin.Libs.Results;
 
 namespace Cylon.Application;
 
@@ -74,8 +78,47 @@ public static class ContractMappings
 
     public static ContractRecoveryDecision ToContract(this DomainRecoveryDecision value) => (ContractRecoveryDecision)value;
 
-    public static Cylon.Domain.MutationContext ToDomain(this Cylon.Application.Contracts.MutationContext? context) =>
-        context is null ? null! : new(new Cylon.Domain.WorkActors.WorkActorId(context.ActorId), context.Now);
+    public static Result<DomainCallerAttribution> ToDomain(this Cylon.Application.Contracts.CallerAttribution? value)
+    {
+        if (value is null)
+            return Error.Validation("Caller attribution is required.").ToFailureResult<DomainCallerAttribution>();
+
+        var kind = (DomainAttributionKind)value.Kind;
+        return value.Source switch
+        {
+            Cylon.Application.Contracts.AttributionSource.Caller =>
+                DomainCallerAttribution.CreateCaller(kind, value.Label),
+            Cylon.Application.Contracts.AttributionSource.Legacy =>
+                DomainCallerAttribution.CreateLegacy(kind, value.Label),
+            _ => Error.Validation("Attribution source must be Caller or Legacy.")
+                .ToFailureResult<DomainCallerAttribution>()
+        };
+    }
+
+    public static Cylon.Application.Contracts.CallerAttribution ToContract(this DomainCallerAttribution value) =>
+        new(
+            (Cylon.Application.Contracts.AttributionKind)value.Kind,
+            value.Label,
+            (Cylon.Application.Contracts.AttributionSource)value.Source);
+
+    public static Cylon.Domain.MutationContext ToDomain(this Cylon.Application.Contracts.MutationContext? context)
+    {
+        if (context is null)
+            return null!;
+
+        if (context.LegacyActorId.HasValue && context.Attribution is not null)
+            throw new ArgumentException(
+                "A mutation context cannot contain caller attribution and a legacy actor ID.", nameof(context));
+
+        if (context.LegacyActorId is Guid actorId)
+            return new(new Cylon.Domain.WorkActors.WorkActorId(actorId), context.Now);
+
+        var attributionResult = context.Attribution.ToDomain();
+        if (attributionResult.IsFailure)
+            throw new ArgumentException(attributionResult.Error!.Message, nameof(context));
+
+        return Cylon.Domain.MutationContext.ForCaller(attributionResult.Value!, context.Now);
+    }
 
     public static DomainVerificationCriterion? ToDomain(this ContractVerificationCriterion? criterion) =>
         criterion is null

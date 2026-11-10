@@ -29,7 +29,8 @@ sources:
 
 `Event` is an abstract record.[^event]
 It has one property, `OccurredAtUtc`. The default value is `DateTimeOffset.UtcNow` at construction.
-`WorkDomainEvent` derives from `Event` and sets `OccurredAtUtc` from the supplied mutation context.
+`WorkDomainEvent` derives from `Event` and stores a legacy actor ID.
+Caller attribution does not enter work events until the audit handler and payload migration support it.[^work-event]
 See [work item events](/domain/work-item-mutations.md).
 
 # Event sink
@@ -74,6 +75,7 @@ The key is the `TEvent` type.
 A handler for a base event type also receives derived events.
 
 [^event]: Event.cs
+[^work-event]: WorkDomainEvent.cs
 [^sink]: IEventSink.cs
 [^handler]: IEventHandler.cs
 [^dispatch]: DispatchEventsMiddleware.cs
