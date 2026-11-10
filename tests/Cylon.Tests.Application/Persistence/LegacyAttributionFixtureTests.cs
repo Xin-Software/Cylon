@@ -29,17 +29,20 @@ public sealed class LegacyAttributionFixtureTests : IDisposable
     [Fact]
     public async Task LegacyFixture_ReadsAgreementsAttemptsReviewsAndUnresolvedActorIds()
     {
-        SqliteDatabaseInitializer.Initialize(_database.Path);
         using (var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False"))
         {
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version";
-            Assert.Equal(6, Convert.ToInt32(command.ExecuteScalar()));
+            Assert.Equal(0, Convert.ToInt32(command.ExecuteScalar()));
             command.CommandText = File.ReadAllText(
                 Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql"));
             command.ExecuteNonQuery();
+            command.CommandText = "PRAGMA user_version";
+            Assert.Equal(6, Convert.ToInt32(command.ExecuteScalar()));
         }
+
+        SqliteDatabaseInitializer.Initialize(_database.Path);
 
         using var provider = new ServiceCollection()
             .AddSqlitePersistence(_database.Path)
