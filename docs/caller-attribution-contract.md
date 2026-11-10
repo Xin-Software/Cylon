@@ -1,6 +1,6 @@
 # Caller attribution wire contract
 
-**Status:** Proposed. Implementation is pending.
+**Status:** Partially implemented. Ordinary work-item mutation routes use this contract.
 
 This document defines the target HTTP contract. It does not describe the live API.
 It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
@@ -403,9 +403,13 @@ Attribution does not make writes idempotent or safe to retry after an unknown re
 
 ## Current implementation boundary
 
-The current source still requires `X-Cylon-Client` on mutations.
-Current execution, review, and plan agreement handlers still load configured actors.
-Current actor provisioning and browser-selection routes remain active.
-The current OpenAPI document does not yet expose this attribution contract.
-Implementers must update OpenAPI and first-party clients with the implementation.
-Do not present this proposal as a live endpoint contract before that work completes.
+Work-item creation, readiness, unblocking, cancellation, dependency replacement,
+verification-criteria replacement, and decomposition now require root caller attribution.
+These routes ignore `X-Cylon-Client` and do not infer or load an actor.
+Their OpenAPI request bodies expose the required claim and their existing `Origin` protections.
+Their conditional mutations retain the quoted `If-Match` version check.
+
+Execution, review, plan, and knowledge writes remain outside this partial migration.
+Actor provisioning and browser selection also remain active.
+Do not treat the endpoint inventory as fully implemented until those routes migrate.
+Do not migrate execution or review routes through this work-item implementation.

@@ -1,9 +1,14 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Cylon.Application.Auditing;
+using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.WorkReviews;
 using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
+using Xin.Libs.Results;
 
 namespace Cylon.Tests.Api;
 
@@ -34,6 +39,171 @@ public sealed class WorkItemApiTests
         Assert.Equal("backlog", item.RootElement.GetProperty("status").GetString());
         Assert.Equal("general", item.RootElement.GetProperty("kind").GetString());
         Assert.Equal(id, item.RootElement.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task Create_UsesCallerClaimWithoutClientHeaderOrConfiguredActors()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var create = Mutation(HttpMethod.Post, Root, """
+            {"title":"Caller item","description":"An attributed item","kind":"general",
+             "createdAt":"2000-01-01T00:00:00Z","updatedAt":"2000-01-01T00:00:00Z",
+             "attribution":{"kind":"agent","label":"copilot"}}
+            """, includeVersion: false, includeClientLabel: false);
+        using var response = await client.SendAsync(create);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var id = await ReadResponseIdAsync(response);
+        using var read = await client.GetAsync($"{Root}/{id}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        var createdAt = item.RootElement.GetProperty("createdAt").GetDateTimeOffset();
+        Assert.True(createdAt > DateTimeOffset.Parse("2000-01-01T00:00:00Z"));
+        using var scope = factory.Services.CreateScope();
+        var entry = Assert.Single(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+        Assert.Null(entry.ActorId);
+        Assert.Equal("Agent", entry.Attribution.Kind.ToString());
+        Assert.Equal("copilot", entry.Attribution.Label);
+        Assert.Equal("Caller", entry.Attribution.Source.ToString());
+        Assert.Equal(createdAt, entry.OccurredAtUtc);
+    }
+
+    [Fact]
+    public async Task Create_AllowsCallerClaimWithoutOptionalLabel()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var create = Mutation(HttpMethod.Post, Root, """
+            {"title":"Unlabelled caller","description":"A valid minimal claim","kind":"general",
+             "attribution":{"kind":"human"}}
+            """, includeVersion: false);
+        using var response = await client.SendAsync(create);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var entry = Assert.Single(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+        Assert.Equal("Human", entry.Attribution.Kind.ToString());
+        Assert.Null(entry.Attribution.Label);
+        Assert.Equal("Caller", entry.Attribution.Source.ToString());
+        Assert.Null(entry.ActorId);
+    }
+
+    [Theory]
+    [InlineData("""{"title":"Rejected","description":"No claim","kind":"general"}""")]
+    [InlineData("""{"title":"Rejected","description":"Null claim","kind":"general","attribution":null}""")]
+    [InlineData("""{"title":"Rejected","description":"Empty claim","kind":"general","attribution":{}}""")]
+    [InlineData("""{"title":"Rejected","description":"Missing kind","kind":"general","attribution":{"label":"caller"}}""")]
+    [InlineData("""{"title":"Rejected","description":"Null kind","kind":"general","attribution":{"kind":null}}""")]
+    [InlineData("""{"title":"Rejected","description":"Numeric kind","kind":"general","attribution":{"kind":10}}""")]
+    [InlineData("""{"title":"Rejected","description":"Blank kind","kind":"general","attribution":{"kind":" "}}""")]
+    [InlineData("""{"title":"Rejected","description":"Invalid kind","kind":"general","attribution":{"kind":"AGENT"}}""")]
+    [InlineData("""{"title":"Rejected","description":"Invalid label","kind":"general","attribution":{"kind":"agent","label":" "}}""")]
+    [InlineData("""{"title":"Rejected","description":"Null label","kind":"general","attribution":{"kind":"agent","label":null}}""")]
+    [InlineData("""{"title":"Rejected","description":"Numeric label","kind":"general","attribution":{"kind":"agent","label":10}}""")]
+    public async Task Create_RejectsMissingOrInvalidCallerClaimsWithoutWrites(string body)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var create = Mutation(HttpMethod.Post, Root, body, includeVersion: false, includeAttribution: false);
+        using var response = await client.SendAsync(create);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
+    [Fact]
+    public async Task OrdinaryWorkItemWrites_RejectInvalidAndObsoleteAttributionWithoutWrites()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var existingId = await CreateItemAsync(client);
+        var operations = new (HttpMethod Method, string Path, string Body)[]
+        {
+            (HttpMethod.Post, Root, """{"title":"Rejected","description":"Invalid claim","kind":"general"}"""),
+            (HttpMethod.Post, $"{Root}/{existingId}/ready", "{}"),
+            (HttpMethod.Post, $"{Root}/{existingId}/unblock", "{}"),
+            (HttpMethod.Post, $"{Root}/{existingId}/cancel", """{"reason":"Not needed"}"""),
+            (HttpMethod.Put, $"{Root}/{existingId}/dependencies", """{"dependencies":[]}"""),
+            (HttpMethod.Put, $"{Root}/{existingId}/verification-criteria", """{"verificationCriteria":[]}"""),
+            (HttpMethod.Post, $"{Root}/{existingId}/decomposition", """{"children":[]}""")
+        };
+        var obsoleteFields = new[] { "actorId", "executorId", "reviewerId", "agreedBy" };
+
+        foreach (var operation in operations)
+        {
+            using var missingClaim = await SendWithClaimAsync(operation, null, null);
+            await AssertProblemAsync(missingClaim, HttpStatusCode.BadRequest, "invalid_attribution");
+
+            using var invalidClaim = await SendWithClaimAsync(
+                operation,
+                """{"kind":"AGENT"}""",
+                null);
+            await AssertProblemAsync(invalidClaim, HttpStatusCode.BadRequest, "invalid_attribution");
+
+            foreach (var obsoleteField in obsoleteFields)
+            {
+                using var legacyClaim = await SendWithClaimAsync(
+                    operation,
+                    "null",
+                    obsoleteField);
+                await AssertProblemAsync(legacyClaim, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
+            }
+        }
+
+        using var read = await client.GetAsync($"{Root}/{existingId}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal(1, item.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal("backlog", item.RootElement.GetProperty("status").GetString());
+        using var auditScope = factory.Services.CreateScope();
+        Assert.Single(await auditScope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+
+        async Task<HttpResponseMessage> SendWithClaimAsync(
+            (HttpMethod Method, string Path, string Body) operation,
+            string? attribution,
+            string? obsoleteField)
+        {
+            var body = JsonNode.Parse(operation.Body)!.AsObject();
+            if (attribution is not null)
+                body["attribution"] = JsonNode.Parse(attribution);
+            if (obsoleteField is not null)
+                body[obsoleteField] = "11111111-1111-4111-8111-111111111111";
+            using var request = Mutation(
+                operation.Method,
+                operation.Path,
+                body.ToJsonString(),
+                "\"1\"",
+                includeVersion: operation.Path != Root,
+                includeClientLabel: true,
+                includeAttribution: false);
+            return await client.SendAsync(request);
+        }
+    }
+
+    [Fact]
+    public async Task Create_RejectsObsoleteActorFieldsBeforeCallerClaimValidation()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        using var create = Mutation(HttpMethod.Post, Root, """
+            {"title":"Rejected","description":"Legacy actor field","kind":"general",
+             "actorId":"11111111-1111-4111-8111-111111111111","attribution":null}
+            """, includeVersion: false);
+        using var response = await client.SendAsync(create);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
     }
 
     [Fact]
@@ -333,13 +503,19 @@ public sealed class WorkItemApiTests
     }
 
     [Fact]
-    public async Task Mutations_UseConfiguredAuditAttribution()
+    public async Task Mutations_UseCallerAuditAttribution()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var id = await CreateItemAsync(client);
 
-        using var ready = Mutation(HttpMethod.Post, $"{Root}/{id}/ready", "{}", "\"1\"", clientLabel: "browser");
+        using var ready = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{id}/ready",
+            "{}",
+            "\"1\"",
+            callerKind: "human",
+            callerLabel: "operator");
         using var readyResponse = await client.SendAsync(ready);
         Assert.Equal(HttpStatusCode.OK, readyResponse.StatusCode);
 
@@ -347,14 +523,175 @@ public sealed class WorkItemApiTests
         var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
         var entries = await auditLog.ReadAllAsync();
         Assert.Equal(2, entries.Count);
-        Assert.Equal(Guid.Parse("22222222-2222-4222-8222-222222222222"), entries[0].ActorId!.Value.Value);
-        Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), entries[1].ActorId!.Value.Value);
+        Assert.All(entries, entry => Assert.Null(entry.ActorId));
+        Assert.Equal("agent", entries[0].Attribution.Kind.ToString().ToLowerInvariant());
+        Assert.Equal("api test", entries[0].Attribution.Label);
+        Assert.Equal("human", entries[1].Attribution.Kind.ToString().ToLowerInvariant());
+        Assert.Equal("operator", entries[1].Attribution.Label);
+        Assert.All(entries, entry => Assert.Equal("Caller", entry.Attribution.Source.ToString()));
+    }
+
+    [Theory]
+    [InlineData("human")]
+    [InlineData("agent")]
+    public async Task OrdinaryWorkItemWrites_UseCallerClaimsForEveryEventAndChild(string callerKind)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var parentId = await CreateItemAsync(client, "Parent", callerKind: callerKind, callerLabel: "work caller");
+        var dependencyId = await CreateItemAsync(client, "Dependency", callerKind: callerKind, callerLabel: "work caller");
+
+        using var ready = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{parentId}/ready",
+            "{}",
+            "\"1\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var readyResponse = await client.SendAsync(ready);
+        Assert.Equal(HttpStatusCode.OK, readyResponse.StatusCode);
+
+        using var dependencies = Mutation(
+            HttpMethod.Put,
+            $"{Root}/{parentId}/dependencies",
+            $$"""{"dependencies":["{{dependencyId}}"]}""",
+            "\"2\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var dependenciesResponse = await client.SendAsync(dependencies);
+        Assert.Equal(HttpStatusCode.OK, dependenciesResponse.StatusCode);
+
+        var criterionId = Guid.NewGuid();
+        using var criteria = Mutation(
+            HttpMethod.Put,
+            $"{Root}/{parentId}/verification-criteria",
+            $$"""{"verificationCriteria":[{"id":"{{criterionId}}","description":"Verify the result","verificationMethod":"manual"}]}""",
+            "\"3\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var criteriaResponse = await client.SendAsync(criteria);
+        Assert.Equal(HttpStatusCode.OK, criteriaResponse.StatusCode);
+
+        var childReference = Guid.NewGuid();
+        using var decomposition = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{parentId}/decomposition",
+            $$"""
+            {"children":[{"referenceId":"{{childReference}}","parentId":"{{parentId}}","title":"Child",
+            "description":"A caller-attributed child","kind":"general","dependencies":[],"verificationCriteria":[]}]}
+            """,
+            "\"4\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var decompositionResponse = await client.SendAsync(decomposition);
+        Assert.Equal(HttpStatusCode.OK, decompositionResponse.StatusCode);
+
+        using var cancel = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{parentId}/cancel",
+            """{"reason":"No longer needed"}""",
+            "\"5\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var cancelResponse = await client.SendAsync(cancel);
+        Assert.Equal(HttpStatusCode.OK, cancelResponse.StatusCode);
+
+        var blockedId = await CreateItemAsync(client, "Blocked", callerKind: callerKind, callerLabel: "work caller");
+        using var blockedReady = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{blockedId}/ready",
+            "{}",
+            "\"1\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var blockedReadyResponse = await client.SendAsync(blockedReady);
+        Assert.Equal(HttpStatusCode.OK, blockedReadyResponse.StatusCode);
+
+        var callerAttribution = new Cylon.Application.Contracts.CallerAttribution(
+            callerKind == "human"
+                ? Cylon.Application.Contracts.AttributionKind.Human
+                : Cylon.Application.Contracts.AttributionKind.Agent,
+            "work caller",
+            Cylon.Application.Contracts.AttributionSource.Caller);
+        var mutationContext = Cylon.Application.Contracts.MutationContext.ForCaller(
+            callerAttribution,
+            DateTimeOffset.UtcNow);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var started = await commands.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+                new StartWorkExecutionCommand(
+                    blockedId,
+                    callerKind == "agent" ? "test-provider" : null,
+                    callerKind == "agent" ? "test-model" : null,
+                    mutationContext,
+                    2));
+            Assert.True(started.IsSuccessGetValue(out var execution));
+
+            var completed = await commands.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+                new CompleteWorkExecutionCommand(
+                    blockedId,
+                    execution.Id,
+                    WorkExecutionOutcome.Failed,
+                    "A blocker remains",
+                    mutationContext with { Now = DateTimeOffset.UtcNow },
+                    3));
+            Assert.True(completed.IsSuccessGetValue(out _));
+
+            var reviewed = await commands.SendAsync<RecordFailedWorkReviewCommand, WorkReviewIdResponse>(
+                new RecordFailedWorkReviewCommand(
+                    blockedId,
+                    execution.Id,
+                    WorkRecoveryDecision.Unresolved,
+                    "A dependency is unavailable",
+                    "Restore the dependency",
+                    "The work remains blocked",
+                    mutationContext with { Now = DateTimeOffset.UtcNow },
+                    4));
+            Assert.True(reviewed.IsSuccessGetValue(out _));
+        }
+
+        using var unblock = Mutation(
+            HttpMethod.Post,
+            $"{Root}/{blockedId}/unblock",
+            "{}",
+            "\"5\"",
+            callerKind: callerKind,
+            callerLabel: "work caller");
+        using var unblockResponse = await client.SendAsync(unblock);
+        Assert.Equal(HttpStatusCode.OK, unblockResponse.StatusCode);
+
+        using var auditScope = factory.Services.CreateScope();
+        var auditEntries = await auditScope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync();
+        var ordinaryEventTypes = new[]
+        {
+            ".WorkItemCreated",
+            ".WorkItemMarkedReady",
+            ".WorkItemDependenciesChanged",
+            ".WorkItemVerificationCriteriaChanged",
+            ".WorkItemDecomposed",
+            ".WorkItemCancelled",
+            ".WorkItemUnblocked"
+        };
+        var callerEntries = auditEntries
+            .Where(entry => ordinaryEventTypes.Any(eventType => entry.EventType.EndsWith(eventType, StringComparison.Ordinal)))
+            .ToArray();
+        Assert.Equal(11, callerEntries.Length);
+        Assert.Equal(4, callerEntries.Count(entry => entry.EventType.EndsWith(".WorkItemCreated", StringComparison.Ordinal)));
+        Assert.All(callerEntries, entry =>
+        {
+            Assert.Null(entry.ActorId);
+            Assert.Equal(callerKind, entry.Attribution.Kind.ToString().ToLowerInvariant());
+            Assert.Equal("work caller", entry.Attribution.Label);
+            Assert.Equal("Caller", entry.Attribution.Source.ToString());
+        });
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("forged")]
-    public async Task AuditedMutation_RejectsMissingOrUnsupportedClientLabel(string? clientLabel)
+    public async Task AuditedMutation_RejectsMissingCallerAttributionRegardlessOfClientLabel(string? clientLabel)
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -365,10 +702,11 @@ public sealed class WorkItemApiTests
             """{"title":"Rejected item","description":"No legacy label","kind":"general"}""",
             includeVersion: false,
             clientLabel: clientLabel ?? string.Empty,
-            includeClientLabel: clientLabel is not null);
+            includeClientLabel: clientLabel is not null,
+            includeAttribution: false);
         using var response = await client.SendAsync(request);
 
-        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_client");
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
         using var list = await client.GetAsync(Root);
         using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
         Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
@@ -471,18 +809,34 @@ public sealed class WorkItemApiTests
         var routes = document.RootElement.GetProperty("paths");
         var create = routes.GetProperty(Root).GetProperty("post");
         var createParameters = create.GetProperty("parameters").EnumerateArray().ToArray();
-        var createClient = Assert.Single(createParameters, parameter =>
-            parameter.GetProperty("name").GetString() == "X-Cylon-Client"
-            && parameter.GetProperty("in").GetString() == "header"
+        Assert.DoesNotContain(createParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "X-Cylon-Client");
+        Assert.Contains(createParameters, parameter =>
+            parameter.GetProperty("name").GetString() == "Origin"
             && parameter.GetProperty("required").GetBoolean());
-        Assert.Equal(
-            new[] { "browser", "agent" },
-            createClient.GetProperty("schema").GetProperty("enum").EnumerateArray()
-                .Select(value => value.GetString()).ToArray());
         Assert.DoesNotContain(createParameters, parameter =>
             parameter.GetProperty("name").GetString() == "If-Match");
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        var createBodySchema = ResolveSchema(
+            create.GetProperty("requestBody").GetProperty("content")
+                .GetProperty("application/json").GetProperty("schema"),
+            schemas);
+        Assert.Contains("attribution",
+            createBodySchema.GetProperty("required").EnumerateArray().Select(value => value.GetString()));
+        var attributionSchema = ResolveSchema(
+            createBodySchema.GetProperty("properties").GetProperty("attribution"),
+            schemas);
+        Assert.True(attributionSchema.TryGetProperty("required", out var attributionRequired),
+            attributionSchema.GetRawText());
+        Assert.Contains("kind",
+            attributionRequired.EnumerateArray().Select(value => value.GetString()));
         var ready = routes.GetProperty($"{Root}/{{id}}/ready").GetProperty("post");
         var parameters = ready.GetProperty("parameters").EnumerateArray().ToArray();
+        Assert.DoesNotContain(parameters, parameter =>
+            parameter.GetProperty("name").GetString() == "X-Cylon-Client");
+        Assert.Contains(parameters, parameter =>
+            parameter.GetProperty("name").GetString() == "Origin"
+            && parameter.GetProperty("required").GetBoolean());
         var ifMatch = Assert.Single(parameters, parameter =>
             parameter.GetProperty("name").GetString() == "If-Match"
             && parameter.GetProperty("in").GetString() == "header"
@@ -514,8 +868,7 @@ public sealed class WorkItemApiTests
             .GetProperty("$ref")
             .GetString()!;
         var schemaName = problemSchema.Split('/')[^1];
-        var problemProperties = document.RootElement.GetProperty("components")
-            .GetProperty("schemas")
+        var problemProperties = schemas
             .GetProperty(schemaName)
             .GetProperty("properties");
         Assert.True(problemProperties.TryGetProperty("code", out _));
@@ -573,11 +926,18 @@ public sealed class WorkItemApiTests
         }
     }
 
-    private static async Task<Guid> CreateItemAsync(HttpClient client, string title = "Item", string kind = "general")
+    private static async Task<Guid> CreateItemAsync(
+        HttpClient client,
+        string title = "Item",
+        string kind = "general",
+        string callerKind = "agent",
+        string callerLabel = "api test")
     {
         using var request = Mutation(HttpMethod.Post, Root,
             $$"""{"title":"{{title}}","description":"Description for {{title}}","kind":"{{kind}}"}""",
-            includeVersion: false);
+            includeVersion: false,
+            callerKind: callerKind,
+            callerLabel: callerLabel);
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
@@ -592,8 +952,30 @@ public sealed class WorkItemApiTests
         string? origin = "http://localhost",
         bool includeVersion = true,
         string clientLabel = "agent",
-        bool includeClientLabel = true)
+        bool includeClientLabel = false,
+        bool includeAttribution = true,
+        string callerKind = "agent",
+        string? callerLabel = "api test")
     {
+        if (includeAttribution && IsCallerAttributedWrite(path))
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject json && !json.ContainsKey("attribution"))
+                {
+                    json["attribution"] = new JsonObject
+                    {
+                        ["kind"] = callerKind,
+                        ["label"] = callerLabel
+                    };
+                    body = json.ToJsonString();
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
         var request = new HttpRequestMessage(method, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
@@ -605,6 +987,31 @@ public sealed class WorkItemApiTests
         if (includeVersion && ifMatch is not null)
             request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
         return request;
+    }
+
+    private static bool IsCallerAttributedWrite(string path) =>
+        path == Root
+        || path.EndsWith("/ready", StringComparison.Ordinal)
+        || path.EndsWith("/unblock", StringComparison.Ordinal)
+        || path.EndsWith("/cancel", StringComparison.Ordinal)
+        || path.EndsWith("/dependencies", StringComparison.Ordinal)
+        || path.EndsWith("/verification-criteria", StringComparison.Ordinal)
+        || path.EndsWith("/decomposition", StringComparison.Ordinal);
+
+    private static JsonElement ResolveSchema(JsonElement schema, JsonElement schemas)
+    {
+        if (schema.TryGetProperty("oneOf", out var options))
+        {
+            var referenceOption = options.EnumerateArray()
+                .FirstOrDefault(option => option.TryGetProperty("$ref", out _));
+            if (referenceOption.ValueKind != JsonValueKind.Undefined)
+                return ResolveSchema(referenceOption, schemas);
+        }
+
+        if (!schema.TryGetProperty("$ref", out var reference))
+            return schema;
+        var name = reference.GetString()!.Split('/')[^1];
+        return schemas.GetProperty(name);
     }
 
     private static async Task<Guid> ReadResponseIdAsync(HttpResponseMessage response)

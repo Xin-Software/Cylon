@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -21,7 +22,7 @@ internal static class CancelWorkItemEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
     }
 
     private static async Task<IResult> Handle(
@@ -34,14 +35,18 @@ internal static class CancelWorkItemEndpoint
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
 
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<CancelWorkItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CancelWorkItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+
+        var request = auditedRequest.Body;
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
 
         var command = new CancelWorkItemCommand(
             id,
             request.Reason ?? string.Empty,
-            WorkItemEndpointSupport.CreateMutationContext(context),
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
             expectedVersion);
         var result = await commandBus.SendAsync<CancelWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var changedId))
@@ -50,5 +55,7 @@ internal static class CancelWorkItemEndpoint
         return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
     }
 
-    private sealed record CancelWorkItemRequest(string? Reason);
+    private sealed record CancelWorkItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        string? Reason);
 }

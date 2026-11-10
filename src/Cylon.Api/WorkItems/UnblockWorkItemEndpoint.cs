@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -19,7 +20,7 @@ internal static class UnblockWorkItemEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
     }
 
     private static async Task<IResult> Handle(Guid id, HttpContext context, ICommandBus commandBus)
@@ -28,15 +29,19 @@ internal static class UnblockWorkItemEndpoint
             return problem;
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
-        if (await WorkItemEndpointSupport.ReadJsonAsync<UnblockWorkItemRequest>(context) is null)
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<UnblockWorkItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        if (auditedRequest.Body is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "An empty JSON object is required.");
         var command = new UnblockWorkItemCommand(
-            id, WorkItemEndpointSupport.CreateMutationContext(context), expectedVersion);
+            id, WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), expectedVersion);
         var result = await commandBus.SendAsync<UnblockWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         return result.IsSuccessGetValue(out var changed)
             ? TypedResults.Ok(new WorkItemIdApiResponse(changed.Id))
             : ApiProblems.FromError(context, result.Error);
     }
 
-    private sealed record UnblockWorkItemRequest;
+    private sealed record UnblockWorkItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution);
 }

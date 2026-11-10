@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cylon.Application.Auditing;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.WorkActors;
@@ -551,6 +552,21 @@ public sealed class WorkItemLifecycleApiTests
         string? ifMatch = null,
         bool includeVersion = true)
     {
+        if ((path == Root
+             || path.StartsWith($"{Root}/", StringComparison.Ordinal)
+             && !path.Contains("/executions", StringComparison.Ordinal)
+             && !path.Contains("/reviews", StringComparison.Ordinal))
+            && JsonNode.Parse(body) is JsonObject json
+            && !json.ContainsKey("attribution"))
+        {
+            json["attribution"] = new JsonObject
+            {
+                ["kind"] = "human",
+                ["label"] = "lifecycle test"
+            };
+            body = json.ToJsonString();
+        }
+
         var request = new HttpRequestMessage(method, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")

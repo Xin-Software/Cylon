@@ -79,28 +79,35 @@ Every unsafe `/api` request requires exactly one matching `Origin` header.
 The Origin must match the request scheme, host, and effective port.
 Missing Origin returns `400 same_origin_required`.
 Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
-Audited writes temporarily require `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-The server selects a legacy audit actor from its configuration.
-It rejects a missing or unsupported label instead of defaulting to agent.
-The request body cannot select an actor ID.
-Query-only POST requests and browser actor selection do not require this label.
+Work-item creation and ordinary work-item mutations require a root `attribution` object.
+The object requires `kind` set to lowercase `human` or `agent`.
+It accepts an optional nonblank `label`.
+The server stores the claim with audit events without actor lookup.
+The server assigns timestamps and does not infer a kind from headers or transport.
+These routes ignore `X-Cylon-Client`.
+They reject `actorId`, `executorId`, `reviewerId`, and `agreedBy` with `400 legacy_attribution_not_supported`.
+Missing or invalid attribution returns `400 invalid_attribution`.
+Execution and review routes remain outside this partial migration.
+Do not assume their actor and request rules match ordinary work-item routes.
+Query-only POST requests and browser actor selection do not require caller attribution.
 
 The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
 The default agent actor ID is `22222222-2222-4222-8222-222222222222`.
 Set `Cylon__Api__BrowserActorId` or `Cylon__Api__AgentActorId` to override either value.
 Each configured value must be a nonempty GUID.
-These stable IDs provide local audit attribution only.
+These stable IDs apply only to legacy handlers.
 They do not identify or authenticate a caller.
 The API does not seed actor records for these IDs.
 
-All unsafe API requests require the matching Origin, regardless of client label.
-Audited writes also require a JSON content type and the temporary legacy client label.
+All unsafe API requests require the matching Origin, regardless of caller claim.
+Mutations also require a JSON content type.
 These requirements block ordinary cross-site form submissions.
 They do not replace authentication or protect against code already running on the local machine.
 
 ## Application callers
 
-HTTP routes and payloads remain unchanged.
+Application contracts remain unchanged.
+Ordinary work-item API writes now include root caller attribution.
 .NET callers import `Cylon.Application.Contracts.WorkItems` for messages, enums, supporting DTOs, and read models.
 The definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
 Callers use `Cylon.Application.Contracts.MutationContext` from `src/Cylon.Application.Contracts/MutationContext.cs`.
@@ -144,16 +151,18 @@ Invalid values return 400 instead of being clamped.
 The list order uses creation time descending, then ID descending.
 Filters use enum names such as `status=backlog` and `kind=general`.
 
-The create request uses `title`, `description`, and `kind`.
-The cancel and block requests use a nonblank `reason`.
+The create request uses `title`, `description`, `kind`, and root `attribution`.
+Every ordinary work-item write request requires root `attribution`.
+The cancel request uses a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.
 The criteria request uses `verificationCriteria`, an array of objects with `id`, `description`, `verificationMethod`, and optional `verificationHint`.
 The decomposition request uses a `children` array.
 Each child has a temporary `referenceId`, a `parentId`, a title, description, kind, dependencies, and verification criteria.
 The server replaces each temporary child reference with a new item ID.
 Child parent and dependency references can point to the parent item or another child reference.
+The root attribution applies to every event in an atomic decomposition.
 
-The ready route accepts an empty JSON object.
+Ready and unblock requests use a root `attribution` object.
 
 ## Execution and review
 
@@ -191,11 +200,10 @@ It creates the review, recovery children, prerequisite links, and audit events i
 Every recovery child must become `Done` before the parent can start again.
 Cancelled prerequisites do not satisfy this rule.
 
-Start and review require an active actor selected by `X-Cylon-Client`.
+Execution and review routes remain outside this partial migration.
+Their existing actor and identity rules remain separate from ordinary work-item writes.
+The browser selection must identify an active Human for those legacy handlers.
 Completion requires the recorded executor, even if that executor has since become inactive.
-The `browser` client label uses the selected browser actor.
-The `agent` client label uses the configured agent actor.
-The browser selection must identify an active Human.
 The owning executor can review their own attempt.
 Client labels and actor IDs do not authenticate a caller.
 Use the existing actor selection API to change the browser actor.
@@ -267,8 +275,7 @@ Example create request:
 curl -i http://localhost:5280/api/work-items \
   -H 'Content-Type: application/json' \
   -H 'Origin: http://localhost:5280' \
-  -H 'X-Cylon-Client: agent' \
-  -d '{"title":"Review API","description":"Review the local API","kind":"general"}'
+  -d '{"title":"Review API","description":"Review the local API","kind":"general","attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
 Example conditional mutation:
@@ -277,9 +284,8 @@ Example conditional mutation:
 curl -i -X POST http://localhost:5280/api/work-items/ITEM_ID/ready \
   -H 'Content-Type: application/json' \
   -H 'Origin: http://localhost:5280' \
-  -H 'X-Cylon-Client: agent' \
   -H 'If-Match: "1"' \
-  -d '{}'
+  -d '{"attribution":{"kind":"human","label":"operator"}}'
 ```
 
 ## Preconditions and errors
@@ -295,6 +301,8 @@ Therefore, a successful mutation returns an identifier without a new `ETag`.
 | Malformed, weak, wildcard, or multiple `If-Match` values | 400 | `invalid_precondition` |
 | Stale item version | 412 | `stale_version` |
 | Invalid input or domain validation | 400 | `invalid_request` |
+| Missing or invalid caller attribution | 400 | `invalid_attribution` |
+| Obsolete actor identity field in an ordinary work-item write | 400 | `legacy_attribution_not_supported` |
 | Business rule violation | 409 | `business_rule_violation` |
 | Missing item or route | 404 | `not_found` |
 | Missing configured execution or review actor | 404 | `configured_actor_missing` |
