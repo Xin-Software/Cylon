@@ -86,6 +86,31 @@
         </MudButton>
     </MudPaper>
 
+    @if (!IsTerminal)
+    {
+        <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">PLAN LIFECYCLE</MudText>
+            <MudStack Row="true" Spacing="2">
+                <MudButton Color="Color.Success"
+                           Variant="Variant.Outlined"
+                           Disabled="@(!CanChangeStatus)"
+                           OnClick="CompletePlanAsync">
+                    Complete plan
+                </MudButton>
+                <MudButton Color="Color.Warning"
+                           Variant="Variant.Outlined"
+                           Disabled="@(!CanChangeStatus)"
+                           OnClick="AbandonPlanAsync">
+                    Abandon plan
+                </MudButton>
+            </MudStack>
+            @if (HasUnsavedDrafts)
+            {
+                <MudText Typo="Typo.body2">Save or discard all drafts before completing or abandoning this plan.</MudText>
+            }
+        </MudPaper>
+    }
+
     <MudPaper Outlined="true" Elevation="0" Class="pa-4">
         <MudText Typo="Typo.h6" Class="page-heading">PLAN CONTENT</MudText>
         @if (IsTerminal)
@@ -153,6 +178,7 @@
         || _newChecklistDraft.Length > 0
         || _plan.Checklist.Any(item => _checklistDrafts.GetValueOrDefault(item.Id, item.Text) != item.Text);
     private bool CanAccept => CanEdit && !_saving && !HasUnsavedDrafts;
+    private bool CanChangeStatus => CanEdit && !_saving && !HasUnsavedDrafts;
     private bool AgreementOutdated => _plan.AgreedRevision is not null && _plan.AgreedRevision != _plan.Revision;
     private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
     private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
@@ -191,6 +217,18 @@
 
     private Task AcceptPlanAsync() => CanAccept
         ? RunMutationAsync(() => Api.AcceptPlanAsync(_plan.Id, _plan.Revision, _etag))
+        : Task.CompletedTask;
+
+    private Task CompletePlanAsync() => CanChangeStatus
+        ? RunMutationAsync(
+            () => Api.ClosePlanAsync(_plan.Id, _plan.Revision, _etag),
+            successMessage: "Plan marked as completed. The latest plan version is loaded.")
+        : Task.CompletedTask;
+
+    private Task AbandonPlanAsync() => CanChangeStatus
+        ? RunMutationAsync(
+            () => Api.AbandonPlanAsync(_plan.Id, _plan.Revision, _etag),
+            successMessage: "Plan abandoned. The latest plan version is loaded.")
         : Task.CompletedTask;
 
     private Task SaveBodyAsync()
@@ -245,7 +283,8 @@
         bool savedBody = false,
         bool savedNewChecklistText = false,
         Guid? savedChecklistItemId = null,
-        Guid? removedChecklistItemId = null)
+        Guid? removedChecklistItemId = null,
+        string? successMessage = null)
     {
         if (!CanEdit || _saving)
             return;
@@ -283,7 +322,7 @@
                 _checklistDrafts.Remove(removedChecklistItemId.Value);
 
             _refreshRequired = false;
-            _success = "Changes saved. The latest plan version is loaded.";
+            _success = successMessage ?? "Changes saved. The latest plan version is loaded.";
             await OnPlanUpdated.InvokeAsync(_plan);
         }
         catch (CylonApiException exception)
@@ -410,7 +449,11 @@
         return $"{exception.Message} [{exception.Code}].{detail}{trace}";
     }
 
-    private static string StatusLabel(PlanStatus status) => status.ToString();
+    private static string StatusLabel(PlanStatus status) => status switch
+    {
+        PlanStatus.Closed => "Completed",
+        _ => status.ToString()
+    };
 
     private static Color StatusColor(PlanStatus status) => status switch
     {

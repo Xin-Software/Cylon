@@ -57,7 +57,7 @@ else
             <MudSelectItem T="PlanStatus?" Value="@((PlanStatus?)null)">All plans</MudSelectItem>
             @foreach (var status in Enum.GetValues<PlanStatus>())
             {
-                <MudSelectItem T="PlanStatus?" Value="@((PlanStatus?)status)">@status</MudSelectItem>
+                <MudSelectItem T="PlanStatus?" Value="@((PlanStatus?)status)">@StatusLabel(status)</MudSelectItem>
             }
         </MudSelect>
 
@@ -102,7 +102,7 @@ else
                                 </MudItem>
                                 <MudItem xs="6" md="2">
                                     <MudChip T="string" Size="Size.Small" Color="@StatusColor(plan.Status)" Variant="Variant.Outlined">
-                                        @plan.Status
+                                        @StatusLabel(plan.Status)
                                     </MudChip>
                                 </MudItem>
                                 <MudItem xs="6" md="2">
@@ -282,6 +282,12 @@ else
         PlanStatus.Closed => Color.Info,
         PlanStatus.Abandoned => Color.Warning,
         _ => Color.Primary
+    };
+
+    private static string StatusLabel(PlanStatus status) => status switch
+    {
+        PlanStatus.Closed => "Completed",
+        _ => status.ToString()
     };
 
     private static string FormatError(CylonApiException exception)
