@@ -76,6 +76,10 @@ public sealed class WorkItemLifecycleTests
         Assert.Contains(expected, html);
         Assert.Contains("EXECUTION HISTORY", html);
         Assert.Contains("REVIEW HISTORY", html);
+        Assert.Contains("Lifecycle actions send an unverified human caller claim and do not require actor setup.", html);
+        Assert.DoesNotContain("configured browser actor", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("active actor", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("recorded executor", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(">Block work item<", html);
         if (status == WorkItemStatus.AwaitingReview && outcome is WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned)
         {
