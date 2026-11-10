@@ -23,6 +23,9 @@ using CreateWorkActorCommand = Cylon.Application.Contracts.WorkActors.CreateWork
 using CreateWorkItemCommand = Cylon.Application.Contracts.WorkItems.CreateWorkItemCommand;
 using DecomposeWorkItemCommand = Cylon.Application.Contracts.WorkItems.DecomposeWorkItemCommand;
 using DomainMutationContext = Cylon.Domain.MutationContext;
+using ContractAttributionKind = Cylon.Application.Contracts.AttributionKind;
+using ContractAttributionSource = Cylon.Application.Contracts.AttributionSource;
+using ContractCallerAttribution = Cylon.Application.Contracts.CallerAttribution;
 using DomainRecoveryDecision = Cylon.Domain.WorkReviews.WorkRecoveryDecision;
 using DomainWorkExecutionOutcome = Cylon.Domain.WorkExecutions.WorkExecutionOutcome;
 using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
@@ -61,14 +64,12 @@ public sealed class ReviewCommandTests : IDisposable
         WorkReviewId approvedId;
         WorkItemId itemId;
         WorkExecutionId firstExecution;
-        WorkActorId actorId;
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
         {
             var sp = scope.ServiceProvider;
             var (item, actor, criterion) = await Seed(sp);
             itemId = item;
-            actorId = actor;
             var bus = sp.GetRequiredService<ICommandBus>();
             var context = Provisioning with { ActorId = actor };
             firstExecution = await Execute(bus, item, context, DomainWorkExecutionOutcome.Succeeded);
@@ -94,8 +95,9 @@ public sealed class ReviewCommandTests : IDisposable
         Assert.Equal(firstExecution, rejectedReview.ExecutionId);
         Assert.Equal(WorkReviewVerdict.Rejected, rejectedReview.Verdict);
         Assert.Equal(WorkReviewVerdict.Approved, approvedReview.Verdict);
-        Assert.True(approvedReview.IsSelfReview);
-        Assert.Equal(actorId, approvedReview.ReviewerId);
+        Assert.Null(approvedReview.IsSelfReview);
+        Assert.Null(approvedReview.LegacyReviewerId);
+        Assert.Equal("review operator", approvedReview.ReviewAttribution!.Label);
         Assert.Equal("Criterion", approvedReview.CriterionResults.Single().Description);
         var itemAfter = (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(itemId)).Value!;
         Assert.Equal(DomainWorkItemStatus.Done, itemAfter.Status);
@@ -104,7 +106,7 @@ public sealed class ReviewCommandTests : IDisposable
         var audit = services.GetRequiredService<IAuditLog>();
         Assert.Single(await audit.ReadAsync(rejectedId.Value));
         var reviewEntry = Assert.Single(await audit.ReadAsync(approvedId.Value));
-        Assert.Contains("\"IsSelfReview\":true", reviewEntry.SerializedPayload);
+        Assert.Contains("\"IsSelfReview\":null", reviewEntry.SerializedPayload);
         Assert.Equal(9, (await audit.ReadAsync(itemId.Value)).Count);
         Assert.Equal(2L, Sql("SELECT COUNT(*) FROM work_reviews"));
     }
@@ -206,10 +208,10 @@ public sealed class ReviewCommandTests : IDisposable
         Assert.True(recorded.IsSuccess);
         var store = sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>();
         var review = (await store.LoadAsync(new WorkReviewId(recorded.ToValueOrThrow().Id))).Value!;
-        var duplicate = WorkReview.New(new WorkReviewId(Guid.NewGuid()), review.WorkItemId, review.ExecutionId,
-            review.ExecutorId, review.ReviewerId, review.IsSelfReview, review.ExecutionOutcome, review.Verdict,
-            review.CriterionResults, review.Cause, review.Recommendation, review.RecoveryDecision, review.RecoveryReason,
-            1, review.ReviewedAt).Value!;
+        var duplicate = WorkReview.NewCaller(new WorkReviewId(Guid.NewGuid()), review.WorkItemId, review.ExecutionId,
+            review.LegacyExecutorId, review.ReviewAttribution!, review.ExecutionOutcome, review.Verdict,
+            review.CriterionResults, review.Cause, review.Recommendation, review.RecoveryDecision,
+            review.RecoveryReason, 1, review.ReviewedAt).Value!;
         Assert.True((await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(ct => Task.FromResult(store.Add(duplicate)))).IsFailure);
         Assert.True((await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(ct => store.SaveAsync(duplicate, ct))).IsFailure);
         Assert.Throws<SqliteException>(() => Sql("UPDATE work_reviews SET payload = 'changed'"));
@@ -229,7 +231,7 @@ public sealed class ReviewCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Review_RejectsUnknownReviewerWrongItemAndStaleExecution_WithoutAudit()
+    public async Task Review_RejectsWrongItemAndStaleExecution_ButAcceptsDifferentCallerClaim()
     {
         using var provider = Provider();
         using var scope = provider.CreateScope();
@@ -242,15 +244,11 @@ public sealed class ReviewCommandTests : IDisposable
         var audit = sp.GetRequiredService<IAuditLog>();
         var before = await audit.ReadAllAsync();
         Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
-            new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, true)],
-                ContractContext(Provisioning)))).IsFailure);
-        Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
             new(other.Value, execution.Value, [], ContractContext(context)))).IsFailure);
         Assert.Equal(before, await audit.ReadAllAsync());
         Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
-            new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, false)],
-                ContractContext(context)))).IsSuccess);
-        await Execute(bus, item, context, DomainWorkExecutionOutcome.Succeeded);
+            new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, true)],
+                ContractContext(context, ContractAttributionKind.Agent, "independent reviewer")))).IsSuccess);
         before = await audit.ReadAllAsync();
         Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
             new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, true)],
@@ -446,31 +444,6 @@ public sealed class ReviewCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Review_LoadsDeactivatedReviewerFromStore_AndRejectsWithoutWrites()
-    {
-        using var provider = Provider();
-        using var scope = provider.CreateScope();
-        var sp = scope.ServiceProvider;
-        var (item, actor, criterion) = await Seed(sp);
-        var context = Provisioning with { ActorId = actor };
-        var bus = sp.GetRequiredService<ICommandBus>();
-        var execution = await Execute(bus, item, context, DomainWorkExecutionOutcome.Succeeded);
-        var actors = sp.GetRequiredService<IStore<WorkActor, WorkActorId>>();
-        Assert.True((await sp.GetRequiredService<IUnitOfWork>().ExecuteAsync(async ct =>
-        {
-            var loaded = (await actors.LoadAsync(actor, ct)).Value!;
-            Assert.True(loaded.Deactivate(context).IsSuccess);
-            return await actors.SaveAsync(loaded, ct);
-        })).IsSuccess);
-        var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
-        Assert.True((await bus.SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
-            new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, true)],
-                ContractContext(context)))).IsFailure);
-        Assert.Equal(before, await sp.GetRequiredService<IAuditLog>().ReadAllAsync());
-        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_reviews"));
-    }
-
-    [Fact]
     public async Task VersionTwo_UpgradePreservesEveryExistingRow_AndSupportsNewReview()
     {
         WorkItemId item;
@@ -483,19 +456,25 @@ public sealed class ReviewCommandTests : IDisposable
         string? auditRows;
         string? profileRows;
         string? dependencyRows;
-        using (var provider = Provider())
+        using (var provider = Provider(services =>
+        {
+            services.AddScoped<ICommandHandler<StartWorkExecutionCommand, WorkExecutionIdResponse>,
+                Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
+            services.AddScoped<ICommandHandler<CompleteWorkExecutionCommand, WorkExecutionIdResponse>,
+                Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
+        }))
         using (var scope = provider.CreateScope())
         {
-            (item, actor, criterion) = await Seed(scope.ServiceProvider);
-            execution = await Execute(scope.ServiceProvider.GetRequiredService<ICommandBus>(), item,
-                Provisioning with { ActorId = actor }, DomainWorkExecutionOutcome.Succeeded);
+            (item, actor, criterion) = await Seed(scope.ServiceProvider, legacyMutations: true);
+            execution = await ExecuteLegacy(scope.ServiceProvider.GetRequiredService<ICommandBus>(), item, actor,
+                DomainWorkExecutionOutcome.Succeeded);
             var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
             Assert.True((await bus.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
-                new("Profile", "Provider", "Model", ContractContext(Provisioning)))).IsSuccess);
-            var (dependent, _, _) = await Seed(scope.ServiceProvider);
+                new("Profile", "Provider", "Model", new(Provisioning.ActorId.Value, Provisioning.Now)))).IsSuccess);
+            var (dependent, _, _) = await Seed(scope.ServiceProvider, legacyMutations: true);
             Assert.True((await bus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(
                 new(dependent.Value, [item.Value],
-                    ContractContext(Provisioning with { ActorId = actor })))).IsSuccess);
+                    LegacyContext(Provisioning with { ActorId = actor })))).IsSuccess);
             itemRows = (string?)Sql("SELECT group_concat(payload) FROM work_items");
             executionRows = (string?)Sql("SELECT group_concat(payload) FROM work_executions");
             actorRows = (string?)Sql("SELECT group_concat(payload) FROM work_actors");
@@ -535,7 +514,7 @@ public sealed class ReviewCommandTests : IDisposable
         Assert.True((await sp.GetRequiredService<ICommandBus>()
             .SendAsync<RecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
                 new(item.Value, execution.Value, [new ContractReviewCriterionInput(criterion.Value, true)],
-                    ContractContext(Provisioning with { ActorId = actor })))).IsSuccess);
+                ContractContext(Provisioning with { ActorId = actor, Now = Provisioning.Now.AddMinutes(3) })))).IsSuccess);
     }
 
     [Fact]
@@ -642,24 +621,22 @@ public sealed class ReviewCommandTests : IDisposable
         services.AddCommandHandlersFromAssembly(typeof(CreateWorkItemHandler).Assembly);
         services.AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddSqlitePersistence(_database.Path);
-        services.AddScoped<ICommandHandler<StartWorkExecutionCommand, WorkExecutionIdResponse>,
-            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
-        services.AddScoped<ICommandHandler<CompleteWorkExecutionCommand, WorkExecutionIdResponse>,
-            Cylon.Tests.Application.WorkExecutions.LegacyReviewExecutionFixture>();
         configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
-    private static async Task<(WorkItemId, WorkActorId, VerificationCriterionId)> Seed(IServiceProvider sp)
+    private static async Task<(WorkItemId, WorkActorId, VerificationCriterionId)> Seed(
+        IServiceProvider sp, bool legacyMutations = false)
     {
         var bus = sp.GetRequiredService<ICommandBus>();
         var actor = await bus.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
-            new("Human", null, ContractContext(Provisioning)));
+            new("Human", null, new(Provisioning.ActorId.Value, Provisioning.Now)));
         Assert.True(actor.IsSuccess);
         var actorId = new WorkActorId(actor.ToValueOrThrow().Id);
         var context = Provisioning with { ActorId = actorId };
+        var mutationContext = legacyMutations ? LegacyContext(context) : ContractContext(context);
         var item = await bus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(
-            new("Title", "Description", DomainWorkItemKind.General.ToContract(), ContractContext(context)));
+            new("Title", "Description", DomainWorkItemKind.General.ToContract(), mutationContext));
         Assert.True(item.IsSuccess);
         var itemId = new WorkItemId(item.ToValueOrThrow().Id);
         var criterion = new VerificationCriterion
@@ -675,9 +652,9 @@ public sealed class ReviewCommandTests : IDisposable
                 Description = criterion.Description,
                 VerificationMethod = criterion.VerificationMethod.ToContract(),
                 VerificationHint = criterion.VerificationHint
-            }],             ContractContext(context)))).IsSuccess);
+            }], mutationContext))).IsSuccess);
         Assert.True((await bus.SendAsync<MarkWorkItemReadyCommand, WorkItemIdResponse>(
-            new(itemId.Value,             ContractContext(context)))).IsSuccess);
+            new(itemId.Value, mutationContext))).IsSuccess);
         return (itemId, actorId, criterion.Id);
     }
 
@@ -694,8 +671,31 @@ public sealed class ReviewCommandTests : IDisposable
         return executionId;
     }
 
-    private static ContractMutationContext ContractContext(DomainMutationContext context) =>
+    private static async Task<WorkExecutionId> ExecuteLegacy(
+        ICommandBus bus, WorkItemId item, WorkActorId actor, DomainWorkExecutionOutcome outcome)
+    {
+        var context = new ContractMutationContext(actor.Value, Provisioning.Now.AddMinutes(1));
+        var started = await bus.SendAsync<StartWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(item.Value, null, null, context));
+        Assert.True(started.IsSuccess, started.Error?.ToString());
+        var executionId = new WorkExecutionId(started.ToValueOrThrow().Id);
+        var completed = await bus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            new(item.Value, executionId.Value, outcome.ToContract(), "Historical summary",
+                new ContractMutationContext(actor.Value, Provisioning.Now.AddMinutes(2))));
+        Assert.True(completed.IsSuccess, completed.Error?.ToString());
+        return executionId;
+    }
+
+    private static ContractMutationContext LegacyContext(DomainMutationContext context) =>
         new(context.ActorId.Value, context.Now);
+
+    private static ContractMutationContext ContractContext(DomainMutationContext context) =>
+        ContractContext(context, ContractAttributionKind.Human, "review operator");
+
+    private static ContractMutationContext ContractContext(
+        DomainMutationContext context, ContractAttributionKind kind, string label) =>
+        ContractMutationContext.ForCaller(
+            new ContractCallerAttribution(kind, label, ContractAttributionSource.Caller), context.Now);
 
     private static ContractWorkItemChildSpecification[] ContractChildren(
         IEnumerable<DomainWorkItemChildSpecification> children) =>

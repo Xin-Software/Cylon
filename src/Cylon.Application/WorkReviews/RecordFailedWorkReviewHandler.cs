@@ -1,5 +1,4 @@
 using Cylon.Application.WorkItems;
-using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkReviews;
@@ -13,7 +12,6 @@ namespace Cylon.Application.WorkReviews;
 public sealed class RecordFailedWorkReviewHandler(
     IStore<WorkItem, WorkItemId> items,
     IStore<WorkExecution, WorkExecutionId> executions,
-    IStore<WorkActor, WorkActorId> actors,
     IStore<WorkReview, WorkReviewId> reviews,
     IEventSink eventSink) : ICommandHandler<RecordFailedWorkReviewCommand, WorkReviewIdResponse>
 {
@@ -35,10 +33,7 @@ public sealed class RecordFailedWorkReviewHandler(
         var executionResult = await executions.LoadAsync(new WorkExecutionId(command.ExecutionId), cancellationToken);
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkReviewIdResponse>();
-        var actorResult = await actors.LoadAsync(new WorkActorId(command.Context.ActorId), cancellationToken);
-        if (!actorResult.IsSuccessGetValue(out var reviewer))
-            return actorResult.Error.ToFailureResult<WorkReviewIdResponse>();
-        var result = item.ReviewFailedExecution(execution, reviewer, command.RecoveryDecision.ToDomain(),
+        var result = item.ReviewFailedExecution(execution, command.RecoveryDecision.ToDomain(),
             command.Cause, command.Recommendation, command.RecoveryReason, command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var reviewed))
             return result.Error.ToFailureResult<WorkReviewIdResponse>();
