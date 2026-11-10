@@ -1,6 +1,7 @@
 @using System.Net
 @using Cylon.Application.Contracts.Plans
 @using Cylon.Frontend.Api
+@using Cylon.Frontend.Components
 @inject CylonApiClient Api
 
 <MudStack Spacing="3">
@@ -60,9 +61,18 @@
         @if (_plan.AgreedRevision is not null)
         {
             <MudText Typo="Typo.body2">
-                Accepted revision @_plan.AgreedRevision by <span class="technical-value">@_plan.AgreedBy</span>
-                at @_plan.AgreedAt?.ToString("u").
+                Accepted revision @_plan.AgreedRevision at @_plan.AgreedAt?.ToString("u").
             </MudText>
+            @if (_plan.AgreementAttribution is not null)
+            {
+                <AttributionClaim Attribution="@_plan.AgreementAttribution" />
+            }
+            @if (_plan.AgreedBy is not null)
+            {
+                <MudText Typo="Typo.caption" Class="technical-value">
+                    Legacy agreement actor ID claim: @_plan.AgreedBy
+                </MudText>
+            }
             @if (AgreementOutdated)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
@@ -79,7 +89,7 @@
             <MudText Typo="Typo.body2">Save or discard all drafts before accepting this plan.</MudText>
         }
         <MudText Typo="Typo.caption" Color="Color.Secondary">
-            Human action: acceptance records the configured browser actor for the saved revision.
+            Acceptance records the caller's supplied claim. It does not verify identity or authorize the decision.
         </MudText>
         <MudButton Color="Color.Primary" Variant="Variant.Outlined" Disabled="@(!CanAccept)" OnClick="AcceptPlanAsync">
             Accept plan

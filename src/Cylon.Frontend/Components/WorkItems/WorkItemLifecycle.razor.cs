@@ -42,7 +42,7 @@ public partial class WorkItemLifecycle
     private string StatusExplanation => (_current?.Value ?? Item).Status switch
     {
         WorkItemStatus.Backlog => "This item needs preparation before it becomes Ready.",
-        WorkItemStatus.Ready => "This item can start when its executor and dependencies meet the domain rules.",
+        WorkItemStatus.Ready => "This item can start when its dependencies meet the domain rules.",
         WorkItemStatus.Rejected => "The criterion review rejected this item. A new execution can address the failed criteria.",
         WorkItemStatus.InProgress => "An attempt is active. Complete it before review, cancellation, or another attempt.",
         WorkItemStatus.AwaitingReview => "The attempt is complete. Record its review before another attempt or cancellation.",

@@ -34,6 +34,9 @@ sources:
   - id: plan-editor
     resource: ../../src/Cylon.Frontend/Components/Plans/PlanEditor.razor
     title: Plan editor
+  - id: attribution-display
+    resource: ../../src/Cylon.Frontend/Components/AttributionClaim.razor
+    title: Unverified caller and legacy attribution display
   - id: layout
     resource: ../../src/Cylon.Frontend/Layout/MainLayout.razor
     title: Header navigation
@@ -90,10 +93,9 @@ The client targets the approved caller-attribution contract.
 Every UI mutation sends `{"attribution":{"kind":"human"}}` in its JSON body.
 The client omits `X-Cylon-Client` and never sets `Origin`.
 The browser supplies `Origin` automatically.
-The current API still requires the legacy client label on audited writes.
-Integrate this client only with the HTTP migration.
 The UI does not expose agent execution starts.
 Agent starts from other clients must supply provider and model values.
+The UI displays supplied caller claims as unverified.
 
 # Work Items
 
@@ -122,7 +124,10 @@ Recovery decomposition requires a clear resolution and direct child specificatio
 The UI creates recovery children without additional criteria or dependencies.
 The API accepts complete child specifications.
 The panel does not select or provision actors.
-Execution and review read models include separate caller-attribution fields.
+Execution and review history displays separate caller claims for starts, completion, and review.
+It marks provider/model metadata as unverified and keeps historical actor IDs as legacy claims.
+Unknown legacy roles stay unknown, and null self-review states do not imply identity or independence.
+Historical self-review values remain unverified legacy claims.
 Mutations disable controls until the item and both histories refresh.
 Only a successful refresh permits a success notice.
 HTTP 409 and 412 lock mutations until an explicit reload succeeds.
@@ -155,7 +160,8 @@ The plan read model includes current agreement attribution.
 Acceptance rejects unsaved title, body, checklist-text, and new-item drafts.
 Draft fields update immediately, so acceptance remains disabled while the user types.
 Busy, terminal, conflict, and refresh-required states also block acceptance.
-Agreement details show actor ID, time, revision, and outdated acceptance after content edits.
+Agreement details show caller attribution, any legacy actor ID claim, time, revision, and outdated acceptance after content edits.
+The page states that an agreement claim does not verify identity or authorize the decision.
 Nonterminal plans support reacceptance of their current saved revision.
 Each successful mutation reloads authoritative plan state and its ETag.
 Failed mutations retain current drafts.
