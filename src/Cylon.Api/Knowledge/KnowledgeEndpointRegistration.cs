@@ -53,7 +53,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<SearchKnowledgeQuery>("application/json")
             .Produces<KnowledgeSearchResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapPost("/relationships/query", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipsAsync)
             .WithName("GetKnowledgeRelationships")
             .WithSummary("Query knowledge relationships")
@@ -61,7 +61,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeRelationshipsQuery>("application/json")
             .Produces<KnowledgeRelationshipPage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapPost("/relationships/history", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipHistoryAsync)
             .WithName("GetKnowledgeRelationshipHistory")
             .WithSummary("Read relationship history")
@@ -69,7 +69,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeRelationshipHistoryQuery>("application/json")
             .Produces<KnowledgeRelationshipHistoryPage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapPost("/relationships/source-impact", (Delegate)(Func<HttpContext, Task<IResult>>)SourceImpactAsync)
             .WithName("GetKnowledgeSourceImpact")
             .WithSummary("Trace source impact")
@@ -77,7 +77,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeSourceImpactQuery>("application/json")
             .Produces<KnowledgeSourceImpactResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapPost("/relationships/path", (Delegate)(Func<HttpContext, Task<IResult>>)PathAsync)
             .WithName("GetKnowledgePath")
             .WithSummary("Find a knowledge relationship path")
@@ -85,7 +85,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgePathQuery>("application/json")
             .Produces<KnowledgePathResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapPost("/relationships/shared-sources", (Delegate)(Func<HttpContext, Task<IResult>>)SharedSourcesAsync)
             .WithName("GetKnowledgeSharedSources")
             .WithSummary("Find concepts with shared sources")
@@ -93,7 +93,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeSharedSourcesQuery>("application/json")
             .Produces<KnowledgeSharedSourcePage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         group.MapGet("/documents/by-reference/revisions", (Delegate)(Func<HttpContext, Task<IResult>>)HistoryAsync)
             .WithName("GetKnowledgeHistory")
             .WithSummary("List knowledge document revisions")

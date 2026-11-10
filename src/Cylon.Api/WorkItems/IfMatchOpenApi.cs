@@ -14,7 +14,7 @@ internal static class IfMatchOpenApi
                 Name = "X-Cylon-Client",
                 In = Microsoft.OpenApi.ParameterLocation.Header,
                 Required = true,
-                Description = "Labels a request as browser or agent. This does not authenticate the caller; audited writes use the value to select an actor.",
+                Description = "Temporarily selects legacy audit attribution for audited writes. This does not authenticate the caller.",
                 Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
                     Type = Microsoft.OpenApi.JsonSchemaType.String,
@@ -29,8 +29,27 @@ internal static class IfMatchOpenApi
             {
                 Name = "Origin",
                 In = Microsoft.OpenApi.ParameterLocation.Header,
-                Required = false,
-                Description = "Required for browser requests. Any supplied Origin must match the API origin; agent requests can omit it.",
+                Required = true,
+                Description = "Required on every unsafe API request and must match the API origin.",
+                Schema = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Format = "uri"
+                }
+            });
+            return Task.CompletedTask;
+        });
+
+    public static RouteHandlerBuilder DescribeOriginHeader(this RouteHandlerBuilder endpoint) =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Parameters ??= [];
+            operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
+            {
+                Name = "Origin",
+                In = Microsoft.OpenApi.ParameterLocation.Header,
+                Required = true,
+                Description = "Required on every unsafe API request and must match the API origin.",
                 Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
                     Type = Microsoft.OpenApi.JsonSchemaType.String,

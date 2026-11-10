@@ -34,7 +34,7 @@ internal static class BrowserWorkActorSelectionEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeClientHeader();
+            .DescribeOriginHeader();
         return endpoints;
     }
 
