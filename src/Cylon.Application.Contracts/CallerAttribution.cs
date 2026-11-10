@@ -9,7 +9,6 @@ public enum AttributionKind
 
 public enum AttributionSource
 {
-    Unspecified = 0,
     Caller = 10,
     Legacy = 20
 }

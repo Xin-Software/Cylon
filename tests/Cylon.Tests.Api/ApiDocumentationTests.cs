@@ -369,7 +369,7 @@ public sealed class ApiDocumentationTests
         var properties = attribution.GetProperty("properties");
         AssertStringEnum(root, properties.GetProperty("kind"), ["unknown", "human", "agent"]);
         AssertNullableString(properties.GetProperty("label"));
-        AssertStringEnum(root, properties.GetProperty("source"), ["unspecified", "caller", "legacy"]);
+        AssertStringEnum(root, properties.GetProperty("source"), ["caller", "legacy"]);
         Assert.Equal(["kind", "label", "source"], attribution.GetProperty("required").EnumerateArray()
             .Select(property => property.GetString()!).Order(StringComparer.Ordinal));
     }

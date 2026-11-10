@@ -106,6 +106,8 @@ public sealed class ContractMappingsTests
             .ToDomain().IsFailure);
         Assert.True(new CallerAttribution(AttributionKind.Agent, " ", AttributionSource.Caller)
             .ToDomain().IsFailure);
+        Assert.True(new CallerAttribution(AttributionKind.Agent, null, default)
+            .ToDomain().IsFailure);
         Assert.True(new CallerAttribution(AttributionKind.Agent, null, (AttributionSource)999)
             .ToDomain().IsFailure);
     }
@@ -135,6 +137,8 @@ public sealed class ContractMappingsTests
         Assert.Null(typeof(MutationContext).GetProperty(nameof(MutationContext.Attribution))!.SetMethod);
         Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
             attribution with { Source = AttributionSource.Legacy }, now));
+        Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
+            attribution with { Source = default }, now));
         Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
             attribution with { Kind = AttributionKind.Unknown }, now));
         Assert.Throws<ArgumentException>(() => MutationContext.ForCaller(
