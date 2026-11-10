@@ -61,7 +61,7 @@ Content-Type: application/json
 {
   "title": "Write the contract",
   "description": "Specify caller attribution.",
-  "kind": "Documentation",
+  "kind": "documentation",
   "attribution": {
     "kind": "human",
     "label": "product owner"
@@ -85,7 +85,7 @@ If-Match: "7"
 Content-Type: application/json
 
 {
-  "outcome": "Succeeded",
+  "outcome": "succeeded",
   "summary": "The attempt completed.",
   "attribution": {
     "kind": "human",
@@ -174,6 +174,11 @@ Do not replace completion attribution when another caller reviews the attempt.
 Plan agreement and withdrawal record process decisions, not human identity authorization.
 Any caller kind can agree or withdraw when record and concurrency rules pass.
 Do not infer verified self-review or independence from kind, label, or equal values.
+After migration, any caller can complete a pending execution without executor identity,
+actor, or profile lookups.
+Any caller can review a pending execution without reviewer identity, active actor,
+or profile lookups.
+Keep the current attempt, completion, criteria, hierarchy, recovery, and review checks.
 
 ### History compatibility
 
@@ -181,6 +186,8 @@ Preserve existing snapshots, IDs, timestamps, revisions, provider/model values, 
 Do not rewrite historical event payloads to add caller claims.
 Keep existing actor IDs and known legacy roles in their current legacy fields.
 Keep old values even when their actors are now inactive or unavailable.
+Keep migrated `InProgress` executions completable and pending reviews reviewable.
+These operations must not require provisioned actors, profiles, or actor lookups.
 Project known legacy roles with `source: "legacy"` only when stored data supports them.
 Project unavailable roles as `kind: "unknown"` with `source: "legacy"`.
 Do not resolve old IDs into new labels.
@@ -373,8 +380,14 @@ Ignore configured browser and agent actor selections for new writes.
 Do not delete existing actor rows or selection configuration during migration.
 
 Keep loopback binding, allowed-host validation, JSON content-type checks, and control-token checks.
-Reject any supplied cross-origin `Origin` on an unsafe API request.
-Accept a missing `Origin` for non-browser clients.
+Require exactly one `Origin` header on every unsafe API request.
+Require that `Origin` match the request scheme, host, and effective port.
+Reject missing, duplicate, malformed, or cross-origin `Origin` values.
+Apply this rule without checking `X-Cylon-Client` or attribution.
+Browsers supply `Origin` on unsafe requests; other clients must send the API origin.
+Treat `Origin` only as a cross-origin request signal, never as authentication or identity.
+The current boundary has no `Sec-Fetch-Site` check.
+Do not make Fetch Metadata a requirement for this contract.
 Do not use `Origin` or another transport property to choose `kind`.
 Keep current `If-Match`, aggregate-version, plan-revision, and knowledge-revision checks.
 Keep lifecycle, dependency, hierarchy, recovery, immutable-attempt, and one-review rules.
