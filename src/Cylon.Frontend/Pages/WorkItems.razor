@@ -81,6 +81,8 @@
                     <WorkItemStatusSection @key="status"
                                            Status="status"
                                            Items="items"
+                                           Expanded="@(!_collapsedSections.Contains(status))"
+                                           OnToggle="@(() => ToggleSection(status))"
                                            SelectedItemId="@_selectedItemId"
                                            OnItemSelected="ToggleDetails" />
                 }
@@ -108,6 +110,7 @@
     ];
 
     private readonly LatestRequest _loads = new();
+    private readonly HashSet<WorkItemStatus> _collapsedSections = [WorkItemStatus.Done, WorkItemStatus.Cancelled];
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
@@ -174,6 +177,12 @@
         _selectedItemId = _selectedItemId == item.Id ? null : item.Id;
 
     private void CloseDetails() => _selectedItemId = null;
+
+    private void ToggleSection(WorkItemStatus status)
+    {
+        if (!_collapsedSections.Add(status))
+            _collapsedSections.Remove(status);
+    }
 
     private IReadOnlyList<WorkItemReadModel> ItemsFor(WorkItemStatus status) =>
         _items.Where(item => item.Status == status).ToArray();

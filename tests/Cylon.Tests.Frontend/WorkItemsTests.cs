@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Pages;
@@ -71,6 +72,71 @@ public sealed class WorkItemsTests
         var restored = await board.InvokeAsync("LoadAsync");
         Assert.Contains(">Ready<", restored);
         Assert.DoesNotContain("Read failed", restored);
+    }
+
+    [Fact]
+    public async Task Sections_StartWithOnlyTerminalCardsCollapsedAndKeepNamedCountControls()
+    {
+        var items = Enum.GetValues<WorkItemStatus>().Select(Item).ToArray();
+        await using var board = new Board(_ => Task.FromResult(Response(items)));
+        var html = await board.RenderAsync();
+
+        foreach (var item in items)
+        {
+            var terminal = item.Status is WorkItemStatus.Done or WorkItemStatus.Cancelled;
+            AssertSectionExpanded(html, item.Status, !terminal);
+            Assert.Equal(!terminal, html.Contains(item.Title, StringComparison.Ordinal));
+            Assert.Contains($"id=\"work-items-{item.Status}\"", html);
+        }
+        Assert.Contains("Done", html);
+        Assert.Contains("Cancelled", html);
+        Assert.Equal(8, Regex.Matches(html, "class=\"work-item-section-count\"[^>]*>1<").Count);
+    }
+
+    [Fact]
+    public async Task Sections_ToggleIndependentlyAndRetainChoicesThroughFiltersAndRefresh()
+    {
+        var items = new[] { Item(WorkItemStatus.Backlog), Item(WorkItemStatus.Done), Item(WorkItemStatus.Cancelled) };
+        await using var board = new Board(request =>
+        {
+            var query = request.RequestUri!.Query;
+            var matching = query.Contains("status=done", StringComparison.Ordinal) ? [items[1]]
+                : query.Contains("kind=design", StringComparison.Ordinal) ? Array.Empty<WorkItemReadModel>() : items;
+            return Task.FromResult(Response(matching, items.Length));
+        });
+        await board.RenderAsync();
+        var toggled = await board.InvokeAsync("ToggleSection", WorkItemStatus.Done);
+        AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
+        AssertSectionExpanded(toggled, WorkItemStatus.Cancelled, false);
+        toggled = await board.InvokeAsync("ToggleSection", WorkItemStatus.Backlog);
+        AssertSectionExpanded(toggled, WorkItemStatus.Backlog, false);
+        AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
+
+        var filtered = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Done);
+        Assert.DoesNotContain("work-items-Backlog", filtered);
+        AssertSectionExpanded(filtered, WorkItemStatus.Done, true);
+        Assert.Contains("1 MATCHING", filtered);
+        Assert.Contains("3 TOTAL", filtered);
+        await board.InvokeAsync("ChangeStatusAsync", (object?)null);
+        var empty = await board.InvokeAsync("ChangeKindAsync", WorkItemKind.Design);
+        Assert.DoesNotContain("work-item-section-toggle", empty);
+        Assert.Contains("0 MATCHING", empty);
+        await board.InvokeAsync("ChangeKindAsync", (object?)null);
+        var refreshed = await board.InvokeAsync("LoadAsync");
+        AssertSectionExpanded(refreshed, WorkItemStatus.Backlog, false);
+        AssertSectionExpanded(refreshed, WorkItemStatus.Done, true);
+        AssertSectionExpanded(refreshed, WorkItemStatus.Cancelled, false);
+        Assert.Contains("3 MATCHING", refreshed);
+        var revealed = await board.InvokeAsync("ToggleSection", WorkItemStatus.Cancelled);
+        Assert.Contains(items[2].Title, revealed);
+        AssertSectionExpanded(revealed, WorkItemStatus.Done, true);
+    }
+
+    private static void AssertSectionExpanded(string html, WorkItemStatus status, bool expanded)
+    {
+        var control = Regex.Match(html, $"<button[^>]*aria-controls=\"work-items-{status}\"[^>]*>").Value;
+        Assert.NotEmpty(control);
+        Assert.Contains($"aria-expanded=\"{expanded.ToString().ToLowerInvariant()}\"", control);
     }
 
     private static WorkItemReadModel Item(WorkItemStatus status) =>

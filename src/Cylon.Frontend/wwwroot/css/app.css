@@ -122,6 +122,41 @@
     border-inline-start: 0.2rem solid var(--status-accent);
 }
 
+.work-item-section-heading {
+    margin: 0;
+    font-size: 1.125rem;
+}
+
+.work-item-section-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.5rem;
+    border: 0;
+    border-radius: var(--mud-default-borderradius);
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.work-item-section-toggle:hover {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.work-item-section-toggle:focus-visible {
+    outline: 0.15rem solid var(--mud-palette-primary);
+    outline-offset: 0.15rem;
+}
+
+.work-item-section-count {
+    margin-inline-start: auto;
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.875rem;
+}
+
 .corner-cut {
     clip-path: polygon(0.75rem 0, 100% 0, 100% calc(100% - 0.75rem), calc(100% - 0.75rem) 100%, 0 100%, 0 0.75rem);
 }
