@@ -180,7 +180,7 @@ public sealed record PlanAgreed : WorkDomainEvent
         PreviousAgreedBy = previousAgreedBy;
         PreviousAgreedAt = previousAgreedAt;
         AgreedRevision = plan.AgreedRevision!.Value;
-        AgreedBy = plan.AgreedBy!.Value;
+        AgreedBy = plan.AgreedBy;
         AgreedAt = plan.AgreedAt!.Value;
     }
 
@@ -191,7 +191,7 @@ public sealed record PlanAgreed : WorkDomainEvent
     public WorkActorId? PreviousAgreedBy { get; }
     public DateTimeOffset? PreviousAgreedAt { get; }
     public int AgreedRevision { get; }
-    public WorkActorId AgreedBy { get; }
+    public WorkActorId? AgreedBy { get; }
     public DateTimeOffset AgreedAt { get; }
 }
 
@@ -200,7 +200,7 @@ public sealed record PlanAgreementWithdrawn : WorkDomainEvent
     public PlanAgreementWithdrawn(
         Plan plan,
         int previousAgreedRevision,
-        WorkActorId previousAgreedBy,
+        WorkActorId? previousAgreedBy,
         DateTimeOffset previousAgreedAt,
         MutationContext context)
         : base(plan.Id.Value, nameof(Plan), context, plan.Version)
@@ -217,7 +217,7 @@ public sealed record PlanAgreementWithdrawn : WorkDomainEvent
     public PlanStatus OldStatus { get; }
     public PlanStatus NewStatus { get; }
     public int PreviousAgreedRevision { get; }
-    public WorkActorId PreviousAgreedBy { get; }
+    public WorkActorId? PreviousAgreedBy { get; }
     public DateTimeOffset PreviousAgreedAt { get; }
 }
 
