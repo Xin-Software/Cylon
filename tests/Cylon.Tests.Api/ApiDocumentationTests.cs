@@ -584,8 +584,7 @@ public sealed class ApiDocumentationTests
             StringComparison.Ordinal);
 
         var label = ResolveSchema(root, properties.GetProperty("label"));
-        Assert.True(SchemaHasType(root, label, "string"), label.ToString());
-        Assert.False(SchemaHasType(root, label, "null"), label.ToString());
+        Assert.Equal("string", label.GetProperty("type").GetString());
         Assert.Equal(
             @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
             label.GetProperty("pattern").GetString());
