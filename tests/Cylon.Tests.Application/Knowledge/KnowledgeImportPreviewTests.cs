@@ -24,7 +24,10 @@ public sealed class KnowledgeImportPreviewTests
             Assert.Equal("previewed", preview.Status);
             Assert.Equal("new", Assert.Single(preview.Documents).Disposition);
             Assert.Single(preview.Warnings);
-            Assert.Equal(0L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents"));
+            foreach (var table in new[] { "knowledge_documents", "knowledge_revisions", "knowledge_edges",
+                "knowledge_documents_fts", "knowledge_indexing_jobs", "knowledge_changes", "audit_entries" })
+                Assert.Equal(0L, Scalar(database.Path, $"SELECT COUNT(*) FROM {table}"));
+            Assert.Equal(TimeSpan.FromHours(24), preview.ExpiresAt - preview.CreatedAt);
             var repeated = await Preview(provider, id, new KnowledgeBundleDocument("a.md", "# Exact\n[missing](missing.md)"));
             Assert.Equal(preview, repeated with { Documents = preview.Documents, Warnings = preview.Warnings });
             using var scope = provider.CreateScope();
@@ -96,6 +99,23 @@ public sealed class KnowledgeImportPreviewTests
         Assert.Equal(0L, Scalar(database.Path,
             "SELECT COUNT(*) FROM knowledge_import_previews WHERE payload IS NOT NULL"));
         Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_previews"));
+    }
+
+    [Fact]
+    public async Task ConcurrentIdenticalSubmissions_ClaimOneDurableIdentity()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        var id = Guid.NewGuid();
+        var results = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() => Preview(provider, id, new KnowledgeBundleDocument("a.md", "# Same")))));
+        Assert.All(results, preview =>
+        {
+            Assert.Equal(results[0].CreatedAt, preview.CreatedAt);
+            Assert.Equal(results[0].Fingerprint, preview.Fingerprint);
+        });
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_previews"));
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_provenance"));
     }
 
     internal static ServiceProvider Provider(string path, KnowledgeImportOptions? options = null, TestClock? clock = null,

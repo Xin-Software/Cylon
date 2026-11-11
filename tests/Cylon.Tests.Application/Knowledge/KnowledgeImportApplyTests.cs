@@ -309,6 +309,29 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal("previewed", (await Read(provider, id)).Status);
     }
 
+    [Fact]
+    public async Task Apply_RollsBackRelationshipsAuditsAndProvenanceWhenTheFinalOutcomeWriteFails()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        var id = Guid.NewGuid();
+        await Preview(provider, id, new("a.md", "[B](b.md)"), new("b.md", "# B"));
+        Execute(database.Path, """
+            CREATE TRIGGER reject_outcome BEFORE UPDATE ON knowledge_import_previews
+            WHEN json_extract(NEW.preview, '$.Status') = 'applied'
+            BEGIN SELECT RAISE(ABORT, 'Injected outcome failure'); END
+            """);
+        await Assert.ThrowsAsync<SqliteException>(() => Apply(provider, id));
+        foreach (var table in new[] { "knowledge_documents", "knowledge_revisions", "knowledge_edges",
+            "knowledge_documents_fts", "knowledge_indexing_jobs", "knowledge_changes", "audit_entries" })
+            Assert.Equal(0L, Scalar(database.Path, $"SELECT COUNT(*) FROM {table}"));
+        Assert.Equal(0L, Scalar(database.Path,
+            "SELECT COUNT(*) FROM knowledge_import_provenance WHERE document_id IS NOT NULL OR imported_at IS NOT NULL"));
+        Assert.Equal("previewed", (await Read(provider, id)).Status);
+        Execute(database.Path, "DROP TRIGGER reject_outcome");
+        Assert.Equal("applied", (await Apply(provider, id)).Status);
+    }
+
     private sealed class RejectingAuditLog : IAuditLog
     {
         public Task<Result<Unit>> AppendAsync(AuditEntry entry, CancellationToken cancellationToken = default) =>

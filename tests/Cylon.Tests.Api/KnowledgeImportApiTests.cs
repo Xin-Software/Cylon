@@ -157,6 +157,58 @@ public sealed class KnowledgeImportApiTests
         Assert.Equal(HttpStatusCode.TooManyRequests, capacity.StatusCode);
     }
 
+    [Fact]
+    public async Task ImportStatusAndCommittedRetries_SurviveAnApiRestart()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, $"knowledge-restart-{Guid.NewGuid():N}.sqlite");
+        var id = Guid.NewGuid();
+        string applied;
+        using (var first = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false))
+        using (var client = first.CreateClient())
+        {
+            using var preview = await Send(client, "/api/knowledge/imports", Submission(id, "# Durable"));
+            Assert.Equal(HttpStatusCode.Created, preview.StatusCode);
+        }
+        using (var restarted = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false))
+        using (var client = restarted.CreateClient())
+        {
+            using var status = await client.GetAsync($"/api/knowledge/imports/{id:D}");
+            Assert.Contains("\"status\":\"previewed\"", await status.Content.ReadAsStringAsync());
+            using var apply = await Send(client, $"/api/knowledge/imports/{id:D}/apply", "{}");
+            Assert.Equal(HttpStatusCode.OK, apply.StatusCode);
+            applied = await apply.Content.ReadAsStringAsync();
+        }
+        using (var restarted = new ApiFactory(databasePath: path))
+        using (var client = restarted.CreateClient())
+        {
+            using var status = await client.GetAsync($"/api/knowledge/imports/{id:D}");
+            Assert.Contains("\"status\":\"applied\"", await status.Content.ReadAsStringAsync());
+            using var retry = await Send(client, $"/api/knowledge/imports/{id:D}/apply", "{}");
+            Assert.Equal(applied, await retry.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task OpenApi_DescribesImportLifecycleLimitsHeadersAndProblems()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var paths = document.RootElement.GetProperty("paths");
+        var submit = paths.GetProperty("/api/knowledge/imports").GetProperty("post");
+        var description = submit.GetProperty("description").GetString()!;
+        foreach (var text in new[] { "16 MiB", "10 MiB", "1 MiB", "1000", "512", "50 MiB", "24 hours", "submissionId", "SHA-256" })
+            Assert.Contains(text, description);
+        Assert.True(submit.GetProperty("responses").GetProperty("201").GetProperty("headers").TryGetProperty("Location", out _));
+        foreach (var code in new[] { "400", "409", "429" })
+            Assert.True(submit.GetProperty("responses").GetProperty(code).TryGetProperty("content", out _));
+        var apply = paths.GetProperty("/api/knowledge/imports/{submissionId}/apply").GetProperty("post");
+        Assert.Contains("committed retry", apply.GetProperty("description").GetString());
+        Assert.True(apply.GetProperty("responses").TryGetProperty("410", out _));
+        Assert.Single(apply.GetProperty("parameters").EnumerateArray(),
+            parameter => parameter.GetProperty("name").GetString() == "submissionId");
+    }
+
     private sealed class UnknownLengthContent : HttpContent
     {
         private readonly byte[] _bytes;
