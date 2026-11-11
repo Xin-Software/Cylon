@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using Cylon.Application.Auditing;
 using Cylon.Application.Contracts;
@@ -5,6 +6,7 @@ using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -13,6 +15,78 @@ namespace Cylon.Tests.Application.Knowledge;
 
 public sealed class KnowledgeCorpusTests
 {
+    [Fact]
+    public async Task RevisionHistory_ReadsDocumentAuditsOnceAndUsesLatestSequencePerRevision()
+    {
+        using var database = new SqliteTestDatabase();
+        var commandLog = new AuditReadCommandLog();
+        using var provider = CreateProvider(database.Path, interceptor: commandLog);
+        using var scope = provider.CreateScope();
+        var created = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
+            .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    "concept:custom/batched-history",
+                    "# Original",
+                    [],
+                    "guidance",
+                    KnowledgeLifecycle.Stable,
+                    CallerContext(AttributionKind.Human, "original", DateTimeOffset.UtcNow)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                WITH RECURSIVE revisions(number) AS (
+                    SELECT 2 UNION ALL SELECT number + 1 FROM revisions WHERE number < 100
+                )
+                INSERT INTO knowledge_revisions
+                    SELECT document_id, number, reference, markdown, metadata, raw_frontmatter,
+                           concept_type, lifecycle, content_hash, actor, changed_at, operation
+                    FROM knowledge_revisions CROSS JOIN revisions WHERE revision = 1;
+                INSERT INTO audit_entries
+                    (entry_id, aggregate_type, aggregate_id, aggregate_version, occurred_at,
+                     event_type, schema_version, payload, attribution)
+                VALUES
+                    ('latest', 'KnowledgeDocument', $id, 1, '2026-01-01', 'test', 2, '{}',
+                     '{"Kind":20,"Label":"latest","Source":10}'),
+                    ('older-claim', 'KnowledgeDocument', $id, 2, '2026-01-01', 'test', 2, '{}',
+                     '{"Kind":10,"Label":"older","Source":10}'),
+                    ('latest-unknown', 'KnowledgeDocument', $id, 2, '2026-01-01', 'test', 1, '{}', NULL),
+                    ('different-type', 'WorkItem', $id, 3, '2026-01-01', 'test', 2, '{}', 'invalid');
+                WITH RECURSIVE audits(number) AS (
+                    SELECT 1 UNION ALL SELECT number + 1 FROM audits WHERE number < 100000
+                )
+                INSERT INTO audit_entries
+                    (entry_id, aggregate_type, aggregate_id, aggregate_version, occurred_at,
+                     event_type, schema_version, payload, attribution)
+                    SELECT 'unrelated-' || number, 'KnowledgeDocument', 'unrelated', number,
+                           '2026-01-01', 'test', 2, '{}', 'invalid' FROM audits;
+                """;
+            seed.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+            seed.ExecuteNonQuery();
+        }
+
+        commandLog.Commands.Clear();
+        var history = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+                new GetKnowledgeHistoryQuery("concept:custom/batched-history"));
+
+        Assert.True(history.IsSuccess, history.Error?.ToString());
+        Assert.Equal(100, history.Value!.Items.Length);
+        var firstRevision = Assert.Single(history.Value.Items, item => item.Revision == 1);
+        Assert.Equal(new CallerAttribution(AttributionKind.Agent, "latest", AttributionSource.Caller),
+            firstRevision.Attribution);
+        Assert.All(history.Value.Items.Where(item => item.Revision != 1), item =>
+            Assert.Equal(new CallerAttribution(AttributionKind.Unknown, null, AttributionSource.Legacy),
+                item.Attribution));
+        var auditRead = Assert.Single(commandLog.Commands);
+        Assert.Contains("WHERE", auditRead, StringComparison.Ordinal);
+        Assert.Contains("aggregate_id", auditRead, StringComparison.Ordinal);
+        Assert.Contains("aggregate_type", auditRead, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(AttributionKind.Human, "requester")]
     [InlineData(AttributionKind.Agent, "copilot-agent")]
@@ -1511,7 +1585,8 @@ public sealed class KnowledgeCorpusTests
     private static ServiceProvider CreateProvider(
         string databasePath,
         IKnowledgeEmbeddingService? embeddingService = null,
-        string? knowledgePath = null)
+        string? knowledgePath = null,
+        IInterceptor? interceptor = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -1526,8 +1601,25 @@ public sealed class KnowledgeCorpusTests
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
         services.AddSingleton(new KnowledgeCorpusOptions(
             knowledgePath ?? Path.Combine(RepositoryRoot(), "knowledge")));
+        if (interceptor is not null)
+            services.AddSingleton(interceptor);
         services.AddSqlitePersistence(databasePath);
         return services.BuildServiceProvider();
+    }
+
+    private sealed class AuditReadCommandLog : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            if (command.CommandText.Contains("audit_entries", StringComparison.Ordinal))
+                Commands.Add(command.CommandText);
+            return result;
+        }
     }
 
     private sealed class FixedEmbeddingService(float[] vector) : IKnowledgeEmbeddingService

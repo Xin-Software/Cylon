@@ -1101,22 +1101,22 @@ internal sealed class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.NotFound("Knowledge document", reference)
                 .ToFailureResult<KnowledgeRevisionPage>());
 
+        var documentId = document.Id.ToString("D");
+        var revisionAttributions = transaction.Context.AuditEntries.AsNoTracking()
+            .Where(entry => entry.AggregateType == "KnowledgeDocument" && entry.AggregateId == documentId)
+            .OrderBy(entry => entry.Sequence)
+            .Select(entry => new { entry.AggregateVersion, entry.Attribution })
+            .ToArray()
+            .GroupBy(entry => entry.AggregateVersion)
+            .ToDictionary(group => group.Key, group => group.Last().Attribution);
+
         using var command = CreateCommand("""
-            SELECT revision, reference, content_hash, actor, changed_at, operation,
-                   (
-                       SELECT attribution
-                       FROM audit_entries
-                       WHERE aggregate_type = 'KnowledgeDocument'
-                         AND aggregate_id = knowledge_revisions.document_id
-                         AND aggregate_version = knowledge_revisions.revision
-                       ORDER BY sequence DESC
-                       LIMIT 1
-                   )
+            SELECT revision, reference, content_hash, actor, changed_at, operation
             FROM knowledge_revisions
             WHERE document_id = $id
             ORDER BY revision DESC
             """);
-        command.Parameters.AddWithValue("$id", document.Id.ToString("D"));
+        command.Parameters.AddWithValue("$id", documentId);
         using var reader = command.ExecuteReader();
         var revisions = new List<KnowledgeRevisionReadModel>();
         while (reader.Read())
@@ -1128,7 +1128,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 reader.GetString(3),
                 DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
                 reader.GetString(5),
-                ReadRevisionAttribution(reader.IsDBNull(6) ? null : reader.GetString(6))));
+                ReadRevisionAttribution(revisionAttributions.GetValueOrDefault(reader.GetInt32(0)))));
         }
         return Task.FromResult(new KnowledgeRevisionPage(revisions.ToArray()).ToResult());
     }

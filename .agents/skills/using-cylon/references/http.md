@@ -64,7 +64,8 @@ Origin is a cross-origin signal, not authentication or identity.
 Plan reads expose `agreementAttribution` beside legacy agreement fields.
 Execution history exposes separate `startAttribution` and nullable `completionAttribution`.
 Review history exposes `reviewAttribution` and preserves deprecated legacy fields.
-Knowledge revision history preserves its legacy `actor` field.
+Knowledge revision history exposes `attribution` for each revision and preserves its legacy `actor` field.
+Unavailable historical claims use `kind: "unknown"`, `label: null`, and `source: "legacy"`.
 Do not treat that legacy field as verified identity.
 Do not merge start, completion, and review attribution.
 New reviews do not verify self-review or reviewer independence.

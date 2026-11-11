@@ -29,6 +29,8 @@ The document read endpoint accepts `reference`, `revision`, `firstLine`, and `la
 The document list endpoint accepts optional `pathPrefix`, `pageSize`, and `continuationToken` query parameters.
 `pageSize` defaults to 50.
 The revision list endpoint requires the `reference` query parameter.
+Each revision includes `attribution` with its persisted caller claim and preserves the historical `actor` value.
+Unavailable historical claims use `kind: "unknown"`, `label: null`, and `source: "legacy"`.
 `GET /api/knowledge/documents/by-reference` returns an `ETag` for the selected revision.
 The revision-list endpoint does not return this ETag.
 The response marks whether the returned Markdown is complete.
