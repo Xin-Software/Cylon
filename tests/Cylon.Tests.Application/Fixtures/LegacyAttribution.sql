@@ -207,7 +207,7 @@ INSERT INTO knowledge_documents
      created_at, updated_at, content_hash, owner, embedding_state)
 VALUES
     ('60000000-0000-4000-8000-000000000001', 'concept:legacy-migration', 'concept',
-     '# Legacy migration history', '{}', '', 'note', 'active', 2,
+     '# Legacy migration history', '{}', '', 'note', 'stable', 2,
      '2026-11-06T09:00:00+00:00', '2026-11-06T10:00:00+00:00', 'legacy-hash',
      'concept', 'pending');
 
@@ -216,7 +216,7 @@ INSERT INTO knowledge_revisions
      content_hash, actor, changed_at, operation)
 VALUES
     ('60000000-0000-4000-8000-000000000001', 1, 'concept:legacy-migration',
-     '# Legacy migration history', '{}', '', 'note', 'active', 'legacy-hash',
+     '# Legacy migration history', '{}', '', 'note', 'stable', 'legacy-hash',
      'legacy-knowledge-actor:unresolved', '2026-11-06T09:00:00+00:00', 'created');
 
 PRAGMA user_version = 6;

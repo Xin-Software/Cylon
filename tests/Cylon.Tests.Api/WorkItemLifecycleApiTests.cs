@@ -358,6 +358,223 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Fact]
+    public async Task FrozenSchemaV6Fixture_PreservesLegacyHistoryAndSettlesPendingWorkThroughHttp()
+    {
+        using var factory = new ApiFactory();
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                         $"Data Source={factory.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = File.ReadAllText(
+                Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql"));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var client = factory.CreateClient();
+        var planId = Guid.Parse("10000000-0000-4000-8000-000000000001");
+        var activeItemId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+        var pendingReviewItemId = Guid.Parse("20000000-0000-4000-8000-000000000002");
+        var historicalReviewItemId = Guid.Parse("20000000-0000-4000-8000-000000000003");
+        var activeExecutionId = Guid.Parse("30000000-0000-4000-8000-000000000001");
+        var pendingReviewExecutionId = Guid.Parse("30000000-0000-4000-8000-000000000002");
+        var historicalReviewId = Guid.Parse("40000000-0000-4000-8000-000000000001");
+        var historicalActorId = Guid.Parse("12000000-0000-4000-8000-000000000003");
+        var historicalPlanAgreementAt = DateTimeOffset.Parse("2026-11-07T10:00:00+00:00");
+        var historicalPlanCreatedAt = DateTimeOffset.Parse("2026-11-07T09:00:00+00:00");
+        var historicalExecutionStartedAt = DateTimeOffset.Parse("2026-11-07T10:10:00+00:00");
+        var historicalReviewAt = DateTimeOffset.Parse("2026-11-07T10:40:00+00:00");
+
+        using (var response = await client.GetAsync($"/api/plans/{planId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"7\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var plan = json.RootElement;
+            Assert.Equal(planId, plan.GetProperty("id").GetGuid());
+            Assert.Equal("agreed", plan.GetProperty("status").GetString());
+            Assert.Equal(7, plan.GetProperty("version").GetInt32());
+            Assert.Equal(4, plan.GetProperty("revision").GetInt32());
+            Assert.Equal(4, plan.GetProperty("agreedRevision").GetInt32());
+            Assert.Equal(Guid.Parse("11000000-0000-4000-8000-000000000001"),
+                plan.GetProperty("agreedBy").GetGuid());
+            Assert.Equal(historicalPlanCreatedAt, plan.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(historicalPlanAgreementAt, plan.GetProperty("agreedAt").GetDateTimeOffset());
+            Assert.Equal(historicalPlanAgreementAt, plan.GetProperty("updatedAt").GetDateTimeOffset());
+            var attribution = plan.GetProperty("agreementAttribution");
+            Assert.Equal("unknown", attribution.GetProperty("kind").GetString());
+            Assert.Equal("legacy", attribution.GetProperty("source").GetString());
+        }
+
+        using (var response = await client.GetAsync(
+                   "/api/knowledge/documents/by-reference?reference=concept%3Alegacy-migration"))
+        {
+            Assert.True(response.StatusCode == HttpStatusCode.OK,
+                await response.Content.ReadAsStringAsync());
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var document = json.RootElement;
+            Assert.Equal(Guid.Parse("60000000-0000-4000-8000-000000000001"),
+                document.GetProperty("id").GetGuid());
+            Assert.Equal("stable", document.GetProperty("lifecycle").GetString());
+            Assert.Equal(2, document.GetProperty("revision").GetInt32());
+            Assert.Equal("legacy-hash", document.GetProperty("contentHash").GetString());
+            Assert.Empty(document.GetProperty("metadata").EnumerateObject());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-06T09:00:00+00:00"),
+                document.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-06T10:00:00+00:00"),
+                document.GetProperty("updatedAt").GetDateTimeOffset());
+        }
+
+        using (var response = await client.GetAsync($"{Root}/{activeItemId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"4\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("inProgress", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(3, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(activeExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-07T09:10:00+00:00"),
+                json.RootElement.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(historicalExecutionStartedAt, json.RootElement.GetProperty("updatedAt").GetDateTimeOffset());
+        }
+
+        var activeHistory = await ReadSingleExecutionAsync(client, activeItemId);
+        Assert.Equal(activeExecutionId, activeHistory.GetProperty("id").GetGuid());
+        Assert.Equal(3, activeHistory.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal(Guid.Parse("12000000-0000-4000-8000-000000000001"),
+            activeHistory.GetProperty("executorId").GetGuid());
+        Assert.Equal("legacy-provider", activeHistory.GetProperty("provider").GetString());
+        Assert.Equal("legacy-model", activeHistory.GetProperty("model").GetString());
+        Assert.Equal(historicalExecutionStartedAt, activeHistory.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal("agent", activeHistory.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy", activeHistory.GetProperty("startAttribution").GetProperty("source").GetString());
+        Assert.Equal(JsonValueKind.Null, activeHistory.GetProperty("completedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, activeHistory.GetProperty("completionAttribution").ValueKind);
+
+        using (var response = await client.GetAsync($"{Root}/{pendingReviewItemId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"5\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("awaitingReview", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(1, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(pendingReviewExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+        }
+
+        var pendingReviewExecution = await ReadSingleExecutionAsync(client, pendingReviewItemId);
+        Assert.Equal(pendingReviewExecutionId, pendingReviewExecution.GetProperty("id").GetGuid());
+        Assert.Equal(1, pendingReviewExecution.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal("legacy-provider", pendingReviewExecution.GetProperty("provider").GetString());
+        Assert.Equal("legacy-review-model", pendingReviewExecution.GetProperty("model").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:15:00+00:00"),
+            pendingReviewExecution.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:20:00+00:00"),
+            pendingReviewExecution.GetProperty("completedAt").GetDateTimeOffset());
+        Assert.Equal("unknown",
+            pendingReviewExecution.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy",
+            pendingReviewExecution.GetProperty("completionAttribution").GetProperty("source").GetString());
+
+        var historicalAudit = await ReadAuditAsync(factory);
+        Assert.Equal(3, historicalAudit.Count);
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == planId
+            && entry.SchemaVersion == 1
+            && entry.SerializedPayload.Contains("\"AgreedRevision\":4", StringComparison.Ordinal));
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == activeExecutionId
+            && entry.SerializedPayload.Contains("\"Provider\":\"legacy-provider\"", StringComparison.Ordinal)
+            && entry.SerializedPayload.Contains("\"Model\":\"legacy-model\"", StringComparison.Ordinal));
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == historicalReviewId
+            && entry.SerializedPayload.Contains("\"IsSelfReview\":true", StringComparison.Ordinal));
+
+        using (var completion = Mutation(HttpMethod.Post,
+                   $"{Root}/{activeItemId}/executions/{activeExecutionId}/complete",
+                   """{"outcome":"succeeded","summary":"Legacy attempt completed through HTTP.","attribution":{"kind":"agent","label":"V1 completer"}}""",
+                   "\"4\""))
+        using (var response = await client.SendAsync(completion))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using (var review = Mutation(HttpMethod.Post,
+                   $"{Root}/{pendingReviewItemId}/executions/{pendingReviewExecutionId}/review/success",
+                   """{"criterionResults":[{"criterionId":"21000000-0000-4000-8000-000000000002","passed":true}],"attribution":{"kind":"human","label":"V1 reviewer"}}""",
+                   "\"5\""))
+        using (var response = await client.SendAsync(review))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var activeAfterCompletion = await ReadSingleExecutionAsync(client, activeItemId);
+        Assert.Equal(activeExecutionId, activeAfterCompletion.GetProperty("id").GetGuid());
+        Assert.Equal(3, activeAfterCompletion.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal(historicalExecutionStartedAt, activeAfterCompletion.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal("legacy-provider", activeAfterCompletion.GetProperty("provider").GetString());
+        Assert.Equal("legacy-model", activeAfterCompletion.GetProperty("model").GetString());
+        Assert.Equal("V1 completer",
+            activeAfterCompletion.GetProperty("completionAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller",
+            activeAfterCompletion.GetProperty("completionAttribution").GetProperty("source").GetString());
+
+        using (var response = await client.GetAsync($"{Root}/{activeItemId}"))
+        {
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("awaitingReview", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(3, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(activeExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+        }
+
+        var newReview = await ReadSingleReviewAsync(client, pendingReviewItemId);
+        Assert.Equal(JsonValueKind.Null, newReview.GetProperty("reviewerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, newReview.GetProperty("isSelfReview").ValueKind);
+        Assert.Equal("V1 reviewer", newReview.GetProperty("reviewAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", newReview.GetProperty("reviewAttribution").GetProperty("source").GetString());
+        var newReviewCriterion = Assert.Single(newReview.GetProperty("criterionResults").EnumerateArray());
+        Assert.Equal(Guid.Parse("21000000-0000-4000-8000-000000000002"),
+            newReviewCriterion.GetProperty("criterionId").GetGuid());
+        Assert.True(newReviewCriterion.GetProperty("passed").GetBoolean());
+        var pendingReviewAfterReview = await ReadSingleExecutionAsync(client, pendingReviewItemId);
+        Assert.Equal(pendingReviewExecutionId, pendingReviewAfterReview.GetProperty("id").GetGuid());
+        Assert.Equal(1, pendingReviewAfterReview.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal("legacy-provider", pendingReviewAfterReview.GetProperty("provider").GetString());
+        Assert.Equal("legacy-review-model", pendingReviewAfterReview.GetProperty("model").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:15:00+00:00"),
+            pendingReviewAfterReview.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:20:00+00:00"),
+            pendingReviewAfterReview.GetProperty("completedAt").GetDateTimeOffset());
+        Assert.Equal("unknown",
+            pendingReviewAfterReview.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        using (var response = await client.GetAsync($"{Root}/{pendingReviewItemId}"))
+        {
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("done", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(6, json.RootElement.GetProperty("version").GetInt32());
+            Assert.Equal(1, json.RootElement.GetProperty("attemptCount").GetInt32());
+        }
+
+        using (var response = await client.GetAsync($"{Root}/{historicalReviewItemId}/reviews"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var oldReview = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal(historicalReviewId, oldReview.GetProperty("id").GetGuid());
+            Assert.Equal(historicalActorId, oldReview.GetProperty("executorId").GetGuid());
+            Assert.Equal(historicalActorId, oldReview.GetProperty("reviewerId").GetGuid());
+            Assert.True(oldReview.GetProperty("isSelfReview").GetBoolean());
+            Assert.Equal(historicalReviewAt, oldReview.GetProperty("reviewedAt").GetDateTimeOffset());
+        }
+
+        var finalAudit = await ReadAuditAsync(factory);
+        foreach (var oldEntry in historicalAudit)
+            Assert.Equal(oldEntry, Assert.Single(finalAudit, entry => entry.EntryId == oldEntry.EntryId));
+
+        using var actorConnection = new Microsoft.Data.Sqlite.SqliteConnection(
+            $"Data Source={factory.DatabasePath};Pooling=False");
+        await actorConnection.OpenAsync();
+        await using var actorCount = actorConnection.CreateCommand();
+        actorCount.CommandText = "SELECT COUNT(*) FROM work_actors";
+        Assert.Equal(0L, await actorCount.ExecuteScalarAsync());
+    }
+
+    [Fact]
     public async Task CompletedLegacyExecutionHistory_UsesUnknownCompletionAttribution()
     {
         using var factory = new ApiFactory();
@@ -1043,6 +1260,12 @@ public sealed class WorkItemLifecycleApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         return Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).Clone();
+    }
+
+    private static async Task<IReadOnlyList<AuditEntry>> ReadAuditAsync(ApiFactory factory)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync();
     }
 
     private static async Task<JsonElement> ReadSingleExecutionAsync(HttpClient client, Guid itemId)
