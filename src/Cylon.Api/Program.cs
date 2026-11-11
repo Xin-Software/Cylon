@@ -86,7 +86,7 @@ try
                 };
                 properties["label"] = new Microsoft.OpenApi.OpenApiSchema
                 {
-                    Type = Microsoft.OpenApi.JsonSchemaType.String | Microsoft.OpenApi.JsonSchemaType.Null,
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
                     // This matches the Unicode whitespace set used by string.IsNullOrWhiteSpace.
                     Pattern = @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
                     Description = "An optional nonblank caller label."
