@@ -258,32 +258,29 @@ public sealed class ApiDocumentationTests
             Assert.True(requestBody.GetProperty("required").GetBoolean(), $"{method} {path} must require its JSON body.");
             AssertRequestSchema(root, requestBody.GetProperty("content").GetProperty("application/json")
                 .GetProperty("schema"), properties, $"{method} {path}");
-            if (path is "/api/work-items/{id}/executions/{executionId}/review/success"
-                or "/api/work-items/{id}/executions/{executionId}/review/failure"
-                or "/api/work-items/{id}/executions/{executionId}/review/decompose"
-                or "/api/knowledge/imports"
-                or "/api/knowledge/concepts"
-                or "/api/knowledge/concepts/{id}"
-                or "/api/knowledge/concepts/{id}/move")
+            if (properties.Any(property => property.Name == "attribution"))
             {
                 var requestSchema = ResolveSchema(root, requestBody.GetProperty("content")
                     .GetProperty("application/json").GetProperty("schema"));
-                var attributionSchema = ResolveSchema(root,
+                AssertCallerAttributionRequestSchema(root,
                     requestSchema.GetProperty("properties").GetProperty("attribution"));
-                if (attributionSchema.TryGetProperty("oneOf", out var attributionVariants))
-                    attributionSchema = ResolveSchema(root, attributionVariants.EnumerateArray()
-                        .First(variant => variant.TryGetProperty("$ref", out _)));
-                var attributionProperties = attributionSchema.GetProperty("properties");
-                Assert.Equal(["kind", "label"], attributionProperties.EnumerateObject()
-                    .Select(property => property.Name).Order(StringComparer.Ordinal));
-                Assert.Contains("kind", attributionSchema.GetProperty("required").EnumerateArray()
-                    .Select(property => property.GetString()));
-                Assert.True(SchemaHasType(root, attributionProperties.GetProperty("kind"), "string"));
-                Assert.True(SchemaHasType(root, attributionProperties.GetProperty("label"), "string"));
-                Assert.DoesNotContain("source", attributionProperties.EnumerateObject()
-                    .Select(property => property.Name));
-                Assert.DoesNotContain("label", attributionSchema.GetProperty("required").EnumerateArray()
-                    .Select(property => property.GetString()));
+            }
+
+            if (path == "/api/work-items/{id}/executions" && method == "post")
+            {
+                var description = operation.GetProperty("description").GetString()!;
+                Assert.Contains(
+                    "Agent attribution requires nonblank provider and model values.",
+                    description,
+                    StringComparison.Ordinal);
+                Assert.Contains(
+                    "Human attribution allows provider and model to be omitted or null.",
+                    description,
+                    StringComparison.Ordinal);
+                Assert.Contains(
+                    "The API rejects any non-null provider or model value for human attribution.",
+                    description,
+                    StringComparison.Ordinal);
             }
         }
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
@@ -568,6 +565,34 @@ public sealed class ApiDocumentationTests
         Assert.True(schema.TryGetProperty("enum", out var values), schema.ToString());
         Assert.Equal(expectedValues.Order(StringComparer.Ordinal),
             values.EnumerateArray().Select(value => value.GetString()!).Order(StringComparer.Ordinal));
+    }
+
+    private static void AssertCallerAttributionRequestSchema(JsonElement root, JsonElement schema)
+    {
+        schema = ResolveSchema(root, schema);
+        if (schema.TryGetProperty("oneOf", out var alternatives))
+            schema = ResolveSchema(root, alternatives.EnumerateArray()
+                .First(alternative => alternative.TryGetProperty("$ref", out _)));
+
+        var properties = schema.GetProperty("properties");
+        Assert.Equal(["kind", "label"], properties.EnumerateObject()
+            .Select(property => property.Name).Order(StringComparer.Ordinal));
+        AssertStringEnum(root, properties.GetProperty("kind"), ["human", "agent"]);
+        Assert.Contains(
+            "lowercase human or agent",
+            properties.GetProperty("kind").GetProperty("description").GetString(),
+            StringComparison.Ordinal);
+
+        var label = ResolveSchema(root, properties.GetProperty("label"));
+        Assert.Equal("string", label.GetProperty("type").GetString());
+        Assert.Equal(
+            @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
+            label.GetProperty("pattern").GetString());
+        Assert.Contains("nonblank", label.GetProperty("description").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("kind", schema.GetProperty("required").EnumerateArray()
+            .Select(property => property.GetString()));
+        Assert.DoesNotContain("label", schema.GetProperty("required").EnumerateArray()
+            .Select(property => property.GetString()));
     }
 
     private static void AssertNullableString(JsonElement schema)

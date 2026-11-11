@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Cylon.Application.Auditing;
 using Cylon.Application.Knowledge;
 using Cylon.Application.WorkItems;
@@ -71,7 +72,29 @@ try
     builder.Services.AddScoped<KnowledgeIndexingProcessor>();
     if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
         builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
-    builder.Services.AddOpenApi("v1");
+    builder.Services.AddOpenApi("v1", options =>
+        options.AddSchemaTransformer((schema, context, _) =>
+        {
+            if (context.JsonTypeInfo.Type == typeof(CallerAttributionRequest))
+            {
+                var properties = schema.Properties!;
+                properties["kind"] = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Enum = [JsonValue.Create("human")!, JsonValue.Create("agent")!],
+                    Description = "Caller kind must be lowercase human or agent."
+                };
+                properties["label"] = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    // This matches the Unicode whitespace set used by string.IsNullOrWhiteSpace.
+                    Pattern = @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
+                    Description = "An optional nonblank caller label."
+                };
+            }
+
+            return Task.CompletedTask;
+        }));
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();

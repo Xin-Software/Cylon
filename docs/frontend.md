@@ -33,12 +33,12 @@ Save the title and body separately.
 Add, edit, remove, reorder, and check checklist items.
 Closed and abandoned plans remain read-only.
 
-Use Accept plan to record human acceptance of the current saved revision.
+A user must approve the current saved revision before selecting Accept plan.
 Save or discard title, body, checklist, and new-item drafts before acceptance.
-The action requires the API's configured active human browser actor.
-The frontend does not create actors or change their identity.
-Acceptance uses the existing agreement endpoint with browser attribution, the quoted ETag, and the saved revision.
-The page shows the agreement actor ID, time, and revision.
+Acceptance sends `{"attribution":{"kind":"human"}}` as an unverified caller claim and does not select or register an actor.
+Acceptance uses the agreement endpoint, the quoted ETag, and the saved revision.
+The page shows caller attribution when present and any historical actor ID as a legacy claim, with time and revision.
+The claim does not verify identity or authorize the decision.
 Content edits can make an agreement outdated.
 Review the changed plan before accepting its current revision again.
 Terminal plans, ongoing mutations, unresolved conflicts, and required refreshes disable acceptance.
