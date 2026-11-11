@@ -99,7 +99,7 @@ Version 10 adds the `audit_entries_aggregate_sequence` index for document audit 
 The index covers aggregate type, aggregate ID, and sequence.
 Schema validation checks the index definition.
 The migrations copy existing payloads and restore immutable-record triggers.
-The initializer checks execution and review foreign keys before it commits.
+When the initial version is below 9, the initializer checks execution and review foreign keys before commit.
 
 # Local semantic retrieval
 
