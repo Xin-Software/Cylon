@@ -92,4 +92,62 @@ public sealed class SubmittedBundleTests
         Assert.NotEqual(first.Fingerprint, root.Fingerprint);
         Assert.StartsWith("v1:", first.Fingerprint);
     }
+
+    [Fact]
+    public void Parse_PreservesTypedYamlAndActualSourceEvidenceLines()
+    {
+        using var provider = new ServiceCollection().AddSqlitePersistence("unused.sqlite").BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        const string markdown = "---\ntitle: |\n  Block title\nsources:\n  - id: code\n    resource: '../src/code.cs'\ngenerated: {by: agent, at: '2026-01-01'}\nverified: {valid: true, count: 2}\nlifecycle: draft\n---\n# Body";
+        var parsed = scope.ServiceProvider.GetRequiredService<IKnowledgeBundleReader>()
+            .Parse(new(Guid.NewGuid(), "knowledge", [new("page.md", markdown), new("index.md", "# Index"),
+                new("log.md", "# Log")]), new()).Value!;
+        var document = Assert.Single(parsed.Batch.Documents, item => item.Reference == "concept:page");
+        using var metadata = JsonDocument.Parse(document.MetadataJson);
+        Assert.True(metadata.RootElement.GetProperty("verified").GetProperty("valid").GetBoolean());
+        Assert.Equal(2, metadata.RootElement.GetProperty("verified").GetProperty("count").GetInt32());
+        Assert.Equal("agent", metadata.RootElement.GetProperty("generated").GetProperty("by").GetString());
+        Assert.Equal("Draft", document.Lifecycle);
+        Assert.Equal("Block title\n", document.Title);
+        Assert.Contains(parsed.Batch.Documents, item => item.Reference == "concept:index" && item.Kind == "Index");
+        Assert.Contains(parsed.Batch.Documents, item => item.Reference == "concept:log" && item.Kind == "Log");
+        var source = Assert.Single(parsed.Batch.Edges, item => item.Relation == "derived_from");
+        Assert.Equal("source:src/code.cs", source.ToReference);
+        Assert.Equal("6", source.Location);
+        Assert.Equal("../src/code.cs", source.OriginalTarget);
+    }
+
+    [Fact]
+    public void Parse_ProjectsMarkdownLinksNotCodeAndKeepsEvidenceAndOriginalTargets()
+    {
+        using var provider = new ServiceCollection().AddSqlitePersistence("unused.sqlite").BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        const string markdown = "# Body\n[Reference][target]\n[Nested](other(2).md)\n[Root](/other.md)\n`[Code](fake.md)`\n```\n[Code](fake.md)\n```\n\n[target]: other.md#section\n";
+        var result = scope.ServiceProvider.GetRequiredService<IKnowledgeBundleReader>()
+            .Parse(new(Guid.NewGuid(), "knowledge", [new("page.md", markdown)]), new());
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        var edges = result.Value!.Batch.Edges;
+        Assert.Equal(3, edges.Length);
+        Assert.Contains(edges, edge => edge.ToReference == "concept:other" && edge.Anchor == "section"
+            && edge.Location == "2" && edge.OriginalTarget == "other.md#section");
+        Assert.Contains(edges, edge => edge.ToReference == "concept:other(2)" && edge.Location == "3");
+        Assert.Contains(edges, edge => edge.ToReference == "concept:other" && edge.OriginalTarget == "/other.md");
+    }
+
+    [Theory]
+    [InlineData("[Escape](../../outside.md)")]
+    [InlineData("[Escape](%2e%2e/%2e%2e/outside.md)")]
+    [InlineData("[Absolute](file:///etc/passwd)")]
+    [InlineData("[Absolute](C:/outside.md)")]
+    [InlineData("[Unsafe](folder\\outside.md)")]
+    [InlineData("---\nresource: ../../outside.md\n---\n# Body")]
+    [InlineData("---\ntype: ''\n---\n# Body")]
+    public void Parse_RejectsUnsafeReferencesAndInvalidDomainValues(string content)
+    {
+        using var provider = new ServiceCollection().AddSqlitePersistence("unused.sqlite").BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var result = scope.ServiceProvider.GetRequiredService<IKnowledgeBundleReader>()
+            .Parse(new(Guid.NewGuid(), "knowledge", [new("page.md", content)]), new());
+        Assert.True(result.IsFailure);
+    }
 }
