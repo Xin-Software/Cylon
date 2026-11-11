@@ -15,7 +15,7 @@ public sealed class KnowledgeApiTests
         using var import = await ImportAsync(client);
         Assert.Equal(HttpStatusCode.OK, import.StatusCode);
         using var importJson = await JsonDocument.ParseAsync(await import.Content.ReadAsStreamAsync());
-        var imported = importJson.RootElement.GetProperty("importedDocuments").GetInt32();
+        var imported = importJson.RootElement.GetProperty("outcome").GetProperty("importedDocuments").GetInt32();
         Assert.True(imported > 0);
 
         using var read = await client.GetAsync(
@@ -217,8 +217,17 @@ public sealed class KnowledgeApiTests
 
     private static async Task<HttpResponseMessage> ImportAsync(HttpClient client)
     {
-        using var request = AgentPost("/api/knowledge/imports", "{}");
-        return await client.SendAsync(request);
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", "knowledge"));
+        var id = Guid.NewGuid();
+        var documents = Directory.EnumerateFiles(root, "*.md", SearchOption.AllDirectories)
+            .Select(path => new { path = Path.GetRelativePath(root, path).Replace('\\', '/'), content = File.ReadAllText(path) })
+            .ToArray();
+        using var request = AgentPost("/api/knowledge/imports",
+            JsonSerializer.Serialize(new { submissionId = id, bundleRoot = "knowledge", documents }));
+        using var preview = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, preview.StatusCode);
+        using var apply = AgentPost($"/api/knowledge/imports/{id:D}/apply", "{}");
+        return await client.SendAsync(apply);
     }
 
     private static HttpRequestMessage AgentPost(string path, string body)

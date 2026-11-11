@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Knowledge;
+using System.Text;
 using Cylon.Api.WorkItems;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
@@ -17,11 +19,29 @@ internal static class KnowledgeEndpointRegistration
         var group = endpoints.MapGroup("/api/knowledge").WithTags("Knowledge");
         group.MapPost("/imports", (Delegate)(Func<HttpContext, Task<IResult>>)ImportAsync)
             .WithName("ImportKnowledge")
-            .WithSummary("Import the configured knowledge bundle")
-            .WithDescription("Import the configured local knowledge bundle and approved Markdown projections into the SQLite corpus. Send a JSON object; the optional confirm field does not change import behavior.")
-            .Accepts<ImportKnowledgeRequest>("application/json")
-            .Produces<KnowledgeImportResponse>()
-            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .WithSummary("Preview a submitted Markdown bundle")
+            .WithDescription("Submit exact UTF-8 Markdown documents under a repository-relative bundleRoot. Paths are relative to that root. The server never reads files or fetches URLs. Identical submissionId retries return the stored preview and Location; different canonical input returns 409. Fingerprints use versioned SHA-256 over length-prefixed UTF-8 root and ordinal-sorted path/content pairs. Default configurable limits: request 16 MiB, total content 10 MiB, document 1 MiB, 1000 documents, path/root 512 UTF-8 bytes, pending captured content 50 MiB, preview lifetime 24 hours. Current-reference conflicts block the full apply; old move aliases are ignored. Unresolved targets remain warnings. Status is previewed, applied, stale, or expired.")
+            .Accepts<KnowledgeBundleSubmission>("application/json")
+            .Produces<KnowledgeImportPreview>(StatusCodes.Status201Created)
+            .DescribeImportLocation()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
+            .DescribeClientHeader();
+        group.MapGet("/imports/{submissionId}", (Delegate)(Func<HttpContext, string, Task<IResult>>)GetImportAsync)
+            .WithName("GetKnowledgeImport")
+            .WithSummary("Read a durable knowledge import preview")
+            .WithDescription("Read previewed, applied, stale, or expired status after restarts. Content, metadata, kinds, lifecycle, aliases, and relationships invalidate pending previews; indexing-only changes do not. Cleanup removes captured content after expiry and retains compact outcomes indefinitely.")
+            .Produces<KnowledgeImportPreview>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status500InternalServerError);
+        group.MapPost("/imports/{submissionId}/apply",
+                (Delegate)(Func<HttpContext, string, Task<IResult>>)ApplyImportAsync)
+            .WithName("ApplyKnowledgeImport")
+            .WithSummary("Apply a captured knowledge import atomically")
+            .WithDescription("Send {} to apply the captured preview without reading files or calling embeddings. A committed retry returns its stored outcome. Document, revision, relationship, audit, change-feed, and indexing effects commit atomically. Conflicts and stale previews return 409; expired previews return 410. Submit a new submissionId after stale or expired status.")
+            .Accepts<ApplyKnowledgeImportRequest>("application/json")
+            .Produces<KnowledgeImportPreview>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
+                StatusCodes.Status410Gone, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
             .DescribeClientHeader();
         group.MapGet("/documents", (Delegate)(Func<HttpContext, Task<IResult>>)ListAsync)
             .WithName("ListKnowledgeDocuments")
@@ -274,15 +294,74 @@ internal static class KnowledgeEndpointRegistration
 
     private static async Task<IResult> ImportAsync(HttpContext context)
     {
-        if (!await HasJsonBodyAsync(context))
-            return KnowledgeApiProblems.FromError(context, Error.Validation("A JSON request body is required."));
-        var command = new ImportKnowledgeCommand(WorkItemEndpointSupport.CreateMutationContext(context));
+        var body = await ReadImportBodyAsync(context);
+        if (body is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A bounded UTF-8 JSON submission is required."));
+        KnowledgeBundleSubmission? submission;
+        try
+        {
+            submission = body.RootElement.Deserialize<KnowledgeBundleSubmission>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            return KnowledgeApiProblems.FromError(context, Error.Validation("The bundle submission is invalid."));
+        }
+        finally
+        {
+            body.Dispose();
+        }
+        if (submission is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A bundle submission is required."));
+        var command = new PreviewKnowledgeImportCommand(submission, WorkItemEndpointSupport.CreateMutationContext(context));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
-            .SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(command, context.RequestAborted);
+            .SendAsync<PreviewKnowledgeImportCommand, KnowledgeImportPreview>(command, context.RequestAborted);
         return result.IsSuccess
-            ? TypedResults.Ok(result.Value)
+            ? TypedResults.Created($"/api/knowledge/imports/{submission.SubmissionId:D}", result.Value)
             : KnowledgeApiProblems.FromError(context, result.Error);
     }
+
+    private static async Task<IResult> GetImportAsync(HttpContext context, string submissionId)
+    {
+        if (!Guid.TryParse(submissionId, out var id) || id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A submission ID is required."));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<GetKnowledgeImportCommand, KnowledgeImportPreview>(new(id), context.RequestAborted);
+        return result.IsSuccess ? TypedResults.Ok(result.Value) : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> ApplyImportAsync(HttpContext context, string submissionId)
+    {
+        using var body = await ReadImportBodyAsync(context);
+        if (!Guid.TryParse(submissionId, out var id) || id == Guid.Empty || body is null
+            || body.RootElement.ValueKind != JsonValueKind.Object || body.RootElement.EnumerateObject().Any())
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A submission ID and empty JSON object are required."));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<ApplyKnowledgeImportCommand, KnowledgeImportPreview>(
+                new(id, WorkItemEndpointSupport.CreateMutationContext(context)), context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        return result.Value!.Status switch
+        {
+            "stale" => KnowledgeApiProblems.Create(context, StatusCodes.Status409Conflict,
+                "stale_knowledge_import", "The knowledge import preview is stale."),
+            "expired" => KnowledgeApiProblems.Create(context, StatusCodes.Status410Gone,
+                "expired_knowledge_import", "The knowledge import preview has expired."),
+            _ => TypedResults.Ok(result.Value)
+        };
+    }
+
+    private static RouteHandlerBuilder DescribeImportLocation(this RouteHandlerBuilder builder) =>
+        builder.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            var response = (OpenApiResponse)operation.Responses!["201"];
+            response.Headers ??= new Dictionary<string, IOpenApiHeader>();
+            response.Headers["Location"] = new OpenApiHeader
+            {
+                Description = "Durable submission status URL. Identical retries return the same URL.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            };
+            return Task.CompletedTask;
+        });
 
     private static async Task<IResult> ListAsync(HttpContext context)
     {
@@ -421,21 +500,28 @@ internal static class KnowledgeEndpointRegistration
         }
     }
 
-    private static async Task<bool> HasJsonBodyAsync(HttpContext context)
+    private static async Task<JsonDocument?> ReadImportBodyAsync(HttpContext context)
     {
+        var limit = context.RequestServices.GetRequiredService<KnowledgeImportOptions>().MaxRequestBytes;
+        if (!context.Request.HasJsonContentType() || context.Request.ContentLength > limit)
+            return null;
         try
         {
-            var value = await context.Request.ReadFromJsonAsync<ImportKnowledgeRequest>(
-                cancellationToken: context.RequestAborted);
-            return value is not null;
+            using var buffer = new MemoryStream();
+            var chunk = new byte[8192];
+            int count;
+            while ((count = await context.Request.Body.ReadAsync(chunk, context.RequestAborted)) != 0)
+            {
+                if (buffer.Length + count > limit)
+                    return null;
+                buffer.Write(chunk, 0, count);
+            }
+            var text = new UTF8Encoding(false, true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+            return JsonDocument.Parse(text);
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception exception) when (exception is JsonException or DecoderFallbackException or BadHttpRequestException)
         {
-            return false;
-        }
-        catch (BadHttpRequestException)
-        {
-            return false;
+            return null;
         }
     }
 
@@ -461,7 +547,7 @@ internal static class KnowledgeEndpointRegistration
         return true;
     }
 
-    private sealed record ImportKnowledgeRequest(bool? Confirm = null);
+    private sealed record ApplyKnowledgeImportRequest;
     private sealed record CreateConceptRequest(
         string? Reference,
         string? Markdown,
