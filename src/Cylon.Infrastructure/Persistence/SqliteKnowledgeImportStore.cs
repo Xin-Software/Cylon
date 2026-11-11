@@ -3,6 +3,9 @@ using System.Text;
 using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
+using Cylon.Domain;
+using Cylon.Domain.Knowledge;
+using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
@@ -68,7 +71,124 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         if (preview is null)
             return Task.FromResult(Error.NotFound("Knowledge import", submissionId.ToString("D"))
                 .ToFailureResult<KnowledgeImportPreview>());
+        return Task.FromResult(CheckPreviewSnapshot(preview).ToResult());
+    }
+
+    public Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
+        Guid submissionId, KnowledgeMutationContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ExpirePreviews(context.Now);
+        var preview = ReadPreview(submissionId);
+        if (preview is null)
+            return Task.FromResult(Error.NotFound("Knowledge import", submissionId.ToString("D"))
+                .ToFailureResult<KnowledgeImportPreview>());
+        preview = CheckPreviewSnapshot(preview);
+        if (preview.Status != "previewed")
+            return Task.FromResult(preview.ToResult());
+        if (preview.Documents.Any(item => item.Disposition == "conflict"))
+            return Task.FromResult(new BusinessRuleViolationError(
+                "The preview contains conflicting current document references.")
+                .ToFailureResult<KnowledgeImportPreview>());
+        KnowledgeImportBatch batch;
+        using (var command = CreateCommand(
+            "SELECT payload FROM knowledge_import_previews WHERE submission_id = $id"))
+        {
+            command.Parameters.AddWithValue("$id", submissionId.ToString("D"));
+            batch = JsonSerializer.Deserialize<KnowledgeImportBatch>((string)command.ExecuteScalar()!)!;
+        }
+        var imported = 0;
+        foreach (var document in batch.Documents)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ReadDocument(document.Reference) is not null)
+                continue;
+            var id = GuidFactory.New();
+            InsertDocument(id, document, 1, context.Now, null,
+                RequiresEmbedding(document) ? "pending" : "not_applicable");
+            InsertRevision(id, document, 1, context.Actor, context.Now, "imported");
+            AddChange("imported", document.Reference, 1, "content", context.Now);
+            QueueIndexingJob(id, 1, document, context.Now);
+            RefreshFts(document);
+            WriteImportAudit(id, document, context);
+            imported++;
+        }
+        var known = ReadKnownReferences().ToHashSet(StringComparer.Ordinal);
+        var storedEdges = ReadImportEdges().Select(edge => CanonicalEdge(edge, known)).ToHashSet();
+        var relationships = 0;
+        var unresolved = 0;
+        foreach (var edge in batch.Edges.Select(edge => CanonicalEdge(edge, known)))
+        {
+            if (!edge.IsResolved)
+                unresolved++;
+            if (!storedEdges.Add(edge))
+                continue;
+            InsertEdge(edge, context.Now);
+            AddChange("imported", edge.FromReference, ReadDocument(edge.FromReference)?.Revision,
+                "relationship", context.Now);
+            relationships++;
+        }
+        Execute("""
+            UPDATE knowledge_edges SET resolved = 1
+            WHERE resolved = 0 AND to_ref IN (SELECT reference FROM knowledge_documents)
+            """);
+        preview = preview with { Status = "applied", Outcome = new(imported, 0,
+            preview.Documents.Length - imported, relationships, unresolved, Snapshot()) };
+        StorePreview(preview);
         return Task.FromResult(preview.ToResult());
+    }
+
+    private KnowledgeImportPreview CheckPreviewSnapshot(KnowledgeImportPreview preview)
+    {
+        if (preview.Status != "previewed")
+            return preview;
+        using var command = CreateCommand(
+            "SELECT baseline FROM knowledge_import_previews WHERE submission_id = $id");
+        command.Parameters.AddWithValue("$id", preview.SubmissionId.ToString("D"));
+        if ((string)command.ExecuteScalar()! == ImportSnapshot())
+            return preview;
+        preview = preview with { Status = "stale" };
+        StorePreview(preview);
+        return preview;
+    }
+
+    private List<KnowledgeImportEdge> ReadImportEdges()
+    {
+        using var command = CreateCommand("""
+            SELECT from_ref, to_ref, relation, origin, context, evidence_location, anchor, original_target, resolved
+            FROM knowledge_edges
+            """);
+        using var reader = command.ExecuteReader();
+        var edges = new List<KnowledgeImportEdge>();
+        while (reader.Read())
+            edges.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.GetBoolean(8)));
+        return edges;
+    }
+
+    private void WriteImportAudit(Guid id, KnowledgeImportDocument document, KnowledgeMutationContext context)
+    {
+        var path = document.Reference["concept:".Length..];
+        var kind = Enum.Parse<KnowledgeDocumentKind>(document.Kind);
+        var reference = kind switch
+        {
+            KnowledgeDocumentKind.Index => KnowledgeReference.Index(path),
+            KnowledgeDocumentKind.Log => KnowledgeReference.Log(path),
+            _ => KnowledgeReference.Concept(path)
+        };
+        var aggregate = KnowledgeDocument.New(new(id), reference.Value!, kind, document.Markdown,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(document.MetadataJson), document.ConceptType,
+            Enum.Parse<KnowledgeDocumentLifecycle>(document.Lifecycle), 1, context.Now, null).Value!;
+        var @event = new KnowledgeDocumentCreated(aggregate, context);
+        Execute("""
+            INSERT INTO audit_entries(entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
+                occurred_at, event_type, schema_version, payload)
+            VALUES ($entry, 'KnowledgeDocument', $id, 1, $actor, $now, $type, 1, $payload)
+            """, ("$entry", GuidFactory.New().ToString("D")), ("$id", id.ToString("D")),
+            ("$actor", context.Actor), ("$now", Format(context.Now)),
+            ("$type", typeof(KnowledgeDocumentCreated).FullName!), ("$payload", JsonSerializer.Serialize(@event)));
     }
 
     private KnowledgeImportPreview? ReadPreview(Guid submissionId)

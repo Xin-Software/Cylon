@@ -8,6 +8,9 @@ public sealed record PreviewKnowledgeImportCommand(KnowledgeBundleSubmission Sub
 public sealed record GetKnowledgeImportCommand(Guid SubmissionId)
     : ICommand<KnowledgeImportPreview>, IOutsideUnitOfWorkCommand;
 
+public sealed record ApplyKnowledgeImportCommand(Guid SubmissionId, MutationContext Context)
+    : ICommand<KnowledgeImportPreview>, IOutsideUnitOfWorkCommand;
+
 public sealed record KnowledgeBundleDocument(string Path, string Content);
 
 public sealed record KnowledgeBundleSubmission(

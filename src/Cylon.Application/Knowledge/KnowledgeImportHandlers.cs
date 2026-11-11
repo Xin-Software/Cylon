@@ -33,3 +33,18 @@ public sealed class GetKnowledgeImportHandler(
         unitOfWork.ExecuteAsync(ct => store.ReadPreviewAsync(
             command.SubmissionId, clock.GetUtcNow(), ct), cancellationToken);
 }
+
+public sealed class ApplyKnowledgeImportHandler(
+    IKnowledgeImportStore store, IUnitOfWork unitOfWork, TimeProvider clock)
+    : ICommandHandler<ApplyKnowledgeImportCommand, KnowledgeImportPreview>
+{
+    public Task<Result<KnowledgeImportPreview>> HandleAsync(
+        ApplyKnowledgeImportCommand command, CancellationToken cancellationToken = default)
+    {
+        if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
+            return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
+                .ToFailureResult<KnowledgeImportPreview>());
+        return unitOfWork.ExecuteAsync(ct => store.ApplyPreviewAsync(command.SubmissionId,
+            new(context.Actor, clock.GetUtcNow()), ct), cancellationToken);
+    }
+}

@@ -33,6 +33,9 @@ public interface IKnowledgeImportStore
 
     Task<Result<KnowledgeImportPreview>> ReadPreviewAsync(
         Guid submissionId, DateTimeOffset now, CancellationToken cancellationToken);
+
+    Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
+        Guid submissionId, KnowledgeMutationContext context, CancellationToken cancellationToken);
 }
 
 public sealed record KnowledgeImportBatch(
