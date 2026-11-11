@@ -85,8 +85,9 @@ They generate an ID through `GuidFactory` when the caller omits it.
 `WorkActor.Deactivate(context)` returns `Result<(WorkActor, Event[])>`.
 It returns one `WorkActorDeactivated` event when it changes an active actor.
 It returns no events and leaves state unchanged when the actor is already inactive.
-An invalid context returns a validation error without changing state.
-Every mutation requires a nonempty context actor ID and non-default time.
+An invalid legacy context returns a validation error without changing state.
+Actor mutations require a nonempty legacy actor ID and non-default time.
+A caller-only context throws `InvalidOperationException` when actor mutations access its missing legacy ID.[^actor-context]
 
 # AgentProfile
 
@@ -147,3 +148,4 @@ Unknown IDs return `404`.
 
 [^caller-operations]: `StartWorkExecutionHandler.cs:11-49`; `RecordSuccessfulWorkReviewHandler.cs:12-53`.
 [^legacy-operations]: `WorkExecutionOperations.cs:18-29`; `WorkReviewOperations.cs:209-234`.
+[^actor-context]: `WorkActorMutations.cs:13-18,31-39`; `MutationContext.cs:32-36`.
