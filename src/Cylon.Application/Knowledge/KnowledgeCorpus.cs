@@ -6,6 +6,23 @@ namespace Cylon.Application.Knowledge;
 
 public sealed record KnowledgeCorpusOptions(string BundlePath);
 
+public sealed record KnowledgeImportOptions
+{
+    public int MaxRequestBytes { get; init; } = 16 * 1024 * 1024;
+    public int MaxContentBytes { get; init; } = 10 * 1024 * 1024;
+    public int MaxDocumentBytes { get; init; } = 1024 * 1024;
+    public int MaxDocuments { get; init; } = 1000;
+    public int MaxPathBytes { get; init; } = 512;
+    public long MaxPendingBytes { get; init; } = 50 * 1024 * 1024;
+    public TimeSpan PreviewLifetime { get; init; } = TimeSpan.FromHours(24);
+}
+
+public sealed record ParsedKnowledgeBundle(
+    string BundleRoot,
+    string Fingerprint,
+    long ContentBytes,
+    KnowledgeImportBatch Batch);
+
 public sealed record KnowledgeImportBatch(
     KnowledgeImportDocument[] Documents,
     KnowledgeImportEdge[] Edges);
@@ -38,6 +55,8 @@ public sealed record KnowledgeImportEdge(
 
 public interface IKnowledgeBundleReader
 {
+    Result<ParsedKnowledgeBundle> Parse(KnowledgeBundleSubmission submission, KnowledgeImportOptions options);
+
     Task<Result<KnowledgeImportBatch>> ReadAsync(
         string bundlePath,
         CancellationToken cancellationToken = default);
