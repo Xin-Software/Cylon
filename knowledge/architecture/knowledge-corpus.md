@@ -91,10 +91,13 @@ Source-impact queries return direct source evidence and bounded downstream paths
 
 # Attribution schema upgrades
 
-The schema initializer upgrades version 6 through versions 7, 8, and 9 in one transaction.[^attribution-migrations]
+The schema initializer upgrades version 6 through version 10 in one transaction.[^attribution-migrations]
 Version 7 preserves audit rows while allowing null actor IDs.
 Version 8 removes the execution actor foreign key and permits null executor IDs.
 Version 9 removes review actor foreign keys and permits null executor and reviewer IDs.
+Version 10 adds the `audit_entries_aggregate_sequence` index for document audit lookups.[^audit-index]
+The index covers aggregate type, aggregate ID, and sequence.
+Schema validation checks the index definition.
 The migrations copy existing payloads and restore immutable-record triggers.
 The initializer checks execution and review foreign keys before it commits.
 
@@ -136,4 +139,5 @@ Source-code references remain links to repository files rather than copied docum
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.
 
 [^revision-attribution]: `KnowledgeMutationContext.cs:11-15`; `SqliteKnowledgeCorpusStore.cs:1104-1148,1814-1840`; `KnowledgeContracts.cs:225-232`; `AuditEventHandler.cs:17-55`.
-[^attribution-migrations]: `SqliteDatabase.cs:23-35,197-315,416-429`.
+[^attribution-migrations]: `SqliteDatabase.cs:23-35,197-318,436-449`.
+[^audit-index]: `SqliteDatabase.cs:297-306,406-416,681-684`; `SqliteKnowledgeCorpusStore.cs:1091-1148`.
