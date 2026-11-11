@@ -87,6 +87,8 @@ Their read model reports `unknown` legacy attribution without inferring a role o
 Closed and abandoned plans reject all mutations.
 Creation, content changes, agreement, withdrawal, closure, and abandonment accept caller attribution.
 Legacy actor contexts remain supported and do not become caller claims.
+Human and agent callers can agree or withdraw without role-based permission checks.
+Agreement records a process decision, not authenticated human approval.[^agreement-caller]
 
 # Events
 
@@ -136,5 +138,6 @@ Domain operations do not check plan existence or status.
 Work-item linking to plans remains outside the current application and API implementation.
 
 [^plan]: Plan.cs
+[^agreement-caller]: `PlanMutations.cs:204-270`; `PlanHandlers.cs:92-109`.
 [^mutations]: PlanMutations.cs
 [^events]: PlanEvents.cs

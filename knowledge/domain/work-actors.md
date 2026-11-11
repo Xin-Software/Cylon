@@ -46,11 +46,17 @@ sources:
   - id: initializer
     resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
     title: Repository initialization
+  - id: execution-handler
+    resource: ../../src/Cylon.Application/WorkExecutions/StartWorkExecutionHandler.cs
+    title: Caller execution start handler
+  - id: review-handler
+    resource: ../../src/Cylon.Application/WorkReviews/RecordSuccessfulWorkReviewHandler.cs
+    title: Caller review handler
 ---
 
 # WorkActor
 
-`WorkActor` represents a human or agent that can be assigned work.
+`WorkActor` retains a historical human or agent record.
 `WorkActorKind` has `Human` and `Agent` values.
 The actor has a generated `WorkActorId`, a display name, an active state, and a version.
 
@@ -98,8 +104,8 @@ The event time equals the supplied `MutationContext.Now`.
 Creation events contain actor or profile values needed for an audit snapshot.
 Mutation methods return events; callers decide how to publish them.
 
-The actor's `IsActive` value supports later execution and review validation.
-This domain does not add execution or review operations.
+Current execution and review operations do not check an actor's `IsActive` value.
+They do not require a registered actor.[^caller-operations]
 
 # Identifiers
 
@@ -131,3 +137,5 @@ The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 `GET /api/work-actors/{id}` uses `GetWorkActorQuery(Guid Id)`.
 `WorkActorReadModel` exposes `Id`, `Kind`, `DisplayName`, `ProfileId`, `IsActive`, and `Version`.
 Unknown IDs return `404`.
+
+[^caller-operations]: `StartWorkExecutionHandler.cs:11-49`; `RecordSuccessfulWorkReviewHandler.cs:12-53`.

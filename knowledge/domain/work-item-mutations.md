@@ -5,7 +5,6 @@ description: WorkItemMutations.Create, field mutations, and status intent operat
 resource: ../../src/Cylon.Domain/WorkItems/WorkItemMutations.cs
 tags: [domain, work-items, events]
 generated: { by: copilot-sdk/assistant, at: 2026-11-09T00:08:36Z }
-verified: { by: process:dotnet-test, at: 2026-11-09T00:08:36Z }
 sources:
   - id: mutations
     resource: ../../src/Cylon.Domain/WorkItems/WorkItemMutations.cs
@@ -16,6 +15,9 @@ sources:
   - id: context
     resource: ../../src/Cylon.Domain/MutationContext.cs
     title: MutationContext.cs
+  - id: caller-attribution
+    resource: ../../src/Cylon.Domain/CallerAttribution.cs
+    title: Caller attribution values and validation
   - id: event-base
     resource: ../../src/Cylon.Domain/WorkDomainEvent.cs
     title: WorkDomainEvent.cs
@@ -41,6 +43,9 @@ sources:
 Work item operations accept either a legacy actor ID or caller attribution in `MutationContext`.
 Caller contexts use `MutationContext.ForCaller` and require `AttributionSource.Caller`.
 The domain does not require caller attribution to identify a registered actor.
+Callers supply a human or agent kind and an optional nonblank descriptive label.
+Labels do not require uniqueness, registration, or identity lookup.
+The claim does not authenticate identity or grant role-based permissions.[^caller-attribution]
 Legacy contexts retain their actor ID and existing call sites.
 Create uses `context.Now` for `CreatedAt`.
 State-changing mutations use `context.Now` for `UpdatedAt`.
@@ -145,6 +150,7 @@ The tests confirm these rules:[^tests]
 * Caller contexts record human or agent claims on ordinary work-item events without an actor ID.[^caller-tests]
 
 [^mutations]: WorkItemMutations.cs
+[^caller-attribution]: `CallerAttribution.cs:30-40`; `MutationContext.cs`.
 [^events]: WorkItemEvents.cs
 [^tests]: WorkItemMutationTests.cs
 [^caller-tests]: CallerWorkItemMutationTests.cs

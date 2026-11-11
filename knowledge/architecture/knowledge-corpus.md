@@ -75,6 +75,7 @@ Caller audit events use payload version 2 and preserve supplied claims and opera
 Caller-attributed imports publish per-document change events inside the same unit of work.
 Unchanged imports publish no change events.
 Caller-attributed revision rows use `unknown` in the legacy actor column; audit entries retain the caller claim.
+The revision read model exposes only the legacy `Actor` field, not caller attribution.[^revision-attribution]
 Legacy knowledge events and revision rows retain their original actor values and payloads.
 The importer requires a valid supplied context and does not invent a caller or human claim.
 Knowledge alias and relationship mutations retain their existing legacy context.
@@ -85,6 +86,15 @@ Changed links to aliased paths resolve to the current document reference.
 Historical document reads resolve through those aliases.
 Historical relationship snapshots are queryable by reference and direction.
 Source-impact queries return direct source evidence and bounded downstream paths.
+
+# Attribution schema upgrades
+
+The schema initializer upgrades version 6 through versions 7, 8, and 9 in one transaction.[^attribution-migrations]
+Version 7 preserves audit rows while allowing null actor IDs.
+Version 8 removes the execution actor foreign key and permits null executor IDs.
+Version 9 removes review actor foreign keys and permits null executor and reviewer IDs.
+The migrations copy existing payloads and restore immutable-record triggers.
+The initializer checks execution and review foreign keys before it commits.
 
 # Local semantic retrieval
 
@@ -122,3 +132,6 @@ Knowledge import and concept routes do not use `X-Cylon-Client` for attribution.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.
+
+[^revision-attribution]: `KnowledgeMutationContext.cs:11-15`; `SqliteKnowledgeCorpusStore.cs:1788-1815`; `KnowledgeContracts.cs:223-231`; `AuditEventHandler.cs:17-55`.
+[^attribution-migrations]: `SqliteDatabase.cs:23-35,197-315`.
