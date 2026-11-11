@@ -72,10 +72,6 @@ public interface IKnowledgeBundleReader
 {
     Result<ParsedKnowledgeBundle> Parse(KnowledgeBundleSubmission submission, KnowledgeImportOptions options);
 
-    Task<Result<KnowledgeImportBatch>> ReadAsync(
-        string bundlePath,
-        CancellationToken cancellationToken = default);
-
     Result<KnowledgeImportEdge[]> ProjectEdges(
         string bundlePath,
         KnowledgeImportDocument document,
@@ -98,11 +94,6 @@ public interface IKnowledgeCorpusStore
         int expectedRevision,
         string operation,
         string actor,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeImportResponse>> ImportAsync(
-        KnowledgeImportBatch batch,
-        KnowledgeMutationContext context,
         CancellationToken cancellationToken = default);
 
     Task<Result<KnowledgeDocumentReadModel>> GetAsync(

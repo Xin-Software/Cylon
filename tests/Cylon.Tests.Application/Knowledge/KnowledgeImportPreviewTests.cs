@@ -86,7 +86,7 @@ public sealed class KnowledgeImportPreviewTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplicationFrameworkServices().AddApplicationFrameworkMiddleware()
-            .AddCommandHandlersFromAssembly(typeof(ImportKnowledgeHandler).Assembly)
+            .AddCommandHandlersFromAssembly(typeof(PreviewKnowledgeImportHandler).Assembly)
             .AddQueryHandlersFromAssembly(typeof(GetKnowledgeDocumentHandler).Assembly)
             .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddScoped<IAfterCommitActions, AfterCommitActions>();

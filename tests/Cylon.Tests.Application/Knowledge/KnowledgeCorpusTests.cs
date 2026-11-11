@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
+using ImportKnowledgeCommand = Cylon.Tests.Application.Knowledge.ImportKnowledgeFixtureCommand;
 
 namespace Cylon.Tests.Application.Knowledge;
 
@@ -372,9 +373,7 @@ public sealed class KnowledgeCorpusTests
 
         var source = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
             new GetKnowledgeDocumentQuery("source:tasks/plan.md"));
-        Assert.True(source.IsSuccess);
-        Assert.Equal(KnowledgeDocumentType.Source, source.Value!.Kind);
-        Assert.Contains("# Implementation Plan: Cylon Work Tracking", source.Value.Markdown);
+        Assert.True(source.IsFailure);
     }
 
     [Fact]
@@ -627,7 +626,8 @@ public sealed class KnowledgeCorpusTests
                 "---\ntitle: [unterminated\n---\n# Invalid\n");
             var reader = provider.GetRequiredService<IKnowledgeBundleReader>();
 
-            var result = await reader.ReadAsync(bundlePath);
+            var result = reader.Parse(new(Guid.NewGuid(), "knowledge",
+                [new("invalid.md", await File.ReadAllTextAsync(Path.Combine(bundlePath, "invalid.md")))]), new());
 
             Assert.True(result.IsFailure);
         }
@@ -649,10 +649,11 @@ public sealed class KnowledgeCorpusTests
             await File.WriteAllTextAsync(
                 Path.Combine(bundlePath, "block.md"),
                 "---\ntitle: Block scalar\ndescription: |\n  This is valid YAML text.\n  This line has no mapping separator.\n---\n# Body\n");
-            var result = await provider.GetRequiredService<IKnowledgeBundleReader>().ReadAsync(bundlePath);
+            var result = provider.GetRequiredService<IKnowledgeBundleReader>().Parse(new(Guid.NewGuid(), "knowledge",
+                [new("block.md", await File.ReadAllTextAsync(Path.Combine(bundlePath, "block.md")))]), new());
 
             Assert.True(result.IsSuccess, result.Error?.ToString());
-            Assert.Single(result.Value!.Documents);
+            Assert.Single(result.Value!.Batch.Documents);
         }
         finally
         {
@@ -747,7 +748,7 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task ImportProjectsAnchorOnlyLinksInSourceDocumentsToTheirSourceReference()
+    public async Task Import_DoesNotProjectNeighboringSourceDocuments()
     {
         using var database = new SqliteTestDatabase();
         var repositoryPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-source-anchor-{Guid.NewGuid():N}");
@@ -775,10 +776,10 @@ public sealed class KnowledgeCorpusTests
                 new GetKnowledgeRelationshipsQuery("source:docs/guide.md"));
 
             Assert.True(relationships.IsSuccess, relationships.Error?.ToString());
-            var edge = Assert.Single(relationships.Value!.Items);
-            Assert.Equal("source:docs/guide.md", edge.ToReference);
-            Assert.Equal("section", edge.Anchor);
-            Assert.True(edge.IsResolved);
+            Assert.Empty(relationships.Value!.Items);
+            var source = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+                new("source:docs/guide.md"));
+            Assert.True(source.IsFailure);
         }
         finally
         {
@@ -824,7 +825,7 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task Import_WhenChangedDocumentRemovesAllLinks_DeletesStaleEdgesAndArchivesThem()
+    public async Task Update_WhenChangedDocumentRemovesAllLinks_DeletesStaleEdgesAndArchivesThem()
     {
         using var database = new SqliteTestDatabase();
         var bundlePath = Path.Combine(AppContext.BaseDirectory, $"knowledge-removed-edges-{Guid.NewGuid():N}");
@@ -843,8 +844,11 @@ public sealed class KnowledgeCorpusTests
                 new(new MutationContext(Guid.NewGuid(), now)));
 
             await File.WriteAllTextAsync(originPath, "# Origin without links\n");
-            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
-                new(new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(ReadDocumentId(database.Path, "concept:origin"), 1, "# Origin without links\n",
+                    new Dictionary<string, JsonElement>(), "Concept", KnowledgeLifecycle.Stable,
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
+            Assert.True(updated.IsSuccess, updated.Error?.ToString());
 
             var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
                 new GetKnowledgeRelationshipsQuery("concept:origin"));
@@ -968,9 +972,17 @@ public sealed class KnowledgeCorpusTests
             await File.WriteAllTextAsync(
                 Path.Combine(bundlePath, "linker.md"),
                 "---\ntitle: Linker\n---\n# Linker updated\n[Origin](nested/origin.md)\n");
+            var updatedLinker = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(ReadDocumentId(database.Path, "concept:linker"), 1,
+                    "---\ntitle: Linker\n---\n# Linker updated\n[Origin](nested/origin.md)\n",
+                    new Dictionary<string, JsonElement>(), "Concept", KnowledgeLifecycle.Stable,
+                    new MutationContext(Guid.NewGuid(), now.AddMinutes(2))));
+            Assert.True(updatedLinker.IsSuccess, updatedLinker.Error?.ToString());
+            await File.WriteAllTextAsync(Path.Combine(bundlePath, "linker.md"),
+                "---\ntitle: Linker\n---\n# Linker\n[Origin](nested/origin.md)\n");
             var imported = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
                 new(new MutationContext(Guid.NewGuid(), now.AddMinutes(2))));
-            Assert.True(imported.IsSuccess, imported.Error?.ToString());
+            Assert.True(imported.IsFailure);
 
             var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
                 new GetKnowledgeDocumentQuery("concept:other/origin"));
@@ -1169,10 +1181,11 @@ public sealed class KnowledgeCorpusTests
         services
             .AddApplicationFrameworkServices()
             .AddApplicationFrameworkMiddleware()
-            .AddCommandHandlersFromAssembly(typeof(ImportKnowledgeHandler).Assembly)
+            .AddCommandHandlersFromAssembly(typeof(PreviewKnowledgeImportHandler).Assembly)
             .AddQueryHandlersFromAssembly(typeof(GetKnowledgeDocumentHandler).Assembly)
             .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+        services.AddScoped<ICommandHandler<ImportKnowledgeFixtureCommand, KnowledgeImportResponse>, ImportKnowledgeFixtureHandler>();
         if (embeddingService is not null)
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
         services.AddSingleton(new KnowledgeCorpusOptions(

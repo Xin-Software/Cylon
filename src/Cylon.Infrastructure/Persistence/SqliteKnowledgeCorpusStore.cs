@@ -266,108 +266,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
     }
 
-    public Task<Result<KnowledgeImportResponse>> ImportAsync(
-        KnowledgeImportBatch batch,
-        KnowledgeMutationContext context,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!transaction.IsActive)
-            return Task.FromResult(Error.Validation("Knowledge imports require an active unit of work.")
-                .ToFailureResult<KnowledgeImportResponse>());
-        if (context is null || string.IsNullOrWhiteSpace(context.Actor)
-            || context.Now == default || context.Now.Offset != TimeSpan.Zero)
-            return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
-                .ToFailureResult<KnowledgeImportResponse>());
-
-        var validation = ValidateBatch(batch);
-        if (validation is not null)
-            return Task.FromResult(validation.ToFailureResult<KnowledgeImportResponse>());
-
-        var imported = 0;
-        var updated = 0;
-        var unchanged = 0;
-        var changedReferences = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var document in batch.Documents)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var existing = ReadDocument(document.Reference);
-            if (existing is not null
-                && !string.Equals(existing.Reference, document.Reference, StringComparison.Ordinal))
-            {
-                unchanged++;
-                continue;
-            }
-            if (existing is null)
-            {
-                var id = GuidFactory.New();
-                InsertDocument(
-                    id,
-                    document,
-                    revision: 1,
-                    context.Now,
-                    updatedAt: null,
-                    RequiresEmbedding(document) ? "pending" : "not_applicable");
-                InsertRevision(id, document, 1, context.Actor, context.Now, "imported");
-                AddChange("imported", document.Reference, 1, "content", context.Now);
-                QueueIndexingJob(id, 1, document, context.Now);
-                changedReferences.Add(document.Reference);
-                imported++;
-            }
-            else if (!string.Equals(existing.ContentHash, document.ContentHash, StringComparison.Ordinal))
-            {
-                var revision = checked(existing.Revision + 1);
-                UpdateDocument(
-                    existing.Id,
-                    document,
-                    revision,
-                    context.Now,
-                    RequiresEmbedding(document) ? "pending" : "not_applicable");
-                InsertRevision(existing.Id, document, revision, context.Actor, context.Now, "updated");
-                AddChange("updated", document.Reference, revision, "content", context.Now);
-                QueueIndexingJob(existing.Id, revision, document, context.Now);
-                changedReferences.Add(document.Reference);
-                updated++;
-            }
-            else
-            {
-                unchanged++;
-            }
-        }
-
-        var affectedEdgeSources = batch.Edges
-            .Where(edge => changedReferences.Contains(edge.FromReference)
-                || changedReferences.Contains(edge.ToReference))
-            .Select(edge => edge.FromReference)
-            .Concat(changedReferences)
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var reference in affectedEdgeSources)
-        {
-            ArchiveEdges(reference, context.Now);
-            Execute("DELETE FROM knowledge_edges WHERE evidence_ref = $reference", ("$reference", reference));
-        }
-
-        var unresolved = 0;
-        var relationships = 0;
-        foreach (var edge in batch.Edges.Where(edge => affectedEdgeSources.Contains(edge.FromReference)))
-        {
-            var insertedEdge = InsertEdge(edge, context.Now);
-            relationships++;
-            if (!insertedEdge.IsResolved)
-                unresolved++;
-        }
-
-        foreach (var document in batch.Documents.Where(document => changedReferences.Contains(document.Reference)))
-            RefreshFts(document);
-        foreach (var document in batch.Documents.Where(document => document.Owner == "source"))
-            RefreshSourceState(document, context.Now);
-        MarkMissingSourcesUnavailable(batch.Documents, context.Now);
-
-        var snapshot = Snapshot();
-        return Task.FromResult(new KnowledgeImportResponse(
-            imported, updated, unchanged, relationships, unresolved, snapshot).ToResult());
-    }
-
     public Task<Result<KnowledgeDocumentReadModel>> GetAsync(
         string reference,
         int? revision = null,
@@ -1580,58 +1478,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
 
-    private Error? ValidateBatch(KnowledgeImportBatch batch)
-    {
-        if (batch is null || batch.Documents is null || batch.Edges is null)
-            return Error.Validation("A knowledge import batch is required.");
-        if (batch.Documents.Select(item => item.Reference).Distinct(StringComparer.Ordinal).Count() != batch.Documents.Length)
-            return Error.Validation("A knowledge import cannot contain duplicate document references.");
-        var references = new HashSet<string>(batch.Documents.Select(item => item.Reference), StringComparer.Ordinal);
-        foreach (var document in batch.Documents)
-        {
-            if (!IsValidReference(document.Reference)
-                || !Enum.TryParse<KnowledgeDocumentKind>(document.Kind, true, out var kind)
-                || !Enum.IsDefined(kind)
-                || !Enum.TryParse<KnowledgeDocumentLifecycle>(document.Lifecycle, true, out var lifecycle)
-                || !Enum.IsDefined(lifecycle)
-                || (document.Owner == "source") != (kind == KnowledgeDocumentKind.Source)
-                || (document.Owner == "source" && string.IsNullOrWhiteSpace(document.SourcePath))
-                || !IsValidJson(document.MetadataJson))
-                return Error.Validation("A knowledge import document contains invalid metadata or identity.");
-            if (document.Owner == "source")
-                continue;
-            var value = document.Reference["concept:".Length..];
-            var reference = kind switch
-            {
-                KnowledgeDocumentKind.Index => KnowledgeReference.Index(value),
-                KnowledgeDocumentKind.Log => KnowledgeReference.Log(value),
-                _ => KnowledgeReference.Concept(value)
-            };
-            if (!reference.IsSuccess)
-                return reference.Error;
-        }
-        if (batch.Edges.Any(edge => !references.Contains(edge.FromReference)
-            || string.IsNullOrWhiteSpace(edge.ToReference)
-            || string.IsNullOrWhiteSpace(edge.Relation)
-            || string.IsNullOrWhiteSpace(edge.Origin)
-            || string.IsNullOrWhiteSpace(edge.Context)))
-            return Error.Validation("A knowledge import relationship contains invalid evidence.");
-        return null;
-    }
-
-    private static bool IsValidJson(string value)
-    {
-        try
-        {
-            using var _ = JsonDocument.Parse(value);
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
     private void InsertDocument(
         Guid id,
         KnowledgeImportDocument document,
@@ -1733,25 +1579,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private static KnowledgeDocumentWriteResponse ToWriteResponse(KnowledgeDocument document, string contentHash) =>
         new(document.Id.Value, document.Reference.ToString(), document.Revision, contentHash);
-
-    private void UpdateDocument(Guid id, KnowledgeImportDocument document, int revision, DateTimeOffset now, string state) =>
-        Execute("""
-            UPDATE knowledge_documents SET
-                markdown = $markdown, metadata = $metadata, raw_frontmatter = $frontmatter,
-                concept_type = $concept_type, lifecycle = $lifecycle, revision = $revision,
-                updated_at = $updated_at, content_hash = $hash, embedding_state = $state
-            WHERE id = $id
-            """,
-            ("$markdown", document.Markdown),
-            ("$metadata", document.MetadataJson),
-            ("$frontmatter", document.RawFrontmatter),
-            ("$concept_type", (object?)document.ConceptType ?? DBNull.Value),
-            ("$lifecycle", document.Lifecycle),
-            ("$revision", revision),
-            ("$updated_at", Format(now)),
-            ("$hash", document.ContentHash),
-            ("$state", state),
-            ("$id", id.ToString("D")));
 
     private void InsertRevision(
         Guid id,
@@ -1991,47 +1818,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             ("$tags", document.Tags),
             ("$content", document.Markdown),
             ("$metadata", document.RawFrontmatter));
-    }
-
-    private void RefreshSourceState(KnowledgeImportDocument document, DateTimeOffset refreshedAt)
-    {
-        var stored = ReadDocument(document.Reference)!;
-        Execute("""
-            INSERT INTO knowledge_source_documents(document_id, source_path, source_hash, refreshed_at, state)
-            VALUES ($id, $path, $hash, $refreshed, 'current')
-            ON CONFLICT(document_id) DO UPDATE SET
-                source_path = excluded.source_path,
-                source_hash = excluded.source_hash,
-                refreshed_at = excluded.refreshed_at,
-                state = 'current'
-            """,
-            ("$id", stored.Id.ToString("D")),
-            ("$path", document.SourcePath!),
-            ("$hash", document.ContentHash),
-            ("$refreshed", Format(refreshedAt)));
-    }
-
-    private void MarkMissingSourcesUnavailable(KnowledgeImportDocument[] documents, DateTimeOffset now)
-    {
-        var currentPaths = documents
-            .Where(document => document.Owner == "source")
-            .Select(document => document.SourcePath)
-            .ToHashSet(StringComparer.Ordinal);
-        using var command = CreateCommand("SELECT document_id, source_path FROM knowledge_source_documents");
-        using var reader = command.ExecuteReader();
-        var missing = new List<string>();
-        while (reader.Read())
-        {
-            if (!currentPaths.Contains(reader.GetString(1)))
-                missing.Add(reader.GetString(0));
-        }
-        reader.Close();
-        foreach (var id in missing)
-        {
-            Execute("UPDATE knowledge_source_documents SET state = 'unavailable' WHERE document_id = $id",
-                ("$id", id));
-            AddChange("source_unavailable", ReadReference(Guid.Parse(id)), null, "source", now);
-        }
     }
 
     private StoredDocument? ReadDocument(string reference)
