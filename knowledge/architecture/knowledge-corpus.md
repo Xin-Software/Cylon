@@ -76,7 +76,7 @@ Caller-attributed imports publish per-document change events inside the same uni
 Unchanged imports publish no change events.
 Caller-attributed revision rows use `unknown` in the legacy actor column; audit entries retain the caller claim.
 The revision read model preserves the legacy `Actor` field and exposes attribution.
-It reads attribution from the latest audit entry for the document ID and revision.
+It loads the document's audit entries once and selects the latest entry for each revision.
 When attribution is unavailable, the read model reports unknown legacy attribution.[^revision-attribution]
 Legacy knowledge events and revision rows retain their original actor values and payloads.
 The importer requires a valid supplied context and does not invent a caller or human claim.
@@ -135,5 +135,5 @@ Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.
 
-[^revision-attribution]: `KnowledgeMutationContext.cs:11-15`; `SqliteKnowledgeCorpusStore.cs:1091-1149,1814-1840`; `KnowledgeContracts.cs:223-232`; `AuditEventHandler.cs:17-55`.
+[^revision-attribution]: `KnowledgeMutationContext.cs:11-15`; `SqliteKnowledgeCorpusStore.cs:1104-1148,1814-1840`; `KnowledgeContracts.cs:225-232`; `AuditEventHandler.cs:17-55`.
 [^attribution-migrations]: `SqliteDatabase.cs:23-35,197-315,416-429`.
