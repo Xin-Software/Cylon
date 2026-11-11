@@ -103,6 +103,16 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Assert.Equal(6L, Sql("PRAGMA user_version"));
         Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
         Assert.Equal(historyBefore, ReadHistory());
+
+        Sql("DROP TABLE work_executions_attribution_upgrade");
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+
+        Assert.Equal(9L, Sql("PRAGMA user_version"));
+        Assert.Equal(historyBefore, ReadHistory());
+        Assert.Equal("legacy-knowledge-actor:unresolved", Sql("""
+            SELECT actor FROM knowledge_revisions
+            WHERE document_id = '60000000-0000-4000-8000-000000000001' AND revision = 1
+            """));
     }
 
     [Fact]
@@ -170,7 +180,8 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
 
     private string[] ReadHistory()
     {
-        string[] tables = ["plans", "work_items", "work_executions", "work_reviews"];
+        string[] tables =
+            ["plans", "work_items", "work_executions", "work_reviews", "knowledge_documents", "knowledge_revisions"];
         var rows = new List<string>();
         foreach (var table in tables)
         {
