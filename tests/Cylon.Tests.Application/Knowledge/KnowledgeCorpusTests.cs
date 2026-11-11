@@ -85,6 +85,21 @@ public sealed class KnowledgeCorpusTests
         Assert.Contains("WHERE", auditRead, StringComparison.Ordinal);
         Assert.Contains("aggregate_id", auditRead, StringComparison.Ordinal);
         Assert.Contains("aggregate_type", auditRead, StringComparison.Ordinal);
+        using var planConnection = new SqliteConnection($"Data Source={database.Path}");
+        planConnection.Open();
+        using var planCommand = planConnection.CreateCommand();
+        planCommand.CommandText = $"EXPLAIN QUERY PLAN {auditRead}";
+        foreach (var (name, value) in commandLog.Parameters)
+            planCommand.Parameters.AddWithValue(name, value);
+        using var planReader = planCommand.ExecuteReader();
+        var plan = new List<string>();
+        while (planReader.Read())
+            plan.Add(planReader.GetString(3));
+        Assert.Contains(plan, step => step.Contains(
+            "USING INDEX audit_entries_aggregate_sequence (aggregate_type=? AND aggregate_id=?)",
+            StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, step => step.Contains("SCAN", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, step => step.Contains("TEMP B-TREE", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -1610,6 +1625,7 @@ public sealed class KnowledgeCorpusTests
     private sealed class AuditReadCommandLog : DbCommandInterceptor
     {
         public List<string> Commands { get; } = [];
+        public List<(string Name, object Value)> Parameters { get; } = [];
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command,
@@ -1617,7 +1633,12 @@ public sealed class KnowledgeCorpusTests
             InterceptionResult<DbDataReader> result)
         {
             if (command.CommandText.Contains("audit_entries", StringComparison.Ordinal))
+            {
                 Commands.Add(command.CommandText);
+                Parameters.Clear();
+                Parameters.AddRange(command.Parameters.Cast<DbParameter>()
+                    .Select(parameter => (parameter.ParameterName, parameter.Value!)));
+            }
             return result;
         }
     }

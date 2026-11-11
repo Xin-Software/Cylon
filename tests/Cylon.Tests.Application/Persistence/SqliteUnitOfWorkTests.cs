@@ -561,7 +561,7 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version";
-        Assert.Equal(9L, command.ExecuteScalar());
+        Assert.Equal(10L, command.ExecuteScalar());
         command.CommandText = "UPDATE audit_entries SET payload = 'changed'";
         Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
         command.CommandText = "DELETE FROM audit_entries";

@@ -294,7 +294,16 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 9;
         }
-        else if (version != 9)
+        if (version == 9)
+        {
+            ValidateSchema(command, 9);
+            command.CommandText = AuditAggregateIndexSql;
+            command.ExecuteNonQuery();
+            command.CommandText = "PRAGMA user_version = 10;";
+            command.ExecuteNonQuery();
+            version = 10;
+        }
+        else if (version != 10)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
@@ -393,6 +402,17 @@ internal sealed class SqliteDatabase
             if (command.ExecuteScalar() is not string definition
                 || NormalizeSql(definition) != NormalizeSql(ExpectedTriggerSql(trigger.Name)))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid safety trigger {trigger.Name}.");
+        }
+        if (version >= 10)
+        {
+            command.Parameters.Clear();
+            command.CommandText = """
+                SELECT sql FROM sqlite_master
+                WHERE type = 'index' AND name = 'audit_entries_aggregate_sequence' AND tbl_name = 'audit_entries'
+                """;
+            if (command.ExecuteScalar() is not string definition
+                || NormalizeSql(definition) != NormalizeSql(AuditAggregateIndexSql))
+                throw new InvalidOperationException($"SQLite schema version {version} has an invalid audit aggregate index.");
         }
         command.Parameters.Clear();
     }
@@ -657,6 +677,11 @@ internal sealed class SqliteDatabase
         command.Parameters.AddWithValue("$table", table);
         return Convert.ToInt32(command.ExecuteScalar()) == 1;
     }
+
+    private const string AuditAggregateIndexSql = """
+        CREATE INDEX audit_entries_aggregate_sequence
+        ON audit_entries(aggregate_type, aggregate_id, sequence)
+        """;
 
     private const string PlanSchemaSql = """
         CREATE TABLE plans (

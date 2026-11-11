@@ -18,6 +18,7 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
+    [InlineData(9)]
     public async Task Migration_PreservesLegacyHistoryAndConstraints(int sourceVersion)
     {
         LoadFixture();
@@ -28,13 +29,22 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
             SetReviewSchemaToEight();
             AddCallerExecutionClaims();
         }
+        if (sourceVersion == 9)
+        {
+            SqliteDatabaseInitializer.Initialize(_database.Path);
+            Sql("DROP INDEX IF EXISTS audit_entries_aggregate_sequence; PRAGMA user_version = 9");
+        }
         Sql("UPDATE sqlite_sequence SET seq = 200 WHERE name = 'audit_entries'");
         var historyBefore = ReadHistory();
 
         SqliteDatabaseInitializer.Initialize(_database.Path);
         SqliteDatabaseInitializer.Initialize(_database.Path);
 
-        Assert.Equal(9L, Sql("PRAGMA user_version"));
+        Assert.Equal(10L, Sql("PRAGMA user_version"));
+        Assert.Equal(1L, Sql("""
+            SELECT COUNT(*) FROM sqlite_master
+            WHERE type = 'index' AND name = 'audit_entries_aggregate_sequence'
+            """));
         Assert.Equal(historyBefore, ReadHistory());
         Assert.Equal(200L, Sql("SELECT seq FROM sqlite_sequence WHERE name = 'audit_entries'"));
         Assert.Equal(4L, Sql("SELECT json_extract(payload, '$.Revision') FROM plans WHERE id = '10000000-0000-4000-8000-000000000001'"));
@@ -107,7 +117,7 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Sql("DROP TABLE work_executions_attribution_upgrade");
         SqliteDatabaseInitializer.Initialize(_database.Path);
 
-        Assert.Equal(9L, Sql("PRAGMA user_version"));
+        Assert.Equal(10L, Sql("PRAGMA user_version"));
         Assert.Equal(historyBefore, ReadHistory());
         Assert.Equal("legacy-knowledge-actor:unresolved", Sql("""
             SELECT actor FROM knowledge_revisions
@@ -131,6 +141,52 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Assert.Equal(historyBefore, ReadHistory());
     }
 
+    [Theory]
+    [InlineData(6)]
+    [InlineData(9)]
+    public void AuditLookupIndexFailure_RollsBackSchemaVersionAndHistory(int sourceVersion)
+    {
+        LoadFixture();
+        if (sourceVersion == 9)
+        {
+            SqliteDatabaseInitializer.Initialize(_database.Path);
+            Sql("DROP INDEX IF EXISTS audit_entries_aggregate_sequence; PRAGMA user_version = 9");
+        }
+        Sql("CREATE TABLE audit_entries_aggregate_sequence (keep TEXT)");
+        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        var historyBefore = ReadHistory();
+
+        Assert.Throws<SqliteException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
+
+        Assert.Equal((long)sourceVersion, Sql("PRAGMA user_version"));
+        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+        Assert.Equal(historyBefore, ReadHistory());
+
+        Sql("DROP TABLE audit_entries_aggregate_sequence");
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        Assert.Equal(10L, Sql("PRAGMA user_version"));
+        Assert.Equal(historyBefore, ReadHistory());
+    }
+
+    [Theory]
+    [InlineData("DROP INDEX audit_entries_aggregate_sequence")]
+    [InlineData("DROP INDEX audit_entries_aggregate_sequence; CREATE INDEX audit_entries_aggregate_sequence ON audit_entries(sequence)")]
+    public void VersionTen_RejectsMissingOrIncorrectAuditLookupIndex(string corruption)
+    {
+        LoadFixture();
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        Sql(corruption);
+        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
+        var historyBefore = ReadHistory();
+
+        Assert.Throws<InvalidOperationException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
+
+        Assert.Equal(10L, Sql("PRAGMA user_version"));
+        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
+        Assert.Equal(historyBefore, ReadHistory());
+    }
+
     private void LoadFixture() => Sql(File.ReadAllText(
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql")));
 
@@ -139,14 +195,14 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         SqliteDatabaseInitializer.Initialize(_database.Path);
         _database.RestoreLegacyExecutionSchema();
         _database.RestoreLegacyReviewSchema();
-        Sql("PRAGMA user_version = 7");
+        Sql("DROP INDEX IF EXISTS audit_entries_aggregate_sequence; PRAGMA user_version = 7");
     }
 
     private void SetReviewSchemaToEight()
     {
         SqliteDatabaseInitializer.Initialize(_database.Path);
         _database.RestoreLegacyReviewSchema();
-        Sql("PRAGMA user_version = 8");
+        Sql("DROP INDEX IF EXISTS audit_entries_aggregate_sequence; PRAGMA user_version = 8");
     }
 
     private void AddCallerExecutionClaims()
