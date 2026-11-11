@@ -20,8 +20,17 @@ public sealed class PreviewKnowledgeImportHandler(
         if (!parsed.IsSuccessGetValue(out var bundle))
             return Task.FromResult(parsed.Error.ToFailureResult<KnowledgeImportPreview>());
         return unitOfWork.ExecuteAsync(ct => store.PreviewAsync(
-            command.Submission.SubmissionId, bundle, clock.GetUtcNow(), options, ct), cancellationToken);
+            command.Submission.SubmissionId, bundle, clock.GetUtcNow(),
+            command.Context.ActorId.ToString("D"), options, ct), cancellationToken);
     }
+
+}
+
+public sealed class KnowledgeImportCleanupProcessor(
+    IKnowledgeImportStore store, IUnitOfWork unitOfWork, TimeProvider clock)
+{
+    public Task<Result<Unit>> ProcessAsync(CancellationToken cancellationToken = default) =>
+        unitOfWork.ExecuteAsync(ct => store.CleanupPreviewsAsync(clock.GetUtcNow(), ct), cancellationToken);
 }
 
 public sealed class GetKnowledgeImportHandler(

@@ -173,14 +173,8 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
     public Result<KnowledgeImportEdge[]> ProjectEdges(
         string bundlePath,
         KnowledgeImportDocument document,
-        IReadOnlyCollection<string> knownReferences) =>
-        ProjectEdges(bundlePath, document, knownReferences, null);
-
-    private Result<KnowledgeImportEdge[]> ProjectEdges(
-        string bundlePath,
-        KnowledgeImportDocument document,
         IReadOnlyCollection<string> knownReferences,
-        string? repositoryRoot)
+        string? repositoryRoot = null)
     {
         try
         {

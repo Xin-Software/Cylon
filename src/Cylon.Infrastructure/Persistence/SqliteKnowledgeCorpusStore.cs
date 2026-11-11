@@ -87,10 +87,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var importDocument = ToImportDocument(document);
-        var projectedEdges = bundleReader.ProjectEdges(
-            corpusOptions.BundlePath,
-            importDocument,
-            ReadKnownReferences());
+        var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
         if (!projectedEdges.IsSuccessGetValue(out var edges))
             return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
         try
@@ -174,10 +171,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var importDocument = ToImportDocument(document);
-        var projectedEdges = bundleReader.ProjectEdges(
-            corpusOptions.BundlePath,
-            importDocument,
-            ReadKnownReferences());
+        var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
         if (!projectedEdges.IsSuccessGetValue(out var edges))
             return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
         int changedRows;

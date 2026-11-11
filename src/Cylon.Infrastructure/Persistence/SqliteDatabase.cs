@@ -194,7 +194,16 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 7;
         }
-        else if (version != 7)
+        if (version == 7)
+        {
+            ValidateSchema(command, 7);
+            command.CommandText = ExpectedTableSql("knowledge_import_provenance")
+                + "; CREATE INDEX knowledge_import_provenance_document ON knowledge_import_provenance(document_id);"
+                + " PRAGMA user_version = 8;";
+            command.ExecuteNonQuery();
+            version = 8;
+        }
+        else if (version != 8)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
@@ -261,6 +270,8 @@ internal sealed class SqliteDatabase
                 tables.Add("plans");
             if (version >= 7)
                 tables.Add("knowledge_import_previews");
+            if (version >= 8)
+                tables.Add("knowledge_import_provenance");
         }
         foreach (var table in tables)
         {
@@ -350,6 +361,20 @@ internal sealed class SqliteDatabase
                 executor_id TEXT NOT NULL REFERENCES work_actors(id),
                 reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
                 payload TEXT NOT NULL
+            )
+            """,
+        "knowledge_import_provenance" => """
+            CREATE TABLE knowledge_import_provenance (
+                submission_id TEXT NOT NULL REFERENCES knowledge_import_previews(submission_id),
+                reference TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                bundle_root TEXT NOT NULL,
+                submitted_by TEXT NOT NULL,
+                submitted_at TEXT NOT NULL,
+                document_id TEXT REFERENCES knowledge_documents(id),
+                imported_at TEXT,
+                PRIMARY KEY (submission_id, reference)
             )
             """,
         "knowledge_import_previews" => """

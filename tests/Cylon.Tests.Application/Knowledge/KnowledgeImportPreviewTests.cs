@@ -81,6 +81,23 @@ public sealed class KnowledgeImportPreviewTests
             "SELECT COUNT(*) FROM knowledge_import_previews WHERE payload IS NOT NULL"));
     }
 
+    [Fact]
+    public async Task Cleanup_ExpiresUnusedPreviewsWithoutAnotherImportRequest()
+    {
+        using var database = new SqliteTestDatabase();
+        var clock = new TestClock();
+        using var provider = Provider(database.Path, new() { PreviewLifetime = TimeSpan.FromMinutes(2) }, clock);
+        await Preview(provider, Guid.NewGuid(), new KnowledgeBundleDocument("a.md", "# Captured"));
+        clock.Now = clock.Now.AddMinutes(2);
+        using var scope = provider.CreateScope();
+        var cleanup = await scope.ServiceProvider.GetRequiredService<KnowledgeImportCleanupProcessor>()
+            .ProcessAsync();
+        Assert.True(cleanup.IsSuccess, cleanup.Error?.ToString());
+        Assert.Equal(0L, Scalar(database.Path,
+            "SELECT COUNT(*) FROM knowledge_import_previews WHERE payload IS NOT NULL"));
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_previews"));
+    }
+
     internal static ServiceProvider Provider(string path, KnowledgeImportOptions? options = null, TestClock? clock = null)
     {
         var services = new ServiceCollection();

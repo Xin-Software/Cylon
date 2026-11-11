@@ -26,6 +26,7 @@ public static class ServiceCollectionExtensions
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddSingleton(new KnowledgeImportOptions());
+        services.AddScoped<KnowledgeImportCleanupProcessor>();
         services.AddSingleton(_ => new SqliteDatabase(databasePath));
         services.AddDbContext<SqlitePersistenceContext>((provider, options) =>
         {

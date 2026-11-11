@@ -14,7 +14,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
 {
     public Task<Result<KnowledgeImportPreview>> PreviewAsync(
         Guid submissionId, ParsedKnowledgeBundle bundle, DateTimeOffset now,
-        KnowledgeImportOptions options, CancellationToken cancellationToken)
+        string submittedBy, KnowledgeImportOptions options, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ExpirePreviews(now);
@@ -44,7 +44,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             .ToHashSet(StringComparer.Ordinal);
         var edges = bundle.Batch.Edges.Where(edge => !ignored.Contains(edge.FromReference))
             .Select(edge => CanonicalEdge(edge, known)).Distinct().ToArray();
-        var storedEdges = ReadImportEdges().Where(edge => edge.Origin != "Authored")
+        var storedEdges = ReadImportEdges().Where(edge => edge.Origin is not ("AuthoredAssertion" or "InferredProposal"))
             .Select(edge => CanonicalEdge(edge, known) with { IsResolved = false }).ToHashSet();
         decisions = decisions.Select(decision => decision.Disposition == "identical"
             && !storedEdges.Where(edge => edge.FromReference == decision.Reference).ToHashSet().SetEquals(
@@ -65,6 +65,14 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             ("$preview", JsonSerializer.Serialize(preview)), ("$baseline", ImportSnapshot()),
             ("$expires", Format(preview.ExpiresAt)), ("$payload", JsonSerializer.Serialize(batch)),
             ("$bytes", bundle.ContentBytes));
+        foreach (var document in bundle.Batch.Documents)
+            Execute("""
+                INSERT INTO knowledge_import_provenance(
+                    submission_id, reference, path, content_hash, bundle_root, submitted_by, submitted_at)
+                VALUES ($submission, $reference, $path, $hash, $root, $actor, $now)
+                """, ("$submission", submissionId.ToString("D")), ("$reference", document.Reference),
+                ("$path", document.SourcePath!), ("$hash", document.ContentHash), ("$root", bundle.BundleRoot),
+                ("$actor", submittedBy), ("$now", Format(now)));
         return Task.FromResult(preview.ToResult());
     }
 
@@ -117,6 +125,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             QueueIndexingJob(id, 1, document, context.Now);
             RefreshFts(document);
             WriteImportAudit(id, document, context);
+            Execute("""
+                UPDATE knowledge_import_provenance SET document_id = $id, imported_at = $now
+                WHERE submission_id = $submission AND reference = $reference
+                """, ("$id", id.ToString("D")), ("$now", Format(context.Now)),
+                ("$submission", submissionId.ToString("D")), ("$reference", document.Reference));
             imported++;
         }
         var known = ReadKnownReferences().ToHashSet(StringComparer.Ordinal);
@@ -156,6 +169,27 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         preview = preview with { Status = "stale" };
         StorePreview(preview);
         return preview;
+    }
+
+    public Task<Result<Unit>> CleanupPreviewsAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ExpirePreviews(now);
+        return Task.FromResult(Unit.Value.ToResult());
+    }
+
+    private Result<KnowledgeImportEdge[]> ProjectDocumentEdges(KnowledgeImportDocument document, Guid documentId)
+    {
+        using var command = CreateCommand(
+            "SELECT bundle_root FROM knowledge_import_provenance WHERE document_id = $id LIMIT 1");
+        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
+        if (command.ExecuteScalar() is string bundleRoot)
+        {
+            var repositoryRoot = Path.Combine(Path.DirectorySeparatorChar.ToString(), "__cylon_repository__");
+            return bundleReader.ProjectEdges(Path.Combine(repositoryRoot, bundleRoot),
+                document, ReadKnownReferences(), repositoryRoot);
+        }
+        return bundleReader.ProjectEdges(corpusOptions.BundlePath, document, ReadKnownReferences());
     }
 
     private List<KnowledgeImportEdge> ReadImportEdges()

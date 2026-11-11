@@ -211,8 +211,10 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal("conflict", Assert.Single(preview.Documents).Disposition);
     }
 
-    [Fact]
-    public async Task Equality_PreservesAuthoredSemanticAssertionsSeparatelyFromLinks()
+    [Theory]
+    [InlineData("AuthoredAssertion")]
+    [InlineData("InferredProposal")]
+    public async Task Equality_PreservesSemanticAssertionsSeparatelyFromLinks(string origin)
     {
         using var database = new SqliteTestDatabase();
         using var provider = Provider(database.Path);
@@ -220,9 +222,9 @@ public sealed class KnowledgeImportApplyTests
         const string markdown = "[Self](#a)";
         await Preview(provider, first, new KnowledgeBundleDocument("a.md", markdown));
         await Apply(provider, first);
-        Execute(database.Path, """
+        Execute(database.Path, $"""
             INSERT INTO knowledge_edges
-                SELECT 'semantic', from_ref, to_ref, 'supports', 'Authored', evidence_ref, evidence_revision,
+                SELECT 'semantic', from_ref, to_ref, 'supports', '{origin}', evidence_ref, evidence_revision,
                     evidence_location, context, anchor, original_target, resolved, created_at
                 FROM knowledge_edges
             """);
@@ -231,6 +233,36 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal("identical", Assert.Single(preview.Documents).Disposition);
         await Apply(provider, id);
         Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_edges"));
+    }
+
+    [Fact]
+    public async Task Provenance_PreservesSubmissionContextAndUsesItForLaterEditingWithoutFiles()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        using var scope = provider.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var context = Context();
+        var id = Guid.NewGuid();
+        const string markdown = "[code](../../src/code.cs)";
+        var preview = await bus.SendAsync<PreviewKnowledgeImportCommand, KnowledgeImportPreview>(
+            new(new(id, "bundles/knowledge", [new("page.MD", markdown)]), context));
+        Assert.True(preview.IsSuccess, preview.Error?.ToString());
+        await Apply(provider, id);
+        Assert.Equal(1L, Scalar(database.Path, $"""
+            SELECT COUNT(*) FROM knowledge_import_provenance
+            WHERE submission_id = '{id:D}' AND bundle_root = 'bundles/knowledge'
+                AND path = 'page.MD' AND submitted_by = '{context.ActorId:D}'
+                AND length(content_hash) = 64 AND document_id IS NOT NULL AND imported_at IS NOT NULL
+            """));
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var document = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(new("concept:page"));
+        var update = await bus.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(document.Value!.Id, 1, markdown + "\n# Edited", new Dictionary<string, JsonElement>(),
+                "Concept", KnowledgeLifecycle.Stable, Context()));
+        Assert.True(update.IsSuccess, update.Error?.ToString());
+        var links = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(new("concept:page"));
+        Assert.Equal("source:src/code.cs", Assert.Single(links.Value!.Items).ToReference);
     }
 
     internal static async Task<KnowledgeImportPreview> Apply(ServiceProvider provider, Guid id)

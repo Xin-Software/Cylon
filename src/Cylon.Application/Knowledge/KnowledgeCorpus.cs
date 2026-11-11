@@ -29,13 +29,15 @@ public interface IKnowledgeImportStore
 {
     Task<Result<KnowledgeImportPreview>> PreviewAsync(
         Guid submissionId, ParsedKnowledgeBundle bundle, DateTimeOffset now,
-        KnowledgeImportOptions options, CancellationToken cancellationToken);
+        string submittedBy, KnowledgeImportOptions options, CancellationToken cancellationToken);
 
     Task<Result<KnowledgeImportPreview>> ReadPreviewAsync(
         Guid submissionId, DateTimeOffset now, CancellationToken cancellationToken);
 
     Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
         Guid submissionId, KnowledgeMutationContext context, CancellationToken cancellationToken);
+
+    Task<Result<Unit>> CleanupPreviewsAsync(DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 public sealed record KnowledgeImportBatch(
@@ -75,7 +77,8 @@ public interface IKnowledgeBundleReader
     Result<KnowledgeImportEdge[]> ProjectEdges(
         string bundlePath,
         KnowledgeImportDocument document,
-        IReadOnlyCollection<string> knownReferences);
+        IReadOnlyCollection<string> knownReferences,
+        string? repositoryRoot = null);
 }
 
 public interface IKnowledgeCorpusStore
