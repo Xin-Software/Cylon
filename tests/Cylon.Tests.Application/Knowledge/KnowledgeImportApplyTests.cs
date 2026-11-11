@@ -163,6 +163,76 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal("applied", (await Apply(provider, id)).Status);
     }
 
+    [Fact]
+    public async Task Equality_IgnoresMetadataKeyOrderAndKeepsIdenticalIdentityAndHistory()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        const string markdown = "---\ncustom: {a: 1, b: 2}\n---\n# A";
+        var first = Guid.NewGuid();
+        await Preview(provider, first, new KnowledgeBundleDocument("a.md", markdown));
+        await Apply(provider, first);
+        Execute(database.Path, """
+            UPDATE knowledge_documents SET metadata = json_object(
+                'rawFrontmatter', raw_frontmatter, 'custom', json('{"b":2,"a":1}'))
+            """);
+        var id = Guid.NewGuid();
+        var preview = await Preview(provider, id, new KnowledgeBundleDocument("a.md", markdown));
+        Assert.Equal("identical", Assert.Single(preview.Documents).Disposition);
+        var before = Scalar(database.Path, "SELECT SUM(revision) FROM knowledge_documents");
+        var applied = await Apply(provider, id);
+        Assert.Equal(0, applied.Outcome!.ImportedDocuments);
+        Assert.Equal(before, Scalar(database.Path, "SELECT SUM(revision) FROM knowledge_documents"));
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM audit_entries"));
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_indexing_jobs"));
+        Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents WHERE updated_at IS NULL"));
+    }
+
+    [Theory]
+    [InlineData("from_ref", "concept:other")]
+    [InlineData("to_ref", "concept:other")]
+    [InlineData("relation", "supports")]
+    [InlineData("origin", "OtherProjection")]
+    [InlineData("evidence_location", "20")]
+    [InlineData("context", "Different evidence")]
+    [InlineData("anchor", "other-anchor")]
+    [InlineData("original_target", "other.md")]
+    public async Task Equality_ReportsRelationshipDifferencesAsConflicts(string column, string value)
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        var first = Guid.NewGuid();
+        const string markdown = "[Self](#a)";
+        await Preview(provider, first, new KnowledgeBundleDocument("a.md", markdown));
+        await Apply(provider, first);
+        Execute(database.Path, $"UPDATE knowledge_edges SET {column} = '{value}'");
+        var id = Guid.NewGuid();
+        var preview = await Preview(provider, id, new KnowledgeBundleDocument("a.md", markdown));
+        Assert.Equal("conflict", Assert.Single(preview.Documents).Disposition);
+    }
+
+    [Fact]
+    public async Task Equality_PreservesAuthoredSemanticAssertionsSeparatelyFromLinks()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        var first = Guid.NewGuid();
+        const string markdown = "[Self](#a)";
+        await Preview(provider, first, new KnowledgeBundleDocument("a.md", markdown));
+        await Apply(provider, first);
+        Execute(database.Path, """
+            INSERT INTO knowledge_edges
+                SELECT 'semantic', from_ref, to_ref, 'supports', 'Authored', evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at
+                FROM knowledge_edges
+            """);
+        var id = Guid.NewGuid();
+        var preview = await Preview(provider, id, new KnowledgeBundleDocument("a.md", markdown));
+        Assert.Equal("identical", Assert.Single(preview.Documents).Disposition);
+        await Apply(provider, id);
+        Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_edges"));
+    }
+
     internal static async Task<KnowledgeImportPreview> Apply(ServiceProvider provider, Guid id)
     {
         using var scope = provider.CreateScope();

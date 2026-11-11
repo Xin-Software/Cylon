@@ -44,6 +44,12 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             .ToHashSet(StringComparer.Ordinal);
         var edges = bundle.Batch.Edges.Where(edge => !ignored.Contains(edge.FromReference))
             .Select(edge => CanonicalEdge(edge, known)).Distinct().ToArray();
+        var storedEdges = ReadImportEdges().Where(edge => edge.Origin != "Authored")
+            .Select(edge => CanonicalEdge(edge, known) with { IsResolved = false }).ToHashSet();
+        decisions = decisions.Select(decision => decision.Disposition == "identical"
+            && !storedEdges.Where(edge => edge.FromReference == decision.Reference).ToHashSet().SetEquals(
+                edges.Where(edge => edge.FromReference == decision.Reference).Select(edge => edge with { IsResolved = false }))
+                ? decision with { Disposition = "conflict" } : decision).ToArray();
         var preview = new KnowledgeImportPreview(submissionId, bundle.Fingerprint, bundle.BundleRoot,
             "previewed", now, now.Add(options.PreviewLifetime), decisions,
             edges.Where(edge => !edge.IsResolved).Select(edge =>
@@ -229,15 +235,23 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
     }
 
     private static bool SameDocument(StoredDocument stored, KnowledgeImportDocument document) =>
-        stored.Markdown == document.Markdown && stored.MetadataJson == document.MetadataJson
+        stored.Markdown == document.Markdown && SameMetadata(stored.MetadataJson, document.MetadataJson)
         && stored.RawFrontmatter == document.RawFrontmatter && stored.Kind == document.Kind
         && stored.ConceptType == document.ConceptType && stored.Lifecycle == document.Lifecycle;
+
+    private static bool SameMetadata(string first, string second)
+    {
+        using var left = JsonDocument.Parse(first);
+        using var right = JsonDocument.Parse(second);
+        return JsonElement.DeepEquals(left.RootElement, right.RootElement);
+    }
 
     private string ImportSnapshot()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var sql in new[]
         {
+            "SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes WHERE change_kind != 'indexing'",
             """
             SELECT id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, content_hash
             FROM knowledge_documents ORDER BY reference COLLATE BINARY
