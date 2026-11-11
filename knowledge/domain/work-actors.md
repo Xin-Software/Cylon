@@ -52,6 +52,12 @@ sources:
   - id: review-handler
     resource: ../../src/Cylon.Application/WorkReviews/RecordSuccessfulWorkReviewHandler.cs
     title: Caller review handler
+  - id: execution-operations
+    resource: ../../src/Cylon.Domain/WorkExecutions/WorkExecutionOperations.cs
+    title: Execution domain operations
+  - id: review-operations
+    resource: ../../src/Cylon.Domain/WorkReviews/WorkReviewOperations.cs
+    title: Review domain operations
 ---
 
 # WorkActor
@@ -104,8 +110,9 @@ The event time equals the supplied `MutationContext.Now`.
 Creation events contain actor or profile values needed for an audit snapshot.
 Mutation methods return events; callers decide how to publish them.
 
-Current execution and review operations do not check an actor's `IsActive` value.
-They do not require a registered actor.[^caller-operations]
+Caller-attributed execution and review operations do not check an actor's `IsActive` value.
+These caller operations do not require a registered actor.[^caller-operations]
+Legacy execution start and review overloads still require active actors.[^legacy-operations]
 
 # Identifiers
 
@@ -139,3 +146,4 @@ The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 Unknown IDs return `404`.
 
 [^caller-operations]: `StartWorkExecutionHandler.cs:11-49`; `RecordSuccessfulWorkReviewHandler.cs:12-53`.
+[^legacy-operations]: `WorkExecutionOperations.cs:18-29`; `WorkReviewOperations.cs:209-234`.
