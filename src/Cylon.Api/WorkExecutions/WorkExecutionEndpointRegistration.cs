@@ -15,7 +15,7 @@ internal static class WorkExecutionEndpointRegistration
         group.MapPost("/{id}/executions", Start)
             .WithName("StartWorkExecution")
             .WithSummary("Start a work item execution")
-            .WithDescription("Start an attempt with caller attribution. Agent starts require provider and model snapshots. Supply the current item version in If-Match.")
+            .WithDescription("Start an attempt with caller attribution. Agent attribution requires nonblank provider and model values. Human attribution allows provider and model to be omitted or null. The API rejects any non-null provider or model value for human attribution. Supply the current item version in If-Match.")
             .Accepts<StartWorkExecutionRequest>("application/json")
             .Produces<WorkExecutionIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
