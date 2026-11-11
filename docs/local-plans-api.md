@@ -46,7 +46,7 @@ Every audited plan write also requires a top-level `attribution` object.
 The object uses lowercase `human` or `agent` in `kind`, with an optional nonblank `label`.
 The server stores caller claims as audit attribution and does not verify identities.
 
-## Preconditions and actor rules
+## Preconditions and caller attribution
 
 Every unsafe `/api` request requires exactly one `Origin` header that matches the API scheme, host, and effective port.
 Missing Origin returns `400 same_origin_required`.
@@ -64,6 +64,12 @@ Every plan mutation accepts either attribution kind and preserves the claim in i
 The server creates mutation timestamps and ignores caller-supplied timestamp fields.
 The domain preserves legacy actor contexts for existing callers.
 Caller attribution does not create a legacy actor ID or add an approval rule.
+Human and agent callers can agree or withdraw without actor registration, activity checks, or identity matching.
+The unverified kind and optional label grant no permissions.
+Agreement records a process decision, not verified human approval.
+Users manage approval decisions outside the API.
+Plan reads expose `agreementAttribution` beside legacy `agreedBy`, `agreedRevision`, and `agreedAt`.
+Historical agreements without reliable role data use unknown legacy attribution.
 
 Plan changes and audit events commit in the same transaction.
 No-op content changes and repeated agreement do not add audit events.

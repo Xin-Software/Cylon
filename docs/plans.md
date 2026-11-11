@@ -28,22 +28,27 @@ Persistence must enforce aggregate versions for concurrent lifecycle changes.
 
 ## Agreement and terminal states
 
-Only an active human actor can agree to or withdraw agreement.
-The actor ID must match `MutationContext.ActorId`.
-Agreement records its content revision, actor, and time.
+Human and agent callers can agree to or withdraw agreement without actor registration, activity checks, or identity matching.
+Caller contexts use `MutationContext.ForCaller(attribution, time)`.
+Agreement records its content revision, caller attribution, and server time.
+Legacy contexts retain their actor IDs.
+Caller kinds and optional labels remain unverified and grant no permissions.
+Agreement records a process decision, not authenticated identity or verified human approval.
+Users manage approval decisions outside these record-consistency checks.
 Content edits preserve agreement and status.
 `Revision > AgreedRevision` marks content that changed after agreement.
 Agreeing again records the current content revision.
 Agreement without content changes is a no-op.
 
 Withdrawal returns the plan to `Draft` and clears current agreement fields.
-The withdrawal event retains the previous actor, revision, and time.
+The withdrawal event retains the previous legacy actor, revision, and time.
+The prior agreement event retains the agreement's caller attribution.
 Closing and abandonment work from either nonterminal status.
 Closing does not require checked checklist entries or completed work items.
 Closed and abandoned plans reject every mutation, including no-op requests.
 
 Every plan event derives from `WorkDomainEvent`.
-Events record plan identity, actor, aggregate version, and occurrence time.
+Events record plan identity, caller attribution or legacy actor, aggregate version, and occurrence time.
 Mutation events preserve relevant old and new values.
 Checklist events return defensive copies of their ordered snapshots.
 
@@ -67,6 +72,10 @@ Planned and unplanned items can exist before a plan is agreed.
 
 ## Persistence boundary
 
-This change adds domain behavior only.
-It does not add application commands, API endpoints, infrastructure, or storage schemas.
-Durable plan storage and persistence of linked work-item plan IDs require later work.
+Application handlers and the local API persist plans and audit events in SQLite.
+Existing-plan writes require a quoted aggregate-version `If-Match` and a JSON `expectedRevision`.
+The API does not require configured actors for agreement or withdrawal.
+Plan reads expose `agreementAttribution` beside legacy `agreedBy`.
+Old agreements without reliable role data expose unknown legacy attribution.
+Work-item plan linking remains outside the current application and API.
+See the [local plan HTTP API](local-plans-api.md) for routes and errors.
