@@ -14,6 +14,82 @@ public sealed class StartCommandTests
         Guid.Parse("33333333-3333-4333-8333-333333333333");
 
     [Fact]
+    public async Task WorkList_FromLinkedWorktree_ListsAllPagesAndFiltersWithoutStartingApi()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        var linkedWorktree = Path.Combine(testDirectory, "linked");
+        CreateRepository(repository);
+        try
+        {
+            RunGit(repository, "worktree", "add", "--quiet", linkedWorktree, "--detach");
+            var start = RunCli(repository);
+            Assert.True(start.ExitCode == 0, start.Error);
+            var address = ReadAddress(start.Output);
+            using var client = new HttpClient();
+            var ids = new List<Guid>();
+            for (var index = 0; index < 26; index++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(address, "/api/work-items"))
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        title = $"Listed item {index:D2}",
+                        description = "CLI list test",
+                        kind = "implementation"
+                    })
+                };
+                request.Headers.Add("X-Cylon-Client", "agent");
+                using var response = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                ids.Add(json.RootElement.GetProperty("id").GetGuid());
+            }
+
+            foreach (var arguments in new[]
+                     {
+                         new[] { "work", "list" },
+                         ["work", "list", "--status", "backlog"]
+                     })
+            {
+                using var output = new StringWriter();
+                using var error = new StringWriter();
+                var result = Cylon.Cli.Program.Execute(arguments, linkedWorktree, output, error);
+                Assert.True(result == 0, error.ToString());
+                Assert.Empty(error.ToString());
+                for (var index = 0; index < ids.Count; index++)
+                {
+                    Assert.Contains(ids[index].ToString(), output.ToString());
+                    Assert.Contains($"Listed item {index:D2}", output.ToString());
+                }
+                Assert.Contains("backlog", output.ToString());
+            }
+
+            using var emptyOutput = new StringWriter();
+            using var emptyError = new StringWriter();
+            Assert.Equal(0, Cylon.Cli.Program.Execute(
+                ["work", "list", "--status", "done"], linkedWorktree, emptyOutput, emptyError));
+            Assert.Contains("No work items found.", emptyOutput.ToString());
+            Assert.DoesNotContain("Listed item", emptyOutput.ToString());
+            Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
+
+            Assert.Equal(0, RunCli(repository, command: "stop").ExitCode);
+            using var stoppedOutput = new StringWriter();
+            using var stoppedError = new StringWriter();
+            Assert.Equal(1, Cylon.Cli.Program.Execute(
+                ["work", "list"], linkedWorktree, stoppedOutput, stoppedError));
+            Assert.Empty(stoppedOutput.ToString());
+            Assert.Contains("not running", stoppedError.ToString());
+            Assert.Contains("not running", RunCli(repository, command: "status").Output);
+        }
+        finally
+        {
+            await StopApiIfOwnedAsync(repository);
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
     {
         var testDirectory = CreateTestDirectory();
