@@ -35,6 +35,8 @@ public sealed class KnowledgeCorpusTests
                 KnowledgeLifecycle.Stable,
                 CallerContext(kind, label, now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
+        var updateLabel = $"{label} updater";
+        var moveLabel = $"{label} mover";
 
         var staleUpdate = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
             new(
@@ -55,7 +57,7 @@ public sealed class KnowledgeCorpusTests
                 new Dictionary<string, JsonElement>(),
                 "guidance",
                 KnowledgeLifecycle.Stable,
-                CallerContext(kind, label, now.AddMinutes(1))));
+                CallerContext(kind, updateLabel, now.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
         Assert.Equal(2, updated.Value!.Revision);
 
@@ -64,7 +66,7 @@ public sealed class KnowledgeCorpusTests
                 created.Value.Id,
                 2,
                 "concept:custom/caller-attribution-moved",
-                CallerContext(kind, label, now.AddMinutes(2))));
+                CallerContext(kind, moveLabel, now.AddMinutes(2))));
         Assert.True(moved.IsSuccess, moved.Error?.ToString());
         Assert.Equal(3, moved.Value!.Revision);
 
@@ -84,14 +86,33 @@ public sealed class KnowledgeCorpusTests
             Assert.Null(entry.ActorId);
             Assert.Equal(2, entry.SchemaVersion);
             Assert.Equal((Cylon.Domain.AttributionKind)kind, entry.Attribution.Kind);
-            Assert.Equal(label, entry.Attribution.Label);
+            Assert.Equal(entry.AggregateVersion switch
+            {
+                1 => label,
+                2 => updateLabel,
+                3 => moveLabel,
+                _ => throw new InvalidOperationException("Unexpected knowledge revision.")
+            }, entry.Attribution.Label);
             Assert.Equal(Cylon.Domain.AttributionSource.Caller, entry.Attribution.Source);
             using var payload = JsonDocument.Parse(entry.SerializedPayload);
             var attribution = payload.RootElement.GetProperty("Attribution");
             Assert.Equal((int)kind, attribution.GetProperty("Kind").GetInt32());
-            Assert.Equal(label, attribution.GetProperty("Label").GetString());
+            Assert.Equal(entry.Attribution.Label, attribution.GetProperty("Label").GetString());
             Assert.False(payload.RootElement.TryGetProperty("Actor", out _));
         }
+
+        var history = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+            .GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+                new GetKnowledgeHistoryQuery("concept:custom/caller-attribution-moved"));
+        Assert.True(history.IsSuccess, history.Error?.ToString());
+        Assert.Equal([3, 2, 1], history.Value!.Items.Select(item => item.Revision));
+        Assert.Equal([moveLabel, updateLabel, label], history.Value.Items.Select(item => item.Attribution.Label));
+        Assert.All(history.Value.Items, item =>
+        {
+            Assert.Equal(kind, item.Attribution.Kind);
+            Assert.Equal(AttributionSource.Caller, item.Attribution.Source);
+            Assert.Equal("unknown", item.Actor);
+        });
 
         using var connection = new SqliteConnection($"Data Source={database.Path}");
         connection.Open();
@@ -139,24 +160,58 @@ public sealed class KnowledgeCorpusTests
                     new GetKnowledgeHistoryQuery("concept:caller-import"));
             Assert.True(history.IsSuccess, history.Error?.ToString());
             Assert.Equal("unknown", Assert.Single(history.Value!.Items).Actor);
+            Assert.Equal(kind, history.Value.Items[0].Attribution.Kind);
+            Assert.Equal(label, history.Value.Items[0].Attribution.Label);
+            Assert.Equal(AttributionSource.Caller, history.Value.Items[0].Attribution.Source);
 
             var repeated = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
                 new(CallerContext(kind, label, now.AddMinutes(1))));
             Assert.True(repeated.IsSuccess, repeated.Error?.ToString());
             Assert.Equal(1, repeated.Value!.UnchangedDocuments);
 
-            var auditEntry = Assert.Single(await scope.ServiceProvider.GetRequiredService<IAuditLog>()
-                .ReadAllAsync());
-            Assert.Null(auditEntry.ActorId);
-            Assert.Equal((Cylon.Domain.AttributionKind)kind, auditEntry.Attribution.Kind);
-            Assert.Equal(label, auditEntry.Attribution.Label);
-            Assert.Equal(Cylon.Domain.AttributionSource.Caller, auditEntry.Attribution.Source);
-            Assert.Equal(2, auditEntry.SchemaVersion);
-            using var payload = JsonDocument.Parse(auditEntry.SerializedPayload);
-            var attribution = payload.RootElement.GetProperty("Attribution");
-            Assert.Equal((int)kind, attribution.GetProperty("Kind").GetInt32());
-            Assert.Equal(label, attribution.GetProperty("Label").GetString());
-            Assert.False(payload.RootElement.TryGetProperty("Actor", out _));
+            await File.WriteAllTextAsync(
+                Path.Combine(bundlePath, "caller-import.md"),
+                "---\ntype: guidance\ntitle: Caller import\n---\n# Caller import updated\n");
+            var updatedLabel = $"{label} updater";
+            var updatedImport = await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(CallerContext(kind, updatedLabel, now.AddMinutes(2))));
+            Assert.True(updatedImport.IsSuccess, updatedImport.Error?.ToString());
+            Assert.Equal(1, updatedImport.Value!.UpdatedDocuments);
+
+            var revisedHistory = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+                .GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
+                    new GetKnowledgeHistoryQuery("concept:caller-import"));
+            Assert.True(revisedHistory.IsSuccess, revisedHistory.Error?.ToString());
+            Assert.Equal([2, 1], revisedHistory.Value!.Items.Select(item => item.Revision));
+            Assert.Equal([updatedLabel, label], revisedHistory.Value.Items.Select(item => item.Attribution.Label));
+            Assert.All(revisedHistory.Value.Items, item =>
+            {
+                Assert.Equal(kind, item.Attribution.Kind);
+                Assert.Equal(AttributionSource.Caller, item.Attribution.Source);
+                Assert.Equal("unknown", item.Actor);
+            });
+
+            var auditEntries = (await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync())
+                .OrderBy(entry => entry.AggregateVersion)
+                .ToArray();
+            Assert.Equal(2, auditEntries.Length);
+            Assert.All(auditEntries, entry =>
+            {
+                Assert.Null(entry.ActorId);
+                Assert.Equal((Cylon.Domain.AttributionKind)kind, entry.Attribution.Kind);
+                Assert.Equal(2, entry.SchemaVersion);
+                Assert.Equal(Cylon.Domain.AttributionSource.Caller, entry.Attribution.Source);
+            });
+            Assert.Equal([label, updatedLabel], auditEntries.Select(entry => entry.Attribution.Label));
+            foreach (var auditEntry in auditEntries)
+            {
+                using var payload = JsonDocument.Parse(auditEntry.SerializedPayload);
+                var attribution = payload.RootElement.GetProperty("Attribution");
+                Assert.Equal((int)kind, attribution.GetProperty("Kind").GetInt32());
+                Assert.Equal(auditEntry.Attribution.Label, attribution.GetProperty("Label").GetString());
+                Assert.False(payload.RootElement.TryGetProperty("Actor", out _));
+            }
+
             var document = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
                 .GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
                     new GetKnowledgeDocumentQuery("concept:caller-import"));
@@ -169,10 +224,15 @@ public sealed class KnowledgeCorpusTests
             command.CommandText = """
                 SELECT actor
                 FROM knowledge_revisions
-                WHERE document_id = $id AND revision = 1
+                WHERE document_id = $id
+                ORDER BY revision
                 """;
             command.Parameters.AddWithValue("$id", document.Value.Id.ToString("D"));
-            Assert.Equal("unknown", command.ExecuteScalar());
+            using var reader = command.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal("unknown", reader.GetString(0));
+            Assert.True(reader.Read());
+            Assert.Equal("unknown", reader.GetString(0));
         }
         finally
         {
@@ -371,6 +431,12 @@ public sealed class KnowledgeCorpusTests
         Assert.True(history.IsSuccess);
         Assert.Equal([3, 2, 1], history.Value!.Items.Select(item => item.Revision));
         Assert.All(history.Value.Items, item => Assert.Equal(actor.ToString("D"), item.Actor));
+        Assert.All(history.Value.Items, item =>
+        {
+            Assert.Equal(AttributionKind.Unknown, item.Attribution.Kind);
+            Assert.Null(item.Attribution.Label);
+            Assert.Equal(AttributionSource.Legacy, item.Attribution.Source);
+        });
 
         using var connection = new SqliteConnection($"Data Source={database.Path}");
         connection.Open();

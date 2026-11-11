@@ -2,7 +2,10 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Cylon.Application.Auditing;
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.Knowledge;
 using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
 
 namespace Cylon.Tests.Api;
 
@@ -17,8 +20,11 @@ public sealed class KnowledgeCallerAttributionApiTests
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
+        var creatorLabel = $"{kind} creator";
+        var updaterLabel = $"{kind} updater";
+        var moverLabel = $"{kind} mover";
         var createBody = $$$"""
-            {"reference":"concept:api/{{{kind}}}-caller-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{kind}}} creator"}}
+            {"reference":"concept:api/{{{kind}}}-caller-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{creatorLabel}}}"}}
             """;
 
         using var create = await client.SendAsync(Request(HttpMethod.Post, Concepts, createBody));
@@ -29,12 +35,12 @@ public sealed class KnowledgeCallerAttributionApiTests
         var id = createdJson.RootElement.GetProperty("id").GetGuid();
         var originalReference = createdJson.RootElement.GetProperty("reference").GetString();
         Assert.StartsWith($"concept:api/{kind}-caller-flow", originalReference, StringComparison.Ordinal);
-        AssertCallerAudit(await ReadAuditAsync(factory), kind, $"{kind} creator");
+        AssertCallerAudit(await ReadAuditAsync(factory), kind, creatorLabel);
 
         using var update = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            $$$"""{"markdown":"# Updated","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{kind}}} updater"}}""",
+            $$$"""{"markdown":"# Updated","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{updaterLabel}}}"}}""",
             "\"1\""));
 
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -83,7 +89,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var move = await client.SendAsync(Request(
             HttpMethod.Post,
             $"{Concepts}/{id:D}/move",
-            $$$"""{"newReference":"concept:api/{{{kind}}}-caller-moved","attribution":{"kind":"{{{kind}}}","label":"{{{kind}}} mover"}}""",
+            $$$"""{"newReference":"concept:api/{{{kind}}}-caller-moved","attribution":{"kind":"{{{kind}}}","label":"{{{moverLabel}}}"}}""",
             "\"2\""));
 
         Assert.Equal(HttpStatusCode.OK, move.StatusCode);
@@ -99,7 +105,17 @@ public sealed class KnowledgeCallerAttributionApiTests
             $"/api/knowledge/documents/by-reference/revisions?reference={Uri.EscapeDataString(originalReference!)}");
         Assert.Equal(HttpStatusCode.OK, history.StatusCode);
         using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
-        Assert.Equal(3, historyJson.RootElement.GetProperty("items").GetArrayLength());
+        var historyItems = historyJson.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal([3, 2, 1], historyItems.Select(item => item.GetProperty("revision").GetInt32()));
+        Assert.Equal([moverLabel, updaterLabel, creatorLabel],
+            historyItems.Select(item => item.GetProperty("attribution").GetProperty("label").GetString()));
+        Assert.All(historyItems, item =>
+        {
+            var attribution = item.GetProperty("attribution");
+            Assert.Equal(kind, attribution.GetProperty("kind").GetString());
+            Assert.Equal("caller", attribution.GetProperty("source").GetString());
+            Assert.Equal("unknown", item.GetProperty("actor").GetString());
+        });
 
         using var duplicate = await client.SendAsync(Request(
             HttpMethod.Post,
@@ -107,6 +123,38 @@ public sealed class KnowledgeCallerAttributionApiTests
             $$$"""{"reference":"concept:api/{{{kind}}}-caller-moved","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}"""));
         await AssertProblemAsync(duplicate, HttpStatusCode.Conflict, "knowledge_conflict");
         Assert.Equal(3, (await ReadAuditAsync(factory)).Count);
+    }
+
+    [Fact]
+    public async Task RevisionHistory_UsesExplicitUnknownForLegacyActorRecords()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var actorId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
+                .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                    new(
+                        "concept:api/legacy-history-attribution",
+                        "# Legacy revision",
+                        new Dictionary<string, JsonElement>(),
+                        "guidance",
+                        KnowledgeLifecycle.Stable,
+                        new MutationContext(actorId, DateTimeOffset.UtcNow)));
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+        }
+
+        using var history = await client.GetAsync(
+            "/api/knowledge/documents/by-reference/revisions?reference=concept%3Aapi%2Flegacy-history-attribution");
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+        using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var revision = Assert.Single(historyJson.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(actorId.ToString("D"), revision.GetProperty("actor").GetString());
+        var attribution = revision.GetProperty("attribution");
+        Assert.Equal("unknown", attribution.GetProperty("kind").GetString());
+        Assert.Null(attribution.GetProperty("label").GetString());
+        Assert.Equal("legacy", attribution.GetProperty("source").GetString());
     }
 
     [Theory]
