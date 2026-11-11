@@ -4,7 +4,7 @@ The API exposes work items over loopback HTTP. It stores work items and audit ev
 Work-item routes do not provide caller authentication, retries, or idempotency keys.
 
 For the intended repository-local workflow, see [Repository-local use and CLI](repository-local-use.md).
-The CLI process commands remain future work.
+The CLI starts, discovers, reports, and stops the repository's shared API.
 For plan routes and their content-revision rules, see [Local plan HTTP API](local-plans-api.md).
 Optional API control routes are implemented when a control token is configured.
 
@@ -67,7 +67,6 @@ curl -i -X POST http://localhost:5280/_cylon/shutdown \
 
 The control token manages lifecycle only.
 It does not authenticate work-item API callers.
-The CLI does not yet start, discover, report, or stop API processes.
 
 The default database path is `Data/work-items.sqlite`, relative to the process working directory.
 Set `Cylon__Api__DatabasePath` to use another file.
@@ -82,6 +81,9 @@ Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
 Work-item creation and ordinary work-item mutations require a root `attribution` object.
 The object requires `kind` set to lowercase `human` or `agent`.
 It accepts an optional nonblank `label`.
+These unverified claims grant no permissions.
+Human and agent callers have the same application permissions.
+Neither caller kind requires actor registration or selection.
 The server stores the claim with audit events without actor lookup.
 The server assigns timestamps and does not infer a kind from headers or transport.
 These routes ignore `X-Cylon-Client`.
@@ -99,6 +101,7 @@ Review attribution stays separate from execution start and completion attributio
 New reviews return null legacy reviewer and self-review fields.
 Review history preserves historical reviewer IDs and self-review claims.
 Query-only POST requests do not require caller attribution.
+They do not create audit events.
 The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 
 Actor provisioning and browser-selection routes return `410 actor_api_retired`.
@@ -112,8 +115,8 @@ They do not replace authentication or protect against code already running on th
 
 ## Application callers
 
-Application contracts remain unchanged.
-Ordinary work-item API writes now include root caller attribution.
+Application commands use caller mutation contexts.
+Audited work-item API writes include root caller attribution.
 .NET callers import `Cylon.Application.Contracts.WorkItems` for messages, enums, supporting DTOs, and read models.
 The definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
 Callers use `Cylon.Application.Contracts.MutationContext` from `src/Cylon.Application.Contracts/MutationContext.cs`.
@@ -124,7 +127,8 @@ They return `WorkItemIdResponse` or `WorkItemIdsResponse` instead of domain IDs.
 
 Handlers remain in `Cylon.Application.WorkItems`.
 Application performs domain conversions and preserves domain validation.
-The API keeps its response wrappers and uses contract enums without changing the OpenAPI wire shape.
+The API keeps its response wrappers and uses contract enums.
+History responses add separate attribution fields and make legacy identity fields nullable.
 
 ## Routes
 
@@ -178,6 +182,7 @@ Include a root `attribution` object in every start and completion request.
 Use lowercase `human` or `agent` for `attribution.kind`.
 The optional `label` must contain non-whitespace text.
 An agent start must include the actual provider and model for that attempt.
+The server stores both supplied values unchanged as immutable attempt snapshots.
 A human start may omit both metadata fields or send both as null.
 The API records an attempt; it does not run an execution provider or worker.
 
@@ -213,7 +218,7 @@ Cancelled prerequisites do not satisfy this rule.
 Each review route requires a root `attribution` object.
 Use lowercase `human` or `agent` for `attribution.kind`.
 The optional `label` must contain non-whitespace text.
-The claim records who made the review request.
+The claim describes the review caller without verifying identity.
 It does not authenticate a reviewer or compare the review claim with earlier claims.
 The review history exposes `reviewAttribution` separately from execution start and completion claims.
 New reviews return null for legacy `reviewerId` and `isSelfReview`.

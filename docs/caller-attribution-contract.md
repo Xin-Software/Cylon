@@ -1,16 +1,21 @@
 # Caller attribution wire contract
 
-**Status:** Business writes use caller attribution across plans, work items, executions, reviews, and knowledge. H6 retires actor provisioning and browser selection while preserving legacy actor reads.
+**Status:** Business writes use caller attribution across plans, work items, executions, reviews, and knowledge.
+The API retires actor provisioning and browser selection.
+Legacy actor reads remain available.
 
 This document records the agreed HTTP contract and implementation boundary.
 Check the running OpenAPI document for routes and schemas in the deployed build.
-It covers F1, “Specify the attribution wire contract,” under agreed plan revision 11.
+It covers F1, "Specify the attribution wire contract," under agreed plan revision 11.
 It does not replace the implementation plan or add an approval step.
 
 ## Attribution request object
 
 Every audited write uses one top-level `attribution` object in its JSON body.
 The object does not identify or authenticate a person, agent, or permission.
+Its unverified kind and label grant no permissions.
+Human and agent callers have the same application permissions.
+Neither caller kind requires registration or actor selection.
 
 ```json
 {
@@ -54,9 +59,13 @@ The server rejects non-null provider or model values for a human execution.
 ```
 
 For example, create a work item with one audited write:
+These HTTP examples assume an API address of `http://127.0.0.1:5280`.
+Replace each example Origin with the exact address reported by `cylon status` or `cylon start`.
+Replace example IDs, `If-Match` values, and `expectedRevision` with current detail values before each request.
 
 ```http
 POST /api/work-items
+Origin: http://127.0.0.1:5280
 Content-Type: application/json
 
 {
@@ -82,6 +91,7 @@ Completion and review use separate caller claims:
 
 ```http
 POST /api/work-items/{id}/executions/{executionId}/complete
+Origin: http://127.0.0.1:5280
 If-Match: "7"
 Content-Type: application/json
 
@@ -97,6 +107,7 @@ Content-Type: application/json
 
 ```http
 POST /api/work-items/{id}/executions/{executionId}/review/success
+Origin: http://127.0.0.1:5280
 If-Match: "8"
 Content-Type: application/json
 
@@ -118,6 +129,7 @@ Plan agreement keeps both concurrency fields at their existing locations:
 
 ```http
 POST /api/plans/{id}/agreement
+Origin: http://127.0.0.1:5280
 If-Match: "12"
 Content-Type: application/json
 
@@ -167,8 +179,12 @@ Keep distinct action attribution separate:
 | Plan | `agreementAttribution` for the current agreement. |
 | Execution history | `startAttribution` and nullable `completionAttribution`. |
 | Review history | `reviewAttribution`. |
-| Knowledge revision history | `attribution` for each revision. |
+| Knowledge revision history | Required per-revision `attribution` beside the preserved historical `actor` field. |
 | Other write events | Store the request's `attribution` on each audit event. |
+
+Knowledge writes store caller attribution in audit events.
+The revision-history contract requires each revision's caller claim or explicit unknown legacy attribution.
+Preserve historical `actor` strings without treating them as verified identities.
 
 Do not replace execution-start attribution when another caller completes the attempt.
 Do not replace completion attribution when another caller reviews the attempt.
@@ -275,9 +291,12 @@ It rejects invalid attribution before persistence, with no partial state or audi
 
 ## Endpoint inventory
 
-This inventory covers every current business route in the live OpenAPI document.
+This inventory covers the business routes registered by the current source.
+Check the running OpenAPI document before using a deployed build.
 Every route marked **audited write** requires top-level `attribution`.
 Every route marked **query-only POST** accepts its existing query body without attribution.
+Query-only POST requests do not create audit events.
+They still require JSON and the matching Origin.
 
 ### Work items, executions, and reviews
 
@@ -351,7 +370,7 @@ Keep `agreedRevision`, `agreedAt`, and historical `agreedBy` values unchanged.
 Add `attribution` to the root of import and concept mutation request bodies.
 Keep each existing search and relationship request body unchanged.
 Keep knowledge revision ETags and existing conditional-write rules.
-Add revision attribution without replacing each historical `actor` value.
+Revision history must expose per-revision attribution without replacing each historical `actor` value.
 
 ### Work actors and local controls
 

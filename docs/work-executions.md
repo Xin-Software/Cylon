@@ -4,6 +4,7 @@ A `WorkExecution` records one attempt with immutable start attribution.
 Its identity, item link, attempt number, start time, and agent metadata remain fixed.
 Completion records separate attribution and never replaces the start claim.
 Caller claims do not identify or authenticate an executor.
+The `human` and `agent` kinds and optional labels grant no permissions.
 
 The domain, execution application commands, and SQLite execution storage support caller attribution.
 HTTP start and completion routes use caller claims, and history preserves both action claims.
@@ -224,7 +225,7 @@ Use the combined recovery command when the resolution needs new child prerequisi
 
 ```csharp
 await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
-    new(itemId, executionId, cause, recommendation, reason, true, childSpecifications, context));
+    new(itemId, executionId, cause, recommendation, reason, true, childSpecifications, reviewContext));
 ```
 
 The handler loads the authoritative item, failed or abandoned execution, and complete hierarchy.
@@ -256,11 +257,16 @@ Every review requires the matching current execution, item, and attempt number.
 Caller reviews do not require a registered reviewer.
 Legacy review overloads preserve historical reviewer and self-review claims.
 New caller reviews leave `IsSelfReview` null.
+Null means unknown, not verified independent review.
+Equal kinds or labels do not establish self-review or independence.
 
 ```csharp
-item.ReviewSuccessfulExecution(execution, reviewer, criterionResults, hierarchy, context);
-item.ReviewFailedExecution(execution, reviewer, recovery, cause, recommendation, reason, context);
+item.ReviewSuccessfulExecution(execution, criterionResults, hierarchy, reviewContext);
+item.ReviewFailedExecution(execution, recovery, cause, recommendation, reason, reviewContext);
 ```
+
+These domain examples require a domain caller mutation context.
+The legacy overloads take an additional `WorkActor reviewer` argument.
 
 For a succeeded execution, `ReviewSuccessfulExecution` requires one result for every criterion.
 It stores immutable criterion snapshots with each result.
@@ -290,6 +296,7 @@ Storage must enforce one review per execution and compare-and-swap the pending i
 ## HTTP lifecycle routes
 
 The local API exposes start, completion, caller-attributed review, recovery, and history routes.
+Every lifecycle write requires JSON and exactly one matching `Origin`, independently of caller claims or `X-Cylon-Client`.
 Every existing-item mutation requires the item's current quoted version in `If-Match`.
 Start, completion, and all three review routes require root `attribution`.
 These routes ignore `X-Cylon-Client` and do not look up actors or profiles.

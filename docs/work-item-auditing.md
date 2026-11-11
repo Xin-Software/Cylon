@@ -10,7 +10,8 @@ The creation event contains the full work item snapshot.
 It includes the parent, title, description, status, kind, dependencies, criteria, and timestamps.
 
 State-changing mutations set `UpdatedAt` to `Now`.
-They emit one specific event with the actor, aggregate identity, aggregate version, and occurrence time.
+They emit a specific event with attribution, aggregate identity, aggregate version, and occurrence time.
+Legacy events retain their actor IDs.
 The occurrence time is `context.Now`.
 
 | Mutation | Event | Values recorded |
@@ -35,7 +36,8 @@ An invalid context or state change returns a validation error without changing t
 `AuditEventHandler` receives `Event` and writes work and knowledge domain events to `IAuditLog`.
 It rejects other event types so the dispatcher cannot silently skip an event.
 
-Each `AuditEntry` stores an ID, aggregate type and ID, aggregate version, actor, UTC time, event type, schema version, and concrete JSON payload.
+Each `AuditEntry` stores its ID, aggregate type, aggregate ID, aggregate version, and nullable legacy actor ID.
+It also stores attribution, UTC time, event type, schema version, and concrete JSON payload.
 Legacy events retain payload version `1` and their existing actor fields.
 The audit log exposes append and read operations only.
 
@@ -47,6 +49,7 @@ The events snapshot the supplied claims and operation time.
 The audit handler writes caller events with payload version `2`.
 Caller events include `Attribution` and omit absent legacy actor fields during serialization.
 Caller labels need not contain GUIDs, and callers may omit labels.
+The `human` and `agent` claims and optional labels remain unverified and grant no permissions.
 
 Audit entries store caller kind, label, and source without actor lookups or role inference.
 Their legacy `ActorId` is nullable.
@@ -58,6 +61,11 @@ Application handlers and persistence now support caller-attributed reviews witho
 Review snapshots retain nullable legacy reviewer fields and separate caller attribution.
 Legacy review snapshots preserve their reviewer IDs and historical self-review values.
 Schema version 9 removes review actor foreign keys without rewriting historical payloads.
+Execution starts, completions, and reviews retain separate attribution claims.
+Completion and review do not replace the original start claim or immutable provider and model snapshots.
+New reviews leave `IsSelfReview` null.
+Historical self-review Booleans remain legacy claims, not verified identity or reviewer independence.
+Unknown legacy attribution uses `kind: "unknown"`, a null label, and `source: "legacy"`.
 
 ## SQLite persistence
 
@@ -70,7 +78,7 @@ Version 0 with existing tables fails because version metadata is missing.
 Version 1 upgrades without changing existing item, dependency, or audit rows.
 Version 2 upgrades without changing existing execution, actor, profile, item, dependency, or audit rows.
 Versions 3 through 6 upgrade through the existing knowledge and plan migrations before the audit migration.
-Version 7 opens without changing the schema.
+Versions 7 and 8 upgrade through version 9 without changing historical audit payloads.
 Unsupported schema versions fail.
 Before migration, the initializer validates the complete declared source schema.
 It validates supported existing schemas before committing initialization.

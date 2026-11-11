@@ -151,13 +151,27 @@ The control token manages lifecycle only. It does not authenticate work-item cal
 
 ## Legacy actor compatibility
 
+Human and agent requests need neither actor provisioning nor actor selection.
+Audited business writes require root `attribution` with lowercase `human` or `agent` and an optional nonblank label.
+These unverified claims grant no permissions.
+Human and agent callers have the same application permissions.
+The API does not infer a caller kind from a browser or `X-Cylon-Client`.
+Agent execution starts require supplied provider and model snapshots, not profile defaults.
+Every unsafe business request requires JSON and exactly one Origin matching the API scheme, host, and effective port.
+Caller claims and client labels do not replace that Origin check.
+Existing-record writes retain their ETag checks.
+Existing-plan writes also require `expectedRevision`.
+See the [caller attribution contract](caller-attribution-contract.md) for payloads and errors.
+
 The API returns `410 actor_api_retired` for human provisioning and browser selection routes.
 These routes do not change actor records or repository configuration.
+Unsafe retired routes still require JSON and a matching Origin before they return 410.
 `GET /api/work-actors/{id}` remains available for historical actor reads.
 API business writes use caller-supplied attribution and do not require configured actors.
 The API ignores `Cylon:Api:BrowserActorId`, `Cylon:Api:AgentActorId`, and repository actor selections.
 The CLI leaves existing actor selections in `config.json` unchanged.
 `cylon init` does not provision or select actors.
+No CLI command bootstraps an actor.
 
 `cylon status` reports whether the repository is initialized and whether its API is running.
 It reports the API address only after process identity and token-protected health checks pass.

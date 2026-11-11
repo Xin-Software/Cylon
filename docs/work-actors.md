@@ -1,6 +1,11 @@
 # Work actors
 
-`WorkActor` represents a human or an agent that can work on items.
+`WorkActor` preserves legacy human and agent records.
+Current API callers do not need actor provisioning, profiles, or actor selection.
+Audited writes require unverified `human` or `agent` attribution with an optional nonblank label.
+These claims grant no permissions.
+See the [caller attribution contract](caller-attribution-contract.md) for request and compatibility rules.
+
 Its `Kind` property identifies the actor type.
 The factory creates an active actor with an audit event.
 It generates an ID unless the caller supplies an explicit ID.
@@ -40,8 +45,8 @@ Context requires a nonempty actor ID and a non-default time.
 Deactivation increases the version once per loaded instance.
 Version overflow returns a validation error without changing actor state.
 
-The `IsActive` property gives later execution and review rules the actor's current state.
-This document does not define those operations.
+Legacy domain execution and review overloads still check `IsActive`.
+Current API operations do not load actors or enforce actor activity or ownership.
 
 ## Audit events
 
@@ -64,6 +69,7 @@ The application still supports explicit default-Human provisioning.
 The CLI does not invoke that application command.
 API startup does not create actors.
 Caller-attributed API writes do not require this actor.
+The bootstrap command remains an internal compatibility operation, not a local setup step.
 
 Explicit default-Human creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This ID represents non-human initialization activity.
@@ -78,6 +84,7 @@ It does not create an actor or an audit event.
 They do not read or write browser selection configuration.
 
 Every unsafe API request still requires JSON and one matching `Origin`.
+Invalid transport headers can therefore fail before the retired route returns 410.
 The API ignores `X-Cylon-Client` and caller identity fields on these retired routes.
 
 `GET /api/work-actors/{id}` remains available for legacy actor inspection.
