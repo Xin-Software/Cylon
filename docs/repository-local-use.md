@@ -2,7 +2,7 @@
 
 ## Status
 
-The CLI implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+The CLI implements `cylon init`, `cylon start`, `cylon status`, `cylon stop`, and `cylon work list`.
 The `Cylon.Cli` .NET tool package contains the CLI and the published API with its frontend.
 The API exposes optional token-verified readiness and shutdown routes when configured.
 
@@ -150,6 +150,25 @@ The CLI reuses a live API only after token-protected health succeeds.
 It removes stale state only after the process exits or its start time changes.
 If a live API fails health checks, the CLI reports an error and does not start another API.
 The control token manages lifecycle only. It does not authenticate work-item callers.
+
+## Work item listing
+
+Use `cylon work list` to list repository work items.
+Use `cylon work list --status ready` to list items with one status.
+The command accepts one `--status <status>` filter.
+Supported values are `backlog`, `ready`, `inProgress`, `blocked`, `awaitingReview`, `rejected`, `done`, and `cancelled`.
+The command discovers the API through the same repository lifecycle state as `cylon status`.
+It reads work items only through `GET /api/work-items`.
+It does not read work items directly from SQLite or start the API.
+Run `cylon start` before listing when the API is stopped.
+The command requests 25 items per page and follows every reported page.
+It prints output only after every page succeeds.
+The output uses tab-separated `ID`, `TITLE`, and `STATUS` columns.
+Each item uses one row, and JSON escaping keeps title control characters inside that row.
+The command prints `No work items found.` when no items match.
+Invalid arguments print usage and the supported statuses, then return exit code 2.
+An API that is stopped, unavailable, or returns an error causes exit code 1.
+Malformed API responses and request timeouts also cause exit code 1.
 
 ## Browser actor selection
 

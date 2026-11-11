@@ -1,7 +1,7 @@
 ---
 type: Architecture Pattern
 title: Repository-local CLI
-description: Current repository discovery and database initialization behavior in Cylon.Cli.
+description: Current repository discovery, database initialization, and work listing behavior in Cylon.Cli.
 tags: [architecture, cli, git, sqlite, local]
 sources:
   - id: program
@@ -37,6 +37,9 @@ sources:
   - id: api-host
     resource: ../../src/Cylon.Api/Program.cs
     title: Local API host
+  - id: work-item-lister
+    resource: ../../src/Cylon.Cli/WorkItemLister.cs
+    title: Work-item API listing and output
   - id: cli-project
     resource: ../../src/Cylon.Cli/Cylon.Cli.csproj
     title: CLI tool package and API companion targets
@@ -50,8 +53,8 @@ sources:
 
 # Implemented commands
 
-`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
-All four commands reject calls outside a Git working tree.
+`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, `cylon stop`, and `cylon work list`.
+Each command rejects calls outside a Git working tree.
 Git lists the worktrees, and the first listed path supplies the main checkout.
 The CLI checks tracked `.cylon` paths in existing worktrees before initialization.
 
@@ -116,6 +119,22 @@ It removes state only after confirming process exit or a changed process start t
 It preserves state when health, ownership, shutdown, or exit confirmation is uncertain.
 It preserves the shared database when the API stops.
 
+## Work item listing
+
+`cylon work list` accepts no filter or one `--status <status>` filter.[^work-list]
+The accepted status values are `backlog`, `ready`, `inProgress`, `blocked`, `awaitingReview`, `rejected`, `done`, and `cancelled`.
+The CLI rejects unknown values, repeated filters, and other work-list arguments with usage and exit code 2.[^program]
+The command obtains the running API address through `ApiStarter.Status`.
+It does not start the API when the API is stopped.
+It reads work items through paged `GET /api/work-items` requests, not direct database access.[^work-list]
+Each request asks for 25 items, and the CLI follows the API's `totalPages` value.
+The CLI adds the same status query filter to every page when the user supplies one.
+It prints the `ID`, `TITLE`, and `STATUS` columns after all pages succeed.
+It JSON-escapes titles so tabs and line breaks remain inside one row.
+An empty result prints `No work items found.`.
+A stopped API reports that users must run `cylon start` and returns exit code 1.
+HTTP failures, transport errors, timeouts, and invalid API responses report an error and return exit code 1.[^program]
+
 # Tool distribution
 
 `Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the `cylon` command.[^cli-project]
@@ -157,3 +176,5 @@ Multi-user access and OS service management are out of scope.
 
 [^cli-project]: CLI tool package and API companion targets
 [^frontend-project]: Frontend hosted-publish placeholder fix
+[^program]: CLI command parsing and error handling
+[^work-list]: Work-item API pagination and terminal output
