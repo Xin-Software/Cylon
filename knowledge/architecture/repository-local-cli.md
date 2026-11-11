@@ -60,12 +60,12 @@ Git checks confirm that the database and SQLite sidecars are ignored.
 The initializer preserves existing data and upgrades supported schema versions.
 It rejects invalid or unsupported schemas without replacing the database.
 
-`init` creates the reserved default Human through the application command pipeline.
-Repeated initialization reuses that reserved Human and does not change browser selection.
+`init` creates or validates the shared database without creating or selecting actors.
+Repeated initialization preserves existing actors, audit history, and repository configuration.
 
 `start` resolves the same database path from linked worktrees.
-It passes the main checkout's repository configuration path to the API.
-It initializes the database without provisioning the default Human.
+It does not read or pass the legacy repository configuration to the API.
+It initializes the database and starts the API without provisioning or selecting actors.
 It serializes starts with an exclusive `.cylon/api-start.lock` file.
 It launches the API companion from the CLI output directory.
 The API listens on an OS-assigned IPv4 loopback port.
@@ -86,9 +86,8 @@ It retains state and refuses another API when a live process fails health.
 The control token protects lifecycle routes only.
 It does not authenticate work-item API callers.
 
-The API ignores historical browser actor selections and actor ID configuration.
-The CLI still passes its legacy repository configuration path to the API.
-H6 removes API use of that path but does not change CLI startup behavior.
+The API does not receive repository actor-selection configuration.
+The CLI preserves legacy configuration files without reading or changing their contents.
 Business writes use caller-supplied attribution without configured actor IDs or profiles.
 
 `status` requires the shared database to exist and does not initialize it.
@@ -137,7 +136,7 @@ When `Cylon:Api:ControlToken` is non-empty, the API exposes `GET /_cylon/health`
 Both routes require one matching `X-Cylon-Control-Token` header.
 Missing or incorrect tokens return 401.
 The shutdown route also uses the existing mutation middleware.
-It requires `X-Cylon-Client: agent` and a JSON content type.
+It requires a JSON content type and the matching control token.
 It returns 202 and requests graceful host shutdown after the response completes.
 Without a configured token, neither route is exposed.
 The control token manages lifecycle only. It does not authenticate work-item callers.

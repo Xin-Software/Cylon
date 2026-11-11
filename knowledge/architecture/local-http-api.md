@@ -107,15 +107,15 @@ Execution, review, plan, and knowledge audited writes require root caller attrib
 They use server time and do not load configured actors or profiles.
 Execution start, completion, and review claims remain separate action records.
 Query-only POST routes do not need attribution.
-`cylon init` creates the reserved default Human through the application command pipeline.
-API startup does not create actors or select that Human.
+`cylon init` creates or validates the repository database without creating or selecting actors.
+API startup does not create or select actors.
 Business API writes do not require configured actors or profiles.
 
 Actor provisioning and browser-selection routes return `410 actor_api_retired`.
 They do not change actor data, audit history, or repository configuration.
 `GET /api/work-actors/{id}` remains available for legacy actor inspection.
 The API ignores actor ID settings and historical repository selections.
-The CLI still passes its legacy config path, but the API no longer reads it.
+The CLI preserves legacy configuration files without reading or passing them to the API.
 
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.

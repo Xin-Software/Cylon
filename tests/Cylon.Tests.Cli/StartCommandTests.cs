@@ -1,18 +1,15 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Cylon.Cli;
+using Microsoft.Data.Sqlite;
 
 namespace Cylon.Tests.Cli;
 
 public sealed class StartCommandTests
 {
-    private static readonly Guid EffectiveBrowserActorId =
-        Guid.Parse("11111111-1111-4111-8111-111111111111");
-
     [Fact]
     public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
     {
@@ -46,60 +43,64 @@ public sealed class StartCommandTests
     }
 
     [Fact]
-    public async Task Start_FromLinkedWorktree_UsesSharedBrowserSelectionAfterRestart()
+    public async Task RepositoryLifecycle_PreservesLegacyConfigurationAndDoesNotProvisionActors()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         var linkedWorktree = Path.Combine(testDirectory, "linked");
-        var selectedActorId = Guid.Parse("33333333-3333-4333-8333-333333333333");
         CreateRepository(repository);
+        const string repositoryConfig = """
+            {
+              "Cylon:Api:BrowserActorId": "11111111-1111-4111-8111-111111111111",
+              "Cylon:Api:AgentActorId": "22222222-2222-4222-8222-222222222222",
+              "user": { "theme": "dark" }
+            }
+            """;
         try
         {
             RunGit(repository, "worktree", "add", "--quiet", linkedWorktree, "--detach");
+            Directory.CreateDirectory(Path.Combine(repository, ".cylon"));
+            var configPath = Path.Combine(repository, ".cylon", "config.json");
+            File.WriteAllText(configPath, repositoryConfig);
+
             var init = RunCli(repository, command: "init");
             Assert.Equal(0, init.ExitCode);
+            Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
 
             var start = RunCli(linkedWorktree);
             Assert.Equal(0, start.ExitCode);
-            var address = ReadAddress(start.Output);
-
+            var state = ReadState(repository);
+            await AssertHealthyAsync(state);
             using (var client = new HttpClient())
             {
-                using var before = await client.GetAsync(new Uri(address, "/api/work-actors/browser"));
-                Assert.Equal(HttpStatusCode.OK, before.StatusCode);
-                using var beforeJson = await JsonDocument.ParseAsync(await before.Content.ReadAsStreamAsync());
-                Assert.Equal(EffectiveBrowserActorId, beforeJson.RootElement.GetProperty("effectiveActorId").GetGuid());
-                Assert.Equal(JsonValueKind.Null, beforeJson.RootElement.GetProperty("browserActorId").ValueKind);
-
-                using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(address, "/api/work-actors/browser"))
-                {
-                    Content = JsonContent.Create(new { actorId = selectedActorId })
-                };
-                request.Headers.Add("X-Cylon-Client", "browser");
-                request.Headers.Add("Origin", address.GetLeftPart(UriPartial.Authority));
-                using var selected = await client.SendAsync(request);
-                using var selectedJson = await JsonDocument.ParseAsync(await selected.Content.ReadAsStreamAsync());
-                Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
-                Assert.True(selectedJson.RootElement.GetProperty("restartRequired").GetBoolean());
+                using var unauthorized = await client.GetAsync(
+                    new Uri(new Uri(state.Address), "/_cylon/health"));
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
             }
+            Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
+
+            var status = RunCli(linkedWorktree, command: "status");
+            Assert.Equal(0, status.ExitCode);
+            Assert.Contains(state.Address, status.Output);
+            Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
 
             var stop = RunCli(repository, command: "stop");
             Assert.Equal(0, stop.ExitCode);
-            var restarted = RunCli(linkedWorktree);
-            Assert.Equal(0, restarted.ExitCode);
+            Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
+            Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
 
-            using var restartedClient = new HttpClient();
-            using var after = await restartedClient.GetAsync(
-                new Uri(ReadAddress(restarted.Output), "/api/work-actors/browser"));
-            using var afterJson = await JsonDocument.ParseAsync(await after.Content.ReadAsStreamAsync());
-            Assert.Equal(HttpStatusCode.OK, after.StatusCode);
-            Assert.Equal(selectedActorId, afterJson.RootElement.GetProperty("browserActorId").GetGuid());
-            Assert.Equal(selectedActorId, afterJson.RootElement.GetProperty("effectiveActorId").GetGuid());
-            Assert.False(afterJson.RootElement.GetProperty("restartRequired").GetBoolean());
+            using var connection = new SqliteConnection(
+                $"Data Source={Path.Combine(repository, ".cylon", "work-items.sqlite")};Pooling=False");
+            connection.Open();
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM work_actors";
+            Assert.Equal(0L, query.ExecuteScalar());
+            query.CommandText = "SELECT COUNT(*) FROM audit_entries";
+            Assert.Equal(0L, query.ExecuteScalar());
         }
         finally
         {
-            RunCli(repository, command: "stop");
+            await StopApiIfOwnedAsync(repository);
             Directory.Delete(testDirectory, recursive: true);
         }
     }
@@ -127,6 +128,14 @@ public sealed class StartCommandTests
                 "/api/work-actors/33333333-3333-4333-8333-333333333333"));
 
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            using var connection = new SqliteConnection(
+                $"Data Source={Path.Combine(repository, ".cylon", "work-items.sqlite")};Pooling=False");
+            connection.Open();
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM work_actors";
+            Assert.Equal(0L, query.ExecuteScalar());
+            query.CommandText = "SELECT COUNT(*) FROM audit_entries";
+            Assert.Equal(0L, query.ExecuteScalar());
         }
         finally
         {
@@ -872,10 +881,11 @@ public sealed class StartCommandTests
             var hasToken = context.Request.Headers["X-Cylon-Control-Token"] == controlToken;
             var validRequest = path switch
             {
-                "/_cylon/health" => hasToken,
+                "/_cylon/health" => hasToken
+                    && context.Request.Headers["X-Cylon-Client"] is null,
                 "/_cylon/shutdown" => hasToken
                     && context.Request.HttpMethod == "POST"
-                    && context.Request.Headers["X-Cylon-Client"] == "agent"
+                    && context.Request.Headers["X-Cylon-Client"] is null
                     && context.Request.ContentType?.StartsWith(
                         "application/json",
                         StringComparison.OrdinalIgnoreCase) == true,
@@ -960,7 +970,6 @@ public sealed class StartCommandTests
             {
                 Content = new StringContent("{}", Encoding.UTF8, "application/json")
             };
-            request.Headers.Add("X-Cylon-Client", "agent");
             using var response = await client.SendAsync(request);
             if (response.StatusCode != HttpStatusCode.Accepted)
                 continue;
@@ -1027,7 +1036,6 @@ public sealed class StartCommandTests
             {
                 Content = new StringContent("{}", Encoding.UTF8, "application/json")
             };
-            request.Headers.Add("X-Cylon-Client", "agent");
             using var shutdown = await client.SendAsync(request);
             if (shutdown.StatusCode != HttpStatusCode.Accepted)
                 throw new InvalidOperationException("The test API process rejected graceful shutdown.");
