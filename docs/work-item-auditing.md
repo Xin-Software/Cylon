@@ -73,16 +73,21 @@ Register persistence with `services.AddSqlitePersistence(databasePath)`.
 The path must identify a file-backed database.
 The registration rejects blank paths and `:memory:`, then resolves the path to an absolute path.
 
-On first resolution, the database initializes an empty file and upgrades supported schemas transactionally through version 9.
+On first resolution, the database initializes an empty file and upgrades supported schemas transactionally through version 10.
 Version 0 with existing tables fails because version metadata is missing.
 Version 1 upgrades without changing existing item, dependency, or audit rows.
 Version 2 upgrades without changing existing execution, actor, profile, item, dependency, or audit rows.
 Versions 3 through 6 upgrade through the existing knowledge and plan migrations before the audit migration.
 Versions 7 and 8 upgrade through version 9 without changing historical audit payloads.
+Versions 7 through 9 upgrade through the execution, review, and audit lookup migrations as needed.
+Version 10 indexes audit entries by aggregate type, aggregate ID, and sequence without changing stored rows.
+Knowledge revision history uses this index to read one document's audit claims without scanning unrelated entries.
+Databases already at version 10 open without schema changes.
 Unsupported schema versions fail.
 Before migration, the initializer validates the complete declared source schema.
 It validates supported existing schemas before committing initialization.
 It compares normalized table and safety trigger SQL with the exact definitions generated for supported schema versions.
+Version 10 also validates the audit lookup index definition.
 This includes column types, nullability, primary keys, uniqueness, foreign keys, and required `CHECK` constraints.
 Missing source tables or constraints fail without changing the schema or version.
 Named no-op replacement triggers also fail initialization without changes.

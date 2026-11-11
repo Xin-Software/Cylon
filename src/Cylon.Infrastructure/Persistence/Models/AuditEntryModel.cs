@@ -38,5 +38,7 @@ internal sealed class AuditEntryModelConfiguration : IEntityTypeConfiguration<Au
         builder.Property(entry => entry.SchemaVersion).HasColumnName("schema_version").HasColumnType("INTEGER").IsRequired();
         builder.Property(entry => entry.Payload).HasColumnName("payload").HasColumnType("TEXT").IsRequired();
         builder.HasIndex(entry => entry.EntryId).IsUnique();
+        builder.HasIndex(entry => new { entry.AggregateType, entry.AggregateId, entry.Sequence })
+            .HasDatabaseName("audit_entries_aggregate_sequence");
     }
 }

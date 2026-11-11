@@ -157,6 +157,8 @@ public sealed class ApiDocumentationTests
                 AssertExecutionHistorySchema(root, operation, successStatus);
             if (path == "/api/work-items/{id}/reviews" && method == "get")
                 AssertReviewHistorySchema(root, operation, successStatus);
+            if (path == "/api/knowledge/documents/by-reference/revisions" && method == "get")
+                AssertKnowledgeRevisionHistorySchema(root, operation, successStatus);
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
             AssertPathParameters(operation, path);
@@ -497,6 +499,21 @@ public sealed class ApiDocumentationTests
         var callerAttribution = Assert.Single(reviewAttribution.GetProperty("oneOf").EnumerateArray(),
             alternative => alternative.TryGetProperty("$ref", out _));
         AssertCallerAttributionSchema(root, callerAttribution);
+    }
+
+    private static void AssertKnowledgeRevisionHistorySchema(JsonElement root, JsonElement operation, string status)
+    {
+        var responseSchema = operation.GetProperty("responses").GetProperty(status)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        responseSchema = ResolveSchema(root, responseSchema);
+        var revisionItems = responseSchema.GetProperty("properties").GetProperty("items")
+            .GetProperty("items");
+        var revisionSchema = ResolveSchema(root, revisionItems);
+        AssertSchemaProperties(root, revisionSchema,
+        [
+            "revision", "reference", "contentHash", "actor", "changedAt", "operation", "attribution"
+        ]);
+        AssertCallerAttributionSchema(root, revisionSchema.GetProperty("properties").GetProperty("attribution"));
     }
 
     private static void AssertExecutionHistorySchema(JsonElement root, JsonElement operation, string status)
