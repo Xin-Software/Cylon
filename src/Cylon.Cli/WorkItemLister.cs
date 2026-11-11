@@ -40,7 +40,7 @@ internal static class WorkItemLister
 
                 if (output.Length == 0)
                     output.AppendLine("ID\tTITLE\tSTATUS");
-                output.AppendLine($"{item.Id}\t{item.Title}\t{item.Status}");
+                output.AppendLine($"{item.Id}\t{JsonSerializer.Serialize(item.Title)}\t{item.Status}");
             }
 
             totalPages = result.TotalPages;

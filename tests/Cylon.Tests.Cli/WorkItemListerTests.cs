@@ -7,6 +7,38 @@ namespace Cylon.Tests.Cli;
 
 public sealed class WorkItemListerTests
 {
+    [Fact]
+    public async Task ListAsync_WithControlCharactersInTitle_EscapesTitleWithinOneRow()
+    {
+        var id = Guid.NewGuid();
+        using var client = CreateClient(_ => JsonResponse(JsonSerializer.Serialize(new
+        {
+            page = 1,
+            totalPages = 1,
+            items = new[]
+            {
+                new
+                {
+                    id,
+                    title = "Item\tcolumn\r\nrow\u001b[2J\u0007\b\u007f\u009b\u2028\u2029\\end",
+                    status = "ready"
+                }
+            }
+        })));
+
+        var output = await WorkItemLister.ListAsync(client, "http://127.0.0.1:12345", null);
+
+        var rows = output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, rows.Length);
+        var fields = rows[1].Split('\t');
+        Assert.Equal(3, fields.Length);
+        Assert.Equal(id.ToString(), fields[0]);
+        Assert.Equal(
+            "\"Item\\tcolumn\\r\\nrow\\u001B[2J\\u0007\\b\\u007F\\u009B\\u2028\\u2029\\\\end\"",
+            fields[1]);
+        Assert.Equal("ready", fields[2]);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("backlog")]
