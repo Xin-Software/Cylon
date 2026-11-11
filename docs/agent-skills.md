@@ -41,7 +41,12 @@ Test these cases against the running OpenAPI contract:
 | Repeat a stale conditional write | The API returns 412; the agent re-reads instead of blindly retrying. |
 | Request plan approval without a configured human | The agent reports a blocker and does not impersonate a human. |
 | Create work, set criteria, and request readiness | The API records each supported operation; the agent reads the resulting status. |
-| Request execution, review, done status, or `PlanId` linking | The agent reports the unsupported capability. |
+| Run an execution and review with real provider and model metadata | The agent verifies stored `inProgress` before implementation and verifies later transitions through item and history reads. |
+| Start with both provider and model unavailable | The seeded-agent test stores `"unknown"` in both fields and verifies `inProgress`. |
+| Start with a known provider and unavailable model | The seeded-agent test preserves `"example-provider"`, stores `"unknown"` for model, and verifies `inProgress`. |
+| Start with an unavailable provider and known model | The seeded-agent test stores `"unknown"` for provider, preserves `"example-model"`, and verifies `inProgress`. |
+| Start without one or both metadata values | The agent does not infer concrete values from `Auto` or profile defaults. |
+| Request direct `done` status or `PlanId` linking | The agent reports the unsupported capability. |
 | Preview and apply an approved sample bundle, then search | The agent checks captured input, conflicts, unresolved warnings, references, revisions, completeness, and coverage. |
 | Retry a submitted bundle after an uncertain response | The same submission ID returns its durable preview or committed outcome. |
 | Create, update, and move a concept | Conditional writes return revision ETags; the old reference still resolves. |
@@ -65,7 +70,9 @@ Reload discovery and repeat the read-only capability check.
 
 Cylon is authoritative for implementation plans and work records, not simple questions.
 Agents cannot create actors or perform human agreement.
-The current HTTP contract cannot start executions, submit reviews, mark work done, or set work-item `PlanId`.
+The HTTP API supports execution, completion, review, and recovery.
+Work reaches `done` only through a successful review after all criteria pass and child branches close.
+The HTTP API still cannot set work-item `PlanId`.
 The client header provides attribution, not authentication.
 Plan, work-item, and concept creation do not have idempotency keys.
 Knowledge imports use durable submission IDs and explicit preview/apply requests.

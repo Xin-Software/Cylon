@@ -47,4 +47,27 @@ Skills must preserve human agreement boundaries and report unsupported operation
 Copy all four directories together to preserve their relative resources.
 The [local testing guide](../../docs/agent-skills.md) explains adoption and isolated testing.
 
+## Delegated work-item lifecycle
+
+Handoffs include the agreed plan ID and revision, work-item IDs, criteria, and dependencies.
+Continuing work also includes its execution owner and current execution ID.
+Name the independent reviewer and the expected final stored state.
+Use [cylon-work-management](../../.agents/skills/cylon-work-management/SKILL.md) for execution and review.
+Preserve each known runtime provider or model value.
+Send the literal `unknown` separately for each unavailable field.
+Never infer concrete metadata from profile defaults or `Auto`.
+Unknown metadata does not block tracking or implementation.
+Start execution and verify stored `inProgress` and matching `currentExecutionId` before assigned implementation begins.
+Verify the existing execution owner and ID before resuming continuing work.
+Apply the same execution and metadata requirements before implementing recovery work.
+Every completion moves the item to `awaitingReview`, not `done`.
+Record a review before reporting the item complete.
+A successful execution reaches `done` only after all criteria pass and child branches close.
+A failed criterion records `rejected`.
+Failure recovery records `ready`, `blocked`, or `cancelled` through its supported review decision.
+Read the item, execution history, and review history to confirm stored state.
+Prose does not replace a required state change.
+Agent requests can share one configured actor.
+Do not claim separate actor attribution from separate agent processes.
+
 [^agents]: AGENTS.md

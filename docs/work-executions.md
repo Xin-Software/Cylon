@@ -17,7 +17,10 @@ Supply every declared dependency exactly once.
 All dependencies must exist and be `Done`, including dependencies in other trees.
 Start rejects extra dependency items.
 
-Agent attempts require the actual provider and model, not profile defaults.
+Agent attempts require nonempty provider and model strings.
+Preserve each known runtime value and send the literal `unknown` for each unavailable field.
+Do not infer concrete values from `Auto` or profile defaults.
+Unknown metadata does not block tracking or implementation.
 Human attempts require null provider and model values.
 The execution and started event retain their metadata after actor or profile changes.
 
@@ -236,7 +239,8 @@ Storage must enforce one review per execution and compare-and-swap the pending i
 
 The local API exposes start, completion, review, recovery, and history routes.
 Every existing-item mutation requires the item's current quoted version in `If-Match`.
-Start accepts optional `provider` and `model` fields for an agent attempt.
+Start requires `provider` and `model` fields for an agent attempt.
+Send `unknown` separately for each unavailable field and preserve each known value.
 Human attempts require both values to be null.
 Completion accepts `outcome` and a nonblank `summary`.
 Successful review accepts `criterionResults`.

@@ -152,6 +152,34 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Theory]
+    [InlineData("unknown", "unknown")]
+    [InlineData("example-provider", "unknown")]
+    [InlineData("unknown", "example-model")]
+    public async Task AgentStart_PreservesKnownMetadataAndUnknownSentinels(string provider, string model)
+    {
+        var actorId = Guid.NewGuid();
+        using var factory = new ApiFactory(browserActorId: actorId.ToString());
+        await CreateAgentAsync(factory, actorId);
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+
+        using var start = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions",
+            $$"""{"provider":"{{provider}}","model":"{{model}}"}""", "\"2\"");
+        using var response = await client.SendAsync(start);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var executionId = await ReadIdAsync(response);
+
+        await AssertStatusAsync(client, itemId, "inProgress");
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(historyJson.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(executionId, execution.GetProperty("id").GetGuid());
+        Assert.Equal(provider, execution.GetProperty("provider").GetString());
+        Assert.Equal(model, execution.GetProperty("model").GetString());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CompletionAndReview_AuditFailureRollsBackEveryAggregate(bool review)
@@ -496,6 +524,19 @@ public sealed class WorkItemLifecycleApiTests
         var result = await commands.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
             new CreateWorkActorCommand("Operator", null, context, actorId));
         Assert.True(result.IsSuccessGetValue(out _));
+    }
+
+    private static async Task CreateAgentAsync(ApiFactory factory, Guid actorId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
+        var profile = await commands.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
+            new CreateAgentProfileCommand("Synthetic profile", "profile-provider", "profile-model", context));
+        Assert.True(profile.IsSuccessGetValue(out var profileResponse));
+        var actor = await commands.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
+            new CreateWorkActorCommand("Synthetic agent", profileResponse!.Id, context, actorId));
+        Assert.True(actor.IsSuccessGetValue(out _));
     }
 
     private static async Task<Guid> CreateItemAsync(HttpClient client, string title = "Lifecycle item")

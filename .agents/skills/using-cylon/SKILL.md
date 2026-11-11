@@ -1,6 +1,6 @@
 ---
 name: using-cylon
-description: "Use when implementation needs Cylon plans, work records, or repository knowledge. Discover the local API and select a workflow."
+description: "Use when implementation or delegated work needs Cylon plans, work items, executions, reviews, or knowledge. Discover the API and select a workflow."
 ---
 
 # Use Cylon
@@ -53,6 +53,26 @@ Never read the secret-bearing API state file for discovery.
 Never write that file or access SQLite directly.
 Never hard-code a port.
 Do not stop the shared API when your task ends.
+
+## Delegated work handoffs
+
+Use [cylon-work-management](../cylon-work-management/SKILL.md) for delegated execution and review.
+Give each receiving agent the agreed plan ID and revision.
+Give each receiving agent the assigned work-item IDs, criteria, and dependencies.
+For continuing work, include the execution owner and current execution ID.
+Name the independent review responsibility and the expected final stored state.
+Require agents to verify the agreement and item before they start.
+Require agents to start execution and verify stored `inProgress` before assigned implementation begins.
+For continuing work, require verification of the existing execution owner and matching `currentExecutionId` before resuming.
+Require agents to preserve each known runtime provider or model value.
+Require agents to send the literal `unknown` separately for each unavailable field.
+Never infer a concrete value from `Auto` or profile defaults.
+Unknown metadata does not block tracking or implementation.
+Require agents to record supported execution and review transitions through the API.
+Require agents to read stored items and histories before reporting completion.
+Prose does not replace a required Cylon state change.
+Agent requests can resolve to the same configured actor.
+Do not claim separate reviewer attribution from separate agent processes.
 
 ## Stop conditions
 

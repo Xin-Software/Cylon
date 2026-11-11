@@ -39,7 +39,9 @@ sources:
 `WorkExecution` is a separate aggregate with `WorkExecutionId`, `WorkItemId`, and `ExecutorId` links.[^exec]
 The ID wrappers require nonempty GUIDs.
 The execution preserves `ExecutorKind`, `AttemptNumber`, `StartedAt`, `Provider`, and `Model` after creation.
-Agent attempts require actual, nonempty provider and model snapshots.
+Agent attempts require nonempty provider and model snapshots.
+Use the literal `unknown` for each unavailable field and preserve each known field independently.
+Unknown values do not block tracking or implementation.
 Human attempts require null provider and model values.
 Profile defaults cannot replace actual attempt metadata.
 
