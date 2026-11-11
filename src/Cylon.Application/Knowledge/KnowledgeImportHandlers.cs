@@ -1,0 +1,35 @@
+using Cylon.Application.Contracts.Knowledge;
+using Xin.Libs.Framework;
+using Xin.Libs.Results;
+
+namespace Cylon.Application.Knowledge;
+
+public sealed class PreviewKnowledgeImportHandler(
+    IKnowledgeBundleReader reader, IKnowledgeImportStore store, IUnitOfWork unitOfWork,
+    KnowledgeImportOptions options, TimeProvider clock)
+    : ICommandHandler<PreviewKnowledgeImportCommand, KnowledgeImportPreview>
+{
+    public Task<Result<KnowledgeImportPreview>> HandleAsync(
+        PreviewKnowledgeImportCommand command, CancellationToken cancellationToken = default)
+    {
+        if (command.Context is null || command.Context.ActorId == Guid.Empty
+            || command.Context.Now == default || command.Context.Now.Offset != TimeSpan.Zero)
+            return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
+                .ToFailureResult<KnowledgeImportPreview>());
+        var parsed = reader.Parse(command.Submission, options);
+        if (!parsed.IsSuccessGetValue(out var bundle))
+            return Task.FromResult(parsed.Error.ToFailureResult<KnowledgeImportPreview>());
+        return unitOfWork.ExecuteAsync(ct => store.PreviewAsync(
+            command.Submission.SubmissionId, bundle, clock.GetUtcNow(), options, ct), cancellationToken);
+    }
+}
+
+public sealed class GetKnowledgeImportHandler(
+    IKnowledgeImportStore store, IUnitOfWork unitOfWork, TimeProvider clock)
+    : ICommandHandler<GetKnowledgeImportCommand, KnowledgeImportPreview>
+{
+    public Task<Result<KnowledgeImportPreview>> HandleAsync(
+        GetKnowledgeImportCommand command, CancellationToken cancellationToken = default) =>
+        unitOfWork.ExecuteAsync(ct => store.ReadPreviewAsync(
+            command.SubmissionId, clock.GetUtcNow(), ct), cancellationToken);
+}

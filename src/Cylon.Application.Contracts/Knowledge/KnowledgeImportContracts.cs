@@ -1,4 +1,12 @@
+using Xin.Libs.Framework;
+
 namespace Cylon.Application.Contracts.Knowledge;
+
+public sealed record PreviewKnowledgeImportCommand(KnowledgeBundleSubmission Submission, MutationContext Context)
+    : ICommand<KnowledgeImportPreview>, IOutsideUnitOfWorkCommand;
+
+public sealed record GetKnowledgeImportCommand(Guid SubmissionId)
+    : ICommand<KnowledgeImportPreview>, IOutsideUnitOfWorkCommand;
 
 public sealed record KnowledgeBundleDocument(string Path, string Content);
 

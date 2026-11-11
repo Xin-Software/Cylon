@@ -15,6 +15,7 @@ using Cylon.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xin.Libs.Framework;
 
 namespace Cylon.Infrastructure;
@@ -23,6 +24,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath)
     {
+        services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+        services.TryAddSingleton(new KnowledgeImportOptions());
         services.AddSingleton(_ => new SqliteDatabase(databasePath));
         services.AddDbContext<SqlitePersistenceContext>((provider, options) =>
         {
@@ -48,6 +51,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SqliteKnowledgeCorpusStore>();
         services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         services.AddScoped<IKnowledgeIndexingJobStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
+        services.AddScoped<IKnowledgeImportStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         return services;
     }
 }

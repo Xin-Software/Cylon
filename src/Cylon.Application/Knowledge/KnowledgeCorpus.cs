@@ -23,6 +23,18 @@ public sealed record ParsedKnowledgeBundle(
     long ContentBytes,
     KnowledgeImportBatch Batch);
 
+public sealed record KnowledgeImportCapacityError() : Error("The pending knowledge import capacity is exhausted.");
+
+public interface IKnowledgeImportStore
+{
+    Task<Result<KnowledgeImportPreview>> PreviewAsync(
+        Guid submissionId, ParsedKnowledgeBundle bundle, DateTimeOffset now,
+        KnowledgeImportOptions options, CancellationToken cancellationToken);
+
+    Task<Result<KnowledgeImportPreview>> ReadPreviewAsync(
+        Guid submissionId, DateTimeOffset now, CancellationToken cancellationToken);
+}
+
 public sealed record KnowledgeImportBatch(
     KnowledgeImportDocument[] Documents,
     KnowledgeImportEdge[] Edges);

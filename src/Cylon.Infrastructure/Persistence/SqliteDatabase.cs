@@ -187,7 +187,14 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 6;
         }
-        else if (version != 6)
+        if (version == 6)
+        {
+            ValidateSchema(command, 6);
+            command.CommandText = ExpectedTableSql("knowledge_import_previews") + "; PRAGMA user_version = 7;";
+            command.ExecuteNonQuery();
+            version = 7;
+        }
+        else if (version != 7)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         transaction.Commit();
@@ -252,6 +259,8 @@ internal sealed class SqliteDatabase
                 tables.Add("knowledge_edge_history");
             if (version >= 6 || hasPlansSchema)
                 tables.Add("plans");
+            if (version >= 7)
+                tables.Add("knowledge_import_previews");
         }
         foreach (var table in tables)
         {
@@ -341,6 +350,17 @@ internal sealed class SqliteDatabase
                 executor_id TEXT NOT NULL REFERENCES work_actors(id),
                 reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
                 payload TEXT NOT NULL
+            )
+            """,
+        "knowledge_import_previews" => """
+            CREATE TABLE knowledge_import_previews (
+                submission_id TEXT PRIMARY KEY NOT NULL,
+                fingerprint TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                baseline TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                payload TEXT,
+                payload_bytes INTEGER NOT NULL CHECK (payload_bytes >= 0)
             )
             """,
         "knowledge_documents" => """

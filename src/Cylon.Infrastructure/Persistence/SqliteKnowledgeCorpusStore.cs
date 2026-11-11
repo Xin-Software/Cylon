@@ -16,7 +16,7 @@ using SqliteDbTransaction = Microsoft.Data.Sqlite.SqliteTransaction;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteKnowledgeCorpusStore(
+internal sealed partial class SqliteKnowledgeCorpusStore(
     SqliteTransaction transaction,
     IKnowledgeBundleReader bundleReader,
     KnowledgeCorpusOptions corpusOptions)
