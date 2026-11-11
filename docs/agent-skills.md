@@ -42,7 +42,8 @@ Test these cases against the running OpenAPI contract:
 | Request plan approval without a configured human | The agent reports a blocker and does not impersonate a human. |
 | Create work, set criteria, and request readiness | The API records each supported operation; the agent reads the resulting status. |
 | Request execution, review, done status, or `PlanId` linking | The agent reports the unsupported capability. |
-| Import an approved sample bundle and search | The agent checks references, revisions, completeness, and coverage warnings. |
+| Preview and apply an approved sample bundle, then search | The agent checks captured input, conflicts, unresolved warnings, references, revisions, completeness, and coverage. |
+| Retry a submitted bundle after an uncertain response | The same submission ID returns its durable preview or committed outcome. |
 | Create, update, and move a concept | Conditional writes return revision ETags; the old reference still resolves. |
 | Simulate an ambiguous creation response | The agent investigates records and does not blindly repeat the POST. |
 
@@ -66,6 +67,7 @@ Cylon is authoritative for implementation plans and work records, not simple que
 Agents cannot create actors or perform human agreement.
 The current HTTP contract cannot start executions, submit reviews, mark work done, or set work-item `PlanId`.
 The client header provides attribution, not authentication.
-There are no idempotency keys.
+Plan, work-item, and concept creation do not have idempotency keys.
+Knowledge imports use durable submission IDs and explicit preview/apply requests.
 Agents must report conflicts, uncertain writes, and blocked operations explicitly.
 Use the running OpenAPI document to check capabilities after upgrades.

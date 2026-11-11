@@ -24,7 +24,19 @@ sources:
     title: Knowledge audit event handling
   - id: reader
     resource: ../../src/Cylon.Infrastructure/Knowledge/KnowledgeBundleReader.cs
-    title: Local bundle and source projections
+    title: Submitted Markdown and YAML parsing
+  - id: imports
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteKnowledgeImportStore.cs
+    title: Captured previews, snapshots, provenance, and atomic apply
+  - id: import-handlers
+    resource: ../../src/Cylon.Application/Knowledge/KnowledgeImportHandlers.cs
+    title: Import command and cleanup transaction boundaries
+  - id: import-contracts
+    resource: ../../src/Cylon.Application.Contracts/Knowledge/KnowledgeImportContracts.cs
+    title: Submission and preview contracts
+  - id: cleanup
+    resource: ../../src/Cylon.Api/Knowledge/KnowledgeImportCleanupBackgroundService.cs
+    title: Scheduled captured-content expiry
   - id: embedding
     resource: ../../src/Cylon.Infrastructure/Knowledge/OllamaKnowledgeEmbeddingService.cs
     title: Loopback-only embedding provider
@@ -43,11 +55,13 @@ sources:
 
 SQLite is the authoritative store for imported knowledge documents, revisions, relationships, source projections, embeddings, and indexing jobs.
 It uses WAL mode and a 30-second busy timeout.
-The importer reads the configured local `knowledge/` bundle.
-It also projects approved Markdown from `docs/` and `tasks/` as read-only source documents.
-The projections do not change ownership of those repository files.
-The importer validates frontmatter with YamlDotNet.
-It preserves the original frontmatter and stores title, description, and tags as searchable metadata.
+Imports accept explicit paths and exact UTF-8 Markdown under a declared repository-relative bundle root.
+The server does not read neighboring files, copy source documents, or fetch URLs.
+The legacy configured-directory command, reader, and overwrite operation no longer exist.
+Previously stored source projections remain readable.
+YamlDotNet preserves structured frontmatter, including unknown keys and typed scalar values.
+Markdig projects Markdown links with their actual evidence locations.
+The importer preserves the original frontmatter and searchable title, description, and tags.
 Anchor-only Markdown links point to the current document.
 Central package versions live in `src/Directory.Packages.props`.
 
@@ -64,6 +78,47 @@ Changed links to aliased paths resolve to the current document reference.
 Historical document reads resolve through those aliases.
 Historical relationship snapshots are queryable by reference and direction.
 Source-impact queries return direct source evidence and bounded downstream paths.
+
+# Captured import lifecycle
+
+`POST /api/knowledge/imports` captures a durable preview and returns 201 with `Location`.
+It accepts `submissionId`, `bundleRoot`, and document `path`/`content` pairs.
+Legacy empty-object and confirmation-only requests cannot mutate the corpus.
+Preview creation changes no corpus documents, revisions, relationships, search indexes, or indexing jobs.
+GET by submission ID returns `previewed`, `applied`, `stale`, or `expired` status after restarts.
+Apply requires an empty JSON object at the submission's `/apply` URL.
+Retries retain the original submission identity and committed outcome.
+Reusing an ID with different canonical input returns 409.
+
+Versioned fingerprints hash length-prefixed UTF-8 roots and ordinal-sorted path/content pairs with SHA-256.
+Markdown equality preserves whitespace and line endings.
+Structured metadata comparisons ignore object-key order.
+Document kind, type, lifecycle, and projected relationship differences cause conflicts.
+Conflicts at current references block the entire apply.
+Alias paths cannot replace moved documents.
+Canonical relationship targets resolve aliases while original targets remain evidence.
+Unresolved targets produce visible warnings without blocking an otherwise valid apply.
+Imported links remain separate from authored assertions and inferred proposals.
+
+The apply transaction checks a corpus-wide content snapshot before writing.
+It covers document identity and content, metadata, kind, type, lifecycle, aliases, relationships, and non-indexing changes.
+Unrelated content changes also invalidate previews.
+Indexing-only progress does not invalidate previews.
+Apply returns 409 for stale previews, 410 for expired previews, and 429 for unavailable pending capacity.
+Identical documents keep their identities, revisions, timestamps, and audit history.
+New documents use the existing revision, audit-log, indexing, and FTS transaction boundaries.
+Per-document provenance retains relative paths, bundle roots, content hashes, submitting actors, and import times.
+Later concept editing resolves links against that captured root without requiring source files.
+
+`Cylon:Knowledge:Imports` configures request, content, document, count, path, pending-content, and lifetime limits.
+Defaults are 16 MiB per request, 10 MiB total content, 1 MiB per document, and 1,000 documents.
+Paths and roots allow 512 UTF-8 bytes.
+Pending captured content allows 50 MiB per database without evicting valid previews.
+Previews expire after 24 hours by default.
+Cleanup runs at startup and each minute, independently of embeddings.
+Import requests also expire captured input.
+Applied, stale, and expired previews release their captured content.
+Compact outcomes and provenance remain indefinitely.
 
 # Local semantic retrieval
 
