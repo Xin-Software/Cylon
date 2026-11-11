@@ -5,41 +5,61 @@ description: "Use when creating, preparing, decomposing, or inspecting Cylon wor
 
 # Manage Cylon work
 
-Read the [shared HTTP protocol](../using-cylon/references/http.md) first.
+Read the shared [HTTP protocol](../using-cylon/references/http.md) first.
 Use the agreed Cylon plan as the implementation boundary.
-
-## API discovery
-
-Get the dynamic loopback address from successful `cylon start` or running `cylon status` output.
-Run `cylon start` if `cylon status` reports a stopped API.
-Set `CYLON_URL` to that exact address without a trailing slash.
-Check paths, methods, and schemas in the running API's `$CYLON_URL/openapi/v1.json` before requests:
-
-```sh
-curl --silent --show-error --fail-with-body "$CYLON_URL/openapi/v1.json"
-```
+Check the current OpenAPI contract before requests.
 
 ## Procedure
 
 1. List existing work through `GET /api/work-items?page=1&pageSize=25`.
-2. Follow all pages before creating potentially duplicate work.
+2. Follow every page before creating potentially duplicate work.
 3. Read the selected item through `GET /api/work-items/{id}`.
-4. Create only the work required by the agreed scope.
+4. Create only work required by the agreed scope.
 5. Record measurable verification criteria and real dependencies before readiness.
 6. Use decomposition when separate child items improve verification or delegation.
 7. Re-read the item before every existing-item mutation.
-8. Request readiness only when the domain permits it.
-9. Report the current stored status and verification evidence separately.
+8. Use execution and review routes for execution workflow.
+9. Report the stored status separately from verification evidence.
 
-The API supports execution and review routes listed in its current OpenAPI document.
-Do not invent direct work-status or `PlanId` operations that OpenAPI does not list.
+## Current work, execution, and review routes
+
+Every listed write requires root `attribution`, matching `Origin`, and JSON.
+Existing-item writes also require `If-Match`.
+Creation does not require `If-Match`.
+The shared protocol lists all current business route families.
+
+| Method and route | Operation |
+|---|---|
+| `POST /api/work-items` | Create an item. |
+| `GET /api/work-items` | List items. |
+| `GET /api/work-items/{id}` | Read an item and its `ETag`. |
+| `POST /api/work-items/{id}/ready` | Mark ready. |
+| `POST /api/work-items/{id}/unblock` | Unblock. |
+| `POST /api/work-items/{id}/cancel` | Cancel. |
+| `PUT /api/work-items/{id}/dependencies` | Replace dependencies. |
+| `PUT /api/work-items/{id}/verification-criteria` | Replace criteria. |
+| `POST /api/work-items/{id}/decomposition` | Create child items. |
+| `POST /api/work-items/{id}/executions` | Start an execution. |
+| `POST /api/work-items/{id}/executions/{executionId}/complete` | Complete an execution. |
+| `GET /api/work-items/{id}/executions` | Read execution history. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/success` | Review a successful execution. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/failure` | Review a failed execution. |
+| `POST /api/work-items/{id}/executions/{executionId}/review/decompose` | Review failure and create recovery children. |
+| `GET /api/work-items/{id}/reviews` | Read review history. |
+
+`attribution.kind` accepts lowercase `human` or `agent`.
+The optional `label` describes the caller and does not authenticate it.
+Human and agent callers have the same work permissions.
+Do not use actor IDs or `X-Cylon-Client` to select an identity.
 Actor provisioning and browser-selection routes return `410 actor_api_retired`.
 Legacy actor reads remain available.
-Do not claim cancellation means completion.
-If an unsupported transition is required, report the item ID, current status, and missing capability.
-Do not change storage directly.
 
-## Requests
+## Create and prepare work
+
+Set `CYLON_URL` from successful `cylon start` or running `cylon status`.
+The address has a dynamic port.
+Do not hard-code it.
+These examples assume that API discovery checked the current OpenAPI schemas.
 
 Create one item:
 
@@ -49,20 +69,19 @@ curl -i --silent --show-error "$CYLON_URL/api/work-items" \
   -d '{"title":"Validate input","description":"Reject invalid input within the agreed plan scope.","kind":"implementation","attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
-Creation returns 201, `{"id":"<guid>"}`, and a `Location` header.
-Kinds are `general`, `discovery`, `design`, `implementation`, and `documentation`.
-Set `ITEM_ID` from the result.
-Fetch its detail:
+Creation returns `201 Created`, an ID, and a `Location` header.
+Work-item kinds are `general`, `discovery`, `design`, `implementation`, and `documentation`.
+Read the item and capture its quoted `ETag`:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/work-items/$ITEM_ID"
 ```
 
-The detail contains identity, title, description, version, status, kind, dependencies, and verification criteria.
-Its remaining fields are `parentId`, `createdAt`, `updatedAt`, `currentExecutionId`, and `attemptCount`.
-Set `ITEM_ETAG` to its quoted ETag.
-Generate a new GUID for each new criterion's `id`.
-Replace the example GUID before real use:
+The detail includes identity, title, description, version, status, kind, dependencies, and criteria.
+It also includes parent, timestamps, current execution, and attempt count.
+Use its `ETag` in `If-Match` for the next mutation.
+
+Replace verification criteria with one complete array:
 
 ```sh
 curl -i --silent --show-error -X PUT \
@@ -72,30 +91,111 @@ curl -i --silent --show-error -X PUT \
   -d '{"verificationCriteria":[{"id":"a16713e1-96aa-49c3-9027-2d21cc9ea844","description":"Invalid input fails the validation test.","verificationMethod":"automated","verificationHint":"Run the focused validation test."}],"attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
-Successful existing-item mutations return 200 and `{"id":"<guid>"}`.
-Re-read the item after setting criteria.
-Replace `ITEM_ETAG` with the new quoted ETag before readiness:
+Replace every criterion ID with a new GUID.
+Preserve criteria that must remain because this operation replaces the full array.
+Read the item again and use its new quoted `ETag`.
+
+Mark the item ready:
 
 ```sh
 curl -i --silent --show-error -X POST "$CYLON_URL/api/work-items/$ITEM_ID/ready" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
-  -H "If-Match: $ITEM_ETAG" -d '{"attribution":{"kind":"agent","label":"copilot"}}'
+  -H "If-Match: $ITEM_ETAG" \
+  -d '{"attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
-| Method and suffix after `/api/work-items/{id}` | JSON body |
-|---|---|
-| `PUT /dependencies` | `{"dependencies":["<existing-item-guid>"],"attribution":{"kind":"agent"}}` |
-| `POST /cancel` | `{"reason":"The user removed this scope.","attribution":{"kind":"agent"}}` |
-| `POST /decomposition` | `{"children":[{"referenceId":"<new-guid>","parentId":"<parent-guid>","title":"Child","description":"Bounded scope","kind":"implementation","dependencies":[],"verificationCriteria":[]}],"attribution":{"kind":"agent"}}` |
-
-Dependency and criteria writes replace the complete arrays.
+Read the item again and confirm its stored status.
+Every later mutation needs the newest `ETag`.
+Dependencies and criteria replace their complete arrays.
 Preserve entries that must remain.
-Decomposition uses temporary child `referenceId` GUIDs, not an `id` property.
-Parent and dependency references can target the root or another child reference.
+Decomposition uses temporary child `referenceId` values, not an `id` property.
 The server replaces child references with generated IDs.
-Decomposition returns `{"ids":["<guid>"]}`.
-Read the created children before using their stored identities.
+Read created children before using their stored identities.
+
+## Start, complete, and review an execution
+
+Execution starts require a ready or rejected item without a pending execution or review.
+Dependencies must be complete before an execution starts.
+Agent starts require nonblank `provider` and `model` strings.
+Use the actual provider and model selected for this run.
+Do not invent or hard-code model metadata.
+Use `Auto` only when the user explicitly approved that supplied value.
+Human starts may omit provider and model or send them as `null`.
+
+Start an agent execution with the current item `ETag`:
+
+```sh
+curl -i --silent --show-error -X POST \
+  "$CYLON_URL/api/work-items/$ITEM_ID/executions" \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
+  -H "If-Match: $ITEM_ETAG" \
+  -d '{"provider":"<provider selected for this run>","model":"<model selected for this run>","attribution":{"kind":"agent","label":"copilot"}}'
+```
+
+Replace both metadata placeholders with the actual supplied values.
+Do not submit placeholder text as execution metadata.
+Starting an execution moves the item to `InProgress`.
+Read the item and execution history before the next write.
+
+Complete the current execution using the newest item `ETag`:
+
+```sh
+curl -i --silent --show-error -X POST \
+  "$CYLON_URL/api/work-items/$ITEM_ID/executions/$EXECUTION_ID/complete" \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
+  -H "If-Match: $ITEM_ETAG" \
+  -d '{"outcome":"succeeded","summary":"The attempt completed.","attribution":{"kind":"agent","label":"copilot"}}'
+```
+
+Completion attribution is separate from start attribution.
+Every completion outcome moves the item to `AwaitingReview`.
+Read the item and execution history before review.
+
+Review a successful execution with exactly one result per current criterion:
+
+```sh
+curl -i --silent --show-error -X POST \
+  "$CYLON_URL/api/work-items/$ITEM_ID/executions/$EXECUTION_ID/review/success" \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
+  -H "If-Match: $ITEM_ETAG" \
+  -d '{"criterionResults":[{"criterionId":"<criterion-guid>","passed":true}],"attribution":{"kind":"agent","label":"copilot"}}'
+```
+
+Replace the criterion placeholder with a real criterion ID.
+Include every criterion exactly once.
+The review can set `Done` only when every result passes and child requirements pass.
+Failed or incomplete criteria can set `Rejected`.
+Read the item and review history after each review.
+
+Use `/review/failure` for failed or abandoned executions.
+Supply `recoveryDecision`, `cause`, and `recommendation`.
+`unresolved` and `cancel` decisions also require `recoveryReason`.
+Use `/review/decompose` for an atomic failure review and recovery-child creation.
+That request also requires `cause`, `recommendation`, `recoveryReason`, `resolutionIsClear`, and complete child specifications.
+Review attribution is separate from start and completion attribution.
+Caller kind, label, and matching values do not prove independent review.
+
+There is no direct done-status route.
+Only a valid review can set `Done`.
+Do not claim cancellation means completion.
+Do not claim execution or review success without reading the stored result.
+
+## Conditional writes and reconciliation
+
+Use the quoted current item `ETag` in every existing-item write.
+Do not add `expectedRevision` to a work-item request.
+Successful mutations return an ID without a new `ETag`.
+Fetch the item again before the next mutation.
+
+On `412 stale_version`, fetch the item and reconcile concurrent changes.
+On `428 precondition_required`, fetch the item and send its current `ETag`.
+On `409`, report the domain conflict and stop the blocked action.
+On a transport error or `5xx`, inspect item and execution history first.
+Never blindly repeat a POST after an ambiguous response.
+No idempotency key protects creation or execution requests.
 
 Work lists return `page`, `pageSize`, `totalCount`, `unfilteredTotalCount`, `totalPages`, and `items`.
 Optional filters are `status`, `kind`, and `parentId`.
-Read server errors instead of guessing that a status transition succeeded.
+Do not invent direct status transitions or `PlanId` operations missing from OpenAPI.
+Report the item ID, current status, and missing capability for unsupported transitions.
+Do not change storage directly.
