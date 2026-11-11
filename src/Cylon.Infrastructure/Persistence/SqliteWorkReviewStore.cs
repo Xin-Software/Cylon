@@ -26,9 +26,9 @@ internal sealed class SqliteWorkReviewStore(SqliteTransaction transaction)
         if (payload is null)
             return Error.Validation("The reviewed execution does not exist.").ToFailureResult<Unit>();
         var snapshot = JsonSerializer.Deserialize<ExecutionSnapshot>(payload);
-        if (snapshot is null || !snapshot.IsCompleted || snapshot.WorkItemId != item.WorkItemId
+        if (snapshot is null || !snapshot.CompletedAt.HasValue || snapshot.WorkItemId != item.WorkItemId
             || snapshot.ExecutorId != item.LegacyExecutorId || snapshot.Outcome != item.ExecutionOutcome
-            || !snapshot.CompletedAt.HasValue || snapshot.CompletedAt > item.ReviewedAt)
+            || snapshot.CompletedAt > item.ReviewedAt)
             return Error.Validation("The review must match its completed execution.").ToFailureResult<Unit>();
         var recoveryIds = item.RecoveryChildIds.Select(childId => childId.Value.ToString()).ToArray();
         var recoveryChildren = (from child in Context.WorkItems.AsNoTracking()
@@ -108,6 +108,6 @@ internal sealed class SqliteWorkReviewStore(SqliteTransaction transaction)
         string? Label,
         AttributionSource Source);
     private sealed record ExecutionSnapshot(WorkItemId WorkItemId, WorkActorId? ExecutorId,
-        bool IsCompleted, WorkExecutionOutcome? Outcome, DateTimeOffset? CompletedAt);
+        WorkExecutionOutcome? Outcome, DateTimeOffset? CompletedAt);
     private sealed record ChildSnapshot(WorkItemId Id, WorkItemId? ParentId);
 }

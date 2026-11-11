@@ -6,6 +6,8 @@ using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
 using Cylon.Infrastructure;
+using Cylon.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Middleware;
@@ -196,6 +198,35 @@ public sealed class CallerExecutionCommandTests : IDisposable
         Assert.Equal("new caller", execution.CompletionAttribution!.Label);
     }
 
+    [Fact]
+    public async Task Completion_MigratedLegacyExecution_UsesProductionHandlerWithoutActorStores()
+    {
+        Sql(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql")));
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var itemId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+        var executionId = Guid.Parse("30000000-0000-4000-8000-000000000001");
+        var items = services.GetRequiredService<IStore<WorkItem, WorkItemId>>();
+        var item = (await items.LoadAsync(new WorkItemId(itemId))).Value!;
+
+        var result = await services.GetRequiredService<ICommandBus>()
+            .SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+                new(itemId, executionId, WorkExecutionOutcome.Succeeded, "Completed after migration.",
+                    Context(AttributionKind.Human, "new completion caller"), item.Version));
+
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        var execution = (await services.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>()
+            .LoadAsync(new WorkExecutionId(executionId))).Value!;
+        Assert.Equal(new WorkActorId(Guid.Parse("12000000-0000-4000-8000-000000000001")),
+            execution.LegacyExecutorId);
+        Assert.Equal("legacy-provider", execution.Provider);
+        Assert.Equal("legacy-model", execution.Model);
+        Assert.Equal("new completion caller", execution.CompletionAttribution!.Label);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_actors"));
+    }
+
     private static MutationContext Context(AttributionKind kind, string? label = null, DateTimeOffset? now = null) =>
         MutationContext.ForCaller(new(kind, label, AttributionSource.Caller), now ?? Now);
 
@@ -229,5 +260,14 @@ public sealed class CallerExecutionCommandTests : IDisposable
         services.AddScoped<IStore<AgentProfile, AgentProfileId>>(_ =>
             throw new InvalidOperationException("Execution commands must not resolve profile storage."));
         return services.BuildServiceProvider();
+    }
+
+    private object? Sql(string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
     }
 }

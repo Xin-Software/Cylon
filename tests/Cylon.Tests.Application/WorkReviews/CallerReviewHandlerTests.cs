@@ -9,6 +9,7 @@ using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkReviews;
 using DomainMutationContext = Cylon.Domain.MutationContext;
 using Cylon.Infrastructure;
+using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
@@ -210,6 +211,36 @@ public sealed class CallerReviewHandlerTests : IDisposable
         Assert.Null(readModel.ReviewerId);
         Assert.Null(readModel.IsSelfReview);
         Assert.Equal("new reviewer", readModel.ReviewAttribution!.Label);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_actors"));
+    }
+
+    [Fact]
+    public async Task CallerReview_MigratedLegacyPendingReview_UsesProductionHandlerWithoutActorStores()
+    {
+        Sql(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql")));
+        SqliteDatabaseInitializer.Initialize(_database.Path);
+        using var provider = Provider();
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var itemId = Guid.Parse("20000000-0000-4000-8000-000000000002");
+        var executionId = Guid.Parse("30000000-0000-4000-8000-000000000002");
+        var criterionId = Guid.Parse("21000000-0000-4000-8000-000000000002");
+
+        var reviewed = await services.GetRequiredService<ICommandBus>()
+            .SendAsync<ContractRecordSuccessfulWorkReviewCommand, WorkReviewIdResponse>(
+                new(itemId, executionId, [new ContractWorkReviewCriterionInput(criterionId, true)],
+                    Context(ContractAttributionKind.Agent, "new reviewer", 5)));
+
+        Assert.True(reviewed.IsSuccess, reviewed.Error?.ToString());
+        var readModel = Assert.Single((await services.GetRequiredService<IWorkReviewReadStore>()
+            .ReadForWorkItemAsync(itemId)).Value!);
+        Assert.Equal(Guid.Parse("12000000-0000-4000-8000-000000000002"), readModel.ExecutorId);
+        Assert.Null(readModel.ReviewerId);
+        Assert.Null(readModel.IsSelfReview);
+        Assert.Equal("new reviewer", readModel.ReviewAttribution!.Label);
+        Assert.Equal(WorkItemStatus.Done,
+            (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>()
+                .LoadAsync(new WorkItemId(itemId))).Value!.Status);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM work_actors"));
     }
 
