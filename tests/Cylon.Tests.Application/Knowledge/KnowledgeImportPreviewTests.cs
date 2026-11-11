@@ -98,7 +98,8 @@ public sealed class KnowledgeImportPreviewTests
         Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_previews"));
     }
 
-    internal static ServiceProvider Provider(string path, KnowledgeImportOptions? options = null, TestClock? clock = null)
+    internal static ServiceProvider Provider(string path, KnowledgeImportOptions? options = null, TestClock? clock = null,
+        Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -111,6 +112,7 @@ public sealed class KnowledgeImportPreviewTests
         services.AddSingleton(options ?? new());
         services.AddSingleton<TimeProvider>(clock ?? new TestClock());
         services.AddSqlitePersistence(path);
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

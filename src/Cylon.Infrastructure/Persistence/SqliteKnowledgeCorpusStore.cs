@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
+using Cylon.Application.Auditing;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
 using Microsoft.Data.Sqlite;
@@ -19,7 +20,8 @@ namespace Cylon.Infrastructure.Persistence;
 internal sealed partial class SqliteKnowledgeCorpusStore(
     SqliteTransaction transaction,
     IKnowledgeBundleReader bundleReader,
-    KnowledgeCorpusOptions corpusOptions)
+    KnowledgeCorpusOptions corpusOptions,
+    IAuditLog auditLog)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
@@ -170,7 +172,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     $"A knowledge alias already uses reference '{nextReference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
-        var importDocument = ToImportDocument(document);
+        var importDocument = ToImportDocument(document, current.RawFrontmatter);
         var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
         if (!projectedEdges.IsSuccessGetValue(out var edges))
             return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
@@ -1514,13 +1516,13 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return null;
     }
 
-    private static KnowledgeImportDocument ToImportDocument(KnowledgeDocument document)
+    private static KnowledgeImportDocument ToImportDocument(KnowledgeDocument document, string? storedFrontmatter = null)
     {
         var metadata = document.Metadata.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        var frontmatter = metadata.TryGetValue("rawFrontmatter", out var rawFrontmatterValue)
+        var frontmatter = storedFrontmatter ?? (metadata.TryGetValue("rawFrontmatter", out var rawFrontmatterValue)
             && rawFrontmatterValue.ValueKind == JsonValueKind.String
                 ? rawFrontmatterValue.GetString()!
-                : CreateFrontmatter(metadata, document);
+                : CreateFrontmatter(metadata, document));
         var metadataJson = JsonSerializer.Serialize(metadata);
         var contentHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(document.Markdown))).ToLowerInvariant();

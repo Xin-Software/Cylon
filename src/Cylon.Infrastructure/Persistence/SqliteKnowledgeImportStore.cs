@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
+using Cylon.Application.Auditing;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
 using Xin.Libs.Framework;
@@ -88,22 +89,22 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         return Task.FromResult(CheckPreviewSnapshot(preview).ToResult());
     }
 
-    public Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
+    public async Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
         Guid submissionId, KnowledgeMutationContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ExpirePreviews(context.Now);
         var preview = ReadPreview(submissionId);
         if (preview is null)
-            return Task.FromResult(Error.NotFound("Knowledge import", submissionId.ToString("D"))
-                .ToFailureResult<KnowledgeImportPreview>());
+            return Error.NotFound("Knowledge import", submissionId.ToString("D"))
+                .ToFailureResult<KnowledgeImportPreview>();
         preview = CheckPreviewSnapshot(preview);
         if (preview.Status != "previewed")
-            return Task.FromResult(preview.ToResult());
+            return preview.ToResult();
         if (preview.Documents.Any(item => item.Disposition == "conflict"))
-            return Task.FromResult(new BusinessRuleViolationError(
+            return new BusinessRuleViolationError(
                 "The preview contains conflicting current document references.")
-                .ToFailureResult<KnowledgeImportPreview>());
+                .ToFailureResult<KnowledgeImportPreview>();
         KnowledgeImportBatch batch;
         using (var command = CreateCommand(
             "SELECT payload FROM knowledge_import_previews WHERE submission_id = $id"))
@@ -124,7 +125,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             AddChange("imported", document.Reference, 1, "content", context.Now);
             QueueIndexingJob(id, 1, document, context.Now);
             RefreshFts(document);
-            WriteImportAudit(id, document, context);
+            var audit = await WriteImportAuditAsync(id, document, context, cancellationToken);
+            if (!audit.IsSuccess)
+                return audit.Error.ToFailureResult<KnowledgeImportPreview>();
             Execute("""
                 UPDATE knowledge_import_provenance SET document_id = $id, imported_at = $now
                 WHERE submission_id = $submission AND reference = $reference
@@ -154,7 +157,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         preview = preview with { Status = "applied", Outcome = new(imported, 0,
             preview.Documents.Length - imported, relationships, unresolved, Snapshot()) };
         StorePreview(preview);
-        return Task.FromResult(preview.ToResult());
+        return preview.ToResult();
     }
 
     private KnowledgeImportPreview CheckPreviewSnapshot(KnowledgeImportPreview preview)
@@ -208,7 +211,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         return edges;
     }
 
-    private void WriteImportAudit(Guid id, KnowledgeImportDocument document, KnowledgeMutationContext context)
+    private Task<Result<Unit>> WriteImportAuditAsync(
+        Guid id, KnowledgeImportDocument document, KnowledgeMutationContext context, CancellationToken cancellationToken)
     {
         var path = document.Reference["concept:".Length..];
         var kind = Enum.Parse<KnowledgeDocumentKind>(document.Kind);
@@ -222,13 +226,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(document.MetadataJson), document.ConceptType,
             Enum.Parse<KnowledgeDocumentLifecycle>(document.Lifecycle), 1, context.Now, null).Value!;
         var @event = new KnowledgeDocumentCreated(aggregate, context);
-        Execute("""
-            INSERT INTO audit_entries(entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
-                occurred_at, event_type, schema_version, payload)
-            VALUES ($entry, 'KnowledgeDocument', $id, 1, $actor, $now, $type, 1, $payload)
-            """, ("$entry", GuidFactory.New().ToString("D")), ("$id", id.ToString("D")),
-            ("$actor", context.Actor), ("$now", Format(context.Now)),
-            ("$type", typeof(KnowledgeDocumentCreated).FullName!), ("$payload", JsonSerializer.Serialize(@event)));
+        return auditLog.AppendAsync(new AuditEntry(GuidFactory.New(), "KnowledgeDocument", id, 1,
+            new Cylon.Domain.WorkActors.WorkActorId(Guid.Parse(context.Actor)), context.Now,
+            typeof(KnowledgeDocumentCreated).FullName!, 1, JsonSerializer.Serialize(@event)), cancellationToken);
     }
 
     private KnowledgeImportPreview? ReadPreview(Guid submissionId)
@@ -280,6 +280,19 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         return JsonElement.DeepEquals(left.RootElement, right.RootElement);
     }
 
+    private static string CanonicalMetadata(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        object CanonicalValue(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.Object => element.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal)
+                .ToDictionary(property => property.Name, property => CanonicalValue(property.Value)),
+            JsonValueKind.Array => element.EnumerateArray().Select(CanonicalValue).ToArray(),
+            _ => element.Clone()
+        };
+        return JsonSerializer.Serialize(CanonicalValue(document.RootElement));
+    }
+
     private string ImportSnapshot()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -300,11 +313,14 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         {
             using var command = CreateCommand(sql);
             using var reader = command.ExecuteReader();
-            var rows = new List<object?[]>();
+            hash.AppendData(Encoding.UTF8.GetBytes(sql));
             while (reader.Read())
-                rows.Add(Enumerable.Range(0, reader.FieldCount)
-                    .Select(index => reader.IsDBNull(index) ? null : reader.GetValue(index)).ToArray());
-            hash.AppendData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(rows)));
+            {
+                var row = Enumerable.Range(0, reader.FieldCount)
+                    .Select(index => reader.IsDBNull(index) ? null : reader.GetName(index) == "metadata"
+                        ? CanonicalMetadata(reader.GetString(index)) : reader.GetValue(index)).ToArray();
+                hash.AppendData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(row)));
+            }
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }

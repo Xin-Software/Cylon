@@ -56,8 +56,8 @@ try
     builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
     builder.Services.AddSingleton(actors);
     builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
-    builder.Services.AddSingleton(builder.Configuration.GetSection("Cylon:Knowledge:Imports")
-        .Get<KnowledgeImportOptions>() ?? new KnowledgeImportOptions());
+    builder.Services.AddSingleton(provider => provider.GetRequiredService<IConfiguration>()
+        .GetSection("Cylon:Knowledge:Imports").Get<KnowledgeImportOptions>() ?? new KnowledgeImportOptions());
     builder.Services.AddHttpClient("KnowledgeEmbedding");
     builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
         new OllamaKnowledgeEmbeddingService(

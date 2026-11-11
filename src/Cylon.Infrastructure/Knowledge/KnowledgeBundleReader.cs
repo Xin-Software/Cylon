@@ -101,6 +101,9 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
                 var metadata = yaml.Documents.Count == 0 ? new Dictionary<string, object?>()
                     : (Dictionary<string, object?>)ConvertNode(yaml.Documents[0].RootNode)!;
                 string? Scalar(string key) => metadata.GetValueOrDefault(key) as string;
+                if (metadata.TryGetValue("type", out var declaredType) && declaredType is not string
+                    || metadata.TryGetValue("lifecycle", out var declaredLifecycle) && declaredLifecycle is not string)
+                    return Invalid("The knowledge document type and lifecycle must be scalar strings.");
                 var lifecycle = Scalar("lifecycle") ?? "Stable";
                 if (!Enum.TryParse<KnowledgeDocumentLifecycle>(lifecycle, true, out var parsedLifecycle)
                     || !Enum.IsDefined(parsedLifecycle))
@@ -118,7 +121,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
                 };
                 if (!domainReference.IsSuccess)
                     return Invalid(domainReference.Error!.Message);
-                metadata["rawFrontmatter"] = frontmatter;
+                metadata.TryAdd("rawFrontmatter", frontmatter);
                 documents.Add(new(reference, kind.ToString(), item.Content, JsonSerializer.Serialize(metadata),
                     frontmatter, type, parsedLifecycle.ToString(),
                     Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),

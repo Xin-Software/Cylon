@@ -1,8 +1,10 @@
 using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Auditing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
+using Xin.Libs.Results;
 using static Cylon.Tests.Application.Knowledge.KnowledgeImportPreviewTests;
 
 namespace Cylon.Tests.Application.Knowledge;
@@ -188,6 +190,30 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents WHERE updated_at IS NULL"));
     }
 
+    [Fact]
+    public async Task Snapshot_IgnoresMetadataObjectOrderButDetectsContentChangesThatWereReverted()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path);
+        var first = Guid.NewGuid();
+        await Preview(provider, first, new KnowledgeBundleDocument("a.md", "---\ncustom: {a: 1, b: 2}\n---\n# A"));
+        await Apply(provider, first);
+        var pending = Guid.NewGuid();
+        await Preview(provider, pending, new KnowledgeBundleDocument("b.md", "# B"));
+        Execute(database.Path, """
+            UPDATE knowledge_documents SET metadata = json_object(
+                'rawFrontmatter', raw_frontmatter, 'custom', json('{"b":2,"a":1}'))
+            """);
+        Assert.Equal("applied", (await Apply(provider, pending)).Status);
+        var reverted = Guid.NewGuid();
+        await Preview(provider, reverted, new KnowledgeBundleDocument("c.md", "# C"));
+        Execute(database.Path, """
+            INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
+            VALUES ('updated', 'concept:a', 2, 'content', '2026-01-01')
+            """);
+        Assert.Equal("stale", (await Apply(provider, reverted)).Status);
+    }
+
     [Theory]
     [InlineData("from_ref", "concept:other")]
     [InlineData("to_ref", "concept:other")]
@@ -263,6 +289,36 @@ public sealed class KnowledgeImportApplyTests
         Assert.True(update.IsSuccess, update.Error?.ToString());
         var links = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(new("concept:page"));
         Assert.Equal("source:src/code.cs", Assert.Single(links.Value!.Items).ToReference);
+    }
+
+    [Fact]
+    public async Task Apply_RollsBackWhenTheExistingAuditBoundaryRejectsTheWrite()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = Provider(database.Path, configure: services =>
+            services.AddScoped<IAuditLog, RejectingAuditLog>());
+        var id = Guid.NewGuid();
+        await Preview(provider, id, new KnowledgeBundleDocument("a.md", "# A"));
+        using var scope = provider.CreateScope();
+        var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
+            .SendAsync<ApplyKnowledgeImportCommand, KnowledgeImportPreview>(new(id, Context()));
+        Assert.True(result.IsFailure);
+        Assert.Equal(0L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents"));
+        Assert.Equal(0L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_revisions"));
+        Assert.Equal(0L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_indexing_jobs"));
+        Assert.Equal("previewed", (await Read(provider, id)).Status);
+    }
+
+    private sealed class RejectingAuditLog : IAuditLog
+    {
+        public Task<Result<Unit>> AppendAsync(AuditEntry entry, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Error.System("Injected audit boundary failure.").ToFailureResult<Unit>());
+
+        public Task<IReadOnlyList<AuditEntry>> ReadAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AuditEntry>>([]);
+
+        public Task<IReadOnlyList<AuditEntry>> ReadAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AuditEntry>>([]);
     }
 
     internal static async Task<KnowledgeImportPreview> Apply(ServiceProvider provider, Guid id)

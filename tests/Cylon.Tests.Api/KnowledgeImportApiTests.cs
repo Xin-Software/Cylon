@@ -4,6 +4,7 @@ using System.Text.Json;
 using Cylon.Application.Knowledge;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 
 namespace Cylon.Tests.Api;
 
@@ -99,6 +100,81 @@ public sealed class KnowledgeImportApiTests
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         using var invalidApply = await Send(client, $"/api/knowledge/imports/{otherId:D}/apply", "{\"confirm\":true}");
         Assert.Equal(HttpStatusCode.BadRequest, invalidApply.StatusCode);
+    }
+
+    [Fact]
+    public async Task BodyLimit_AcceptsExactConfiguredBytesAndRejectsChunkedExcessAndInvalidUtf8()
+    {
+        using var factory = new ApiFactory();
+        using var configured = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton(new KnowledgeImportOptions { MaxRequestBytes = 250 })));
+        using var client = configured.CreateClient();
+        var body = Submission(Guid.NewGuid(), "# A").PadRight(250);
+        using var boundary = await Send(client, "/api/knowledge/imports", body);
+        Assert.Equal(HttpStatusCode.Created, boundary.StatusCode);
+        using var overflow = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/imports")
+        {
+            Content = new UnknownLengthContent(Encoding.UTF8.GetBytes(body + " "))
+        };
+        overflow.Headers.Add("X-Cylon-Client", "agent");
+        using var excessive = await client.SendAsync(overflow);
+        Assert.Equal(HttpStatusCode.BadRequest, excessive.StatusCode);
+        using var invalid = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/imports")
+        {
+            Content = new UnknownLengthContent([0xff, 0xfe])
+        };
+        invalid.Headers.Add("X-Cylon-Client", "agent");
+        using var encoding = await client.SendAsync(invalid);
+        Assert.Equal(HttpStatusCode.BadRequest, encoding.StatusCode);
+        var surrogate = "{\"submissionId\":\"" + Guid.NewGuid()
+            + "\",\"bundleRoot\":\"knowledge\",\"documents\":[{\"path\":\"a.md\",\"content\":\"\\ud800\"}]}";
+        using var malformedString = await Send(client, "/api/knowledge/imports", surrogate);
+        Assert.Equal(HttpStatusCode.BadRequest, malformedString.StatusCode);
+    }
+
+    [Fact]
+    public async Task Configuration_BindsImportLimitsFromTheServerSettings()
+    {
+        using var factory = new ApiFactory();
+        using var configured = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Cylon:Knowledge:Imports:MaxDocumentBytes"] = "4",
+                ["Cylon:Knowledge:Imports:MaxContentBytes"] = "4",
+                ["Cylon:Knowledge:Imports:MaxPendingBytes"] = "4",
+                ["Cylon:Knowledge:Imports:PreviewLifetime"] = "00:02:00"
+            })));
+        using var client = configured.CreateClient();
+        using var accepted = await Send(client, "/api/knowledge/imports", Submission(Guid.NewGuid(), "1234"));
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        using var preview = await JsonDocument.ParseAsync(await accepted.Content.ReadAsStreamAsync());
+        Assert.Equal(TimeSpan.FromMinutes(2),
+            preview.RootElement.GetProperty("expiresAt").GetDateTimeOffset()
+            - preview.RootElement.GetProperty("createdAt").GetDateTimeOffset());
+        using var excessive = await Send(client, "/api/knowledge/imports", Submission(Guid.NewGuid(), "12345"));
+        Assert.Equal(HttpStatusCode.BadRequest, excessive.StatusCode);
+        using var capacity = await Send(client, "/api/knowledge/imports", Submission(Guid.NewGuid(), "1234"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, capacity.StatusCode);
+    }
+
+    private sealed class UnknownLengthContent : HttpContent
+    {
+        private readonly byte[] _bytes;
+
+        public UnknownLengthContent(byte[] bytes)
+        {
+            _bytes = bytes;
+            Headers.ContentType = new("application/json");
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(_bytes).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private static string Submission(Guid id, string markdown) =>

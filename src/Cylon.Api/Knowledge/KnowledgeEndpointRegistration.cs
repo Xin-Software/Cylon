@@ -3,6 +3,7 @@ using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 using Cylon.Api.WorkItems;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
@@ -27,19 +28,21 @@ internal static class KnowledgeEndpointRegistration
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict,
                 StatusCodes.Status429TooManyRequests, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
             .DescribeClientHeader();
-        group.MapGet("/imports/{submissionId}", (Delegate)(Func<HttpContext, string, Task<IResult>>)GetImportAsync)
+        group.MapGet("/imports/{submissionId}", (Delegate)(Func<HttpContext, Task<IResult>>)GetImportAsync)
             .WithName("GetKnowledgeImport")
             .WithSummary("Read a durable knowledge import preview")
             .WithDescription("Read previewed, applied, stale, or expired status after restarts. Content, metadata, kinds, lifecycle, aliases, and relationships invalidate pending previews; indexing-only changes do not. Cleanup removes captured content after expiry and retains compact outcomes indefinitely.")
             .Produces<KnowledgeImportPreview>()
+            .DescribeImportId()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status500InternalServerError);
         group.MapPost("/imports/{submissionId}/apply",
-                (Delegate)(Func<HttpContext, string, Task<IResult>>)ApplyImportAsync)
+                (Delegate)(Func<HttpContext, Task<IResult>>)ApplyImportAsync)
             .WithName("ApplyKnowledgeImport")
             .WithSummary("Apply a captured knowledge import atomically")
             .WithDescription("Send {} to apply the captured preview without reading files or calling embeddings. A committed retry returns its stored outcome. Document, revision, relationship, audit, change-feed, and indexing effects commit atomically. Conflicts and stale previews return 409; expired previews return 410. Submit a new submissionId after stale or expired status.")
             .Accepts<ApplyKnowledgeImportRequest>("application/json")
             .Produces<KnowledgeImportPreview>()
+            .DescribeImportId()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
                 StatusCodes.Status410Gone, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
             .DescribeClientHeader();
@@ -320,8 +323,9 @@ internal static class KnowledgeEndpointRegistration
             : KnowledgeApiProblems.FromError(context, result.Error);
     }
 
-    private static async Task<IResult> GetImportAsync(HttpContext context, string submissionId)
+    private static async Task<IResult> GetImportAsync(HttpContext context)
     {
+        var submissionId = context.Request.RouteValues["submissionId"]?.ToString();
         if (!Guid.TryParse(submissionId, out var id) || id == Guid.Empty)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A submission ID is required."));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
@@ -329,8 +333,9 @@ internal static class KnowledgeEndpointRegistration
         return result.IsSuccess ? TypedResults.Ok(result.Value) : KnowledgeApiProblems.FromError(context, result.Error);
     }
 
-    private static async Task<IResult> ApplyImportAsync(HttpContext context, string submissionId)
+    private static async Task<IResult> ApplyImportAsync(HttpContext context)
     {
+        var submissionId = context.Request.RouteValues["submissionId"]?.ToString();
         using var body = await ReadImportBodyAsync(context);
         if (!Guid.TryParse(submissionId, out var id) || id == Guid.Empty || body is null
             || body.RootElement.ValueKind != JsonValueKind.Object || body.RootElement.EnumerateObject().Any())
@@ -360,6 +365,19 @@ internal static class KnowledgeEndpointRegistration
                 Description = "Durable submission status URL. Identical retries return the same URL.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String }
             };
+            return Task.CompletedTask;
+        });
+
+    private static RouteHandlerBuilder DescribeImportId(this RouteHandlerBuilder builder) =>
+        builder.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Parameters ??= [];
+            operation.Parameters.Add(new OpenApiParameter
+            {
+                Name = "submissionId", In = ParameterLocation.Path, Required = true,
+                Description = "Client-generated submission identity retained across retries and API restarts.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid" }
+            });
             return Task.CompletedTask;
         });
 
@@ -503,6 +521,8 @@ internal static class KnowledgeEndpointRegistration
     private static async Task<JsonDocument?> ReadImportBodyAsync(HttpContext context)
     {
         var limit = context.RequestServices.GetRequiredService<KnowledgeImportOptions>().MaxRequestBytes;
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } sizeFeature)
+            sizeFeature.MaxRequestBodySize = limit;
         if (!context.Request.HasJsonContentType() || context.Request.ContentLength > limit)
             return null;
         try

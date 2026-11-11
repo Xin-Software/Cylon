@@ -150,4 +150,45 @@ public sealed class SubmittedBundleTests
             .Parse(new(Guid.NewGuid(), "knowledge", [new("page.md", content)]), new());
         Assert.True(result.IsFailure);
     }
+
+    [Fact]
+    public void Parse_AcceptsDefaultContentCountAndPathBoundariesAndRejectsAboveThem()
+    {
+        using var provider = new ServiceCollection().AddSqlitePersistence("unused.sqlite").BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IKnowledgeBundleReader>();
+        var options = new KnowledgeImportOptions();
+        Assert.Equal(16 * 1024 * 1024, options.MaxRequestBytes);
+        Assert.Equal(10 * 1024 * 1024, options.MaxContentBytes);
+        Assert.Equal(1024 * 1024, options.MaxDocumentBytes);
+        Assert.Equal(1000, options.MaxDocuments);
+        Assert.Equal(512, options.MaxPathBytes);
+        Assert.Equal(50 * 1024 * 1024, options.MaxPendingBytes);
+        Assert.Equal(TimeSpan.FromHours(24), options.PreviewLifetime);
+        var content = new string('a', options.MaxDocumentBytes);
+        var maximum = Enumerable.Range(0, 10).Select(index => new KnowledgeBundleDocument($"{index}.md", content)).ToArray();
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", maximum), options).IsSuccess);
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", [..maximum, new("extra.md", "a")]), options).IsFailure);
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", [new("big.md", content + "a")]), options).IsFailure);
+        var count = Enumerable.Range(0, 1000).Select(index => new KnowledgeBundleDocument($"{index}.md", "")).ToArray();
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", count), options).IsSuccess);
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", [..count, new("extra.md", "")]), options).IsFailure);
+        var path = new string('é', 254) + "a.md";
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", [new(path, "")]), options).IsSuccess);
+        Assert.True(reader.Parse(new(Guid.NewGuid(), "knowledge", [new("a" + path, "")]), options).IsFailure);
+    }
+
+    [Theory]
+    [InlineData("---\nvalue: &self {again: *self}\n---\n# Body")]
+    [InlineData("---\nlifecycle: [draft]\n---\n# Body")]
+    [InlineData("---\ntype: {nested: value}\n---\n# Body")]
+    [InlineData("[Escaped](folder/%2e%2e/%2e%2e/%2e%2e/file.md)")]
+    public void Parse_RejectsInvalidOrUnboundedMetadataAndReferences(string content)
+    {
+        using var provider = new ServiceCollection().AddSqlitePersistence("unused.sqlite").BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var result = scope.ServiceProvider.GetRequiredService<IKnowledgeBundleReader>()
+            .Parse(new(Guid.NewGuid(), "knowledge", [new("page.md", content)]), new());
+        Assert.True(result.IsFailure);
+    }
 }
