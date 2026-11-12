@@ -762,6 +762,8 @@
     {
         var previous = ViewState.Context;
         ViewState.ReadUrl(args.Location);
+        if (previous.SearchText != ViewState.Context.SearchText)
+            _searchCollapsedIds.Clear();
         ApplyViewContext();
         if (previous.View != ViewState.Context.View ||
             previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||

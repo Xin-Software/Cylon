@@ -10,6 +10,7 @@ using Cylon.Frontend.Api;
 using Cylon.Frontend.Pages;
 using Cylon.Frontend.WorkItems;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.Web.HtmlRendering;
 using Microsoft.Extensions.DependencyInjection;
@@ -288,6 +289,33 @@ public sealed class WorkItemsTests
         Assert.Contains("aria-expanded=\"true\"", expander);
         Assert.Contains("⌄", expander);
         Assert.Contains(match.Title, html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_UrlSearchChangeClearsCollapsedSearchExpandedAncestors()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Shared root");
+        var parent = Item(WorkItemStatus.Ready, title: "Shared parent", parentId: root.Id);
+        var alpha = Item(WorkItemStatus.Ready, title: "Alpha nested match", parentId: parent.Id);
+        var beta = Item(WorkItemStatus.Ready, title: "Beta nested match", parentId: parent.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, parent, alpha, beta])));
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeSearchAsync", "Alpha");
+        Assert.Contains(alpha.Title, html);
+
+        html = await board.InvokeAsync("ToggleTreeItem", root.Id, true);
+        Assert.DoesNotContain(alpha.Title, html);
+
+        html = await board.InvokeAsync(
+            "HandleLocationChanged",
+            null,
+            new LocationChangedEventArgs("http://localhost/work-items?search=Beta", false));
+
+        Assert.Equal("Beta", board.State.Context.SearchText);
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(html, root.Id));
+        Assert.Contains(beta.Title, html);
+        Assert.False(board.State.IsExpanded(root.Id));
     }
 
     [Fact]
