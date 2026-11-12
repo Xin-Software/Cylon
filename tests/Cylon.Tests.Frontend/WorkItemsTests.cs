@@ -25,7 +25,8 @@ public sealed class WorkItemsTests
     public async Task Board_RendersOnlyPopulatedSectionsInLifecycleOrder()
     {
         await using var board = new Board(_ => Task.FromResult(Response(
-            [Item(WorkItemStatus.Done), Item(WorkItemStatus.Backlog), Item(WorkItemStatus.Blocked)])));
+            [Item(WorkItemStatus.Done), Item(WorkItemStatus.Backlog), Item(WorkItemStatus.Blocked)])),
+            initialUri: "http://localhost/work-items?view=board");
         var html = await board.RenderAsync();
 
         Assert.DoesNotContain("No work items in this status.", html);
@@ -48,7 +49,8 @@ public sealed class WorkItemsTests
                 Item(WorkItemStatus.Backlog, null, "Unplanned backlog"),
                 Item(WorkItemStatus.Done, planId, "Planned done")
             ])),
-            _ => Task.FromResult(PlansResponse([Plan(planId, "Alpha plan")])));
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Alpha plan")])),
+            initialUri: "http://localhost/work-items?view=board");
 
         var html = await board.RenderAsync();
 
@@ -78,7 +80,8 @@ public sealed class WorkItemsTests
                 Item(WorkItemStatus.Done, firstPlan, "First done"),
                 Item(WorkItemStatus.Done, secondPlan, "Second done")
             ])),
-            _ => Task.FromResult(PlansResponse([Plan(firstPlan, "First"), Plan(secondPlan, "Second")])));
+            _ => Task.FromResult(PlansResponse([Plan(firstPlan, "First"), Plan(secondPlan, "Second")])),
+            initialUri: "http://localhost/work-items?view=board");
         var html = await board.RenderAsync();
 
         AssertSectionExpanded(html, SectionId(firstPlan, WorkItemStatus.Done), false);
@@ -232,6 +235,183 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Views_RenderDistinctHierarchyBoardAndFlatListPresentations()
+    {
+        var parent = Item(WorkItemStatus.Backlog, title: "Parent");
+        var child = Item(WorkItemStatus.Ready, title: "Child", parentId: parent.Id);
+        var items = new[] { parent, child };
+
+        await using var hierarchy = new Board(
+            _ => Task.FromResult(Response(items)),
+            initialUri: "http://localhost/work-items?status=ready");
+        var html = await hierarchy.RenderAsync();
+        Assert.Contains("class=\"work-items-hierarchy\"", html);
+        Assert.DoesNotContain("role=\"tree\"", html);
+        Assert.Contains("aria-label=\"Work item hierarchy\"", html);
+        Assert.Contains("data-depth=\"0\"", html);
+        Assert.Contains("data-depth=\"1\"", html);
+        Assert.Contains("data-context=\"true\"", html);
+        Assert.DoesNotContain("work-item-board-column", html);
+
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            initialUri: "http://localhost/work-items?view=board");
+        html = await board.RenderAsync();
+        Assert.Contains("class=\"work-item-board\"", html);
+        Assert.Contains("work-item-board-column", html);
+        Assert.Contains(">Backlog<", html);
+        Assert.Contains(">Ready<", html);
+        Assert.DoesNotContain("data-depth=", html);
+
+        await using var list = new Board(
+            _ => Task.FromResult(Response(items)),
+            initialUri: "http://localhost/work-items?view=list");
+        html = await list.RenderAsync();
+        Assert.Contains("class=\"work-items-flat-list\"", html);
+        Assert.Contains("work-item-list-row", html);
+        Assert.DoesNotContain("work-item-plan-heading", html);
+        Assert.DoesNotContain("work-item-section-toggle", html);
+    }
+
+    [Fact]
+    public async Task Toolbar_FilteredTotalsUseUnfilteredApiCountWhenResponseOmitsIt()
+    {
+        var items = new[]
+        {
+            Item(WorkItemStatus.Ready, title: "Ready item"),
+            Item(WorkItemStatus.Backlog, title: "Backlog item"),
+            Item(WorkItemStatus.Done, title: "Done item")
+        };
+        await using var board = new Board(request =>
+        {
+            var matches = request.RequestUri!.Query.Contains("status=ready", StringComparison.OrdinalIgnoreCase)
+                ? new[] { items[0] }
+                : items;
+            return Task.FromResult(Response(matches));
+        }, initialUri: "http://localhost/work-items?view=board");
+
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Ready);
+
+        Assert.Contains("1 MATCHING", html);
+        Assert.Contains("3 TOTAL", html);
+    }
+
+    [Fact]
+    public async Task Toolbar_CreateWorkItemPostsAndRefreshesTheCurrentView()
+    {
+        var existing = Item(WorkItemStatus.Ready, title: "Existing item");
+        var created = Item(WorkItemStatus.Backlog, title: "Created item");
+        var createdId = Guid.Empty;
+        var createRequests = 0;
+        await using var board = new Board(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                createRequests++;
+                createdId = created.Id;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = JsonContent.Create(new { id = createdId })
+                });
+            }
+
+            return Task.FromResult(Response(createRequests == 0 ? [existing] : [existing, created]));
+        });
+
+        var html = await board.RenderAsync();
+        Assert.Contains("New work item", html);
+
+        html = await board.InvokeAsync("OpenCreateDialog");
+        await board.InvokeAfterRenderAsync();
+        Assert.Contains("role=\"dialog\"", html);
+        Assert.Contains("aria-label=\"Create work item\"", html);
+        Assert.Contains("Title", html);
+        Assert.Contains("Description", html);
+        Assert.Contains("Kind", html);
+
+        board.SetPageField("_newTitle", "Created item");
+        board.SetPageField("_newDescription", "Created from the toolbar.");
+        board.SetPageField("_newKind", WorkItemKind.Design);
+        html = await board.InvokeAsync("CreateWorkItemAsync");
+
+        Assert.Equal(1, createRequests);
+        Assert.Equal(created.Id, createdId);
+        Assert.Contains("Created item", html);
+        Assert.Contains("Existing item", html);
+        Assert.DoesNotContain("aria-label=\"Create work item\"", html);
+    }
+
+    [Fact]
+    public async Task Toolbar_CreateWorkItemClearsFiltersThatWouldHideTheNewItem()
+    {
+        var existing = Item(WorkItemStatus.Done, title: "Existing item");
+        var created = Item(WorkItemStatus.Backlog, title: "Created item");
+        var createRequests = 0;
+        await using var board = new Board(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                createRequests++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = JsonContent.Create(new { id = created.Id })
+                });
+            }
+
+            var statusFiltered = request.RequestUri!.Query.Contains(
+                "status=done", StringComparison.OrdinalIgnoreCase);
+            return Task.FromResult(Response(statusFiltered ? [existing] : [existing, created]));
+        }, initialUri: $"http://localhost/work-items?view=list&status=done&kind=bug&plan={Guid.NewGuid():D}&search=existing");
+
+        await board.RenderAsync();
+        board.SetPageField("_newTitle", "Created item");
+        var html = await board.InvokeAsync("CreateWorkItemAsync");
+
+        Assert.Equal(1, createRequests);
+        Assert.Contains("Created item", html);
+        Assert.Null(board.State.Context.StatusFilter);
+        Assert.Null(board.State.Context.KindFilter);
+        Assert.Null(board.State.Context.PlanFilter);
+        Assert.Equal("", board.State.Context.SearchText);
+        Assert.DoesNotContain("status=", board.Navigation.Uri);
+        Assert.DoesNotContain("kind=", board.Navigation.Uri);
+        Assert.DoesNotContain("plan=", board.Navigation.Uri);
+        Assert.DoesNotContain("search=", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task Toolbar_CreateWorkItemShowsApiFailureAndKeepsTheDialogOpen()
+    {
+        await using var board = new Board(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        title = "The title is invalid.",
+                        code = "validation_failed",
+                        detail = "The title is required.",
+                        traceId = "test-trace"
+                    })
+                });
+            return Task.FromResult(Response([]));
+        });
+        await board.RenderAsync();
+        await board.InvokeAsync("OpenCreateDialog");
+        board.SetPageField("_newTitle", "Invalid title");
+
+        var html = await board.InvokeAsync("CreateWorkItemAsync");
+
+        Assert.Contains("The title is invalid.", html);
+        Assert.Contains("validation_failed", html);
+        Assert.Contains("The title is required.", html);
+        Assert.Contains("test-trace", html);
+        Assert.Contains("aria-label=\"Create work item\"", html);
+    }
+
+    [Fact]
     public async Task Toolbar_SearchWithNoMatchesShowsFilteredEmptyState()
     {
         await using var board = new Board(
@@ -271,7 +451,9 @@ public sealed class WorkItemsTests
     public async Task Sections_StartWithOnlyTerminalCardsCollapsedAndKeepNamedCountControls()
     {
         var items = Enum.GetValues<WorkItemStatus>().Select(status => Item(status)).ToArray();
-        await using var board = new Board(_ => Task.FromResult(Response(items)));
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            initialUri: "http://localhost/work-items?view=board");
         var html = await board.RenderAsync();
 
         foreach (var item in items)
@@ -296,7 +478,7 @@ public sealed class WorkItemsTests
             var matching = query.Contains("status=done", StringComparison.Ordinal) ? [items[1]]
                 : query.Contains("kind=design", StringComparison.Ordinal) ? Array.Empty<WorkItemReadModel>() : items;
             return Task.FromResult(Response(matching, items.Length));
-        });
+        }, initialUri: "http://localhost/work-items?view=board");
         await board.RenderAsync();
         var toggled = await board.InvokeAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
         AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
@@ -378,7 +560,7 @@ public sealed class WorkItemsTests
         var sessionStorage = new FakeSessionStorage();
         await using var firstPage = new Board(
             request => Task.FromResult(PageResponse(request, item)),
-            initialUri: $"http://localhost/work-items?view=list&status=done&search=term&item={item.Id:D}&keep=value",
+            initialUri: $"http://localhost/work-items?view=board&status=done&search=term&item={item.Id:D}&keep=value",
             sessionStorage: sessionStorage);
 
         await firstPage.RenderAsync();
@@ -397,7 +579,7 @@ public sealed class WorkItemsTests
         await remountedPage.InvokeAfterRenderAsync();
         var html = await remountedPage.CurrentHtmlAsync();
 
-        Assert.Equal("list", remountedPage.State.Context.View);
+        Assert.Equal("board", remountedPage.State.Context.View);
         Assert.Equal(WorkItemStatus.Done, remountedPage.State.Context.StatusFilter);
         Assert.Equal("term", remountedPage.State.Context.SearchText);
         Assert.Equal(item.Id, remountedPage.State.Context.SelectedItemId);
@@ -445,17 +627,21 @@ public sealed class WorkItemsTests
     private static string SectionId(Guid? planId, WorkItemStatus status) =>
         $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
 
-    private static WorkItemReadModel Item(WorkItemStatus status, Guid? planId = null, string? title = null) =>
-        new(Guid.NewGuid(), null, title ?? $"{status} work", "Description", 1, status, WorkItemKind.Implementation,
+    private static WorkItemReadModel Item(
+        WorkItemStatus status,
+        Guid? planId = null,
+        string? title = null,
+        Guid? parentId = null) =>
+        new(Guid.NewGuid(), parentId, title ?? $"{status} work", "Description", 1, status, WorkItemKind.Implementation,
             [], [], DateTimeOffset.UtcNow, null, null, 0, planId);
 
     private static PlanReadModel Plan(Guid id, string title) =>
         new(id, title, "", [], PlanStatus.Draft, 1, 1, null, null, null, DateTimeOffset.UtcNow, null);
 
-    private static HttpResponseMessage Response(WorkItemReadModel[] items, int? total = null) =>
+    private static HttpResponseMessage Response(WorkItemReadModel[] items, int? unfilteredTotal = null) =>
         new(HttpStatusCode.OK)
         {
-            Content = JsonContent.Create(new ApiPage<WorkItemReadModel>(1, 100, items.Length, 1, items, total ?? items.Length),
+            Content = JsonContent.Create(new ApiPage<WorkItemReadModel>(1, 100, items.Length, 1, items, unfilteredTotal),
                 options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
                 {
                     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -606,6 +792,10 @@ public sealed class WorkItemsTests
                 await _root.QuiescenceTask;
             });
 
+        public void SetPageField<T>(string name, T value) =>
+            typeof(WorkItems).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_activator.Page, value);
+
         public async ValueTask DisposeAsync()
         {
             await _renderer.DisposeAsync();
@@ -662,7 +852,7 @@ public sealed class WorkItemsTests
             object?[]? args)
         {
             if (identifier != "import" || args is not [string path] ||
-                path != "./js/workItemViewState.js")
+                path is not ("./js/workItemViewState.js" or "./js/workItemPanel.js"))
                 throw new JSException($"Unexpected JS call: {identifier}");
 
             return ValueTask.FromResult((TValue)(object)new FakeJavaScriptModule(storage));
@@ -683,6 +873,7 @@ public sealed class WorkItemsTests
             {
                 "loadExpandedState" => storage.Load(),
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
+                "open" or "close" => null,
                 _ => throw new JSException($"Unexpected module call: {identifier}")
             };
 

@@ -13,6 +13,36 @@ namespace Cylon.Tests.Frontend;
 public sealed class CylonApiClientTests
 {
     [Fact]
+    public async Task CreateWorkItem_SendsHumanAttributionAndReturnsCreatedId()
+    {
+        CapturedRequest? captured = null;
+        using var http = CreateHttpClient(request =>
+        {
+            captured = Capture(request);
+            return new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = new StringContent(
+                    """{"id":"11111111-1111-4111-8111-111111111111"}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+        var client = new CylonApiClient(http);
+
+        var id = await client.CreateWorkItemAsync("Build toolbar", "Add views", WorkItemKind.Implementation);
+
+        Assert.Equal(Guid.Parse("11111111-1111-4111-8111-111111111111"), id);
+        Assert.Equal(HttpMethod.Post, captured!.Method);
+        Assert.Equal("/api/work-items", captured.Path);
+        Assert.DoesNotContain("X-Cylon-Client", captured.Headers.Keys);
+        using var body = JsonDocument.Parse(captured.Body);
+        Assert.Equal("Build toolbar", body.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Add views", body.RootElement.GetProperty("description").GetString());
+        Assert.Equal("implementation", body.RootElement.GetProperty("kind").GetString());
+        Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
+    }
+
+    [Fact]
     public async Task ListWorkItems_UsesStringEnumsAndReturnsServerPaging()
     {
         CapturedRequest? captured = null;

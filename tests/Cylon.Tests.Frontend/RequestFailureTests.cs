@@ -7,6 +7,7 @@ using Cylon.Application.Contracts.Plans;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Components.Plans;
 using Cylon.Frontend.Pages;
+using Cylon.Frontend.WorkItems;
 
 namespace Cylon.Tests.Frontend;
 
@@ -178,6 +179,8 @@ public sealed class RequestFailureTests
     {
         object component = page == "work-items" ? new WorkItems() : new Plans();
         SetProperty(component, "Api", new CylonApiClient(http));
+        if (page == "work-items")
+            SetProperty(component, "ViewState", new WorkItemViewState());
         return page switch
         {
             "work-items" => (component, "LoadAsync", "_error", "_loading"),

@@ -207,6 +207,16 @@ public sealed class WorkItemViewStateTests
     }
 
     [Fact]
+    public void ReadUrl_MapsUnsupportedTableViewToHierarchy()
+    {
+        var state = new WorkItemViewState();
+
+        state.ReadUrl("https://localhost/work-items?view=table");
+
+        Assert.Equal("tree", state.Context.View);
+    }
+
+    [Fact]
     public void ExpandedState_CanBeSerializedAndRestoredAcrossPageInstances()
     {
         var original = new WorkItemViewState();

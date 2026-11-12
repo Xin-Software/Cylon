@@ -47,6 +47,25 @@ public sealed class CylonApiClient(HttpClient httpClient)
         return firstPage with { Items = items };
     }
 
+    public async Task<Guid> CreateWorkItemAsync(
+        string title,
+        string description,
+        WorkItemKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/work-items")
+        {
+            Content = JsonContent.Create(
+                new { title, description, kind, attribution = HumanAttribution },
+                options: JsonOptions)
+        };
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<WorkItemIdResponse>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty create-work-item response.");
+        return result.Id;
+    }
+
     public Task<ApiPage<PlanReadModel>> ListPlansAsync(
         PlanStatus? status,
         int page,

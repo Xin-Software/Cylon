@@ -16,6 +16,9 @@ sources:
   - id: frontend-api
     resource: ../../src/Cylon.Frontend/Api/CylonApiClient.cs
     title: Typed API client
+  - id: create-work-item-api
+    resource: ../../src/Cylon.Api/WorkItems/CreateWorkItemEndpoint.cs
+    title: Create work item API
   - id: plan-contracts
     resource: ../../src/Cylon.Application.Contracts/Plans/PlanContracts.cs
     title: Plan read models
@@ -117,14 +120,22 @@ Items without a parent or with a missing parent are roots.
 Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
 The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
 The toolbar stores view, status, kind, plan, search, and selected-item state in the URL.
-The page filters status and kind through `/api/work-items`; search and plan filters apply to loaded items.
+Board and Flat List filter status and kind through `/api/work-items`.
+Search and plan filters apply to loaded items in every view.
+Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
 The typed client requests every API page for work items and plans before rendering.
+When the API omits an unfiltered count, filtered requests load the unfiltered count separately.
 Only the latest status or kind filter request can update results, errors, or loading state.
-Hierarchy, Board, and Flat List selections persist in the URL; the current lifecycle presentation remains visible for each choice.
-Totals show filtered matches and the full item count.
+Hierarchy renders parent-ordered rows with indentation and matching-ancestor context.
+Board groups plan columns into lifecycle sections.
+Flat List renders all matching items as independent rows.
+All view selections persist in the URL.
+Totals show filtered matches and the full unfiltered item count.
 The page distinguishes an empty workspace from filtered-empty results and retains loading, API error, and retry states.
+The compact create dialog posts a backlog work item with human caller attribution and reloads the current view.
+If active filters hide the new item, the page clears those filters and reloads so the item appears.
 The board resolves plan titles and groups items under their plans, with unplanned items under `No plan`.
-Each plan group contains lifecycle sections in the domain's status order.
+Each plan column contains lifecycle sections in the domain's status order.
 Only statuses with matching items render sections.
 Filtered-empty results show one page-level message while filters and totals remain visible.
 Plan data failures show an error instead of treating linked items as unplanned.

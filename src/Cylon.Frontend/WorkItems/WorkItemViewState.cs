@@ -5,7 +5,7 @@ namespace Cylon.Frontend.WorkItems;
 
 public sealed class WorkItemViewState
 {
-    private static readonly string[] SupportedViews = ["tree", "table", "board", "list"];
+    private static readonly string[] SupportedViews = ["tree", "board", "list"];
     private readonly HashSet<Guid> _expandedNodeIds = [];
     private readonly HashSet<string> _expandedSectionKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedSectionKeys = new(StringComparer.Ordinal);
@@ -73,18 +73,19 @@ public sealed class WorkItemViewState
     public void SetSelectedItem(Guid? itemId) =>
         Context = Context with { SelectedItemId = itemId };
 
-    public IReadOnlyList<WorkItemReadModel> FilterItems(IEnumerable<WorkItemReadModel> items)
+    public bool Matches(WorkItemReadModel item)
     {
         var search = Context.SearchText.Trim();
-        return items.Where(item =>
-                (Context.StatusFilter is null || item.Status == Context.StatusFilter) &&
-                (Context.KindFilter is null || item.Kind == Context.KindFilter) &&
-                (Context.PlanFilter is null || item.PlanId == Context.PlanFilter) &&
-                (search.Length == 0 ||
-                 item.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0))
-            .ToArray();
+        return (Context.StatusFilter is null || item.Status == Context.StatusFilter) &&
+               (Context.KindFilter is null || item.Kind == Context.KindFilter) &&
+               (Context.PlanFilter is null || item.PlanId == Context.PlanFilter) &&
+               (search.Length == 0 ||
+                item.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0);
     }
+
+    public IReadOnlyList<WorkItemReadModel> FilterItems(IEnumerable<WorkItemReadModel> items)
+        => items.Where(Matches).ToArray();
 
     public void ReadUrl(string url)
     {

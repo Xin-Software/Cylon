@@ -17,12 +17,18 @@
 <MudStack Spacing="3">
     <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="work-items-heading">
         <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">WORK ITEMS</MudText>
-        @if (!_loading && _error is null)
-        {
-            <MudText Typo="Typo.caption" Color="Color.Secondary">
-                @MatchingItemCount MATCHING · @(_unfilteredTotalCount ?? _totalCount) TOTAL
-            </MudText>
-        }
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            @if (!_loading && _error is null)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @MatchingItemCount MATCHING · @_totalCount TOTAL
+                </MudText>
+            }
+            <MudButton Color="Color.Primary"
+                       Variant="Variant.Filled"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="OpenCreateDialog">New work item</MudButton>
+        </MudStack>
     </MudStack>
 
     @if (_notice is not null)
@@ -132,36 +138,149 @@
 
     @if (!_loading && _error is null)
     {
-        <MudStack Spacing="3">
-            @foreach (var group in PlanGroups())
-            {
-                <MudStack @key="SectionId(group.PlanId, WorkItemStatus.Backlog)"
-                          Spacing="2"
-                          Class="work-item-plan-group">
-                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="work-item-plan-heading">@group.Title</MudText>
-                    <MudStack Spacing="3">
-                        @foreach (var status in Statuses)
-                        {
-                            var items = ItemsFor(group.Items, status);
-                            @if (items.Count > 0)
-                            {
-                                <WorkItemStatusSection @key="SectionId(group.PlanId, status)"
-                                                       SectionId="@SectionId(group.PlanId, status)"
-                                                       PlanTitle="@group.Title"
-                                                       Status="status"
-                                                       Items="items"
-                                                       Expanded="@IsSectionExpanded(group.PlanId, status)"
-                                                       OnToggle="@(() => ToggleSection(group.PlanId, status))"
-                                                       SelectedItemId="@_selectedItemId"
-                                                       OnItemSelected="ToggleDetails" />
-                            }
-                        }
-                    </MudStack>
-                </MudStack>
-            }
-        </MudStack>
+        @switch (ViewState.Context.View)
+        {
+            case "board":
+                <div class="work-item-board" aria-label="Work items grouped by plan">
+                    @foreach (var group in PlanGroups())
+                    {
+                        <section @key="group.PlanId"
+                                 class="work-item-board-column"
+                                 aria-labelledby="@PlanHeadingId(group.PlanId)">
+                            <h2 id="@PlanHeadingId(group.PlanId)" class="work-item-board-heading work-item-plan-heading page-heading">
+                                @group.Title
+                            </h2>
+                            <MudStack Spacing="2">
+                                @foreach (var status in Statuses)
+                                {
+                                    var statusItems = ItemsFor(group.Items, status);
+                                    @if (statusItems.Count > 0)
+                                    {
+                                        <WorkItemStatusSection @key="SectionId(group.PlanId, status)"
+                                                               SectionId="@SectionId(group.PlanId, status)"
+                                                               PlanTitle="@group.Title"
+                                                               Status="status"
+                                                               Items="statusItems"
+                                                               Expanded="@IsSectionExpanded(group.PlanId, status)"
+                                                               OnToggle="@(() => ToggleSection(group.PlanId, status))"
+                                                               SelectedItemId="@_selectedItemId"
+                                                               OnItemSelected="ToggleDetails" />
+                                    }
+                                }
+                            </MudStack>
+                        </section>
+                    }
+                </div>
+                break;
+            case "list":
+                <ul class="work-items-flat-list" aria-label="Flat list of work items">
+                    @foreach (var item in MatchingItems())
+                    {
+                        <li @key="item.Id" class="work-item-list-row">
+                            <button type="button"
+                                    class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
+                                    @onclick="@(() => ToggleDetails(item))"
+                                    aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
+                                    aria-haspopup="dialog"
+                                    aria-label="@($"Show details for {item.Title}")">
+                                <span class="work-item-card-title">@item.Title</span>
+                                <span class="work-item-list-meta">
+                                    <span>@StatusLabel(item.Status)</span>
+                                    <span>@item.Kind</span>
+                                    <span>@PlanTitle(item)</span>
+                                </span>
+                            </button>
+                        </li>
+                    }
+                </ul>
+                break;
+            default:
+                <section class="work-items-hierarchy" aria-label="Work item hierarchy">
+                    @foreach (var entry in HierarchyEntries())
+                    {
+                        var item = entry.Item;
+                        <button @key="item.Id"
+                                type="button"
+                                class="@($"work-item-card work-item-hierarchy-row{(IsSelected(item) ? " work-item-card-selected" : "")}")"
+                                style="@($"margin-inline-start:{entry.Depth * 1.5}rem")"
+                                data-depth="@entry.Depth"
+                                data-context="@((!entry.IsDirectMatch).ToString().ToLowerInvariant())"
+                                aria-haspopup="dialog"
+                                aria-label="@($"Show details for {item.Title}")"
+                                @onclick="@(() => ToggleDetails(item))">
+                            <span class="work-item-card-title">@item.Title</span>
+                            <span class="work-item-list-meta">
+                                <span>@StatusLabel(item.Status)</span>
+                                <span>@item.Kind</span>
+                                <span>@PlanTitle(item)</span>
+                            </span>
+                        </button>
+                    }
+                </section>
+                break;
+        }
     }
 </MudStack>
+
+@if (_createDialogOpen)
+{
+    <dialog @ref="_createDialog"
+            class="work-item-create-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create work item"
+            @onkeydown="HandleCreateDialogKeyDown"
+            @onclick="CloseCreateDialog">
+        <MudPaper Outlined="true"
+                  Elevation="8"
+                  Class="work-item-create-content"
+                  @onclick:stopPropagation="true">
+            <form @onsubmit="CreateWorkItemAsync" @onsubmit:preventDefault>
+                <MudStack Spacing="2">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">New work item</MudText>
+                    @if (_createError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" role="alert">
+                            @_createError
+                        </MudAlert>
+                    }
+                    <MudTextField T="string"
+                                  Label="Title"
+                                  Variant="Variant.Outlined"
+                                  Required="true"
+                                  AutoFocus="true"
+                                  Immediate="true"
+                                  @bind-Value="_newTitle" />
+                    <MudTextField T="string"
+                                  Label="Description"
+                                  Variant="Variant.Outlined"
+                                  Lines="3"
+                                  Immediate="true"
+                                  @bind-Value="_newDescription" />
+                    <MudSelect T="WorkItemKind"
+                               Label="Kind"
+                               Variant="Variant.Outlined"
+                               Value="@_newKind"
+                               ValueChanged="kind => _newKind = kind">
+                        @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                        {
+                            <MudSelectItem Value="@kind">@kind</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="1">
+                        <MudButton ButtonType="ButtonType.Button"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@_creating"
+                                   OnClick="CloseCreateDialog">Cancel</MudButton>
+                        <MudButton ButtonType="ButtonType.Submit"
+                                   Color="Color.Primary"
+                                   Disabled="@_creating">Create work item</MudButton>
+                    </MudStack>
+                </MudStack>
+            </form>
+        </MudPaper>
+    </dialog>
+}
 
 @if (_selectedWorkItem is { } selected)
 {
@@ -189,10 +308,18 @@
     private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
     private IJSObjectReference? _viewStateModule;
+    private IJSObjectReference? _createDialogModule;
+    private ElementReference _createDialog;
     private int _totalCount;
-    private int? _unfilteredTotalCount;
     private bool _loading = true;
+    private bool _createDialogOpen;
+    private bool _createDialogShown;
+    private bool _creating;
+    private string _newTitle = "";
+    private string _newDescription = "";
+    private WorkItemKind _newKind = WorkItemKind.Implementation;
     private string? _error;
+    private string? _createError;
     private string? _notice;
 
     protected override Task OnInitializedAsync()
@@ -206,28 +333,38 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
-            return;
+        if (firstRender)
+        {
+            try
+            {
+                _viewStateModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/workItemViewState.js");
+                if (_viewStateModule is null)
+                    throw new InvalidOperationException("The browser session module did not load.");
+                var serializedState = await _viewStateModule.InvokeAsync<string?>("loadExpandedState");
+                ViewState.RestoreExpandedState(serializedState);
+                StateHasChanged();
+            }
+            catch (JSException exception)
+            {
+                _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+                StateHasChanged();
+            }
+            catch (InvalidOperationException exception)
+            {
+                _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+                StateHasChanged();
+            }
+        }
 
-        try
+        if (_createDialogOpen && !_createDialogShown)
         {
-            _viewStateModule = await JS.InvokeAsync<IJSObjectReference>(
-                "import", "./js/workItemViewState.js");
-            if (_viewStateModule is null)
-                throw new InvalidOperationException("The browser session module did not load.");
-            var serializedState = await _viewStateModule.InvokeAsync<string?>("loadExpandedState");
-            ViewState.RestoreExpandedState(serializedState);
-            StateHasChanged();
-        }
-        catch (JSException exception)
-        {
-            _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
-            StateHasChanged();
-        }
-        catch (InvalidOperationException exception)
-        {
-            _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
-            StateHasChanged();
+            _createDialogModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/workItemPanel.js");
+            if (_createDialogModule is null)
+                throw new InvalidOperationException("The work item dialog module did not load.");
+            await _createDialogModule.InvokeVoidAsync("open", _createDialog);
+            _createDialogShown = true;
         }
     }
 
@@ -238,7 +375,12 @@
         _error = null;
         try
         {
-            var result = await Api.ListAllWorkItemsAsync(_statusFilter, _kindFilter);
+            var requestStatus = ViewState.Context.View == "tree" ? null : _statusFilter;
+            var requestKind = ViewState.Context.View == "tree" ? null : _kindFilter;
+            var result = await Api.ListAllWorkItemsAsync(requestStatus, requestKind);
+            var totalCount = result.UnfilteredTotalCount;
+            if (totalCount is null && (requestStatus is not null || requestKind is not null))
+                totalCount = (await Api.ListAllWorkItemsAsync(null, null)).TotalCount;
             var plans = await Api.ListAllPlansAsync();
             var planTitles = plans.Items.ToDictionary(plan => plan.Id, plan => plan.Title);
             if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
@@ -261,8 +403,7 @@
             {
                 _items = result.Items;
                 _planTitles = planTitles;
-                _totalCount = result.UnfilteredTotalCount ?? result.TotalCount;
-                _unfilteredTotalCount = result.UnfilteredTotalCount;
+                _totalCount = totalCount ?? result.TotalCount;
                 _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
                 if (selectionWasRemoved)
                 {
@@ -332,14 +473,93 @@
         return Task.CompletedTask;
     }
 
-    private void ChangeView(string view)
+    private async Task ChangeView(string view)
     {
+        var reload = (ViewState.Context.View == "tree") != (view == "tree");
         ViewState.SetView(view);
         UpdateUrl();
+        if (reload)
+            await LoadAsync();
     }
 
     private Variant ViewVariant(string view) =>
         ViewState.Context.View == view ? Variant.Filled : Variant.Outlined;
+
+    private void OpenCreateDialog()
+    {
+        _newTitle = "";
+        _newDescription = "";
+        _newKind = WorkItemKind.Implementation;
+        _createError = null;
+        _createDialogOpen = true;
+    }
+
+    private async Task CloseCreateDialog()
+    {
+        if (_createDialogShown && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("close", _createDialog);
+        _createDialogOpen = false;
+        _createDialogShown = false;
+        _createError = null;
+    }
+
+    private async Task HandleCreateDialogKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && !_creating)
+            await CloseCreateDialog();
+    }
+
+    private async Task CreateWorkItemAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _createError = "Enter a title for the work item.";
+            return;
+        }
+
+        _creating = true;
+        _createError = null;
+        try
+        {
+            var createdId = await Api.CreateWorkItemAsync(_newTitle.Trim(), _newDescription.Trim(), _newKind);
+            await CloseCreateDialog();
+            await LoadAsync();
+            var createdItem = _items.FirstOrDefault(item => item.Id == createdId);
+            if (_error is null && (createdItem is null || !ViewState.Matches(createdItem)))
+            {
+                ViewState.SetFilters(null, null);
+                ViewState.SetPlanFilter(null);
+                ViewState.SetSearchText("");
+                ApplyViewContext();
+                UpdateUrl();
+                await LoadAsync();
+            }
+        }
+        catch (CylonApiException exception)
+        {
+            _createError = FormatError(exception);
+        }
+        catch (JsonException)
+        {
+            _createError = "The API returned an invalid create-work-item response. Please retry.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            _createError = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            _createError = "The API could not be reached. Check the local server and retry.";
+        }
+        catch (OperationCanceledException)
+        {
+            _createError = "The API request timed out. Please retry.";
+        }
+        finally
+        {
+            _creating = false;
+        }
+    }
 
     private void ToggleDetails(WorkItemReadModel item)
     {
@@ -427,7 +647,8 @@
         var previous = ViewState.Context;
         ViewState.ReadUrl(args.Location);
         ApplyViewContext();
-        if (previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||
+        if (previous.View != ViewState.Context.View ||
+            previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||
             previous.SelectedItemId != _selectedItemId)
         {
             _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId);
@@ -444,6 +665,21 @@
     }
 
     private int MatchingItemCount => ViewState.FilterItems(_items).Count;
+
+    private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
+
+    private IReadOnlyList<WorkItemTreeFilterEntry> HierarchyEntries() =>
+    WorkItemTree.Build(_items).ProjectFilter(ViewState.Matches);
+
+    private bool IsSelected(WorkItemReadModel item) => _selectedItemId == item.Id;
+
+    private string PlanTitle(WorkItemReadModel item) =>
+    item.PlanId is { } planId && _planTitles.TryGetValue(planId, out var title)
+        ? title
+        : "No plan";
+
+    private string PlanHeadingId(Guid? planId) =>
+    $"work-item-plan-{planId?.ToString("N") ?? "unplanned"}";
 
     private IReadOnlyList<WorkItemReadModel> ItemsFor(
     IReadOnlyList<WorkItemReadModel> items,
@@ -484,6 +720,10 @@
     {
         Navigation.LocationChanged -= HandleLocationChanged;
         ViewState.ExpandedStateChanged -= PersistExpandedState;
+        if (_createDialogShown && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("close", _createDialog);
+        if (_createDialogModule is not null)
+            await _createDialogModule.DisposeAsync();
         if (_viewStateModule is not null)
         {
             await _viewStateModule.DisposeAsync();
