@@ -51,6 +51,16 @@ The [local testing guide](../../docs/agent-skills.md) explains adoption and isol
 
 Handoffs include the agreed plan ID and revision, work-item IDs, criteria, and dependency IDs.
 They name the execution owner, current execution ID, independent reviewer, and expected final stored state.
+For fresh work, the coordinator starts an execution, reads the item and execution history, and confirms the `inProgress` status.
+The coordinator confirms `currentExecutionId` matches the history ID before dispatch.
+The coordinator passes the assigned delegate and the execution ID in the handoff.
+For existing `inProgress` work, the coordinator reads the item and execution history.
+The coordinator verifies the assigned owner and confirms `currentExecutionId` matches the history ID.
+The coordinator passes the owner and the ID to the delegate.
+Nobody starts a duplicate execution for an existing `inProgress` item.
+The delegate verifies the matching stored execution ID before editing.
+The delegate owns execution completion.
+A fresh independent reviewer owns the review.
 Use [cylon-work-management](../../.agents/skills/cylon-work-management/SKILL.md) for execution and review.
 Preserve each known runtime provider or model value.
 Send the literal `unknown` separately for each unavailable field.
@@ -59,6 +69,7 @@ Unknown metadata does not block tracking or implementation.
 Verify the agreed plan revision, stored `inProgress` status, and matching `currentExecutionId` before implementation.
 Verify the assigned owner and current execution ID before resuming existing work.
 Apply the same execution and metadata requirements before implementing recovery work.
+The coordinator starts each fresh retry or recovery execution before dispatch.
 Every completion moves the item to `awaitingReview`, not `done`.
 Record a review before reporting the item complete.
 A successful execution reaches `done` only after all criteria pass and child branches close.

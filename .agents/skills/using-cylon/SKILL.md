@@ -47,6 +47,15 @@ It distinguishes audited writes from query-only POST requests.
 An assigned handoff names the agreed plan ID and revision.
 It lists each work-item ID, criterion ID and description, and dependency ID.
 It names the execution owner, current execution ID, independent reviewer, and expected final stored status.
+For fresh work, the delegating coordinator starts an execution before dispatch.
+The coordinator reads the item and execution history, confirms the `InProgress` status, and matches `currentExecutionId` to the history ID.
+The coordinator includes the assigned delegate and the returned execution ID in the handoff.
+For an existing `InProgress` item, the coordinator reads the item and execution history.
+The coordinator verifies the owner from the existing assignment and confirms `currentExecutionId` matches the history ID.
+The coordinator passes the owner and ID to the delegate.
+Nobody starts a duplicate execution for an existing `InProgress` item.
+The delegate owns the implementation and completion of the assigned execution.
+A fresh independent reviewer owns the review.
 Read the plan, item, and execution history before implementation.
 Confirm the plan remains agreed at the supplied revision.
 Confirm the item is `inProgress` and `currentExecutionId` matches the handoff.
@@ -55,6 +64,7 @@ Do not begin implementation until these stored checks pass.
 Resume only when the handoff still assigns the current execution to you.
 Stop and report any owner, item, or execution mismatch.
 Do not start another execution to replace an existing current execution.
+Use the same coordinator-start and delegate-check order for retries and recovery work.
 Caller attribution and labels do not prove process identity or review independence.
 Use [cylon-work-management](../cylon-work-management/SKILL.md) for execution, completion, review, and recovery.
 

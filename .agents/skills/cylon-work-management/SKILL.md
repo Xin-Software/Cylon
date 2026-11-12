@@ -26,6 +26,14 @@ Check the current OpenAPI contract before requests.
 An assigned handoff names the agreed plan ID and revision.
 It lists each work-item ID, criterion ID and description, and dependency ID.
 It names the execution owner, current execution ID, independent reviewer, and expected final stored status.
+For fresh work, the delegating coordinator starts an execution before dispatch.
+The coordinator reads the item and execution history before sending the handoff.
+The coordinator confirms the `InProgress` status and verifies `currentExecutionId` matches the open history ID.
+The coordinator includes the assigned delegate and the execution ID in the handoff.
+For an existing `InProgress` item, the coordinator reads the item and execution history.
+The coordinator verifies the owner from the existing assignment and confirms `currentExecutionId` matches the history ID.
+The coordinator passes the owner and ID to the delegate.
+Nobody starts a duplicate execution for an existing `InProgress` item.
 Read the plan and confirm its status is agreed at the supplied revision.
 Read the work item and execution history before implementation.
 Confirm the item status is `inProgress` and `currentExecutionId` matches the handoff.
@@ -35,6 +43,8 @@ Resume only when the handoff still assigns the current execution to you.
 Stop and report any owner, item, or execution mismatch.
 Do not start another execution to replace an existing current execution.
 The handoff names an owner, but API attribution does not prove process identity.
+The delegate owns the implementation and completion of the assigned execution.
+A fresh independent reviewer owns the review.
 
 ## Current work, execution, and review routes
 
@@ -169,7 +179,7 @@ Completion attribution is separate from start attribution.
 Every completion outcome moves the item to `AwaitingReview`.
 Read the item and execution history after completion.
 Confirm the item is `AwaitingReview` and history stores the outcome, summary, and completion attribution.
-The execution owner completes the attempt but does not replace the required independent review.
+The delegate completes the assigned execution but does not replace the required independent review.
 
 Review a successful execution with exactly one result per current criterion:
 
@@ -202,7 +212,8 @@ That request also requires `cause`, `recommendation`, `recoveryReason`, `resolut
 `cancel` moves the item to `Cancelled`.
 Decomposition moves the parent to `Ready` and adds the new children as prerequisites.
 Check the item and review history after recovery.
-Start recovery work only after its assigned execution is stored and verified.
+The coordinator starts each fresh retry or recovery execution before dispatch.
+The delegate verifies the assigned execution ID and stored state before editing retry or recovery work.
 Review attribution is separate from start and completion attribution.
 
 There is no direct done-status route.
