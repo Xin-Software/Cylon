@@ -77,6 +77,28 @@ public sealed class WorkItemTree
             .ToArray();
     }
 
+    public WorkItemProgressSummary SummarizeProgress(Guid itemId)
+    {
+        var descendants = TraverseFrom(itemId)
+            .Where(entry => entry.Depth > 0)
+            .ToArray();
+
+        return new WorkItemProgressSummary(
+            Summarize(descendants.Where(entry => entry.Depth == 1)),
+            Summarize(descendants));
+    }
+
+    private static WorkItemProgress Summarize(IEnumerable<WorkItemTreeEntry> entries)
+    {
+        var eligibleItems = entries
+            .Where(entry => entry.Item.Status != WorkItemStatus.Cancelled)
+            .ToArray();
+
+        return new WorkItemProgress(
+            eligibleItems.Length,
+            eligibleItems.Count(entry => entry.Item.Status == WorkItemStatus.Done));
+    }
+
     private IReadOnlyList<WorkItemTreeEntry> Traverse(IEnumerable<WorkItemReadModel> startingItems)
     {
         var pending = startingItems
@@ -108,3 +130,15 @@ public sealed class WorkItemTree
 public sealed record WorkItemTreeEntry(WorkItemReadModel Item, int Depth);
 
 public sealed record WorkItemTreeFilterEntry(WorkItemReadModel Item, int Depth, bool IsDirectMatch);
+
+public sealed record WorkItemProgressSummary(
+    WorkItemProgress DirectChildren,
+    WorkItemProgress Descendants);
+
+public sealed record WorkItemProgress(
+    int TotalCount,
+    int CompletedCount)
+{
+    public decimal CompletionPercentage =>
+        TotalCount == 0 ? 0 : (decimal)CompletedCount * 100 / TotalCount;
+}

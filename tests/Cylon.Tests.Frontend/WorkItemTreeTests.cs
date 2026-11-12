@@ -65,13 +65,78 @@ public sealed class WorkItemTreeTests
             projection.Select(entry => entry.IsDirectMatch));
     }
 
-    private static WorkItemReadModel Item(int id, int? parentId) => new(
+    [Fact]
+    public void SummarizeProgress_WithMixedStatuses_ExcludesCancelledChildrenAndDescendants()
+    {
+        var tree = WorkItemTree.Build([
+            Item(1, null),
+            Item(2, 1, WorkItemStatus.Done),
+            Item(3, 1, WorkItemStatus.Ready),
+            Item(4, 1, WorkItemStatus.Backlog),
+            Item(5, 1, WorkItemStatus.Cancelled),
+            Item(6, 3, WorkItemStatus.InProgress),
+            Item(7, 6, WorkItemStatus.Done),
+            Item(8, 4, WorkItemStatus.Cancelled)
+        ]);
+
+        var progress = tree.SummarizeProgress(Id(1));
+
+        Assert.Equal(3, progress.DirectChildren.TotalCount);
+        Assert.Equal(1, progress.DirectChildren.CompletedCount);
+        Assert.Equal(100m / 3, progress.DirectChildren.CompletionPercentage);
+        Assert.Equal(5, progress.Descendants.TotalCount);
+        Assert.Equal(2, progress.Descendants.CompletedCount);
+        Assert.Equal(40m, progress.Descendants.CompletionPercentage);
+    }
+
+    [Fact]
+    public void SummarizeProgress_WithOnlyCancelledDescendants_ReturnsZeroProgress()
+    {
+        var tree = WorkItemTree.Build([
+            Item(1, null),
+            Item(2, 1, WorkItemStatus.Cancelled),
+            Item(3, 2, WorkItemStatus.Cancelled)
+        ]);
+
+        var progress = tree.SummarizeProgress(Id(1));
+
+        Assert.Equal(0, progress.DirectChildren.TotalCount);
+        Assert.Equal(0, progress.DirectChildren.CompletedCount);
+        Assert.Equal(0m, progress.DirectChildren.CompletionPercentage);
+        Assert.Equal(0, progress.Descendants.TotalCount);
+        Assert.Equal(0, progress.Descendants.CompletedCount);
+        Assert.Equal(0m, progress.Descendants.CompletionPercentage);
+    }
+
+    [Fact]
+    public void SummarizeProgress_WithDoneParentAndBacklogChild_UsesChildStatusWithoutChangingParent()
+    {
+        var parent = Item(1, null, WorkItemStatus.Done);
+        var tree = WorkItemTree.Build([
+            parent,
+            Item(2, 1, WorkItemStatus.Backlog)
+        ]);
+
+        var progress = tree.SummarizeProgress(parent.Id);
+
+        Assert.Equal(WorkItemStatus.Done, parent.Status);
+        Assert.Equal(1, progress.DirectChildren.TotalCount);
+        Assert.Equal(0, progress.DirectChildren.CompletedCount);
+        Assert.Equal(0m, progress.DirectChildren.CompletionPercentage);
+        Assert.Equal(1, progress.Descendants.TotalCount);
+        Assert.Equal(0, progress.Descendants.CompletedCount);
+    }
+
+    private static WorkItemReadModel Item(
+        int id,
+        int? parentId,
+        WorkItemStatus status = WorkItemStatus.Backlog) => new(
         Id(id),
         parentId is { } parent ? Id(parent) : null,
         $"Item {id}",
         "",
         1,
-        WorkItemStatus.Backlog,
+        status,
         WorkItemKind.General,
         [],
         [],
