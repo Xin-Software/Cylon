@@ -25,6 +25,11 @@
         }
     </MudStack>
 
+    @if (_notice is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" role="status">@_notice</MudAlert>
+    }
+
     <MudGrid Spacing="2">
         <MudItem xs="12" sm="6" md="4">
             <MudSelect T="WorkItemStatus?"
@@ -140,6 +145,7 @@
     private int? _unfilteredTotalCount;
     private bool _loading = true;
     private string? _error;
+    private string? _notice;
 
     protected override Task OnInitializedAsync()
     {
@@ -160,16 +166,20 @@
             _viewStateModule = await JS.InvokeAsync<IJSObjectReference>(
                 "import", "./js/workItemViewState.js");
             if (_viewStateModule is null)
-                return;
+                throw new InvalidOperationException("The browser session module did not load.");
             var serializedState = await _viewStateModule.InvokeAsync<string?>("loadExpandedState");
             ViewState.RestoreExpandedState(serializedState);
             StateHasChanged();
         }
-        catch (JSException)
+        catch (JSException exception)
         {
+            _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+            StateHasChanged();
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
+            _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+            StateHasChanged();
         }
     }
 
@@ -297,17 +307,35 @@
             {
                 await _viewStateModule.InvokeVoidAsync(
                     "saveExpandedState", ViewState.SerializeExpandedState());
+                await InvokeAsync(() =>
+                {
+                    _notice = null;
+                    StateHasChanged();
+                });
             }
-            catch (JSException)
+            catch (JSException exception)
             {
+                await ShowStorageNoticeAsync("saved", exception.Message);
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException exception)
             {
+                await ShowStorageNoticeAsync("saved", exception.Message);
             }
+        }
+        else
+        {
+            await ShowStorageNoticeAsync("saved", "The browser session module did not load.");
         }
     }
 
     private void PersistExpandedState() => _ = SaveExpandedStateAsync();
+
+    private Task ShowStorageNoticeAsync(string operation, string detail) =>
+        InvokeAsync(() =>
+        {
+            _notice = $"Expansion state could not be {operation} to browser session storage. {detail}";
+            StateHasChanged();
+        });
 
     private void UpdateUrl()
     {

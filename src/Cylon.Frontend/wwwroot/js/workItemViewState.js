@@ -1,16 +1,9 @@
 const storageKey = "cylon.work-items.expanded";
 
 export function loadExpandedState() {
-    try {
-        return sessionStorage.getItem(storageKey);
-    } catch {
-        return null;
-    }
+    return sessionStorage.getItem(storageKey);
 }
 
 export function saveExpandedState(serializedState) {
-    try {
-        sessionStorage.setItem(storageKey, serializedState);
-    } catch {
-    }
+    sessionStorage.setItem(storageKey, serializedState);
 }

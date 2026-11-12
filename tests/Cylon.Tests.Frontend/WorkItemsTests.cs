@@ -281,6 +281,67 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain("item=", board.Navigation.Uri);
     }
 
+    [Fact]
+    public async Task PageRemount_RestoresUrlAndExpandedSectionsThroughSessionStorageInterop()
+    {
+        var item = Item(WorkItemStatus.Done, title: "Completed work");
+        var sessionStorage = new FakeSessionStorage();
+        await using var firstPage = new Board(
+            request => Task.FromResult(PageResponse(request, item)),
+            initialUri: $"http://localhost/work-items?view=list&status=done&search=term&item={item.Id:D}&keep=value",
+            sessionStorage: sessionStorage);
+
+        await firstPage.RenderAsync();
+        await firstPage.InvokeAfterRenderAsync();
+        await firstPage.InvokeActionAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
+        await firstPage.WaitForStorageAsync();
+
+        Assert.NotNull(sessionStorage.Value);
+
+        var reloadUri = firstPage.Navigation.Uri;
+        await using var remountedPage = new Board(
+            request => Task.FromResult(PageResponse(request, item)),
+            initialUri: reloadUri,
+            sessionStorage: sessionStorage);
+        await remountedPage.RenderAsync();
+        await remountedPage.InvokeAfterRenderAsync();
+        var html = await remountedPage.CurrentHtmlAsync();
+
+        Assert.Equal("list", remountedPage.State.Context.View);
+        Assert.Equal(WorkItemStatus.Done, remountedPage.State.Context.StatusFilter);
+        Assert.Equal("term", remountedPage.State.Context.SearchText);
+        Assert.Equal(item.Id, remountedPage.State.Context.SelectedItemId);
+        Assert.Equal(item.Id, remountedPage.SelectedItem?.Id);
+        AssertSectionExpanded(html, WorkItemStatus.Done, true);
+        Assert.Contains("keep=value", remountedPage.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task Page_ShowsNoticeWhenSessionStorageCannotBeReadOrWritten()
+    {
+        var item = Item(WorkItemStatus.Done);
+        var sessionStorage = new FakeSessionStorage { FailReads = true, FailWrites = true };
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, item)),
+            sessionStorage: sessionStorage);
+
+        await board.RenderAsync();
+        await board.InvokeAfterRenderAsync();
+        var html = await board.CurrentHtmlAsync();
+
+        Assert.Contains("Expansion state could not be loaded from browser session storage", html);
+
+        await board.InvokeActionAsync("ToggleDetails", item);
+        Assert.Contains($"item={item.Id:D}", board.Navigation.Uri);
+
+        await board.InvokeActionAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
+        await board.WaitForStorageAsync();
+        html = await board.CurrentHtmlAsync();
+
+        Assert.Contains("Expansion state could not be saved to browser session storage", html);
+        Assert.Null(sessionStorage.Value);
+    }
+
     private static void AssertSectionExpanded(string html, WorkItemStatus status, bool expanded)
         => AssertSectionExpanded(html, SectionId(null, status), expanded);
 
@@ -335,12 +396,27 @@ public sealed class WorkItemsTests
         return response;
     }
 
+    private static HttpResponseMessage PageResponse(HttpRequestMessage request, WorkItemReadModel item)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path == $"/api/work-items/{item.Id:D}")
+            return WorkItemResponse(item);
+        if (path.EndsWith("/executions", StringComparison.Ordinal) ||
+            path.EndsWith("/reviews", StringComparison.Ordinal))
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { items = Array.Empty<object>() })
+            };
+        return Response([item]);
+    }
+
     private sealed class Board : IAsyncDisposable
     {
         private readonly ServiceProvider _provider;
         private readonly HtmlRenderer _renderer;
         private readonly Activator _activator = new();
         private HtmlRootComponent _root;
+        private readonly FakeSessionStorage _sessionStorage;
         public WorkItemViewState State { get; }
         public TestNavigation Navigation { get; }
         public WorkItemReadModel? SelectedItem =>
@@ -352,16 +428,18 @@ public sealed class WorkItemsTests
         public Board(
             Func<HttpRequestMessage, Task<HttpResponseMessage>> send,
             Func<HttpRequestMessage, Task<HttpResponseMessage>>? planSend = null,
-            string initialUri = "http://localhost/")
+            string initialUri = "http://localhost/",
+            FakeSessionStorage? sessionStorage = null)
         {
             Send = send;
             PlanSend = planSend ?? (_ => Task.FromResult(PlansResponse([])));
+            _sessionStorage = sessionStorage ?? new FakeSessionStorage();
             State = new WorkItemViewState();
             Navigation = new TestNavigation(initialUri);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddMudServices();
-            services.AddSingleton<IJSRuntime, NoJavaScript>();
+            services.AddSingleton<IJSRuntime>(new FakeJavaScript(_sessionStorage));
             services.AddSingleton<NavigationManager>(Navigation);
             services.AddSingleton(State);
             services.AddSingleton<IComponentActivator>(_activator);
@@ -414,6 +492,30 @@ public sealed class WorkItemsTests
                     await task;
             });
 
+        public Task InvokeAfterRenderAsync() =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var result = typeof(WorkItems).GetMethod(
+                    "OnAfterRenderAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(_activator.Page, [true]);
+                await (Task)result!;
+                await _root.QuiescenceTask;
+            });
+
+        public Task<string> CurrentHtmlAsync() =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
+        public Task WaitForStorageAsync() =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Yield();
+                await _root.QuiescenceTask;
+            });
+
         public async ValueTask DisposeAsync()
         {
             await _renderer.DisposeAsync();
@@ -438,10 +540,72 @@ public sealed class WorkItemsTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
     }
 
-    private sealed class NoJavaScript : IJSRuntime
+    private sealed class FakeSessionStorage
     {
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => default;
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => default;
+        public string? Value { get; set; }
+        public bool FailReads { get; set; }
+        public bool FailWrites { get; set; }
+
+        public string? Load()
+        {
+            if (FailReads)
+                throw new JSException("sessionStorage read failed");
+            return Value;
+        }
+
+        public void Save(string value)
+        {
+            if (FailWrites)
+                throw new JSException("sessionStorage write failed");
+            Value = value;
+        }
+    }
+
+    private sealed class FakeJavaScript(FakeSessionStorage storage) : IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+            InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(
+            string identifier,
+            CancellationToken cancellationToken,
+            object?[]? args)
+        {
+            if (identifier != "import" || args is not [string path] ||
+                path != "./js/workItemViewState.js")
+                throw new JSException($"Unexpected JS call: {identifier}");
+
+            return ValueTask.FromResult((TValue)(object)new FakeJavaScriptModule(storage));
+        }
+    }
+
+    private sealed class FakeJavaScriptModule(FakeSessionStorage storage) : IJSObjectReference
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+            InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(
+            string identifier,
+            CancellationToken cancellationToken,
+            object?[]? args)
+        {
+            object? result = identifier switch
+            {
+                "loadExpandedState" => storage.Load(),
+                "saveExpandedState" when args is [string serialized] => Save(serialized),
+                _ => throw new JSException($"Unexpected module call: {identifier}")
+            };
+
+            return ValueTask.FromResult(result is null ? default! : (TValue)result);
+        }
+
+        private object? Save(string value)
+        {
+            storage.Save(value);
+            return null;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class TestNavigation : NavigationManager
