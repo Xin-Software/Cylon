@@ -4,7 +4,13 @@
 @using Cylon.Application.Contracts.WorkItems
 @using Cylon.Frontend.Api
 @using Cylon.Frontend.Components.WorkItems
+@using Cylon.Frontend.WorkItems
+@using Microsoft.JSInterop
 @inject CylonApiClient Api
+@inject WorkItemViewState ViewState
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <PageTitle>Work Items | Cylon</PageTitle>
 
@@ -104,7 +110,7 @@
     }
 </MudStack>
 
-@if (_items.FirstOrDefault(item => item.Id == _selectedItemId) is { } selected)
+@if (_selectedWorkItem is { } selected)
 {
     <WorkItemPanel @key="selected.Id" Item="selected" OnClose="CloseDetails" OnChanged="LoadAsync" />
 }
@@ -123,18 +129,49 @@
     ];
 
     private readonly LatestRequest _loads = new();
-    private readonly Dictionary<(Guid? PlanId, WorkItemStatus Status), bool> _sectionExpanded = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
+    private WorkItemReadModel? _selectedWorkItem;
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
+    private IJSObjectReference? _viewStateModule;
     private int _totalCount;
     private int? _unfilteredTotalCount;
     private bool _loading = true;
     private string? _error;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += HandleLocationChanged;
+        ViewState.ExpandedStateChanged += PersistExpandedState;
+        ViewState.ReadUrl(Navigation.Uri);
+        ApplyViewContext();
+        return LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        try
+        {
+            _viewStateModule = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/workItemViewState.js");
+            if (_viewStateModule is null)
+                return;
+            var serializedState = await _viewStateModule.InvokeAsync<string?>("loadExpandedState");
+            ViewState.RestoreExpandedState(serializedState);
+            StateHasChanged();
+        }
+        catch (JSException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
 
     private async Task LoadAsync()
     {
@@ -149,15 +186,34 @@
             if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
                 throw new InvalidOperationException(
                     "The API did not return plan details for every linked work item. Please retry.");
-            _loads.TryApply(request, () =>
+            var selectedItem = result.Items.FirstOrDefault(item => item.Id == _selectedItemId);
+            var selectionWasRemoved = false;
+            if (selectedItem is null && _selectedItemId is { } selectedId)
+            {
+                try
+                {
+                    selectedItem = (await Api.GetWorkItemAsync(selectedId)).Value;
+                }
+                catch (CylonApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    selectionWasRemoved = true;
+                }
+            }
+            var applied = _loads.TryApply(request, () =>
             {
                 _items = result.Items;
                 _planTitles = planTitles;
                 _totalCount = result.TotalCount;
                 _unfilteredTotalCount = result.UnfilteredTotalCount;
-                if (_selectedItemId is not null && !_items.Any(item => item.Id == _selectedItemId))
+                _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
+                if (selectionWasRemoved)
+                {
                     _selectedItemId = null;
+                    ViewState.SetSelectedItem(null);
+                }
             });
+            if (applied && selectionWasRemoved)
+                UpdateUrl();
         }
         catch (CylonApiException exception)
         {
@@ -191,32 +247,102 @@
     private async Task ChangeStatusAsync(WorkItemStatus? status)
     {
         _statusFilter = status;
-        _selectedItemId = null;
+        ViewState.SetFilters(_statusFilter, _kindFilter);
+        UpdateUrl();
         await LoadAsync();
     }
 
     private async Task ChangeKindAsync(WorkItemKind? kind)
     {
         _kindFilter = kind;
-        _selectedItemId = null;
+        ViewState.SetFilters(_statusFilter, _kindFilter);
+        UpdateUrl();
         await LoadAsync();
     }
 
-    private void ToggleDetails(WorkItemReadModel item) =>
-        _selectedItemId = _selectedItemId == item.Id ? null : item.Id;
-
-    private void CloseDetails() => _selectedItemId = null;
-
-    private void ToggleSection(Guid? planId, WorkItemStatus status)
+    private void ToggleDetails(WorkItemReadModel item)
     {
-        var key = (planId, status);
-        _sectionExpanded[key] = !IsSectionExpanded(planId, status);
+        _selectedWorkItem = _selectedItemId == item.Id ? null : item;
+        _selectedItemId = _selectedWorkItem?.Id;
+        ViewState.SetSelectedItem(_selectedItemId);
+        UpdateUrl();
+    }
+
+    private Task CloseDetails()
+    {
+        _selectedWorkItem = null;
+        _selectedItemId = null;
+        ViewState.SetSelectedItem(null);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private Task ToggleSection(Guid? planId, WorkItemStatus status)
+    {
+        var key = SectionId(planId, status);
+        ViewState.SetSectionExpanded(key, !IsSectionExpanded(planId, status));
+        return Task.CompletedTask;
     }
 
     private bool IsSectionExpanded(Guid? planId, WorkItemStatus status) =>
-        _sectionExpanded.TryGetValue((planId, status), out var expanded)
-            ? expanded
-            : status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled);
+        ViewState.IsSectionExpanded(
+            SectionId(planId, status),
+            status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled));
+
+    private async Task SaveExpandedStateAsync()
+    {
+        if (_viewStateModule is not null)
+        {
+            try
+            {
+                await _viewStateModule.InvokeVoidAsync(
+                    "saveExpandedState", ViewState.SerializeExpandedState());
+            }
+            catch (JSException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    private void PersistExpandedState() => _ = SaveExpandedStateAsync();
+
+    private void UpdateUrl()
+    {
+        var url = ViewState.WriteUrl(Navigation.Uri);
+        if (!string.Equals(url, Navigation.Uri, StringComparison.Ordinal))
+            Navigation.NavigateTo(url, replace: true);
+    }
+
+    private void ApplyViewContext()
+    {
+        _statusFilter = ViewState.Context.StatusFilter;
+        _kindFilter = ViewState.Context.KindFilter;
+        _selectedItemId = ViewState.Context.SelectedItemId;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        var previous = ViewState.Context;
+        ViewState.ReadUrl(args.Location);
+        ApplyViewContext();
+        if (previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||
+            previous.SelectedItemId != _selectedItemId)
+        {
+            _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId);
+            _ = InvokeAsync(async () =>
+            {
+                await LoadAsync();
+                StateHasChanged();
+            });
+        }
+        else
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
 
     private IReadOnlyList<WorkItemReadModel> ItemsFor(
         IReadOnlyList<WorkItemReadModel> items,
@@ -252,4 +378,15 @@
     }
 
     private sealed record PlanGroup(Guid? PlanId, string Title, IReadOnlyList<WorkItemReadModel> Items);
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= HandleLocationChanged;
+        ViewState.ExpandedStateChanged -= PersistExpandedState;
+        if (_viewStateModule is not null)
+        {
+            await _viewStateModule.DisposeAsync();
+            _viewStateModule = null;
+        }
+    }
 }

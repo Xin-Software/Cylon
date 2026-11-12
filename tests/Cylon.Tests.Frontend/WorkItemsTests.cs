@@ -8,6 +8,7 @@ using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Pages;
+using Cylon.Frontend.WorkItems;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.Web.HtmlRendering;
@@ -234,6 +235,52 @@ public sealed class WorkItemsTests
         AssertSectionExpanded(revealed, WorkItemStatus.Done, true);
     }
 
+    [Fact]
+    public async Task Page_UpdatesSharedUrlContextAndRetainsSelectedItemAcrossFilterAndRefresh()
+    {
+        var selected = Item(WorkItemStatus.Backlog, title: "Selected work");
+        var replacement = Item(WorkItemStatus.Done, title: "Other work");
+        await using var board = new Board(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == $"/api/work-items/{selected.Id:D}")
+                return Task.FromResult(WorkItemResponse(selected));
+
+            var status = request.RequestUri.Query;
+            return Task.FromResult(Response(
+                status.Contains("status=done", StringComparison.OrdinalIgnoreCase) ? [replacement] : [selected, replacement],
+                2));
+        }, initialUri: "http://localhost/work-items?keep=retained&view=list&search=term");
+        await board.RenderAsync();
+
+        Assert.Equal("list", board.State.Context.View);
+        Assert.Equal("term", board.State.Context.SearchText);
+
+        await board.InvokeActionAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
+        await board.InvokeActionAsync("ToggleDetails", selected);
+        Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
+        Assert.Equal(selected.Id, board.SelectedItem?.Id);
+        Assert.Contains("keep=retained", board.Navigation.Uri);
+        Assert.Contains($"item={selected.Id:D}", board.Navigation.Uri);
+
+        await board.InvokeActionAsync("ChangeStatusAsync", WorkItemStatus.Done);
+        Assert.Equal(WorkItemStatus.Done, board.State.Context.StatusFilter);
+        Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
+        Assert.Equal(selected.Id, board.SelectedItem?.Id);
+        Assert.Contains("status=done", board.Navigation.Uri);
+
+        await board.InvokeActionAsync("LoadAsync");
+        Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
+        Assert.Equal(selected.Id, board.SelectedItem?.Id);
+        Assert.True(board.State.IsSectionExpanded(SectionId(null, WorkItemStatus.Done), false));
+
+        await board.InvokeActionAsync("ToggleDetails", replacement);
+        Assert.Equal(replacement.Id, board.State.Context.SelectedItemId);
+
+        await board.InvokeActionAsync("CloseDetails");
+        Assert.Null(board.State.Context.SelectedItemId);
+        Assert.DoesNotContain("item=", board.Navigation.Uri);
+    }
+
     private static void AssertSectionExpanded(string html, WorkItemStatus status, bool expanded)
         => AssertSectionExpanded(html, SectionId(null, status), expanded);
 
@@ -275,26 +322,48 @@ public sealed class WorkItemsTests
                 })
         };
 
+    private static HttpResponseMessage WorkItemResponse(WorkItemReadModel item)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(item, options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {
+                Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+            })
+        };
+        response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"1\"");
+        return response;
+    }
+
     private sealed class Board : IAsyncDisposable
     {
         private readonly ServiceProvider _provider;
         private readonly HtmlRenderer _renderer;
         private readonly Activator _activator = new();
         private HtmlRootComponent _root;
+        public WorkItemViewState State { get; }
+        public TestNavigation Navigation { get; }
+        public WorkItemReadModel? SelectedItem =>
+            (WorkItemReadModel?)typeof(WorkItems).GetField(
+                "_selectedWorkItem", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_activator.Page);
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
 
         public Board(
             Func<HttpRequestMessage, Task<HttpResponseMessage>> send,
-            Func<HttpRequestMessage, Task<HttpResponseMessage>>? planSend = null)
+            Func<HttpRequestMessage, Task<HttpResponseMessage>>? planSend = null,
+            string initialUri = "http://localhost/")
         {
             Send = send;
             PlanSend = planSend ?? (_ => Task.FromResult(PlansResponse([])));
+            State = new WorkItemViewState();
+            Navigation = new TestNavigation(initialUri);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddMudServices();
             services.AddSingleton<IJSRuntime, NoJavaScript>();
-            services.AddSingleton<NavigationManager, TestNavigation>();
+            services.AddSingleton<NavigationManager>(Navigation);
+            services.AddSingleton(State);
             services.AddSingleton<IComponentActivator>(_activator);
             services.AddSingleton(new CylonApiClient(new HttpClient(new Handler(request =>
                 request.RequestUri!.AbsolutePath == "/api/plans" ? PlanSend(request) : Send(request)))
@@ -336,6 +405,15 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task InvokeActionAsync(string method, params object?[] args) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var result = typeof(WorkItems).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(_activator.Page, args);
+                if (result is Task task)
+                    await task;
+            });
+
         public async ValueTask DisposeAsync()
         {
             await _renderer.DisposeAsync();
@@ -368,7 +446,15 @@ public sealed class WorkItemsTests
 
     private sealed class TestNavigation : NavigationManager
     {
-        public TestNavigation() => Initialize("http://localhost/", "http://localhost/");
-        protected override void NavigateToCore(string uri, bool forceLoad) { }
+        public TestNavigation(string initialUri) => Initialize("http://localhost/", initialUri);
+        protected override void NavigateToCore(string uri, bool forceLoad)
+        {
+            Uri = ToAbsoluteUri(uri).ToString();
+        }
+
+        protected override void NavigateToCore(string uri, NavigationOptions options)
+        {
+            Uri = ToAbsoluteUri(uri).ToString();
+        }
     }
 }
