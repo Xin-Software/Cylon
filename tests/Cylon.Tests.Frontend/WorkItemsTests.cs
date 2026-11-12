@@ -226,6 +226,33 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_RightArrowNavigatesIntoSearchExpandedAncestorWithoutChangingSavedState()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Collapsed root");
+        var parent = Item(WorkItemStatus.Ready, title: "Collapsed parent", parentId: root.Id);
+        var match = Item(WorkItemStatus.Ready, title: "Nested ID match", parentId: parent.Id) with
+        {
+            Id = Guid.Parse("fedcba98-7654-4321-8765-43210fedcba9"),
+            Description = "No identifier appears in this description."
+        };
+        var shortId = match.Id.ToString("N")[..8];
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, parent, match])));
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeSearchAsync", shortId);
+
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(html, root.Id));
+        Assert.False(board.State.IsExpanded(root.Id));
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+
+        Assert.Equal(parent.Id, board.FocusedTreeItemId);
+        Assert.False(board.State.IsExpanded(root.Id));
+        Assert.Contains(match.Title, html);
+    }
+
+    [Fact]
     public async Task Hierarchy_ExpandAllAndCollapseAllApplyOnlyToFilteredScope()
     {
         var unrelatedRoot = Item(WorkItemStatus.Ready, title: "Unrelated root");

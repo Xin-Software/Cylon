@@ -911,7 +911,7 @@
             case "End":
                 await FocusTreeItemAsync(rows[^1].Entry.Item.Id);
                 break;
-            case "ArrowRight" when row.HasChildren && !ViewState.IsExpanded(itemId):
+            case "ArrowRight" when row.HasChildren && !row.IsExpanded:
                 ViewState.SetExpanded(itemId, true);
                 _focusedTreeItemId = itemId;
                 break;
