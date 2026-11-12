@@ -325,7 +325,7 @@ public sealed class WorkItemsTests
         var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
         var unrelatedPlan = Guid.Parse("33333333-3333-4333-8333-333333333333");
         var unrelatedRoot = Item(WorkItemStatus.Ready, unrelatedPlan, "Unrelated root");
-        var unrelatedChild = Item(WorkItemStatus.Ready, title: "Unrelated child", parentId: unrelatedRoot.Id);
+        var unrelatedChild = Item(WorkItemStatus.Ready, unrelatedPlan, "Unrelated child", parentId: unrelatedRoot.Id);
         var matchingRoot = Item(WorkItemStatus.Ready, firstPlan, "Matching root");
         var matchingChild = Item(WorkItemStatus.Ready, firstPlan, "Scoped child A", parentId: matchingRoot.Id);
         var secondMatchingRoot = Item(WorkItemStatus.Ready, secondPlan, "Second matching root");
@@ -365,11 +365,53 @@ public sealed class WorkItemsTests
         Assert.False(board.State.IsExpanded(matchingRoot.Id));
         Assert.False(board.State.IsExpanded(secondMatchingRoot.Id));
         Assert.True(board.State.IsExpanded(unrelatedRoot.Id));
+        Assert.DoesNotContain(matchingChild.Title, html);
+        Assert.DoesNotContain(secondMatchingChild.Title, html);
+        Assert.Contains("aria-expanded=\"false\"", TreeRow(html, matchingRoot.Id));
+        Assert.Contains("aria-expanded=\"false\"", TreeRow(html, secondMatchingRoot.Id));
+
+        html = await board.InvokeAsync("ExpandAllHierarchyAsync");
         Assert.Contains(matchingChild.Title, html);
         Assert.Contains(secondMatchingChild.Title, html);
+        html = await board.InvokeAsync("CollapseAllHierarchy");
+        Assert.DoesNotContain(matchingChild.Title, html);
+        Assert.DoesNotContain(secondMatchingChild.Title, html);
+
+        html = await board.InvokeAsync("ChangeSearchAsync", "Scoped child A");
+        Assert.Contains(matchingChild.Title, html);
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(html, matchingRoot.Id));
+        Assert.False(board.State.IsExpanded(matchingRoot.Id));
+
         html = await board.InvokeAsync("ChangeSearchAsync", "");
         Assert.DoesNotContain(matchingChild.Title, html);
         Assert.DoesNotContain(secondMatchingChild.Title, html);
+        Assert.Contains(unrelatedChild.Title, html);
+        Assert.True(board.State.IsExpanded(unrelatedRoot.Id));
+    }
+
+    [Fact]
+    public async Task Hierarchy_CollapseAllSuppressesNestedSearchExpansionUntilReopened()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Root");
+        var parent = Item(WorkItemStatus.Ready, title: "Parent", parentId: root.Id);
+        var match = Item(WorkItemStatus.Ready, title: "Nested match", parentId: parent.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, parent, match])));
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeSearchAsync", "Nested");
+        Assert.Contains(match.Title, html);
+
+        html = await board.InvokeAsync("CollapseAllHierarchy");
+        Assert.DoesNotContain(parent.Title, html);
+        Assert.DoesNotContain(match.Title, html);
+
+        html = await board.InvokeAsync("ToggleTreeItem", root.Id, false);
+        Assert.Contains(parent.Title, html);
+        Assert.Contains("aria-expanded=\"false\"", TreeRow(html, parent.Id));
+        Assert.DoesNotContain(match.Title, html);
+
+        html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+        Assert.Contains(match.Title, html);
     }
 
     [Fact]

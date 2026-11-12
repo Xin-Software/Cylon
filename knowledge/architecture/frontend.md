@@ -139,6 +139,7 @@ Arrow Left collapses a branch or moves to its parent. Home and End move to the f
 Enter opens the selected row in the existing details panel.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
+Collapse All suppresses search-forced expansion in that scope until search text changes or the user expands those nodes.
 Expand All asks for confirmation when the scope contains more than 200 rows.
 Board groups plan columns into lifecycle sections.
 Flat List renders all matching items as independent rows.

@@ -18,6 +18,7 @@ Search matches titles, descriptions, and displayed short IDs.
 Search expands matching branches without changing saved expansion choices.
 You can collapse a search-expanded branch until the search text changes.
 Use Expand all and Collapse all to change expandable rows in the current filtered scope.
+Collapse all also hides search-expanded descendants until the search text changes or you expand them again.
 Expand all asks for confirmation when that scope exceeds 200 rows.
 Use Arrow Up and Arrow Down to move between visible rows.
 Use Arrow Right to expand a branch or move to its first child.

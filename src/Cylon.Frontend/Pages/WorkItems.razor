@@ -972,7 +972,9 @@
                 return;
         }
 
-        ViewState.SetScopeExpanded(HierarchyScopeExpandableIds(entries), true);
+        var expandableIds = HierarchyScopeExpandableIds(entries);
+        _searchCollapsedIds.ExceptWith(expandableIds);
+        ViewState.SetScopeExpanded(expandableIds, true);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
         _focusedTreeItemId = rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
     }
@@ -981,7 +983,9 @@
     {
         var entries = HierarchyScopeEntries();
         var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
-        ViewState.SetScopeExpanded(HierarchyScopeExpandableIds(entries), false);
+        var expandableIds = HierarchyScopeExpandableIds(entries);
+        _searchCollapsedIds.UnionWith(expandableIds);
+        ViewState.SetScopeExpanded(expandableIds, false);
         _focusedTreeItemId = entries
             .Where(entry => entry.Item.ParentId is not { } parentId || !itemIds.Contains(parentId))
             .Select(entry => (Guid?)entry.Item.Id)
