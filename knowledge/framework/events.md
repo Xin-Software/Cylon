@@ -26,6 +26,12 @@ sources:
   - id: dispatch
     resource: ../../libs/Xin.Libs.Framework/Middleware/DispatchEventsMiddleware.cs
     title: DispatchEventsMiddleware.cs
+  - id: work-item-notifications
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemChangesEventHandler.cs
+    title: Post-commit work-item change notifications
+  - id: work-item-notification-registration
+    resource: ../../src/Cylon.Api/Program.cs
+    title: API event-handler registration
   - id: di
     resource: ../../libs/Xin.Libs.Framework/ServiceCollectionExtensions.cs
     title: ServiceCollectionExtensions.cs
@@ -84,6 +90,7 @@ Plan and work item handlers publish events inside the unit of work.
 6. Throw `InvalidOperationException` after 25 iterations. This guards against infinite event loops.
 
 Handlers run in sequence, inside the [unit of work](/framework/unit-of-work.md).
+The API registers a `WorkDomainEvent` handler that queues work-item notifications for after commit.[^work-item-notifications][^work-item-notification-registration]
 
 # Registration
 
@@ -98,4 +105,6 @@ A handler for a base event type also receives derived events.
 [^sink]: IEventSink.cs
 [^handler]: IEventHandler.cs
 [^dispatch]: DispatchEventsMiddleware.cs
+[^work-item-notifications]: WorkItemChangesEventHandler.cs
+[^work-item-notification-registration]: Program.cs
 [^di]: ServiceCollectionExtensions.cs

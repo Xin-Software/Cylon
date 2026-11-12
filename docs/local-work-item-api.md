@@ -138,6 +138,7 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 | Method and route | Purpose | Success |
 |---|---|---|
 | `POST /api/work-items` | Create an item. | 201, `{ "id": "..." }`, and a `Location` header. |
+| `GET /api/work-items/changes` | Stream committed work-item changes. | 200 with `text/event-stream`. |
 | `GET /api/work-items/{id}` | Read one item. | 200 with the item and a quoted version `ETag`. |
 | `GET /api/work-items` | Read a page of items. | 200 with `page`, `pageSize`, `totalCount`, `unfilteredTotalCount`, `totalPages`, and `items`. |
 | `POST /api/work-items/{id}/ready` | Mark an item ready. | 200, `{ "id": "..." }`. |
@@ -153,6 +154,21 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 | `POST /api/work-items/{id}/executions/{executionId}/review/failure` | Choose retry, unresolved, or cancel recovery. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/executions/{executionId}/review/decompose` | Review failure and create recovery children atomically. | 200, `{ "id": "..." }`. |
 | `GET /api/work-items/{id}/reviews` | Read immutable review history. | 200 with an `items` array. |
+
+## Work-item change stream
+
+The change stream sends an initial heartbeat and sends more heartbeats every 15 seconds.
+Committed changes use the `work-item-change` event name and include an item ID and version:
+
+```text
+event: work-item-change
+data: {"id":"...","version":2}
+```
+
+Heartbeat events use the `heartbeat` event name and keep the connection open.
+The stream publishes changes only after the database transaction commits.
+The endpoint retains the loopback host check and does not require a control token.
+The stream has no history or replay, so clients should refresh current data after reconnecting.
 
 List queries accept `page`, `pageSize`, `status`, `kind`, and `parentId`.
 `page` defaults to 1.

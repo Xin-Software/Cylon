@@ -1,0 +1,64 @@
+using System.Net.ServerSentEvents;
+using System.Runtime.CompilerServices;
+
+namespace Cylon.Api.WorkItems;
+
+internal static class WorkItemChangesEndpoint
+{
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
+
+    public static void Map(RouteGroupBuilder group)
+    {
+        group.MapGet("/changes", (WorkItemChangesBroadcaster broadcaster, CancellationToken cancellationToken) =>
+                TypedResults.ServerSentEvents(StreamAsync(broadcaster, cancellationToken)))
+            .WithName("StreamWorkItemChanges")
+            .WithSummary("Stream committed work-item changes")
+            .WithDescription(
+                "Stream work-item changes after their transactions commit. Each work-item-change event contains " +
+                "an ID and version. A heartbeat event is sent immediately and every 15 seconds.")
+            .Produces<WorkItemChangeMessage>(StatusCodes.Status200OK, "text/event-stream")
+            .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
+    }
+
+    private static async IAsyncEnumerable<SseItem<WorkItemChangeMessage>> StreamAsync(
+        WorkItemChangesBroadcaster broadcaster,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var subscription = broadcaster.Subscribe();
+        yield return new SseItem<WorkItemChangeMessage>(new(null, null), "heartbeat");
+
+        using var timer = new PeriodicTimer(HeartbeatInterval);
+        Task<bool>? notificationReady = null;
+        Task<bool>? heartbeatReady = null;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            notificationReady ??= subscription.Reader.WaitToReadAsync(cancellationToken).AsTask();
+            heartbeatReady ??= timer.WaitForNextTickAsync(cancellationToken).AsTask();
+            var completed = await Task.WhenAny(notificationReady, heartbeatReady);
+
+            if (completed == heartbeatReady)
+            {
+                if (!await heartbeatReady)
+                    yield break;
+
+                heartbeatReady = null;
+                yield return new SseItem<WorkItemChangeMessage>(new(null, null), "heartbeat");
+                continue;
+            }
+
+            if (!await notificationReady)
+                yield break;
+
+            notificationReady = null;
+            while (subscription.Reader.TryRead(out var notification))
+            {
+                yield return new SseItem<WorkItemChangeMessage>(
+                    new(notification.Id, notification.Version),
+                    "work-item-change");
+            }
+        }
+    }
+
+    internal sealed record WorkItemChangeMessage(Guid? Id, int? Version);
+}

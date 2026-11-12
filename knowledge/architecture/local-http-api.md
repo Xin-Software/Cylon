@@ -16,6 +16,15 @@ sources:
   - id: boundary
     resource: ../../src/Cylon.Api/LocalApiBoundaryMiddleware.cs
     title: Host, origin, content type, and error middleware
+  - id: work-item-changes
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemChangesEndpoint.cs
+    title: Work-item change event stream
+  - id: work-item-changes-broadcaster
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemChangesBroadcaster.cs
+    title: In-process work-item change broadcaster
+  - id: work-item-changes-handler
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemChangesEventHandler.cs
+    title: Post-commit work-item change notifications
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
@@ -70,6 +79,8 @@ The host serves the Blazor WebAssembly application from the same origin.
 An API-prefix fallback returns a normalized JSON 404 instead of the frontend shell.
 Known API paths with unsupported methods retain normalized JSON 405 responses.
 Static asset responses pass through without buffering, after the loopback host check.
+`GET /api/work-items/changes` also passes through without buffering after the loopback host check.
+Other API responses retain response buffering and normalization.
 
 Knowledge route behavior and local inference limits are described in [Knowledge API](../../docs/knowledge-api.md).
 
@@ -134,6 +145,9 @@ Item, execution, review, recovery children, and audit changes share the existing
 Each review write uses the shared audited-request parser.
 It rejects missing or invalid caller attribution and obsolete actor identity fields.
 The API adds no provider or autonomous worker.
+The change stream reports work-item IDs and versions through `text/event-stream`.
+The event handler queues notifications with `IAfterCommitActions`, so rolled-back writes publish nothing.
+The stream does not require the optional API control token.
 
 Plan routes use `/api/plans`.
 They support creation, detail reads, filtered paged reads, title and body changes, checklist changes, agreement, withdrawal, closure, and abandonment.

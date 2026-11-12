@@ -8,6 +8,7 @@ using Cylon.Api.Knowledge;
 using Cylon.Api.Plans;
 using Cylon.Api.WorkItems;
 using Cylon.Api.WorkActors;
+using Cylon.Domain;
 using Cylon.Infrastructure;
 using Cylon.Infrastructure.Knowledge;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -71,6 +72,8 @@ try
         .AddQueryHandlersFromAssembly(typeof(GetWorkItemHandler).Assembly)
         .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
     builder.Services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+    builder.Services.AddSingleton<WorkItemChangesBroadcaster>();
+    builder.Services.AddKeyedScoped<IEventHandler, WorkItemChangesEventHandler>(typeof(WorkDomainEvent));
     builder.Services.AddScoped<KnowledgeIndexingProcessor>();
     builder.Services.AddHostedService<KnowledgeImportCleanupBackgroundService>();
     if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))

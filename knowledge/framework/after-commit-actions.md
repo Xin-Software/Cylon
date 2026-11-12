@@ -15,6 +15,9 @@ sources:
   - id: di
     resource: ../../libs/Xin.Libs.Framework/ServiceCollectionExtensions.cs
     title: ServiceCollectionExtensions.cs
+  - id: notification
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemChangesEventHandler.cs
+    title: Post-commit work-item change notifications
 ---
 
 # Contract
@@ -38,7 +41,8 @@ Its members are `Enqueue`, `Clear`, and `Drain`.
 # Usage
 
 Use after-commit actions for side effects that must not run when the transaction rolls back.
-Examples are notifications and calls to external systems.
+The work-item event handler queues SSE notifications through this contract.[^notification]
+Other examples include calls to external systems.
 
 # Warning
 
@@ -52,3 +56,4 @@ services.AddScoped<IAfterCommitActions, AfterCommitActions>();
 [^actions]: IAfterCommitActions.cs
 [^mw]: AfterCommitActionsMiddleware.cs
 [^di]: ServiceCollectionExtensions.cs
+[^notification]: WorkItemChangesEventHandler.cs

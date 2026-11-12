@@ -9,6 +9,7 @@ internal static class WorkItemEndpointRegistration
     {
         var group = endpoints.MapGroup("/api/work-items").WithTags("Work items");
         CreateWorkItemEndpoint.Map(group);
+        WorkItemChangesEndpoint.Map(group);
         GetWorkItemEndpoint.Map(group);
         ListWorkItemsEndpoint.Map(group);
         MarkWorkItemReadyEndpoint.Map(group);

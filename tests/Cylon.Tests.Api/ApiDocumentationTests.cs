@@ -64,6 +64,7 @@ public sealed class ApiDocumentationTests
         {
             ("/api/work-items", "get", "200"),
             ("/api/work-items", "post", "201"),
+            ("/api/work-items/changes", "get", "200"),
             ("/api/work-items/{id}", "get", "200"),
             ("/api/work-items/{id}/ready", "post", "200"),
             ("/api/work-items/{id}/unblock", "post", "200"),
@@ -133,7 +134,15 @@ public sealed class ApiDocumentationTests
             Assert.False(string.IsNullOrWhiteSpace(summary.GetString()), $"{method} {path} has an empty summary.");
             Assert.True(operation.TryGetProperty("description", out var description), $"{method} {path} has no description.");
             Assert.False(string.IsNullOrWhiteSpace(description.GetString()), $"{method} {path} has an empty description.");
-            if (successStatus == "410")
+            if (path == "/api/work-items/changes")
+            {
+                var content = operation.GetProperty("responses").GetProperty("200").GetProperty("content");
+                Assert.True(
+                    content.TryGetProperty("text/event-stream", out var eventStream),
+                    "GET /api/work-items/changes must document text/event-stream.");
+                AssertSchemaProperties(root, eventStream.GetProperty("schema"), ["id", "version"]);
+            }
+            else if (successStatus == "410")
                 AssertProblemSchema(operation, "410");
             else
                 AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));

@@ -1,0 +1,178 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Cylon.Application.Auditing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Results;
+
+namespace Cylon.Tests.Api;
+
+public sealed class WorkItemChangesApiTests
+{
+    private const string ChangesPath = "/api/work-items/changes";
+    private const string WorkItemsPath = "/api/work-items";
+
+    [Fact]
+    public async Task Changes_FlushesHeartbeatBeforeClientDisconnects()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var heartbeat = await ReadEventAsync(reader, timeout.Token);
+
+        Assert.Equal("heartbeat", heartbeat.Name);
+    }
+
+    [Fact]
+    public async Task Changes_PublishesCommittedWorkItemIdAndVersion()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        Assert.Equal("heartbeat", (await ReadEventAsync(reader, timeout.Token)).Name);
+
+        using var create = CreateWorkItemRequest("Committed item");
+        using var created = await client.SendAsync(create, timeout.Token);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdBody = await JsonDocument.ParseAsync(
+            await created.Content.ReadAsStreamAsync(timeout.Token),
+            cancellationToken: timeout.Token);
+        var id = createdBody.RootElement.GetProperty("id").GetGuid();
+
+        var change = await ReadEventAsync(reader, timeout.Token);
+        Assert.Equal("work-item-change", change.Name);
+        using var data = JsonDocument.Parse(change.Data);
+        Assert.Equal(id, data.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(1, data.RootElement.GetProperty("version").GetInt32());
+    }
+
+    [Fact]
+    public async Task Changes_DoesNotPublishWorkItemChangesFromRolledBackCommands()
+    {
+        var auditLog = new SwitchableAuditLog();
+        using var factory = new ApiFactory();
+        using var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<IAuditLog>(auditLog)));
+        using var client = configured.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        Assert.Equal("heartbeat", (await ReadEventAsync(reader, timeout.Token)).Name);
+
+        using var failedCreate = CreateWorkItemRequest("Rolled back item");
+        using var failed = await client.SendAsync(failedCreate, timeout.Token);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        using var emptyList = await client.GetAsync(WorkItemsPath, timeout.Token);
+        using var emptyBody = await JsonDocument.ParseAsync(
+            await emptyList.Content.ReadAsStreamAsync(timeout.Token),
+            cancellationToken: timeout.Token);
+        Assert.Equal(0, emptyBody.RootElement.GetProperty("totalCount").GetInt32());
+
+        auditLog.FailWrites = false;
+        using var successfulCreate = CreateWorkItemRequest("Committed item");
+        using var successful = await client.SendAsync(successfulCreate, timeout.Token);
+        Assert.Equal(HttpStatusCode.Created, successful.StatusCode);
+        using var successfulBody = await JsonDocument.ParseAsync(
+            await successful.Content.ReadAsStreamAsync(timeout.Token),
+            cancellationToken: timeout.Token);
+        var id = successfulBody.RootElement.GetProperty("id").GetGuid();
+
+        var change = await ReadEventAsync(reader, timeout.Token);
+        Assert.Equal("work-item-change", change.Name);
+        using var data = JsonDocument.Parse(change.Data);
+        Assert.Equal(id, data.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(1, data.RootElement.GetProperty("version").GetInt32());
+    }
+
+    [Fact]
+    public async Task Changes_RejectsInvalidHost()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+        request.Headers.Host = "outside.example";
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal("invalid_host", problem.RootElement.GetProperty("code").GetString());
+    }
+
+    private static HttpRequestMessage CreateWorkItemRequest(string title) =>
+        new(HttpMethod.Post, WorkItemsPath)
+        {
+            Content = JsonContent.Create(new
+            {
+                title,
+                description = "A work item change notification test.",
+                kind = "general",
+                attribution = new { kind = "agent" }
+            })
+        };
+
+    private static async Task<(string Name, string Data)> ReadEventAsync(
+        StreamReader reader,
+        CancellationToken cancellationToken)
+    {
+        string? name = null;
+        var data = new StringBuilder();
+
+        while (true)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken)
+                ?? throw new EndOfStreamException("The event stream ended before an event arrived.");
+            if (line.Length == 0)
+            {
+                if (name is not null || data.Length > 0)
+                    return (name ?? "message", data.ToString());
+
+                continue;
+            }
+
+            if (line.StartsWith("event:", StringComparison.Ordinal))
+                name = line["event:".Length..].Trim();
+            else if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                if (data.Length > 0)
+                    data.Append('\n');
+                data.Append(line["data:".Length..].TrimStart());
+            }
+        }
+    }
+
+    private sealed class SwitchableAuditLog : IAuditLog
+    {
+        public bool FailWrites { get; set; } = true;
+
+        public Task<Result<Unit>> AppendAsync(AuditEntry entry, CancellationToken cancellationToken = default) =>
+            Task.FromResult(FailWrites
+                ? new Error("Audit failure.").ToFailureResult<Unit>()
+                : Result<Unit>.Success(Unit.Value));
+
+        public Task<IReadOnlyList<AuditEntry>> ReadAsync(
+            Guid aggregateId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AuditEntry>>([]);
+
+        public Task<IReadOnlyList<AuditEntry>> ReadAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AuditEntry>>([]);
+    }
+}

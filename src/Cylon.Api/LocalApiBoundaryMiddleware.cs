@@ -21,6 +21,12 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
             return;
         }
 
+        if (IsWorkItemChangesStream(context.Request))
+        {
+            await InvokeStreamingEndpointAsync(context);
+            return;
+        }
+
         await using var buffer = new MemoryStream();
         var originalBody = context.Response.Body;
         context.Response.Body = buffer;
@@ -90,6 +96,32 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         buffer.Position = 0;
         await buffer.CopyToAsync(originalBody, context.RequestAborted);
     }
+
+    private async Task InvokeStreamingEndpointAsync(HttpContext context)
+    {
+        try
+        {
+            await next(context);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (BadHttpRequestException) when (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = 400;
+            await WriteProblemAsync(context, 400, "invalid_request", "The request is invalid.");
+        }
+        catch when (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = 500;
+            await WriteProblemAsync(context, 500, "internal_error", "The server could not complete the request.");
+        }
+    }
+
+    private static bool IsWorkItemChangesStream(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method)
+        && request.Path.Equals("/api/work-items/changes", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsStaticAssetRequest(HttpRequest request) =>
         (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
