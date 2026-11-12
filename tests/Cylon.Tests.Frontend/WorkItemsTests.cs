@@ -321,12 +321,29 @@ public sealed class WorkItemsTests
     [Fact]
     public async Task Hierarchy_ExpandAllAndCollapseAllApplyOnlyToFilteredScope()
     {
-        var unrelatedRoot = Item(WorkItemStatus.Ready, title: "Unrelated root");
+        var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var unrelatedPlan = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        var unrelatedRoot = Item(WorkItemStatus.Ready, unrelatedPlan, "Unrelated root");
         var unrelatedChild = Item(WorkItemStatus.Ready, title: "Unrelated child", parentId: unrelatedRoot.Id);
-        var matchingRoot = Item(WorkItemStatus.Ready, title: "Matching root");
-        var matchingChild = Item(WorkItemStatus.Ready, title: "Scoped child", parentId: matchingRoot.Id);
+        var matchingRoot = Item(WorkItemStatus.Ready, firstPlan, "Matching root");
+        var matchingChild = Item(WorkItemStatus.Ready, firstPlan, "Scoped child A", parentId: matchingRoot.Id);
+        var secondMatchingRoot = Item(WorkItemStatus.Ready, secondPlan, "Second matching root");
+        var secondMatchingChild = Item(WorkItemStatus.Ready, secondPlan, "Scoped child B", parentId: secondMatchingRoot.Id);
         await using var board = new Board(
-            _ => Task.FromResult(Response([unrelatedRoot, unrelatedChild, matchingRoot, matchingChild])));
+            _ => Task.FromResult(Response([
+                unrelatedRoot,
+                unrelatedChild,
+                matchingRoot,
+                matchingChild,
+                secondMatchingRoot,
+                secondMatchingChild
+            ])),
+            _ => Task.FromResult(PlansResponse([
+                Plan(firstPlan, "First plan"),
+                Plan(secondPlan, "Second plan"),
+                Plan(unrelatedPlan, "Unrelated plan")
+            ])));
         await board.RenderAsync();
         var html = await board.InvokeAsync("ChangeSearchAsync", "Scoped child");
 
@@ -336,16 +353,44 @@ public sealed class WorkItemsTests
         html = await board.InvokeAsync("ExpandAllHierarchyAsync");
 
         Assert.True(board.State.IsExpanded(matchingRoot.Id));
+        Assert.True(board.State.IsExpanded(secondMatchingRoot.Id));
         Assert.False(board.State.IsExpanded(unrelatedRoot.Id));
         Assert.Contains(matchingChild.Title, html);
+        Assert.Contains(secondMatchingChild.Title, html);
 
         html = await board.InvokeAsync("CollapseAllHierarchy");
 
         Assert.False(board.State.IsExpanded(matchingRoot.Id));
+        Assert.False(board.State.IsExpanded(secondMatchingRoot.Id));
         Assert.False(board.State.IsExpanded(unrelatedRoot.Id));
         Assert.Contains(matchingChild.Title, html);
+        Assert.Contains(secondMatchingChild.Title, html);
         html = await board.InvokeAsync("ChangeSearchAsync", "");
         Assert.DoesNotContain(matchingChild.Title, html);
+        Assert.DoesNotContain(secondMatchingChild.Title, html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_ExpandAllDoesNotRequestConfirmationAtRowThreshold()
+    {
+        var items = new WorkItemReadModel[200];
+        for (var index = 0; index < items.Length; index++)
+        {
+            Guid? parentId = index == 0 ? null : items[index - 1].Id;
+            items[index] = Item(WorkItemStatus.Ready, title: $"Threshold row {index}", parentId: parentId);
+        }
+
+        var sessionStorage = new FakeSessionStorage();
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            sessionStorage: sessionStorage);
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+
+        Assert.Equal(0, sessionStorage.ExpandAllConfirmationRequests);
+        Assert.True(board.State.IsExpanded(items[0].Id));
+        Assert.Contains(items[^1].Title, html);
     }
 
     [Fact]
@@ -402,6 +447,51 @@ public sealed class WorkItemsTests
 
         AssertHierarchyGroupExpanded(html, planId, true);
         Assert.Contains(item.Title, html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_PlanGroupsExpandIndependentlyAndHideTheirRows()
+    {
+        var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var firstRoot = Item(WorkItemStatus.Ready, firstPlan, "First plan root");
+        var firstChild = Item(WorkItemStatus.Backlog, firstPlan, "First plan child", parentId: firstRoot.Id);
+        var secondRoot = Item(WorkItemStatus.Ready, secondPlan, "Second plan root");
+        var secondChild = Item(WorkItemStatus.Backlog, secondPlan, "Second plan child", parentId: secondRoot.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([firstRoot, firstChild, secondRoot, secondChild])),
+            _ => Task.FromResult(PlansResponse([
+                Plan(firstPlan, "First plan"),
+                Plan(secondPlan, "Second plan")
+            ])));
+        var html = await board.RenderAsync();
+        Assert.Contains(firstRoot.Title, html);
+        Assert.Contains(secondRoot.Title, html);
+        Assert.DoesNotContain(firstChild.Title, html);
+        Assert.DoesNotContain(secondChild.Title, html);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)firstPlan);
+
+        AssertHierarchyGroupExpanded(html, firstPlan, false);
+        AssertHierarchyGroupExpanded(html, secondPlan, true);
+        Assert.DoesNotContain(firstRoot.Title, html);
+        Assert.Contains(secondRoot.Title, html);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)secondPlan);
+
+        AssertHierarchyGroupExpanded(html, firstPlan, false);
+        AssertHierarchyGroupExpanded(html, secondPlan, false);
+        Assert.DoesNotContain(firstRoot.Title, html);
+        Assert.DoesNotContain(secondRoot.Title, html);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)firstPlan);
+
+        AssertHierarchyGroupExpanded(html, firstPlan, true);
+        AssertHierarchyGroupExpanded(html, secondPlan, false);
+        Assert.Contains(firstRoot.Title, html);
+        Assert.DoesNotContain(secondRoot.Title, html);
+        Assert.DoesNotContain(firstChild.Title, html);
+        Assert.DoesNotContain(secondChild.Title, html);
     }
 
     [Fact]
