@@ -28,6 +28,9 @@ sources:
   - id: work-items-page
     resource: ../../src/Cylon.Frontend/Pages/WorkItems.razor
     title: Work Items page
+  - id: work-item-tree
+    resource: ../../src/Cylon.Frontend/WorkItems/WorkItemTree.cs
+    title: Client-side work item hierarchy index and traversal
   - id: work-item-status-section
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemStatusSection.razor
     title: Collapsible lifecycle sections and cards
@@ -106,6 +109,9 @@ The UI displays supplied caller claims as unverified.
 
 # Work Items
 
+`WorkItemTree` indexes work items by ID and parent.
+Items without a parent or with a missing parent are roots.
+Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
 The Work Items page filters status and kind through `/api/work-items`.
 The typed client requests every API page for work items and plans before the board displays results.
 Only the latest status or kind filter request can update results, errors, or loading state.
