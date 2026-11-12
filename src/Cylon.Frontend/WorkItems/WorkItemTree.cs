@@ -45,6 +45,38 @@ public sealed class WorkItemTree
     public IReadOnlyList<WorkItemTreeEntry> TraverseFrom(Guid itemId) =>
         ItemsById.TryGetValue(itemId, out var item) ? Traverse([item]) : [];
 
+    public IReadOnlyList<WorkItemTreeFilterEntry> ProjectFilter(
+        Func<WorkItemReadModel, bool> matches)
+    {
+        var entries = Traverse();
+        var directMatchIds = entries
+            .Where(entry => matches(entry.Item))
+            .Select(entry => entry.Item.Id)
+            .ToHashSet();
+        var includedIds = new HashSet<Guid>(directMatchIds);
+
+        foreach (var directMatchId in directMatchIds)
+        {
+            var item = ItemsById[directMatchId];
+            var visited = new HashSet<Guid> { directMatchId };
+            while (item.ParentId is { } parentId &&
+                   ItemsById.TryGetValue(parentId, out var parent) &&
+                   visited.Add(parentId))
+            {
+                includedIds.Add(parentId);
+                item = parent;
+            }
+        }
+
+        return entries
+            .Where(entry => includedIds.Contains(entry.Item.Id))
+            .Select(entry => new WorkItemTreeFilterEntry(
+                entry.Item,
+                entry.Depth,
+                directMatchIds.Contains(entry.Item.Id)))
+            .ToArray();
+    }
+
     private IReadOnlyList<WorkItemTreeEntry> Traverse(IEnumerable<WorkItemReadModel> startingItems)
     {
         var pending = startingItems
@@ -74,3 +106,5 @@ public sealed class WorkItemTree
 }
 
 public sealed record WorkItemTreeEntry(WorkItemReadModel Item, int Depth);
+
+public sealed record WorkItemTreeFilterEntry(WorkItemReadModel Item, int Depth, bool IsDirectMatch);

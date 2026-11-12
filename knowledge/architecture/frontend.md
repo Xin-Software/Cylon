@@ -112,6 +112,7 @@ The UI displays supplied caller claims as unverified.
 `WorkItemTree` indexes work items by ID and parent.
 Items without a parent or with a missing parent are roots.
 Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
+The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
 The Work Items page filters status and kind through `/api/work-items`.
 The typed client requests every API page for work items and plans before the board displays results.
 Only the latest status or kind filter request can update results, errors, or loading state.

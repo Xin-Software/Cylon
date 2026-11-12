@@ -43,6 +43,28 @@ public sealed class WorkItemTreeTests
         Assert.Equal([Id(10), Id(11)], traversal.Select(entry => entry.Item.Id));
     }
 
+    [Fact]
+    public void ProjectFilter_WithDeepMatch_PreservesAncestorsAndMarksContext()
+    {
+        var tree = WorkItemTree.Build([
+            Item(1, null),
+            Item(2, 1),
+            Item(3, 2),
+            Item(4, 3),
+            Item(5, 4),
+            Item(6, 2),
+            Item(7, null)
+        ]);
+
+        var projection = tree.ProjectFilter(item => item.Id == Id(5));
+
+        Assert.Equal([Id(1), Id(2), Id(3), Id(4), Id(5)], projection.Select(entry => entry.Item.Id));
+        Assert.Equal([0, 1, 2, 3, 4], projection.Select(entry => entry.Depth));
+        Assert.Equal(
+            [false, false, false, false, true],
+            projection.Select(entry => entry.IsDirectMatch));
+    }
+
     private static WorkItemReadModel Item(int id, int? parentId) => new(
         Id(id),
         parentId is { } parent ? Id(parent) : null,
