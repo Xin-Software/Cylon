@@ -15,13 +15,14 @@ public sealed record PlanApiResponse(
     Guid? AgreedBy,
     DateTimeOffset? AgreedAt,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? UpdatedAt)
+    DateTimeOffset? UpdatedAt,
+    Cylon.Application.Contracts.CallerAttribution? AgreementAttribution = null)
 {
     public static PlanApiResponse From(PlanReadModel plan) =>
         new(plan.Id, plan.Title, plan.Body,
             plan.Checklist.Select(PlanChecklistItemApiResponse.From).ToArray(),
             plan.Status, plan.Version, plan.Revision, plan.AgreedRevision, plan.AgreedBy,
-            plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt);
+            plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt, plan.AgreementAttribution);
 }
 
 public sealed record PlanChecklistItemApiResponse(Guid Id, string Text, bool IsChecked)

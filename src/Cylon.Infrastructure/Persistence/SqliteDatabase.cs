@@ -21,11 +21,24 @@ internal sealed class SqliteDatabase
         }.ToString();
 
         using var connection = Open();
-        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = "PRAGMA user_version";
         var version = Convert.ToInt32(command.ExecuteScalar());
+        var mainImportSchema = version is 7 or 8 && HasTable(command, "knowledge_import_previews");
+        var foreignKeysDisabled = version < 9;
+        if (foreignKeysDisabled)
+        {
+            // SQLite requires foreign-key enforcement to be off while migrations rebuild snapshot tables.
+            command.CommandText = "PRAGMA foreign_keys = OFF";
+            command.ExecuteNonQuery();
+        }
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        if (mainImportSchema)
+        {
+            ValidateSchema(command, 6);
+            version = 6;
+        }
         if (version == 0)
         {
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'";
@@ -108,6 +121,8 @@ internal sealed class SqliteDatabase
         if (version == 2)
         {
             ValidateSchema(command, 2);
+            if (HasTable(command, "work_reviews"))
+                throw new InvalidOperationException("SQLite schema version 2 contains an unexpected work_reviews table.");
             command.CommandText = """
                 CREATE TABLE work_reviews (
                     id TEXT PRIMARY KEY NOT NULL,
@@ -190,23 +205,154 @@ internal sealed class SqliteDatabase
         if (version == 6)
         {
             ValidateSchema(command, 6);
-            command.CommandText = ExpectedTableSql("knowledge_import_previews") + "; PRAGMA user_version = 7;";
+            command.CommandText = "ALTER TABLE audit_entries RENAME TO legacy_audit_entries;";
+            command.ExecuteNonQuery();
+            command.CommandText = ExpectedTableSql("audit_entries", 7);
+            command.ExecuteNonQuery();
+            command.CommandText = """
+                INSERT INTO audit_entries
+                    (sequence, entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
+                     occurred_at, event_type, schema_version, payload)
+                SELECT sequence, entry_id, aggregate_type, aggregate_id, aggregate_version, actor_id,
+                       occurred_at, event_type, schema_version, payload
+                FROM legacy_audit_entries ORDER BY sequence;
+                UPDATE sqlite_sequence SET seq = MAX(seq,
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'legacy_audit_entries'), 0))
+                WHERE name = 'audit_entries';
+                DROP TABLE legacy_audit_entries;
+                """;
+            command.ExecuteNonQuery();
+            foreach (var trigger in new[] { "audit_entries_no_update", "audit_entries_no_delete", "audit_entries_no_replace" })
+            {
+                command.CommandText = ExpectedTriggerSql(trigger);
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "PRAGMA user_version = 7;";
             command.ExecuteNonQuery();
             version = 7;
         }
         if (version == 7)
         {
             ValidateSchema(command, 7);
-            command.CommandText = ExpectedTableSql("knowledge_import_provenance")
-                + "; CREATE INDEX knowledge_import_provenance_document ON knowledge_import_provenance(document_id);"
-                + " PRAGMA user_version = 8;";
+            command.CommandText = """
+                CREATE TABLE work_executions_attribution_upgrade AS
+                    SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                    FROM work_executions;
+                DROP TABLE work_executions;
+                CREATE TABLE work_executions (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL,
+                    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                    executor_id TEXT,
+                    attempt_number INTEGER NOT NULL,
+                    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                    payload TEXT NOT NULL,
+                    UNIQUE (work_item_id, attempt_number)
+                );
+                INSERT INTO work_executions
+                    (id, version, work_item_id, executor_id, attempt_number, completed, payload)
+                SELECT id, version, work_item_id, executor_id, attempt_number, completed, payload
+                FROM work_executions_attribution_upgrade;
+                DROP TABLE work_executions_attribution_upgrade;
+                CREATE TRIGGER executions_no_completed_update BEFORE UPDATE ON work_executions
+                WHEN OLD.completed = 1
+                BEGIN SELECT RAISE(ABORT, 'Completed executions are immutable'); END;
+                CREATE TRIGGER executions_no_delete BEFORE DELETE ON work_executions
+                BEGIN SELECT RAISE(ABORT, 'Executions cannot be deleted'); END;
+                CREATE TRIGGER executions_no_replace BEFORE INSERT ON work_executions
+                WHEN EXISTS (SELECT 1 FROM work_executions WHERE id = NEW.id
+                    OR (work_item_id = NEW.work_item_id AND attempt_number = NEW.attempt_number))
+                BEGIN SELECT RAISE(ABORT, 'Executions cannot be replaced'); END;
+                PRAGMA user_version = 8;
+                """;
             command.ExecuteNonQuery();
             version = 8;
         }
-        else if (version != 8)
+        if (version == 8)
+        {
+            ValidateSchema(command, 8);
+            command.CommandText = """
+                CREATE TABLE work_reviews_caller_upgrade AS
+                    SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+                    FROM work_reviews;
+                DROP TABLE work_reviews;
+                CREATE TABLE work_reviews (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL CHECK (version = 1),
+                    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                    execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                    executor_id TEXT,
+                    reviewer_id TEXT,
+                    payload TEXT NOT NULL
+                );
+                INSERT INTO work_reviews
+                    (id, version, work_item_id, execution_id, executor_id, reviewer_id, payload)
+                SELECT id, version, work_item_id, execution_id, executor_id, reviewer_id, payload
+                FROM work_reviews_caller_upgrade;
+                DROP TABLE work_reviews_caller_upgrade;
+                CREATE TRIGGER reviews_no_update BEFORE UPDATE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_delete BEFORE DELETE ON work_reviews
+                BEGIN SELECT RAISE(ABORT, 'Reviews are immutable'); END;
+                CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
+                WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
+                BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END;
+                PRAGMA user_version = 9;
+                """;
+            command.ExecuteNonQuery();
+            version = 9;
+        }
+        if (version == 9)
+        {
+            ValidateSchema(command, 9);
+            command.CommandText = AuditAggregateIndexSql;
+            command.ExecuteNonQuery();
+            command.CommandText = "PRAGMA user_version = 10;";
+            command.ExecuteNonQuery();
+            version = 10;
+        }
+        if (version == 10)
+        {
+            ValidateSchema(command, 10);
+            if (!HasTable(command, "knowledge_import_previews"))
+            {
+                command.CommandText = ExpectedTableSql("knowledge_import_previews", 11);
+                command.ExecuteNonQuery();
+            }
+            if (!HasTable(command, "knowledge_import_provenance"))
+            {
+                command.CommandText = ExpectedTableSql("knowledge_import_provenance", 11)
+                    + "; CREATE INDEX knowledge_import_provenance_document ON knowledge_import_provenance(document_id);";
+                command.ExecuteNonQuery();
+            }
+            else
+            {
+                command.CommandText = "CREATE INDEX IF NOT EXISTS knowledge_import_provenance_document ON knowledge_import_provenance(document_id);";
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "PRAGMA user_version = 11;";
+            command.ExecuteNonQuery();
+            version = 11;
+        }
+        else if (version != 11)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
+        if (foreignKeysDisabled)
+        {
+            command.CommandText = """
+                SELECT (SELECT COUNT(*) FROM pragma_foreign_key_check('work_executions'))
+                    + (SELECT COUNT(*) FROM pragma_foreign_key_check('work_reviews'))
+                """;
+            if (Convert.ToInt64(command.ExecuteScalar()) != 0)
+                throw new InvalidOperationException("The migrated execution or review schema contains invalid references.");
+        }
         transaction.Commit();
+        if (foreignKeysDisabled)
+        {
+            command.Transaction = null;
+            command.CommandText = "PRAGMA foreign_keys = ON";
+            command.ExecuteNonQuery();
+        }
         using var journalModeCommand = connection.CreateCommand();
         journalModeCommand.CommandText = "PRAGMA journal_mode = WAL";
         var journalMode = Convert.ToString(journalModeCommand.ExecuteScalar());
@@ -268,10 +414,6 @@ internal sealed class SqliteDatabase
                 tables.Add("knowledge_edge_history");
             if (version >= 6 || hasPlansSchema)
                 tables.Add("plans");
-            if (version >= 7)
-                tables.Add("knowledge_import_previews");
-            if (version >= 8)
-                tables.Add("knowledge_import_provenance");
         }
         foreach (var table in tables)
         {
@@ -279,7 +421,7 @@ internal sealed class SqliteDatabase
             command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $table";
             command.Parameters.AddWithValue("$table", table);
             if (command.ExecuteScalar() is not string definition
-                || NormalizeSql(definition) != NormalizeSql(ExpectedTableSql(table)))
+                || NormalizeSql(definition) != NormalizeSql(ExpectedTableSql(table, version)))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid table definition for {table}.");
         }
         foreach (var trigger in triggers)
@@ -292,11 +434,49 @@ internal sealed class SqliteDatabase
                 || NormalizeSql(definition) != NormalizeSql(ExpectedTriggerSql(trigger.Name)))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid safety trigger {trigger.Name}.");
         }
+        if (version >= 11)
+            tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
+        if (version >= 10)
+        {
+            command.Parameters.Clear();
+            command.CommandText = """
+                SELECT sql FROM sqlite_master
+                WHERE type = 'index' AND name = 'audit_entries_aggregate_sequence' AND tbl_name = 'audit_entries'
+                """;
+            if (command.ExecuteScalar() is not string definition
+                || NormalizeSql(definition) != NormalizeSql(AuditAggregateIndexSql))
+                throw new InvalidOperationException($"SQLite schema version {version} has an invalid audit aggregate index.");
+        }
         command.Parameters.Clear();
     }
 
-    private static string ExpectedTableSql(string name) => name switch
+    private static string ExpectedTableSql(string name, int version) => name switch
     {
+        "knowledge_import_previews" => """
+            CREATE TABLE knowledge_import_previews (
+                submission_id TEXT PRIMARY KEY NOT NULL,
+                fingerprint TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                baseline TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                payload TEXT,
+                payload_bytes INTEGER NOT NULL CHECK (payload_bytes >= 0)
+            )
+            """,
+        "knowledge_import_provenance" => """
+            CREATE TABLE knowledge_import_provenance (
+                submission_id TEXT NOT NULL REFERENCES knowledge_import_previews(submission_id),
+                reference TEXT NOT NULL,
+                path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                bundle_root TEXT NOT NULL,
+                submitted_by TEXT NOT NULL,
+                submitted_at TEXT NOT NULL,
+                document_id TEXT REFERENCES knowledge_documents(id),
+                imported_at TEXT,
+                PRIMARY KEY (submission_id, reference)
+            )
+            """,
         "work_items" => """
             CREATE TABLE work_items (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -309,6 +489,21 @@ internal sealed class SqliteDatabase
                 work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
                 dependency_id TEXT NOT NULL REFERENCES work_items(id),
                 PRIMARY KEY (work_item_id, dependency_id)
+            )
+            """,
+        "audit_entries" when version >= 7 => """
+            CREATE TABLE audit_entries (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_id TEXT NOT NULL UNIQUE,
+                aggregate_type TEXT NOT NULL,
+                aggregate_id TEXT NOT NULL,
+                aggregate_version INTEGER NOT NULL,
+                actor_id TEXT,
+                occurred_at TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                schema_version INTEGER NOT NULL,
+                payload TEXT NOT NULL,
+                attribution TEXT
             )
             """,
         "audit_entries" => """
@@ -340,6 +535,18 @@ internal sealed class SqliteDatabase
                 payload TEXT NOT NULL
             )
             """,
+        "work_executions" when version >= 8 => """
+            CREATE TABLE work_executions (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL,
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                executor_id TEXT,
+                attempt_number INTEGER NOT NULL,
+                completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+                payload TEXT NOT NULL,
+                UNIQUE (work_item_id, attempt_number)
+            )
+            """,
         "work_executions" => """
             CREATE TABLE work_executions (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -352,6 +559,17 @@ internal sealed class SqliteDatabase
                 UNIQUE (work_item_id, attempt_number)
             )
             """,
+        "work_reviews" when version >= 9 => """
+            CREATE TABLE work_reviews (
+                id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL CHECK (version = 1),
+                work_item_id TEXT NOT NULL REFERENCES work_items(id),
+                execution_id TEXT NOT NULL UNIQUE REFERENCES work_executions(id),
+                executor_id TEXT,
+                reviewer_id TEXT,
+                payload TEXT NOT NULL
+            )
+            """,
         "work_reviews" => """
             CREATE TABLE work_reviews (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -361,31 +579,6 @@ internal sealed class SqliteDatabase
                 executor_id TEXT NOT NULL REFERENCES work_actors(id),
                 reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
                 payload TEXT NOT NULL
-            )
-            """,
-        "knowledge_import_provenance" => """
-            CREATE TABLE knowledge_import_provenance (
-                submission_id TEXT NOT NULL REFERENCES knowledge_import_previews(submission_id),
-                reference TEXT NOT NULL,
-                path TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                bundle_root TEXT NOT NULL,
-                submitted_by TEXT NOT NULL,
-                submitted_at TEXT NOT NULL,
-                document_id TEXT REFERENCES knowledge_documents(id),
-                imported_at TEXT,
-                PRIMARY KEY (submission_id, reference)
-            )
-            """,
-        "knowledge_import_previews" => """
-            CREATE TABLE knowledge_import_previews (
-                submission_id TEXT PRIMARY KEY NOT NULL,
-                fingerprint TEXT NOT NULL,
-                preview TEXT NOT NULL,
-                baseline TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                payload TEXT,
-                payload_bytes INTEGER NOT NULL CHECK (payload_bytes >= 0)
             )
             """,
         "knowledge_documents" => """
@@ -542,6 +735,11 @@ internal sealed class SqliteDatabase
         command.Parameters.AddWithValue("$table", table);
         return Convert.ToInt32(command.ExecuteScalar()) == 1;
     }
+
+    private const string AuditAggregateIndexSql = """
+        CREATE INDEX audit_entries_aggregate_sequence
+        ON audit_entries(aggregate_type, aggregate_id, sequence)
+        """;
 
     private const string PlanSchemaSql = """
         CREATE TABLE plans (

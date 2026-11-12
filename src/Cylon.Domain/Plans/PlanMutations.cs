@@ -202,9 +202,9 @@ public static class PlanMutations
     }
 
     public static Result<(Plan, Event[])> Agree(
-        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
+        this Plan plan, int expectedRevision, MutationContext context)
     {
-        var error = ValidateHumanMutation(plan, expectedRevision, actor, context);
+        var error = ValidateMutation(plan, expectedRevision, context);
         if (error is not null)
             return error.ToFailureResult<(Plan, Event[])>();
         if (plan.Status == PlanStatus.Agreed && plan.AgreedRevision == plan.Revision)
@@ -218,8 +218,9 @@ public static class PlanMutations
         {
             Status = PlanStatus.Agreed,
             AgreedRevision = plan.Revision,
-            AgreedBy = actor.Id,
+            AgreedBy = context.LegacyActorId,
             AgreedAt = context.Now,
+            AgreementAttribution = context.Attribution,
             UpdatedAt = context.Now
         });
         if (commit.IsFailure)
@@ -232,10 +233,15 @@ public static class PlanMutations
         return (plan, events).ToResult();
     }
 
+    // These overloads preserve handlers that still pass configured actors.
+    public static Result<(Plan, Event[])> Agree(
+        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context) =>
+        Agree(plan, expectedRevision, context);
+
     public static Result<(Plan, Event[])> WithdrawAgreement(
-        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
+        this Plan plan, int expectedRevision, MutationContext context)
     {
-        var error = ValidateHumanMutation(plan, expectedRevision, actor, context);
+        var error = ValidateMutation(plan, expectedRevision, context);
         if (error is not null)
             return error.ToFailureResult<(Plan, Event[])>();
         if (plan.Status != PlanStatus.Agreed)
@@ -243,7 +249,7 @@ public static class PlanMutations
                 .ToFailureResult<(Plan, Event[])>();
 
         var previousRevision = plan.AgreedRevision!.Value;
-        var previousActor = plan.AgreedBy!.Value;
+        var previousActor = plan.AgreedBy;
         var previousAt = plan.AgreedAt!.Value;
         var commit = plan.CommitState(plan.CurrentState with
         {
@@ -251,6 +257,7 @@ public static class PlanMutations
             AgreedRevision = null,
             AgreedBy = null,
             AgreedAt = null,
+            AgreementAttribution = null,
             UpdatedAt = context.Now
         });
         if (commit.IsFailure)
@@ -263,6 +270,10 @@ public static class PlanMutations
         return (plan, events).ToResult();
     }
 
+    public static Result<(Plan, Event[])> WithdrawAgreement(
+        this Plan plan, int expectedRevision, WorkActor actor, MutationContext context) =>
+        WithdrawAgreement(plan, expectedRevision, context);
+
     public static Result<(Plan, Event[])> Close(
         this Plan plan, int expectedRevision, MutationContext context) =>
         ChangeTerminalStatus(plan, expectedRevision, PlanStatus.Closed, context);
@@ -271,12 +282,16 @@ public static class PlanMutations
         this Plan plan, int expectedRevision, MutationContext context) =>
         ChangeTerminalStatus(plan, expectedRevision, PlanStatus.Abandoned, context);
 
-    internal static ValidationError? ValidateContext(MutationContext? context, Plan? plan = null)
+    internal static ValidationError? ValidateContext(
+        MutationContext? context, Plan? plan = null)
     {
         if (context is null)
             return Error.Validation("A mutation context is required.");
-        if (context.ActorId.Value == Guid.Empty)
+        if (context.LegacyActorId?.Value == Guid.Empty)
             return Error.Validation("The mutation actor ID must not be empty.");
+        if (context.LegacyActorId is null
+            && context.Attribution is null)
+            return Error.Validation("A mutation actor or caller attribution is required.");
         if (context.Now == default)
             return Error.Validation("The mutation time must not be default.");
         if (plan is not null && context.Now < (plan.UpdatedAt ?? plan.CreatedAt))
@@ -291,19 +306,6 @@ public static class PlanMutations
     {
         var contextError = ValidateContext(context, plan);
         return contextError ?? ValidateRevision(plan, expectedRevision);
-    }
-
-    private static ValidationError? ValidateHumanMutation(
-        Plan plan, int expectedRevision, WorkActor actor, MutationContext context)
-    {
-        var error = ValidateMutation(plan, expectedRevision, context);
-        if (error is not null)
-            return error;
-        if (actor is null || actor.Kind != WorkActorKind.Human || !actor.IsActive)
-            return Error.Validation("An active human actor is required.");
-        if (actor.Id != context.ActorId)
-            return Error.Validation("The human actor must match the mutation actor.");
-        return null;
     }
 
     private static Result<(Plan, Event[])> ChangeTerminalStatus(

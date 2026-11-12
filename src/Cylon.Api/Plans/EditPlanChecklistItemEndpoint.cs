@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class EditPlanChecklistItemEndpoint
         group.MapPut("/{id}/checklist/{itemId}", Handle)
             .WithName("EditPlanChecklistItem")
             .WithSummary("Edit a plan checklist item")
-            .WithDescription("Replace one checklist item's text at the expected content revision. Send the current aggregate version in If-Match.")
+            .WithDescription("Replace one checklist item's text with caller attribution at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<EditPlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -24,14 +25,20 @@ internal static class EditPlanChecklistItemEndpoint
         if (itemId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checklist item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<EditPlanChecklistItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<EditPlanChecklistItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.Text is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "Checklist text and positive expected revision are required.");
         return await PlanEndpointSupport.SendMutationAsync(
             new EditPlanChecklistItemCommand(id, itemId, request.Text, revision,
-                WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version), context, commandBus);
     }
 
-    private sealed record EditPlanChecklistItemRequest(string? Text, int? ExpectedRevision);
+    private sealed record EditPlanChecklistItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        string? Text,
+        int? ExpectedRevision);
 }

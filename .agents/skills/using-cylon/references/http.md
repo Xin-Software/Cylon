@@ -19,14 +19,14 @@ Use `/scalar` at the same address for the interactive reference.
 
 The API uses camel-case JSON properties and string enum values.
 Record identifiers use GUID strings.
-The client label selects configured audit attribution; it does not authenticate callers.
-Never change the label to impersonate a human.
+Caller attribution is an unverified claim; it does not authenticate callers.
 Never send a control token to work, plan, or knowledge routes.
 
 ## Requests
 
-Send `X-Cylon-Client: agent` and `Content-Type: application/json` with every mutation.
-Send these headers for JSON search and relationship POST requests too.
+Send the matching `Origin` and `Content-Type: application/json` with every unsafe API request.
+Mutation requests also require root caller attribution in their JSON bodies.
+Query-only POST requests do not require caller attribution.
 Send `{}` when an operation requires an empty JSON object.
 Capture the HTTP status, response headers, and body.
 The examples use `curl -i` to expose them.
@@ -57,7 +57,7 @@ Do not expose secret values in reports.
 | Status or condition | Action |
 |---|---|
 | 400 | Inspect validation errors, including stale plan content revisions. |
-| 404 | Check the record, route, or missing configured actor. |
+| 404 | Check the record or route. |
 | 409 | Report the domain conflict; reconcile the requested action. |
 | 412 | Re-read the current detail and reconcile concurrent changes. |
 | 428 | Fetch the detail and supply its quoted ETag. |

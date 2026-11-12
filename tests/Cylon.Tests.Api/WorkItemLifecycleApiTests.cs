@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cylon.Application.Auditing;
-using Cylon.Application.Contracts;
-using Cylon.Application.Contracts.WorkActors;
+using Cylon.Domain.WorkActors;
+using Cylon.Domain.WorkExecutions;
+using Cylon.Domain.WorkItems;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
@@ -19,16 +21,14 @@ public sealed class WorkItemLifecycleApiTests
     [InlineData("ready", "{}")]
     [InlineData("executions", "{}")]
     [InlineData("executions/{execution}/complete", """{"outcome":"failed","summary":"Failed"}""")]
-    [InlineData("executions/{execution}/review/success", """{"criterionResults":[]}""")]
-    [InlineData("executions/{execution}/review/failure", """{"recoveryDecision":"retry","cause":"Cause","recommendation":"Fix"}""")]
-    [InlineData("executions/{execution}/review/decompose", """{"children":[{"id":"11111111-1111-4111-8111-111111111111","parentId":"22222222-2222-4222-8222-222222222222","title":"Child","description":"","kind":"general","dependencies":[],"verificationCriteria":[]}]}""")]
+    [InlineData("executions/{execution}/review/success", """{"criterionResults":[],"attribution":{"kind":"human"}}""")]
+    [InlineData("executions/{execution}/review/failure", """{"recoveryDecision":"retry","cause":"Cause","recommendation":"Fix","attribution":{"kind":"human"}}""")]
+    [InlineData("executions/{execution}/review/decompose", """{"children":[{"id":"11111111-1111-4111-8111-111111111111","parentId":"22222222-2222-4222-8222-222222222222","title":"Child","description":"","kind":"general","dependencies":[],"verificationCriteria":[]}],"attribution":{"kind":"human"}}""")]
     [InlineData("unblock", "{}")]
     [InlineData("cancel", """{"reason":"Stopped"}""")]
     public async Task LifecycleMutations_RequireCurrentVersionAndLeaveNoPartialState(string action, string body)
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
@@ -75,9 +75,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task RecoveryDecomposition_PersistsChildrenAndGatesRetryUntilTheyAreDone()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
@@ -88,10 +86,11 @@ public sealed class WorkItemLifecycleApiTests
         Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
 
         using var recovery = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/review/decompose",
-            $$"""
+            $$$"""
             {"cause":"Defect","recommendation":"Split the correction","recoveryReason":"A clear correction",
-            "resolutionIsClear":true,"children":[{"id":"{{Guid.NewGuid()}}","parentId":"{{itemId}}",
-            "title":"Correction","description":"Fix the cause","kind":"implementation","dependencies":[],"verificationCriteria":[]}]}
+            "resolutionIsClear":true,"children":[{"id":"{{{Guid.NewGuid()}}}","parentId":"{{{itemId}}}",
+            "title":"Correction","description":"Fix the cause","kind":"implementation","dependencies":[],"verificationCriteria":[]}],
+            "attribution":{"kind":"agent","label":"recovery reviewer"}}
             """, "\"4\"");
         using var recovered = await client.SendAsync(recovery);
         Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
@@ -112,71 +111,489 @@ public sealed class WorkItemLifecycleApiTests
         var childExecution = await StartAsync(client, childId, "\"2\"");
         await CompleteAsync(client, childId, childExecution, "\"3\"");
         using var childReview = Mutation(HttpMethod.Post,
-            $"{Root}/{childId}/executions/{childExecution}/review/success", """{"criterionResults":[]}""", "\"4\"");
+            $"{Root}/{childId}/executions/{childExecution}/review/success",
+            """{"criterionResults":[],"attribution":{"kind":"human","label":"child reviewer"}}""", "\"4\"");
         using var childReviewResponse = await client.SendAsync(childReview);
         Assert.Equal(HttpStatusCode.OK, childReviewResponse.StatusCode);
         await StartAsync(client, itemId, "\"5\"");
     }
 
     [Fact]
-    public async Task Execution_RejectsMissingActorAndNonOwningCompletion()
+    public async Task Execution_StartAndCompletion_UseSeparateCallerClaimsWithoutActorSetup()
     {
-        var owner = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: owner.ToString());
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
-        using var missingActor = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"2\"");
-        using var missingResponse = await client.SendAsync(missingActor);
-        await AssertProblemAsync(missingResponse, HttpStatusCode.NotFound, "configured_actor_missing");
-        await AssertStatusAsync(client, itemId, "ready");
-        await CreateHumanAsync(factory, owner);
-        var executionId = await StartAsync(client, itemId, "\"2\"");
-        var otherActor = Guid.NewGuid();
-        await CreateHumanAsync(factory, otherActor);
-        using var otherFactory = new ApiFactory(factory.DatabasePath, deleteDatabaseOnDispose: false,
-            browserActorId: otherActor.ToString());
-        using var otherClient = otherFactory.CreateClient();
+        using var start = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions",
+            """{"provider":"test-provider","model":"test-model","attribution":{"kind":"agent","label":"worker"}}""",
+            "\"2\"");
+        start.Headers.Remove("X-Cylon-Client");
+        using var started = await client.SendAsync(start);
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        var executionId = await ReadIdAsync(started);
 
-        using var wrongOwner = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/complete",
-            """{"outcome":"succeeded","summary":"Not the owner"}""", "\"3\"");
-        using var wrongResponse = await otherClient.SendAsync(wrongOwner);
-        await AssertProblemAsync(wrongResponse, HttpStatusCode.BadRequest, "invalid_request");
-        await AssertStatusAsync(client, itemId, "inProgress");
-        using var cancel = Mutation(HttpMethod.Post, $"{Root}/{itemId}/cancel", """{"reason":"Cannot discard the attempt"}""", "\"3\"");
-        using var cancelResponse = await client.SendAsync(cancel);
-        await AssertProblemAsync(cancelResponse, HttpStatusCode.BadRequest, "invalid_request");
+        using var complete = Mutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/complete",
+            """{"outcome":"succeeded","summary":"The attempt passed.","attribution":{"kind":"human","label":"operator"}}""",
+            "\"3\"");
+        complete.Headers.Remove("X-Cylon-Client");
+        using var completed = await client.SendAsync(complete);
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        await AssertStatusAsync(client, itemId, "awaitingReview");
+
         using var history = await client.GetAsync($"{Root}/{itemId}/executions");
         using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
-        Assert.Equal(JsonValueKind.Null, Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).GetProperty("outcome").ValueKind);
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("executorId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("executorKind").ValueKind);
+        Assert.Equal("test-provider", execution.GetProperty("provider").GetString());
+        Assert.Equal("test-model", execution.GetProperty("model").GetString());
+        Assert.Equal("agent", execution.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("worker", execution.GetProperty("startAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", execution.GetProperty("startAttribution").GetProperty("source").GetString());
+        Assert.Equal("human", execution.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal("operator", execution.GetProperty("completionAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", execution.GetProperty("completionAttribution").GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task CallerReview_CanReviewPendingLegacyExecutionWithoutActorProvisioning()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var formerExecutorId = Guid.NewGuid();
+        var executionId = await StartLegacyExecutionAsync(factory, itemId, formerExecutorId);
+        await CompleteLegacyExecutionAsync(factory, itemId, executionId, formerExecutorId);
+
+        using var review = AttributedMutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/review/success",
+            """{"criterionResults":[]}""", "\"4\"", "agent", "new reviewer");
+        using var response = await client.SendAsync(review);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var recordedReview = await ReadSingleReviewAsync(client, itemId);
+        Assert.Equal(formerExecutorId, recordedReview.GetProperty("executorId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, recordedReview.GetProperty("reviewerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, recordedReview.GetProperty("isSelfReview").ValueKind);
+        Assert.Equal("agent", recordedReview.GetProperty("reviewAttribution").GetProperty("kind").GetString());
+        Assert.Equal("new reviewer", recordedReview.GetProperty("reviewAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", recordedReview.GetProperty("reviewAttribution").GetProperty("source").GetString());
+        await AssertStatusAsync(client, itemId, "done");
+    }
+
+    [Fact]
+    public async Task ExecutionStart_RejectsInvalidClaimsAndMetadataWithoutWrites()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        using var auditScope = factory.Services.CreateScope();
+        var auditLog = auditScope.ServiceProvider.GetRequiredService<IAuditLog>();
+        var auditCount = (await auditLog.ReadAllAsync()).Count;
+        var invalidRequests = new (string Body, string Code)[]
+        {
+            ("""{"provider":"test-provider","model":"test-model"}""", "invalid_attribution"),
+            ("""{"provider":"test-provider","model":"test-model","attribution":{"kind":"Agent"}}""", "invalid_attribution"),
+            ("""{"provider":"test-provider","model":"test-model","attribution":{"kind":"agent"},"attribution":{"kind":"human"}}""",
+                "invalid_attribution"),
+            ("""{"actorId":"11111111-1111-4111-8111-111111111111","attribution":{"kind":"agent"},"provider":"test-provider","model":"test-model"}""",
+                "legacy_attribution_not_supported"),
+            ("""{"model":"test-model","attribution":{"kind":"agent"}}""", "invalid_execution_metadata"),
+            ("""{"provider":"test-provider","model":null,"attribution":{"kind":"agent"}}""", "invalid_execution_metadata"),
+            ("""{"provider":42,"model":"test-model","attribution":{"kind":"agent"}}""", "invalid_execution_metadata"),
+            ("""{"provider":"test-provider","model":[],"attribution":{"kind":"agent"}}""", "invalid_execution_metadata"),
+            ("""{"provider":"test-provider","model":"test-model","attribution":{"kind":"human"}}""",
+                "invalid_execution_metadata"),
+            ("""{"provider":42,"attribution":{"kind":"human"}}""", "invalid_execution_metadata"),
+            ("""{"model":false,"attribution":{"kind":"human"}}""", "invalid_execution_metadata")
+        };
+
+        foreach (var (body, code) in invalidRequests)
+        {
+            using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", body,
+                "\"2\"", includeAttribution: false);
+            request.Headers.Remove("X-Cylon-Client");
+            using var response = await client.SendAsync(request);
+            await AssertProblemAsync(response, HttpStatusCode.BadRequest, code);
+        }
+
+        await AssertStatusAsync(client, itemId, "ready");
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        Assert.Empty(historyJson.RootElement.GetProperty("items").EnumerateArray());
+        using var afterScope = factory.Services.CreateScope();
+        Assert.Equal(auditCount, (await afterScope.ServiceProvider.GetRequiredService<IAuditLog>()
+            .ReadAllAsync()).Count);
     }
 
     [Theory]
-    [InlineData("unknown", "unknown")]
-    [InlineData("example-provider", "unknown")]
-    [InlineData("unknown", "example-model")]
-    public async Task AgentStart_PreservesKnownMetadataAndUnknownSentinels(string provider, string model)
+    [InlineData("""{"attribution":{"kind":"human"}}""")]
+    [InlineData("""{"provider":null,"model":null,"attribution":{"kind":"human"}}""")]
+    public async Task HumanExecutionStart_AcceptsOmittedOrNullMetadata(string body)
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateAgentAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", body, "\"2\"",
+            includeAttribution: false);
+        request.Headers.Remove("X-Cylon-Client");
 
-        using var start = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions",
-            $$"""{"provider":"{{provider}}","model":"{{model}}"}""", "\"2\"");
-        using var response = await client.SendAsync(start);
+        using var response = await client.SendAsync(request);
+
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var executionId = await ReadIdAsync(response);
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("provider").ValueKind);
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("model").ValueKind);
+        Assert.Equal("human", execution.GetProperty("startAttribution").GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task ExecutionCompletion_RejectsInvalidClaimsWithoutCompletingOrAuditing()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var executionId = await StartAsync(client, itemId, "\"2\"");
+        using var beforeScope = factory.Services.CreateScope();
+        var auditLog = beforeScope.ServiceProvider.GetRequiredService<IAuditLog>();
+        var auditCount = (await auditLog.ReadAllAsync()).Count;
+        var invalidRequests = new (string Body, string Code)[]
+        {
+            ("""{"outcome":"succeeded","summary":"Attempt passed."}""", "invalid_attribution"),
+            ("""{"outcome":"succeeded","summary":"Attempt passed.","attribution":{"kind":"Human"}}""",
+                "invalid_attribution"),
+            ("""{"outcome":"succeeded","summary":"Attempt passed.","executorId":"11111111-1111-4111-8111-111111111111","attribution":{"kind":"human"}}""",
+                "legacy_attribution_not_supported")
+        };
+
+        foreach (var (body, code) in invalidRequests)
+        {
+            using var request = Mutation(HttpMethod.Post,
+                $"{Root}/{itemId}/executions/{executionId}/complete", body,
+                "\"3\"", includeAttribution: false);
+            request.Headers.Remove("X-Cylon-Client");
+            using var response = await client.SendAsync(request);
+            await AssertProblemAsync(response, HttpStatusCode.BadRequest, code);
+        }
 
         await AssertStatusAsync(client, itemId, "inProgress");
         using var history = await client.GetAsync($"{Root}/{itemId}/executions");
         using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
         var execution = Assert.Single(historyJson.RootElement.GetProperty("items").EnumerateArray());
-        Assert.Equal(executionId, execution.GetProperty("id").GetGuid());
-        Assert.Equal(provider, execution.GetProperty("provider").GetString());
-        Assert.Equal(model, execution.GetProperty("model").GetString());
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("completedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("completionAttribution").ValueKind);
+        using var afterScope = factory.Services.CreateScope();
+        Assert.Equal(auditCount, (await afterScope.ServiceProvider.GetRequiredService<IAuditLog>()
+            .ReadAllAsync()).Count);
+    }
+
+    [Fact]
+    public async Task CompletionWithAnotherItemsExecution_LeavesBothAttemptsOpen()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var firstItemId = await CreateItemAsync(client, "First item");
+        var secondItemId = await CreateItemAsync(client, "Second item");
+        await MarkReadyAsync(client, firstItemId, "\"1\"");
+        await MarkReadyAsync(client, secondItemId, "\"1\"");
+        var firstExecutionId = await StartAsync(client, firstItemId, "\"2\"");
+        var secondExecutionId = await StartAsync(client, secondItemId, "\"2\"");
+
+        using var wrongExecution = Mutation(HttpMethod.Post,
+            $"{Root}/{firstItemId}/executions/{secondExecutionId}/complete",
+            """{"outcome":"succeeded","summary":"This is the wrong attempt.","attribution":{"kind":"agent","label":"completer"}}""",
+            "\"3\"");
+        wrongExecution.Headers.Remove("X-Cylon-Client");
+        using var response = await client.SendAsync(wrongExecution);
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+
+        await AssertStatusAsync(client, firstItemId, "inProgress");
+        await AssertStatusAsync(client, secondItemId, "inProgress");
+        using var firstHistory = await client.GetAsync($"{Root}/{firstItemId}/executions");
+        using var firstJson = await JsonDocument.ParseAsync(await firstHistory.Content.ReadAsStreamAsync());
+        Assert.Equal(firstExecutionId,
+            Assert.Single(firstJson.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        using var secondHistory = await client.GetAsync($"{Root}/{secondItemId}/executions");
+        using var secondJson = await JsonDocument.ParseAsync(await secondHistory.Content.ReadAsStreamAsync());
+        Assert.Equal(secondExecutionId,
+            Assert.Single(secondJson.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task LegacyPendingExecution_CompletesWithoutItsActorAndPreservesLegacyHistory()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var executorId = Guid.NewGuid();
+        var executionId = await StartLegacyExecutionAsync(factory, itemId, executorId);
+
+        using var completion = Mutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/complete",
+            """{"outcome":"succeeded","summary":"Legacy work passed.","attribution":{"kind":"agent","label":"replacement"}}""",
+            "\"3\"");
+        completion.Headers.Remove("X-Cylon-Client");
+        using var response = await client.SendAsync(completion);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(executorId, execution.GetProperty("executorId").GetGuid());
+        Assert.Equal("human", execution.GetProperty("executorKind").GetString());
+        Assert.Equal("human", execution.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy", execution.GetProperty("startAttribution").GetProperty("source").GetString());
+        Assert.Equal("agent", execution.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal("replacement", execution.GetProperty("completionAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", execution.GetProperty("completionAttribution").GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task FrozenSchemaV6Fixture_PreservesLegacyHistoryAndSettlesPendingWorkThroughHttp()
+    {
+        using var factory = new ApiFactory();
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                         $"Data Source={factory.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = File.ReadAllText(
+                Path.Combine(AppContext.BaseDirectory, "Fixtures", "LegacyAttribution.sql"));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var client = factory.CreateClient();
+        var planId = Guid.Parse("10000000-0000-4000-8000-000000000001");
+        var activeItemId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+        var pendingReviewItemId = Guid.Parse("20000000-0000-4000-8000-000000000002");
+        var historicalReviewItemId = Guid.Parse("20000000-0000-4000-8000-000000000003");
+        var activeExecutionId = Guid.Parse("30000000-0000-4000-8000-000000000001");
+        var pendingReviewExecutionId = Guid.Parse("30000000-0000-4000-8000-000000000002");
+        var historicalReviewId = Guid.Parse("40000000-0000-4000-8000-000000000001");
+        var historicalActorId = Guid.Parse("12000000-0000-4000-8000-000000000003");
+        var historicalPlanAgreementAt = DateTimeOffset.Parse("2026-11-07T10:00:00+00:00");
+        var historicalPlanCreatedAt = DateTimeOffset.Parse("2026-11-07T09:00:00+00:00");
+        var historicalExecutionStartedAt = DateTimeOffset.Parse("2026-11-07T10:10:00+00:00");
+        var historicalReviewAt = DateTimeOffset.Parse("2026-11-07T10:40:00+00:00");
+
+        using (var response = await client.GetAsync($"/api/plans/{planId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"7\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var plan = json.RootElement;
+            Assert.Equal(planId, plan.GetProperty("id").GetGuid());
+            Assert.Equal("agreed", plan.GetProperty("status").GetString());
+            Assert.Equal(7, plan.GetProperty("version").GetInt32());
+            Assert.Equal(4, plan.GetProperty("revision").GetInt32());
+            Assert.Equal(4, plan.GetProperty("agreedRevision").GetInt32());
+            Assert.Equal(Guid.Parse("11000000-0000-4000-8000-000000000001"),
+                plan.GetProperty("agreedBy").GetGuid());
+            Assert.Equal(historicalPlanCreatedAt, plan.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(historicalPlanAgreementAt, plan.GetProperty("agreedAt").GetDateTimeOffset());
+            Assert.Equal(historicalPlanAgreementAt, plan.GetProperty("updatedAt").GetDateTimeOffset());
+            var attribution = plan.GetProperty("agreementAttribution");
+            Assert.Equal("unknown", attribution.GetProperty("kind").GetString());
+            Assert.Equal("legacy", attribution.GetProperty("source").GetString());
+        }
+
+        using (var response = await client.GetAsync(
+                   "/api/knowledge/documents/by-reference?reference=concept%3Alegacy-migration"))
+        {
+            Assert.True(response.StatusCode == HttpStatusCode.OK,
+                await response.Content.ReadAsStringAsync());
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var document = json.RootElement;
+            Assert.Equal(Guid.Parse("60000000-0000-4000-8000-000000000001"),
+                document.GetProperty("id").GetGuid());
+            Assert.Equal("stable", document.GetProperty("lifecycle").GetString());
+            Assert.Equal(2, document.GetProperty("revision").GetInt32());
+            Assert.Equal("legacy-hash", document.GetProperty("contentHash").GetString());
+            Assert.Empty(document.GetProperty("metadata").EnumerateObject());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-06T09:00:00+00:00"),
+                document.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-06T10:00:00+00:00"),
+                document.GetProperty("updatedAt").GetDateTimeOffset());
+        }
+
+        using (var response = await client.GetAsync($"{Root}/{activeItemId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"4\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("inProgress", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(3, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(activeExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+            Assert.Equal(DateTimeOffset.Parse("2026-11-07T09:10:00+00:00"),
+                json.RootElement.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(historicalExecutionStartedAt, json.RootElement.GetProperty("updatedAt").GetDateTimeOffset());
+        }
+
+        var activeHistory = await ReadSingleExecutionAsync(client, activeItemId);
+        Assert.Equal(activeExecutionId, activeHistory.GetProperty("id").GetGuid());
+        Assert.Equal(3, activeHistory.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal(Guid.Parse("12000000-0000-4000-8000-000000000001"),
+            activeHistory.GetProperty("executorId").GetGuid());
+        Assert.Equal("legacy-provider", activeHistory.GetProperty("provider").GetString());
+        Assert.Equal("legacy-model", activeHistory.GetProperty("model").GetString());
+        Assert.Equal(historicalExecutionStartedAt, activeHistory.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal("agent", activeHistory.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy", activeHistory.GetProperty("startAttribution").GetProperty("source").GetString());
+        Assert.Equal(JsonValueKind.Null, activeHistory.GetProperty("completedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, activeHistory.GetProperty("completionAttribution").ValueKind);
+
+        using (var response = await client.GetAsync($"{Root}/{pendingReviewItemId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"5\"", response.Headers.ETag?.Tag);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("awaitingReview", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(1, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(pendingReviewExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+        }
+
+        var pendingReviewExecution = await ReadSingleExecutionAsync(client, pendingReviewItemId);
+        Assert.Equal(pendingReviewExecutionId, pendingReviewExecution.GetProperty("id").GetGuid());
+        Assert.Equal(1, pendingReviewExecution.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal("legacy-provider", pendingReviewExecution.GetProperty("provider").GetString());
+        Assert.Equal("legacy-review-model", pendingReviewExecution.GetProperty("model").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:15:00+00:00"),
+            pendingReviewExecution.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:20:00+00:00"),
+            pendingReviewExecution.GetProperty("completedAt").GetDateTimeOffset());
+        Assert.Equal("unknown",
+            pendingReviewExecution.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy",
+            pendingReviewExecution.GetProperty("completionAttribution").GetProperty("source").GetString());
+
+        var historicalAudit = await ReadAuditAsync(factory);
+        Assert.Equal(3, historicalAudit.Count);
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == planId
+            && entry.SchemaVersion == 1
+            && entry.SerializedPayload.Contains("\"AgreedRevision\":4", StringComparison.Ordinal));
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == activeExecutionId
+            && entry.SerializedPayload.Contains("\"Provider\":\"legacy-provider\"", StringComparison.Ordinal)
+            && entry.SerializedPayload.Contains("\"Model\":\"legacy-model\"", StringComparison.Ordinal));
+        Assert.Contains(historicalAudit, entry =>
+            entry.AggregateId == historicalReviewId
+            && entry.SerializedPayload.Contains("\"IsSelfReview\":true", StringComparison.Ordinal));
+
+        using (var completion = Mutation(HttpMethod.Post,
+                   $"{Root}/{activeItemId}/executions/{activeExecutionId}/complete",
+                   """{"outcome":"succeeded","summary":"Legacy attempt completed through HTTP.","attribution":{"kind":"agent","label":"V1 completer"}}""",
+                   "\"4\""))
+        using (var response = await client.SendAsync(completion))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using (var review = Mutation(HttpMethod.Post,
+                   $"{Root}/{pendingReviewItemId}/executions/{pendingReviewExecutionId}/review/success",
+                   """{"criterionResults":[{"criterionId":"21000000-0000-4000-8000-000000000002","passed":true}],"attribution":{"kind":"human","label":"V1 reviewer"}}""",
+                   "\"5\""))
+        using (var response = await client.SendAsync(review))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var activeAfterCompletion = await ReadSingleExecutionAsync(client, activeItemId);
+        Assert.Equal(activeExecutionId, activeAfterCompletion.GetProperty("id").GetGuid());
+        Assert.Equal(3, activeAfterCompletion.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal(historicalExecutionStartedAt, activeAfterCompletion.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal("legacy-provider", activeAfterCompletion.GetProperty("provider").GetString());
+        Assert.Equal("legacy-model", activeAfterCompletion.GetProperty("model").GetString());
+        Assert.Equal("V1 completer",
+            activeAfterCompletion.GetProperty("completionAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller",
+            activeAfterCompletion.GetProperty("completionAttribution").GetProperty("source").GetString());
+
+        using (var response = await client.GetAsync($"{Root}/{activeItemId}"))
+        {
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("awaitingReview", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(3, json.RootElement.GetProperty("attemptCount").GetInt32());
+            Assert.Equal(activeExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
+        }
+
+        var newReview = await ReadSingleReviewAsync(client, pendingReviewItemId);
+        Assert.Equal(JsonValueKind.Null, newReview.GetProperty("reviewerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, newReview.GetProperty("isSelfReview").ValueKind);
+        Assert.Equal("V1 reviewer", newReview.GetProperty("reviewAttribution").GetProperty("label").GetString());
+        Assert.Equal("caller", newReview.GetProperty("reviewAttribution").GetProperty("source").GetString());
+        var newReviewCriterion = Assert.Single(newReview.GetProperty("criterionResults").EnumerateArray());
+        Assert.Equal(Guid.Parse("21000000-0000-4000-8000-000000000002"),
+            newReviewCriterion.GetProperty("criterionId").GetGuid());
+        Assert.True(newReviewCriterion.GetProperty("passed").GetBoolean());
+        var pendingReviewAfterReview = await ReadSingleExecutionAsync(client, pendingReviewItemId);
+        Assert.Equal(pendingReviewExecutionId, pendingReviewAfterReview.GetProperty("id").GetGuid());
+        Assert.Equal(1, pendingReviewAfterReview.GetProperty("attemptNumber").GetInt32());
+        Assert.Equal("legacy-provider", pendingReviewAfterReview.GetProperty("provider").GetString());
+        Assert.Equal("legacy-review-model", pendingReviewAfterReview.GetProperty("model").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:15:00+00:00"),
+            pendingReviewAfterReview.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-07T10:20:00+00:00"),
+            pendingReviewAfterReview.GetProperty("completedAt").GetDateTimeOffset());
+        Assert.Equal("unknown",
+            pendingReviewAfterReview.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        using (var response = await client.GetAsync($"{Root}/{pendingReviewItemId}"))
+        {
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            Assert.Equal("done", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(6, json.RootElement.GetProperty("version").GetInt32());
+            Assert.Equal(1, json.RootElement.GetProperty("attemptCount").GetInt32());
+        }
+
+        using (var response = await client.GetAsync($"{Root}/{historicalReviewItemId}/reviews"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            var oldReview = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal(historicalReviewId, oldReview.GetProperty("id").GetGuid());
+            Assert.Equal(historicalActorId, oldReview.GetProperty("executorId").GetGuid());
+            Assert.Equal(historicalActorId, oldReview.GetProperty("reviewerId").GetGuid());
+            Assert.True(oldReview.GetProperty("isSelfReview").GetBoolean());
+            Assert.Equal(historicalReviewAt, oldReview.GetProperty("reviewedAt").GetDateTimeOffset());
+        }
+
+        var finalAudit = await ReadAuditAsync(factory);
+        foreach (var oldEntry in historicalAudit)
+            Assert.Equal(oldEntry, Assert.Single(finalAudit, entry => entry.EntryId == oldEntry.EntryId));
+
+        using var actorConnection = new Microsoft.Data.Sqlite.SqliteConnection(
+            $"Data Source={factory.DatabasePath};Pooling=False");
+        await actorConnection.OpenAsync();
+        await using var actorCount = actorConnection.CreateCommand();
+        actorCount.CommandText = "SELECT COUNT(*) FROM work_actors";
+        Assert.Equal(0L, await actorCount.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task CompletedLegacyExecutionHistory_UsesUnknownCompletionAttribution()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var executorId = Guid.NewGuid();
+        var executionId = await StartLegacyExecutionAsync(factory, itemId, executorId);
+        await CompleteLegacyExecutionAsync(factory, itemId, executionId, executorId);
+
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(executorId, execution.GetProperty("executorId").GetGuid());
+        Assert.Equal("human", execution.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("legacy", execution.GetProperty("startAttribution").GetProperty("source").GetString());
+        Assert.Equal("unknown", execution.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, execution.GetProperty("completionAttribution").GetProperty("label").ValueKind);
+        Assert.Equal("legacy", execution.GetProperty("completionAttribution").GetProperty("source").GetString());
     }
 
     [Theory]
@@ -184,9 +601,7 @@ public sealed class WorkItemLifecycleApiTests
     [InlineData(true)]
     public async Task CompletionAndReview_AuditFailureRollsBackEveryAggregate(bool review)
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
@@ -200,7 +615,9 @@ public sealed class WorkItemLifecycleApiTests
         using var failingClient = failingFactory.CreateClient();
         using var request = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{executionId}/{(review ? "review/success" : "complete")}",
-            review ? """{"criterionResults":[]}""" : """{"outcome":"succeeded","summary":"Passed"}""",
+            review
+                ? """{"criterionResults":[],"attribution":{"kind":"agent","label":"auditor"}}"""
+                : """{"outcome":"succeeded","summary":"Passed"}""",
             review ? "\"4\"" : "\"3\"");
         using var failed = await failingClient.SendAsync(request);
         await AssertProblemAsync(failed, HttpStatusCode.InternalServerError, "internal_error");
@@ -222,9 +639,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task SuccessfulExecution_CanBeReviewedAndInspected()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         var criterionId = Guid.NewGuid();
@@ -239,10 +654,7 @@ public sealed class WorkItemLifecycleApiTests
         using var readyResponse = await client.SendAsync(ready);
         Assert.Equal(HttpStatusCode.OK, readyResponse.StatusCode);
 
-        using var start = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"3\"");
-        using var startResponse = await client.SendAsync(start);
-        Assert.Equal(HttpStatusCode.OK, startResponse.StatusCode);
-        var executionId = await ReadIdAsync(startResponse);
+        var executionId = await StartAsync(client, itemId, "\"3\"");
 
         using var complete = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{executionId}/complete",
@@ -252,7 +664,8 @@ public sealed class WorkItemLifecycleApiTests
 
         using var review = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{executionId}/review/success",
-            $$"""{"criterionResults":[{"criterionId":"{{criterionId}}","passed":true}]}""", "\"5\"");
+            $$$"""{"criterionResults":[{"criterionId":"{{{criterionId}}}","passed":true}],"attribution":{"kind":"agent","label":"reviewer"}}""",
+            "\"5\"");
         using var reviewResponse = await client.SendAsync(review);
         Assert.Equal(HttpStatusCode.OK, reviewResponse.StatusCode);
 
@@ -281,21 +694,177 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Theory]
+    [InlineData("human")]
+    [InlineData("agent")]
+    public async Task CallerReviews_KeepThreeClaimsSeparateForEveryReviewRoute(string reviewerKind)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var successfulItem = await CreateItemAsync(client, "Successful review");
+        await MarkReadyAsync(client, successfulItem, "\"1\"");
+        var successfulExecution = await StartWithAttributionAsync(
+            client, successfulItem, "\"2\"", "human", "shared label");
+        await CompleteWithAttributionAsync(
+            client, successfulItem, successfulExecution, "\"3\"", "succeeded", "agent", "shared label");
+        using (var review = AttributedMutation(
+            HttpMethod.Post,
+            $"{Root}/{successfulItem}/executions/{successfulExecution}/review/success",
+            """{"criterionResults":[]}""", "\"4\"", reviewerKind, "shared label"))
+        using (var response = await client.SendAsync(review))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var successfulReview = await ReadSingleReviewAsync(client, successfulItem);
+        AssertReviewClaims(successfulReview, reviewerKind);
+        var successfulAttempt = await ReadSingleExecutionAsync(client, successfulItem);
+        Assert.Equal("human", successfulAttempt.GetProperty("startAttribution").GetProperty("kind").GetString());
+        Assert.Equal("agent", successfulAttempt.GetProperty("completionAttribution").GetProperty("kind").GetString());
+        Assert.Equal("shared label", successfulAttempt.GetProperty("startAttribution").GetProperty("label").GetString());
+        Assert.Equal("shared label", successfulAttempt.GetProperty("completionAttribution").GetProperty("label").GetString());
+        await AssertStatusAsync(client, successfulItem, "done");
+        using (var beforeDuplicateScope = factory.Services.CreateScope())
+        {
+            var beforeDuplicate = (await beforeDuplicateScope.ServiceProvider
+                .GetRequiredService<IAuditLog>().ReadAllAsync()).Count;
+            using var duplicate = AttributedMutation(
+                HttpMethod.Post,
+                $"{Root}/{successfulItem}/executions/{successfulExecution}/review/success",
+                """{"criterionResults":[]}""", "\"5\"", reviewerKind, "shared label");
+            using var duplicateResponse = await client.SendAsync(duplicate);
+            await AssertProblemAsync(duplicateResponse, HttpStatusCode.BadRequest, "invalid_request");
+            var reviewsAfterDuplicate = await ReadSingleReviewAsync(client, successfulItem);
+            AssertReviewClaims(reviewsAfterDuplicate, reviewerKind);
+            using var afterDuplicateScope = factory.Services.CreateScope();
+            Assert.Equal(beforeDuplicate, (await afterDuplicateScope.ServiceProvider
+                .GetRequiredService<IAuditLog>().ReadAllAsync()).Count);
+        }
+
+        var failedItem = await CreateItemAsync(client, "Failed review");
+        await MarkReadyAsync(client, failedItem, "\"1\"");
+        var failedExecution = await StartWithAttributionAsync(
+            client, failedItem, "\"2\"", "human", "shared label");
+        await CompleteWithAttributionAsync(
+            client, failedItem, failedExecution, "\"3\"", "failed", "agent", "shared label");
+        using (var review = AttributedMutation(
+            HttpMethod.Post,
+            $"{Root}/{failedItem}/executions/{failedExecution}/review/failure",
+            """{"recoveryDecision":"retry","cause":"Failure","recommendation":"Retry"}""",
+            "\"4\"", reviewerKind, null))
+        using (var response = await client.SendAsync(review))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var failedReview = await ReadSingleReviewAsync(client, failedItem);
+        AssertReviewClaims(failedReview, reviewerKind, expectedLabel: null);
+        Assert.Equal("retry", failedReview.GetProperty("recoveryDecision").GetString());
+        await AssertStatusAsync(client, failedItem, "ready");
+
+        var recoveryItem = await CreateItemAsync(client, "Recovery review");
+        await MarkReadyAsync(client, recoveryItem, "\"1\"");
+        var recoveryExecution = await StartWithAttributionAsync(
+            client, recoveryItem, "\"2\"", "human", "shared label");
+        await CompleteWithAttributionAsync(
+            client, recoveryItem, recoveryExecution, "\"3\"", "failed", "agent", "shared label");
+        var childReference = Guid.NewGuid();
+        using (var review = AttributedMutation(
+            HttpMethod.Post,
+            $"{Root}/{recoveryItem}/executions/{recoveryExecution}/review/decompose",
+            $$"""
+            {"cause":"Failure","recommendation":"Split the work","recoveryReason":"Clear recovery",
+            "resolutionIsClear":true,"children":[{"id":"{{childReference}}","parentId":"{{recoveryItem}}",
+            "title":"Recovery child","description":"Complete the recovery","kind":"general","dependencies":[],"verificationCriteria":[]}]}
+            """,
+            "\"4\"", reviewerKind, "shared label"))
+        using (var response = await client.SendAsync(review))
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var recoveryReview = await ReadSingleReviewAsync(client, recoveryItem);
+        AssertReviewClaims(recoveryReview, reviewerKind);
+        Assert.Equal("decompose", recoveryReview.GetProperty("recoveryDecision").GetString());
+        Assert.Single(recoveryReview.GetProperty("recoveryChildIds").EnumerateArray());
+        await AssertStatusAsync(client, recoveryItem, "ready");
+    }
+
+    [Fact]
+    public async Task ReviewEndpoints_RejectMissingInvalidAndObsoleteAttributionWithoutWrites()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var executionId = await StartAsync(client, itemId, "\"2\"");
+        await CompleteAsync(client, itemId, executionId, "\"3\"");
+        using var auditScope = factory.Services.CreateScope();
+        var auditLog = auditScope.ServiceProvider.GetRequiredService<IAuditLog>();
+        var auditCount = (await auditLog.ReadAllAsync()).Count;
+
+        var requests = new[]
+        {
+            (Path: "review/success", Body: """{"criterionResults":[]}"""),
+            (Path: "review/failure", Body: """{"recoveryDecision":"retry","cause":"Failure","recommendation":"Retry"}"""),
+            (Path: "review/decompose", Body: $$"""{"cause":"Failure","recommendation":"Split","recoveryReason":"Clear","resolutionIsClear":true,"children":[{"id":"{{Guid.NewGuid()}}","parentId":"{{itemId}}","title":"Child","description":"Recover","kind":"general","dependencies":[],"verificationCriteria":[]}]}""")
+        };
+
+        foreach (var (path, body) in requests)
+        {
+            using (var missing = Mutation(HttpMethod.Post,
+                $"{Root}/{itemId}/executions/{executionId}/{path}", body, "\"4\""))
+            using (var response = await client.SendAsync(missing))
+                await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
+
+            var invalid = AddJsonProperty(body, "attribution", new JsonObject { ["kind"] = "Human" });
+            using (var malformed = Mutation(HttpMethod.Post,
+                $"{Root}/{itemId}/executions/{executionId}/{path}", invalid, "\"4\""))
+            using (var response = await client.SendAsync(malformed))
+                await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
+        }
+
+        var obsoleteRequests = new[]
+        {
+            ("review/success", requests[0].Body, "actorId", false),
+            ("review/failure", requests[1].Body, "executorId", true),
+            ("review/decompose", requests[2].Body, "reviewerId", false),
+            ("review/decompose", requests[2].Body, "agreedBy", true)
+        };
+        foreach (var (path, body, property, includeAttribution) in obsoleteRequests)
+        {
+            var requestBody = AddJsonProperty(body, property,
+                JsonValue.Create("11111111-1111-4111-8111-111111111111"),
+                includeAttribution ? new JsonObject { ["kind"] = "agent", ["label"] = "reviewer" } : null);
+            using var request = Mutation(HttpMethod.Post,
+                $"{Root}/{itemId}/executions/{executionId}/{path}", requestBody, "\"4\"");
+            using var response = await client.SendAsync(request);
+            await AssertProblemAsync(response, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
+        }
+
+        var nestedLegacy = JsonNode.Parse(requests[2].Body)!.AsObject();
+        nestedLegacy["attribution"] = new JsonObject { ["kind"] = "human" };
+        nestedLegacy["children"]!.AsArray()[0]!["reviewerId"] =
+            JsonValue.Create("11111111-1111-4111-8111-111111111111");
+        using (var request = Mutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/review/decompose", nestedLegacy.ToJsonString(), "\"4\""))
+        using (var response = await client.SendAsync(request))
+            await AssertProblemAsync(response, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
+
+        await AssertStatusAsync(client, itemId, "awaitingReview");
+        using var history = await client.GetAsync($"{Root}/{itemId}/reviews");
+        using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        Assert.Empty(historyJson.RootElement.GetProperty("items").EnumerateArray());
+        using var afterScope = factory.Services.CreateScope();
+        Assert.Equal(auditCount, (await afterScope.ServiceProvider.GetRequiredService<IAuditLog>()
+            .ReadAllAsync()).Count);
+    }
+
+    [Theory]
     [InlineData("failed")]
     [InlineData("abandoned")]
     public async Task FailedAttempts_UnresolvedReviewBlocksAndSupportsUnblockAndCancel(string outcome)
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
 
-        using var firstStart = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"2\"");
-        using var firstStartResponse = await client.SendAsync(firstStart);
-        Assert.Equal(HttpStatusCode.OK, firstStartResponse.StatusCode);
-        var firstExecutionId = await ReadIdAsync(firstStartResponse);
+        var firstExecutionId = await StartAsync(client, itemId, "\"2\"");
 
         using var firstComplete = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{firstExecutionId}/complete",
@@ -309,16 +878,13 @@ public sealed class WorkItemLifecycleApiTests
 
         using var retryReview = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{firstExecutionId}/review/failure",
-            """{"recoveryDecision":"retry","cause":"A defect blocked the test","recommendation":"Correct the defect"}""",
+            """{"recoveryDecision":"retry","cause":"A defect blocked the test","recommendation":"Correct the defect","attribution":{"kind":"human","label":"retry reviewer"}}""",
             "\"4\"");
         using var retryReviewResponse = await client.SendAsync(retryReview);
         Assert.Equal(HttpStatusCode.OK, retryReviewResponse.StatusCode);
         await MarkReadyStatusAsync(client, itemId, "ready");
 
-        using var secondStart = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"5\"");
-        using var secondStartResponse = await client.SendAsync(secondStart);
-        Assert.Equal(HttpStatusCode.OK, secondStartResponse.StatusCode);
-        var secondExecutionId = await ReadIdAsync(secondStartResponse);
+        var secondExecutionId = await StartAsync(client, itemId, "\"5\"");
 
         using var secondComplete = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{secondExecutionId}/complete",
@@ -329,7 +895,7 @@ public sealed class WorkItemLifecycleApiTests
 
         using var unresolvedReview = Mutation(HttpMethod.Post,
             $"{Root}/{itemId}/executions/{secondExecutionId}/review/failure",
-            """{"recoveryDecision":"unresolved","cause":"The issue remains","recommendation":"Investigate the cause","recoveryReason":"External input is missing"}""",
+            """{"recoveryDecision":"unresolved","cause":"The issue remains","recommendation":"Investigate the cause","recoveryReason":"External input is missing","attribution":{"kind":"agent","label":"block reviewer"}}""",
             "\"7\"");
         using var unresolvedReviewResponse = await client.SendAsync(unresolvedReview);
         Assert.Equal(HttpStatusCode.OK, unresolvedReviewResponse.StatusCode);
@@ -378,9 +944,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task StartWithUnfinishedDependency_LeavesItemReady()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var dependencyId = await CreateItemAsync(client, "Dependency");
         var itemId = await CreateItemAsync(client, "Dependent");
@@ -407,9 +971,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task StaleCompletion_DoesNotChangeItemExecutionOrAudit()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
@@ -443,9 +1005,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task SuccessfulReview_WaitsForEveryChildBranchToClose()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var parentId = await CreateItemAsync(client, "Parent");
         var childReferenceId = Guid.NewGuid();
@@ -465,7 +1025,7 @@ public sealed class WorkItemLifecycleApiTests
         await CompleteAsync(client, parentId, parentExecutionId, "\"4\"");
         using var prematureReview = Mutation(HttpMethod.Post,
             $"{Root}/{parentId}/executions/{parentExecutionId}/review/success",
-            """{"criterionResults":[]}""", "\"5\"");
+            """{"criterionResults":[],"attribution":{"kind":"human","label":"parent reviewer"}}""", "\"5\"");
         using var prematureResponse = await client.SendAsync(prematureReview);
         await AssertProblemAsync(prematureResponse, HttpStatusCode.BadRequest, "invalid_request");
         await AssertStatusAsync(client, parentId, "awaitingReview");
@@ -478,13 +1038,13 @@ public sealed class WorkItemLifecycleApiTests
         await CompleteAsync(client, childId, childExecutionId, "\"3\"");
         using var childReview = Mutation(HttpMethod.Post,
             $"{Root}/{childId}/executions/{childExecutionId}/review/success",
-            """{"criterionResults":[]}""", "\"4\"");
+            """{"criterionResults":[],"attribution":{"kind":"agent","label":"child reviewer"}}""", "\"4\"");
         using var childReviewResponse = await client.SendAsync(childReview);
         Assert.Equal(HttpStatusCode.OK, childReviewResponse.StatusCode);
 
         using var parentReview = Mutation(HttpMethod.Post,
             $"{Root}/{parentId}/executions/{parentExecutionId}/review/success",
-            """{"criterionResults":[]}""", "\"5\"");
+            """{"criterionResults":[],"attribution":{"kind":"agent","label":"parent reviewer"}}""", "\"5\"");
         using var parentReviewResponse = await client.SendAsync(parentReview);
         Assert.Equal(HttpStatusCode.OK, parentReviewResponse.StatusCode);
         await AssertStatusAsync(client, parentId, "done");
@@ -493,9 +1053,7 @@ public sealed class WorkItemLifecycleApiTests
     [Fact]
     public async Task Start_AuditFailureRollsBackItemAndExecutionTogether()
     {
-        var actorId = Guid.NewGuid();
-        using var factory = new ApiFactory(browserActorId: actorId.ToString());
-        await CreateHumanAsync(factory, actorId);
+        using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var itemId = await CreateItemAsync(client);
         await MarkReadyAsync(client, itemId, "\"1\"");
@@ -514,29 +1072,6 @@ public sealed class WorkItemLifecycleApiTests
         using var history = await client.GetAsync($"{Root}/{itemId}/executions");
         using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
         Assert.Empty(historyJson.RootElement.GetProperty("items").EnumerateArray());
-    }
-
-    private static async Task CreateHumanAsync(ApiFactory factory, Guid actorId)
-    {
-        using var scope = factory.Services.CreateScope();
-        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
-        var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
-        var result = await commands.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
-            new CreateWorkActorCommand("Operator", null, context, actorId));
-        Assert.True(result.IsSuccessGetValue(out _));
-    }
-
-    private static async Task CreateAgentAsync(ApiFactory factory, Guid actorId)
-    {
-        using var scope = factory.Services.CreateScope();
-        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
-        var context = new MutationContext(actorId, DateTimeOffset.UtcNow);
-        var profile = await commands.SendAsync<CreateAgentProfileCommand, AgentProfileIdResponse>(
-            new CreateAgentProfileCommand("Synthetic profile", "profile-provider", "profile-model", context));
-        Assert.True(profile.IsSuccessGetValue(out var profileResponse));
-        var actor = await commands.SendAsync<CreateWorkActorCommand, WorkActorIdResponse>(
-            new CreateWorkActorCommand("Synthetic agent", profileResponse!.Id, context, actorId));
-        Assert.True(actor.IsSuccessGetValue(out _));
     }
 
     private static async Task<Guid> CreateItemAsync(HttpClient client, string title = "Lifecycle item")
@@ -576,6 +1111,98 @@ public sealed class WorkItemLifecycleApiTests
         return await ReadIdAsync(response);
     }
 
+    private static async Task<Guid> StartWithAttributionAsync(
+        HttpClient client, Guid itemId, string version, string kind, string label)
+    {
+        using var request = AttributedMutation(HttpMethod.Post, $"{Root}/{itemId}/executions",
+            "{}", version, kind, label);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await ReadIdAsync(response);
+    }
+
+    private static async Task CompleteWithAttributionAsync(
+        HttpClient client,
+        Guid itemId,
+        Guid executionId,
+        string version,
+        string outcome,
+        string kind,
+        string label)
+    {
+        using var request = AttributedMutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/complete",
+            $$"""{"outcome":"{{outcome}}","summary":"Attempt result"}""", version, kind, label);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<Guid> StartLegacyExecutionAsync(ApiFactory factory, Guid itemId, Guid executorId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+        var items = services.GetRequiredService<IStore<WorkItem, WorkItemId>>();
+        var executions = services.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>();
+        var actorResult = WorkActor.New(new WorkActorId(executorId), Cylon.Domain.WorkActors.WorkActorKind.Human,
+            "Former executor", null, 1, true);
+        Assert.True(actorResult.IsSuccessGetValue(out var actor));
+
+        var result = await unitOfWork.ExecuteAsync(async cancellationToken =>
+        {
+            var itemResult = await items.LoadAsync(new WorkItemId(itemId), cancellationToken);
+            if (!itemResult.IsSuccessGetValue(out var item))
+                return itemResult.Error.ToFailureResult<Guid>();
+            var context = new Cylon.Domain.MutationContext(
+                new WorkActorId(executorId), DateTimeOffset.UtcNow);
+            var startResult = item.StartExecution(actor, [], null, null, context);
+            if (!startResult.IsSuccessGetValue(out var started))
+                return startResult.Error.ToFailureResult<Guid>();
+            var (_, execution, _) = started;
+            var saved = await items.SaveAsync(item, cancellationToken);
+            if (saved.IsFailure)
+                return saved.Error.ToFailureResult<Guid>();
+            var added = executions.Add(execution);
+            return added.IsSuccess ? execution.Id.Value.ToResult() : added.Error.ToFailureResult<Guid>();
+        });
+        Assert.True(result.IsSuccessGetValue(out var executionId));
+        return executionId;
+    }
+
+    private static async Task CompleteLegacyExecutionAsync(
+        ApiFactory factory, Guid itemId, Guid executionId, Guid executorId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+        var items = services.GetRequiredService<IStore<WorkItem, WorkItemId>>();
+        var executions = services.GetRequiredService<IStore<WorkExecution, WorkExecutionId>>();
+        var actorResult = WorkActor.New(new WorkActorId(executorId), Cylon.Domain.WorkActors.WorkActorKind.Human,
+            "Former executor", null, 1, true);
+        Assert.True(actorResult.IsSuccessGetValue(out var actor));
+
+        var result = await unitOfWork.ExecuteAsync(async cancellationToken =>
+        {
+            var itemResult = await items.LoadAsync(new WorkItemId(itemId), cancellationToken);
+            if (!itemResult.IsSuccessGetValue(out var item))
+                return itemResult.Error.ToFailureResult<Unit>();
+            var executionResult = await executions.LoadAsync(new WorkExecutionId(executionId), cancellationToken);
+            if (!executionResult.IsSuccessGetValue(out var execution))
+                return executionResult.Error.ToFailureResult<Unit>();
+            var context = new Cylon.Domain.MutationContext(
+                new WorkActorId(executorId), DateTimeOffset.UtcNow);
+            var completed = item.CompleteExecution(execution, actor, WorkExecutionOutcome.Succeeded,
+                "Historical execution passed.", context);
+            if (!completed.IsSuccessGetValue(out _))
+                return completed.Error.ToFailureResult<Unit>();
+            var savedItem = await items.SaveAsync(item, cancellationToken);
+            if (savedItem.IsFailure)
+                return savedItem;
+            return await executions.SaveAsync(execution, cancellationToken);
+        });
+        Assert.True(result.IsSuccessGetValue(out _));
+    }
+
     private static async Task CompleteAsync(HttpClient client, Guid itemId, Guid executionId, string version)
     {
         using var request = Mutation(HttpMethod.Post,
@@ -590,13 +1217,31 @@ public sealed class WorkItemLifecycleApiTests
         string path,
         string body,
         string? ifMatch = null,
-        bool includeVersion = true)
+        bool includeVersion = true,
+        bool includeAttribution = true)
     {
+        var isOrdinaryWorkItemWrite = path == Root
+            || path.StartsWith($"{Root}/", StringComparison.Ordinal)
+                && !path.Contains("/executions", StringComparison.Ordinal)
+                && !path.Contains("/reviews", StringComparison.Ordinal);
+        var isExecutionWrite = path.EndsWith("/executions", StringComparison.Ordinal)
+            || path.EndsWith("/complete", StringComparison.Ordinal);
+        if (includeAttribution && (isOrdinaryWorkItemWrite || isExecutionWrite)
+            && JsonNode.Parse(body) is JsonObject json
+            && !json.ContainsKey("attribution"))
+        {
+            json["attribution"] = new JsonObject
+            {
+                ["kind"] = "human",
+                ["label"] = "lifecycle test"
+            };
+            body = json.ToJsonString();
+        }
+
         var request = new HttpRequestMessage(method, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.TryAddWithoutValidation("X-Cylon-Client", "browser");
         request.Headers.TryAddWithoutValidation("Origin", "http://localhost");
         if (includeVersion && ifMatch is not null)
             request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
@@ -607,6 +1252,72 @@ public sealed class WorkItemLifecycleApiTests
     {
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         return json.RootElement.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<JsonElement> ReadSingleReviewAsync(HttpClient client, Guid itemId)
+    {
+        using var response = await client.GetAsync($"{Root}/{itemId}/reviews");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        return Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).Clone();
+    }
+
+    private static async Task<IReadOnlyList<AuditEntry>> ReadAuditAsync(ApiFactory factory)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync();
+    }
+
+    private static async Task<JsonElement> ReadSingleExecutionAsync(HttpClient client, Guid itemId)
+    {
+        using var response = await client.GetAsync($"{Root}/{itemId}/executions");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        return Assert.Single(json.RootElement.GetProperty("items").EnumerateArray()).Clone();
+    }
+
+    private static void AssertReviewClaims(
+        JsonElement review,
+        string expectedKind,
+        string? expectedLabel = "shared label")
+    {
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("reviewerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("isSelfReview").ValueKind);
+        var attribution = review.GetProperty("reviewAttribution");
+        Assert.Equal(expectedKind, attribution.GetProperty("kind").GetString());
+        if (expectedLabel is null)
+            Assert.Equal(JsonValueKind.Null, attribution.GetProperty("label").ValueKind);
+        else
+            Assert.Equal(expectedLabel, attribution.GetProperty("label").GetString());
+        Assert.Equal("caller", attribution.GetProperty("source").GetString());
+    }
+
+    private static HttpRequestMessage AttributedMutation(
+        HttpMethod method,
+        string path,
+        string body,
+        string version,
+        string kind,
+        string? label)
+    {
+        var attribution = new JsonObject { ["kind"] = kind };
+        if (label is not null)
+            attribution["label"] = label;
+        var attributedBody = AddJsonProperty(body, "attribution", attribution);
+        return Mutation(method, path, attributedBody, version);
+    }
+
+    private static string AddJsonProperty(
+        string body,
+        string property,
+        JsonNode? value,
+        JsonObject? attribution = null)
+    {
+        var json = JsonNode.Parse(body)!.AsObject();
+        json[property] = value?.DeepClone();
+        if (attribution is not null)
+            json["attribution"] = attribution;
+        return json.ToJsonString();
     }
 
     private static async Task AssertProblemAsync(

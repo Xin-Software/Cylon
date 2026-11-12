@@ -19,7 +19,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseYamlFrontMatter().UsePreciseSourceLocation().Build();
-    private static readonly Regex FootnoteSource = new(@"^\[\^[^\]]+\]:\s*(\S+)", RegexOptions.Compiled);
+    private static readonly Regex FootnoteSource = new(@"^\[\^[^\]]+\]:\s*([^\s`]\S*)", RegexOptions.Compiled);
 
     public Result<ParsedKnowledgeBundle> Parse(KnowledgeBundleSubmission submission, KnowledgeImportOptions options)
     {
@@ -137,7 +137,7 @@ internal sealed class KnowledgeBundleReader : IKnowledgeBundleReader
             {
                 var projection = ProjectEdges(virtualRoot, document, references.ToArray(), repositoryRoot);
                 if (!projection.IsSuccessGetValue(out var projected))
-                    return Invalid(projection.Error!.Message);
+                    return Invalid($"Knowledge document '{document.SourcePath}' has invalid relationships: {projection.Error!.Message}");
                 edges.AddRange(projected);
             }
             return new ParsedKnowledgeBundle(root, $"v1:{Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant()}",

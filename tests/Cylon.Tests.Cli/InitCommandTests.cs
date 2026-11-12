@@ -5,6 +5,7 @@ using Cylon.Application.Auditing;
 using Cylon.Application.Contracts.WorkActors;
 using Cylon.Application.WorkActors;
 using Cylon.Infrastructure;
+using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
@@ -14,25 +15,110 @@ namespace Cylon.Tests.Cli;
 public sealed class InitCommandTests
 {
     [Fact]
-    public async Task Init_WithConcurrentCalls_ProvisionsOneDefaultHuman()
+    public async Task Init_WithRepeatedCalls_DoesNotProvisionActorsOrAuditEntries()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
         try
         {
-            var databasePath = RepositoryInitializer.Initialize(repository, provisionDefaultHuman: false);
+            var databasePath = InitializeDatabase(repository);
 
             var results = await Task.WhenAll(
                 Task.Run(() => RunCli(repository)),
                 Task.Run(() => RunCli(repository)));
 
             Assert.All(results, result => Assert.True(result.ExitCode == 0, result.Error));
+            Assert.All(results, result => Assert.DoesNotContain("Default Human actor ID", result.Output));
+            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            connection.Open();
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM work_actors";
+            Assert.Equal(0L, query.ExecuteScalar());
+            query.CommandText = "SELECT COUNT(*) FROM audit_entries";
+            Assert.Equal(0L, query.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Init_WithExistingHuman_PreservesActorAndAuditHistory()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var databasePath = InitializeDatabase(repository);
+            var existingId = Guid.NewGuid();
+            await CreateHuman(databasePath, existingId);
+            string existingPayload;
+            string existingAuditPayload;
+            using (var snapshotConnection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                snapshotConnection.Open();
+                using var snapshotQuery = snapshotConnection.CreateCommand();
+                snapshotQuery.CommandText = "SELECT payload FROM work_actors WHERE id = $id";
+                snapshotQuery.Parameters.AddWithValue("$id", existingId.ToString());
+                existingPayload = Assert.IsType<string>(snapshotQuery.ExecuteScalar());
+                snapshotQuery.Parameters.Clear();
+                snapshotQuery.CommandText = "SELECT payload FROM audit_entries";
+                existingAuditPayload = Assert.IsType<string>(snapshotQuery.ExecuteScalar());
+            }
+
+            var result = RunCli(repository);
+
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.DoesNotContain("Default Human actor ID", result.Output);
             using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
             connection.Open();
             using var query = connection.CreateCommand();
             query.CommandText = "SELECT COUNT(*) FROM work_actors";
             Assert.Equal(1L, query.ExecuteScalar());
+            query.CommandText = "SELECT payload FROM work_actors WHERE id = $id";
+            query.Parameters.AddWithValue("$id", existingId.ToString());
+            Assert.Equal(existingPayload, query.ExecuteScalar());
+            query.Parameters.Clear();
+            query.CommandText = "SELECT COUNT(*) FROM audit_entries";
+            Assert.Equal(1L, query.ExecuteScalar());
+            query.CommandText = "SELECT payload FROM audit_entries";
+            Assert.Equal(existingAuditPayload, query.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Init_WithExistingInactiveHuman_PreservesActorAndAuditHistory()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var databasePath = InitializeDatabase(repository);
+            var existingId = Guid.NewGuid();
+            await CreateHuman(databasePath, existingId, deactivate: true);
+
+            var result = RunCli(repository);
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.DoesNotContain("Default Human actor ID", result.Output);
+            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            connection.Open();
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM work_actors";
+            Assert.Equal(1L, query.ExecuteScalar());
+            query.CommandText = "SELECT payload FROM work_actors WHERE id = $id";
+            query.Parameters.AddWithValue("$id", existingId.ToString());
+            using var actor = System.Text.Json.JsonDocument.Parse(Assert.IsType<string>(query.ExecuteScalar()));
+            Assert.False(actor.RootElement.GetProperty("IsActive").GetBoolean());
+            query.Parameters.Clear();
             query.CommandText = "SELECT COUNT(*) FROM audit_entries";
             Assert.Equal(1L, query.ExecuteScalar());
         }
@@ -43,67 +129,7 @@ public sealed class InitCommandTests
     }
 
     [Fact]
-    public async Task Init_WithExistingHuman_PreservesActorAndAddsDefaultHuman()
-    {
-        var testDirectory = CreateTestDirectory();
-        var repository = Path.Combine(testDirectory, "repository");
-        CreateRepository(repository);
-        try
-        {
-            var databasePath = RepositoryInitializer.Initialize(repository, provisionDefaultHuman: false);
-            var existingId = Guid.NewGuid();
-            await CreateHuman(databasePath, existingId);
-
-            var result = RunCli(repository);
-
-            Assert.True(result.ExitCode == 0, result.Error);
-            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
-            connection.Open();
-            using var query = connection.CreateCommand();
-            query.CommandText = "SELECT COUNT(*) FROM work_actors";
-            Assert.Equal(2L, query.ExecuteScalar());
-            query.CommandText = "SELECT payload FROM work_actors WHERE id = $id";
-            query.Parameters.AddWithValue("$id", existingId.ToString());
-            Assert.Contains("Existing Human", Assert.IsType<string>(query.ExecuteScalar()));
-        }
-        finally
-        {
-            Directory.Delete(testDirectory, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task Init_WithInactiveReservedHuman_DoesNotReplaceActor()
-    {
-        var testDirectory = CreateTestDirectory();
-        var repository = Path.Combine(testDirectory, "repository");
-        CreateRepository(repository);
-        try
-        {
-            var databasePath = RepositoryInitializer.Initialize(repository, provisionDefaultHuman: false);
-            await CreateHuman(databasePath, EnsureDefaultHumanHandler.DefaultHumanActorId, deactivate: true);
-
-            var result = RunCli(repository);
-
-            Assert.Equal(1, result.ExitCode);
-            Assert.Contains("inactive or non-human", result.Error);
-            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
-            connection.Open();
-            using var query = connection.CreateCommand();
-            query.CommandText = "SELECT COUNT(*) FROM work_actors";
-            Assert.Equal(1L, query.ExecuteScalar());
-            query.CommandText = "SELECT payload FROM work_actors";
-            using var actor = System.Text.Json.JsonDocument.Parse(Assert.IsType<string>(query.ExecuteScalar()));
-            Assert.False(actor.RootElement.GetProperty("IsActive").GetBoolean());
-        }
-        finally
-        {
-            Directory.Delete(testDirectory, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void Init_RepeatedFromMainAndWorktree_ProvisionsOneDefaultHumanWithAudit()
+    public void Init_RepeatedFromMainAndWorktree_DoesNotProvisionActorsOrAuditEntries()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -113,44 +139,21 @@ public sealed class InitCommandTests
         {
             RunGit(repository, "worktree", "add", "--quiet", worktree, "--detach");
             var first = RunCli(repository);
-            var configPath = Path.Combine(repository, ".cylon", "config.json");
-            using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(configPath)))
-            {
-                Assert.Equal(EnsureDefaultHumanHandler.DefaultHumanActorId,
-                    config.RootElement.GetProperty("browserActorId").GetGuid());
-            }
-
-            var selectedActorId = Guid.NewGuid();
-            File.WriteAllText(configPath, $$"""{"browserActorId":"{{selectedActorId:D}}"}""");
             var second = RunCli(worktree);
             var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
             using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
             connection.Open();
             using var query = connection.CreateCommand();
-            query.CommandText = "SELECT id, payload FROM work_actors";
-            using var actors = query.ExecuteReader();
 
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.True(second.ExitCode == 0, second.Error);
-            Assert.True(actors.Read());
-            var id = actors.GetString(0);
-            using var payload = System.Text.Json.JsonDocument.Parse(actors.GetString(1));
-            Assert.Equal("Human", payload.RootElement.GetProperty("DisplayName").GetString());
-            Assert.Equal(10, payload.RootElement.GetProperty("Kind").GetInt32());
-            Assert.True(payload.RootElement.GetProperty("IsActive").GetBoolean());
-            Assert.Contains(id, first.Output);
-            Assert.Contains(id, second.Output);
-            Assert.False(actors.Read());
-            actors.Close();
-            query.CommandText = "SELECT actor_id FROM audit_entries WHERE aggregate_id = $id";
-            query.Parameters.AddWithValue("$id", id);
-            var auditActor = Assert.IsType<string>(query.ExecuteScalar());
-            Assert.NotEqual(id, auditActor);
-            Assert.Equal(EnsureDefaultHumanHandler.BootstrapAuditActorId.ToString(), auditActor);
+            Assert.DoesNotContain("Default Human actor ID", first.Output);
+            Assert.DoesNotContain("Default Human actor ID", second.Output);
+            query.CommandText = "SELECT COUNT(*) FROM work_actors";
+            Assert.Equal(0L, query.ExecuteScalar());
             query.CommandText = "SELECT COUNT(*) FROM audit_entries";
-            Assert.Equal(1L, query.ExecuteScalar());
-            using var updatedConfig = System.Text.Json.JsonDocument.Parse(File.ReadAllText(configPath));
-            Assert.Equal(selectedActorId, updatedConfig.RootElement.GetProperty("browserActorId").GetGuid());
+            Assert.Equal(0L, query.ExecuteScalar());
+            Assert.False(File.Exists(Path.Combine(repository, ".cylon", "config.json")));
         }
         finally
         {
@@ -557,6 +560,14 @@ public sealed class InitCommandTests
             });
             Assert.True(deactivated.IsSuccess, deactivated.Error?.Message);
         }
+    }
+
+    private static string InitializeDatabase(string repository)
+    {
+        var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+        SqliteDatabaseInitializer.Initialize(databasePath);
+        return databasePath;
     }
 
     private static void CreateRepository(string path)

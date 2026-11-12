@@ -41,9 +41,9 @@ public sealed record WorkReviewReadModel(
     Guid Id,
     Guid WorkItemId,
     Guid ExecutionId,
-    Guid ExecutorId,
-    Guid ReviewerId,
-    bool IsSelfReview,
+    Guid? ExecutorId,
+    Guid? ReviewerId,
+    bool? IsSelfReview,
     WorkExecutionOutcome ExecutionOutcome,
     WorkReviewVerdict Verdict,
     WorkReviewCriterionResultReadModel[] CriterionResults,
@@ -53,7 +53,8 @@ public sealed record WorkReviewReadModel(
     string? RecoveryReason,
     int Version,
     DateTimeOffset ReviewedAt,
-    Guid[] RecoveryChildIds);
+    Guid[] RecoveryChildIds,
+    CallerAttribution? ReviewAttribution = null);
 
 public sealed record WorkReviewCriterionResultReadModel(
     Guid CriterionId,

@@ -11,6 +11,12 @@ sources:
   - id: work-event
     resource: ../../src/Cylon.Domain/WorkDomainEvent.cs
     title: WorkDomainEvent.cs
+  - id: knowledge-event
+    resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentEvents.cs
+    title: KnowledgeDocumentEvents.cs
+  - id: audit
+    resource: ../../src/Cylon.Application/Auditing/AuditEventHandler.cs
+    title: AuditEventHandler.cs
   - id: sink
     resource: ../../libs/Xin.Libs.Framework/IEventSink.cs
     title: IEventSink.cs
@@ -29,7 +35,19 @@ sources:
 
 `Event` is an abstract record.[^event]
 It has one property, `OccurredAtUtc`. The default value is `DateTimeOffset.UtcNow` at construction.
-`WorkDomainEvent` derives from `Event` and sets `OccurredAtUtc` from the supplied mutation context.
+`WorkDomainEvent` derives from `Event` and accepts either a legacy actor ID or a `MutationContext`.[^work-event]
+Work event constructors pass that context without accessing its throwing legacy-only getter.
+Caller contexts supply immutable attribution and operation time without a legacy actor ID.
+Serialization omits absent actor IDs and absent attribution.
+Legacy events retain their original payload shape.
+Knowledge events support the same caller context alongside existing legacy knowledge contexts.[^knowledge-event]
+The audit handler writes payload version 2 for caller events and version 1 for legacy events.[^audit]
+Caller audit entries snapshot claims without actor lookup or GUID parsing.
+Historical entries retain raw payloads and IDs; missing claims project unknown legacy attribution.
+Concept mutations and current bundle imports publish caller-attributed knowledge events.
+Import events share the importer transaction with document changes and audit writes.
+Knowledge alias and relationship events retain their legacy actor strings.
+Work-item lifecycle validation and business snapshot migrations remain separate pending work.
 See [work item events](/domain/work-item-mutations.md).
 
 # Event sink
@@ -74,6 +92,9 @@ The key is the `TEvent` type.
 A handler for a base event type also receives derived events.
 
 [^event]: Event.cs
+[^work-event]: WorkDomainEvent.cs
+[^knowledge-event]: KnowledgeDocumentEvents.cs
+[^audit]: AuditEventHandler.cs
 [^sink]: IEventSink.cs
 [^handler]: IEventHandler.cs
 [^dispatch]: DispatchEventsMiddleware.cs

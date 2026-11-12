@@ -103,7 +103,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             return preview.ToResult();
         if (preview.Documents.Any(item => item.Disposition == "conflict"))
             return new BusinessRuleViolationError(
-                "The preview contains conflicting current document references.")
+                $"The preview contains conflicting current document references: {string.Join(", ", preview.Documents.Where(item => item.Disposition == "conflict").Select(item => item.Reference))}.")
                 .ToFailureResult<KnowledgeImportPreview>();
         KnowledgeImportBatch batch;
         using (var command = CreateCommand(
@@ -226,9 +226,15 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(document.MetadataJson), document.ConceptType,
             Enum.Parse<KnowledgeDocumentLifecycle>(document.Lifecycle), 1, context.Now, null).Value!;
         var @event = new KnowledgeDocumentCreated(aggregate, context);
+        var actorId = context.Attribution is null
+            ? new Cylon.Domain.WorkActors.WorkActorId(Guid.Parse(context.Actor))
+            : (Cylon.Domain.WorkActors.WorkActorId?)null;
         return auditLog.AppendAsync(new AuditEntry(GuidFactory.New(), "KnowledgeDocument", id, 1,
-            new Cylon.Domain.WorkActors.WorkActorId(Guid.Parse(context.Actor)), context.Now,
-            typeof(KnowledgeDocumentCreated).FullName!, 1, JsonSerializer.Serialize(@event)), cancellationToken);
+            actorId, context.Now, typeof(KnowledgeDocumentCreated).FullName!, 2,
+            JsonSerializer.Serialize(@event))
+        {
+            Attribution = context.Attribution ?? Cylon.Domain.CallerAttribution.UnknownLegacy()
+        }, cancellationToken);
     }
 
     private KnowledgeImportPreview? ReadPreview(Guid submissionId)

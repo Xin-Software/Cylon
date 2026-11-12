@@ -11,7 +11,7 @@ public sealed record WorkItemCreated : WorkDomainEvent
     private readonly VerificationCriterion[] _verificationCriteria;
 
     public WorkItemCreated(WorkItem workItem, MutationContext context)
-        : base(workItem.Id.Value, nameof(WorkItem), context.ActorId, workItem.Version, context.Now)
+        : base(workItem.Id.Value, nameof(WorkItem), context, workItem.Version)
     {
         ParentId = workItem.ParentId;
         PlanId = workItem.PlanId;
@@ -46,7 +46,7 @@ public sealed record WorkItemDecomposed : WorkDomainEvent
     private readonly WorkItemCreated[] _children;
 
     public WorkItemDecomposed(WorkItem parent, WorkItem[] children, MutationContext context)
-        : base(parent.Id.Value, nameof(WorkItem), context.ActorId, parent.Version, context.Now)
+        : base(parent.Id.Value, nameof(WorkItem), context, parent.Version)
     {
         ParentId = parent.ParentId;
         Title = parent.Title;
@@ -66,16 +66,16 @@ public sealed record WorkItemExecutionStarted : WorkDomainEvent
 {
     public WorkItemExecutionStarted(
         WorkItem item, WorkExecution execution, WorkItemStatus oldStatus, MutationContext context)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         ExecutionId = execution.Id;
-        ExecutorId = execution.ExecutorId;
+        ExecutorId = execution.LegacyExecutorId;
         AttemptNumber = execution.AttemptNumber;
         OldStatus = oldStatus;
     }
 
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
+    public WorkActorId? ExecutorId { get; }
     public int AttemptNumber { get; }
     public WorkItemStatus OldStatus { get; }
     public WorkItemStatus NewStatus => WorkItemStatus.InProgress;
@@ -84,17 +84,17 @@ public sealed record WorkItemExecutionStarted : WorkDomainEvent
 public sealed record WorkItemExecutionCompleted : WorkDomainEvent
 {
     public WorkItemExecutionCompleted(WorkItem item, WorkExecution execution, MutationContext context)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         ExecutionId = execution.Id;
-        ExecutorId = execution.ExecutorId;
+        ExecutorId = execution.LegacyExecutorId;
         AttemptNumber = execution.AttemptNumber;
         Outcome = execution.Outcome!.Value;
         Summary = execution.Summary!;
     }
 
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
+    public WorkActorId? ExecutorId { get; }
     public int AttemptNumber { get; }
     public WorkExecutionOutcome Outcome { get; }
     public string Summary { get; }
@@ -105,7 +105,7 @@ public sealed record WorkItemExecutionCompleted : WorkDomainEvent
 public sealed record WorkItemTitleChanged : WorkDomainEvent
 {
     public WorkItemTitleChanged(WorkItem item, MutationContext context, string oldTitle, string newTitle)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldTitle = oldTitle;
         NewTitle = newTitle;
@@ -119,7 +119,7 @@ public sealed record WorkItemDescriptionChanged : WorkDomainEvent
 {
     public WorkItemDescriptionChanged(
         WorkItem item, MutationContext context, string oldDescription, string newDescription)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldDescription = oldDescription;
         NewDescription = newDescription;
@@ -133,7 +133,7 @@ public sealed record WorkItemStatusChanged : WorkDomainEvent
 {
     public WorkItemStatusChanged(
         WorkItem item, MutationContext context, WorkItemStatus oldStatus, WorkItemStatus newStatus)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldStatus = oldStatus;
         NewStatus = newStatus;
@@ -146,7 +146,7 @@ public sealed record WorkItemStatusChanged : WorkDomainEvent
 public sealed record WorkItemMarkedReady : WorkDomainEvent
 {
     public WorkItemMarkedReady(WorkItem item, MutationContext context, WorkItemStatus oldStatus)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldStatus = oldStatus;
         NewStatus = WorkItemStatus.Ready;
@@ -159,7 +159,7 @@ public sealed record WorkItemMarkedReady : WorkDomainEvent
 public sealed record WorkItemBlocked : WorkDomainEvent
 {
     public WorkItemBlocked(WorkItem item, MutationContext context, WorkItemStatus oldStatus, string reason)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldStatus = oldStatus;
         NewStatus = WorkItemStatus.Blocked;
@@ -174,7 +174,7 @@ public sealed record WorkItemBlocked : WorkDomainEvent
 public sealed record WorkItemUnblocked : WorkDomainEvent
 {
     public WorkItemUnblocked(WorkItem item, MutationContext context, WorkItemStatus oldStatus)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldStatus = oldStatus;
         NewStatus = WorkItemStatus.Ready;
@@ -187,7 +187,7 @@ public sealed record WorkItemUnblocked : WorkDomainEvent
 public sealed record WorkItemCancelled : WorkDomainEvent
 {
     public WorkItemCancelled(WorkItem item, MutationContext context, WorkItemStatus oldStatus, string reason)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldStatus = oldStatus;
         NewStatus = WorkItemStatus.Cancelled;
@@ -202,7 +202,7 @@ public sealed record WorkItemCancelled : WorkDomainEvent
 public sealed record WorkItemKindChanged : WorkDomainEvent
 {
     public WorkItemKindChanged(WorkItem item, MutationContext context, WorkItemKind oldKind, WorkItemKind newKind)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         OldKind = oldKind;
         NewKind = newKind;
@@ -219,7 +219,7 @@ public sealed record WorkItemDependenciesChanged : WorkDomainEvent
 
     public WorkItemDependenciesChanged(
         WorkItem item, MutationContext context, WorkItemId[] oldDependencies, WorkItemId[] newDependencies)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         _oldDependencies = oldDependencies.ToArray();
         _newDependencies = newDependencies.ToArray();
@@ -239,7 +239,7 @@ public sealed record WorkItemVerificationCriteriaChanged : WorkDomainEvent
         MutationContext context,
         VerificationCriterion[] oldVerificationCriteria,
         VerificationCriterion[] newVerificationCriteria)
-        : base(item.Id.Value, nameof(WorkItem), context.ActorId, item.Version, context.Now)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
     {
         _oldVerificationCriteria = oldVerificationCriteria.ToArray();
         _newVerificationCriteria = newVerificationCriteria.ToArray();

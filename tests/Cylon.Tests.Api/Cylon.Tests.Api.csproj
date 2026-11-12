@@ -23,4 +23,10 @@
     <ProjectReference Include="../../src/Cylon.Api/Cylon.Api.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="../Cylon.Tests.Application/Fixtures/LegacyAttribution.sql"
+          Link="Fixtures/LegacyAttribution.sql"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

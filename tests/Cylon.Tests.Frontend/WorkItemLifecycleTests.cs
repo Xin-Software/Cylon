@@ -48,7 +48,9 @@ public sealed class WorkItemLifecycleTests
                     new WorkExecutionReadModel(executionId, item.Id, Guid.NewGuid(),
                         Cylon.Application.Contracts.WorkActors.WorkActorKind.Human, 1, null, null, 1,
                         DateTimeOffset.UtcNow, outcome is null ? null : DateTimeOffset.UtcNow, outcome,
-                        outcome is null ? null : "Attempt complete")
+                        outcome is null ? null : "Attempt complete",
+                        new(Cylon.Application.Contracts.AttributionKind.Human, null,
+                            Cylon.Application.Contracts.AttributionSource.Caller))
                 } }));
             if (request.RequestUri.AbsolutePath.EndsWith("/reviews"))
                 return Task.FromResult(Json(new { items = Array.Empty<object>() }));
@@ -74,6 +76,10 @@ public sealed class WorkItemLifecycleTests
         Assert.Contains(expected, html);
         Assert.Contains("EXECUTION HISTORY", html);
         Assert.Contains("REVIEW HISTORY", html);
+        Assert.Contains("Lifecycle actions send an unverified human caller claim and do not require actor setup.", html);
+        Assert.DoesNotContain("configured browser actor", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("active actor", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("recorded executor", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(">Block work item<", html);
         if (status == WorkItemStatus.AwaitingReview && outcome is WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned)
         {

@@ -1,10 +1,25 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Cylon.Domain.Knowledge;
 
 public abstract record KnowledgeDomainEvent : Event
 {
+    protected KnowledgeDomainEvent(
+        KnowledgeDocumentId documentId,
+        KnowledgeReference reference,
+        MutationContext context,
+        int revision)
+    {
+        DocumentId = documentId;
+        Reference = reference;
+        Actor = context.LegacyActorId?.Value.ToString();
+        Attribution = context.Attribution;
+        Revision = revision;
+        OccurredAtUtc = context.Now;
+    }
+
     protected KnowledgeDomainEvent(
         KnowledgeDocumentId documentId,
         KnowledgeReference reference,
@@ -19,16 +34,44 @@ public abstract record KnowledgeDomainEvent : Event
         OccurredAtUtc = occurredAtUtc;
     }
 
+    protected KnowledgeDomainEvent(
+        KnowledgeDocumentId documentId,
+        KnowledgeReference reference,
+        KnowledgeMutationContext context,
+        int revision)
+    {
+        DocumentId = documentId;
+        Reference = reference;
+        Actor = context.Attribution is null ? context.Actor : null;
+        Attribution = context.Attribution;
+        Revision = revision;
+        OccurredAtUtc = context.Now;
+    }
+
     public KnowledgeDocumentId DocumentId { get; }
     public KnowledgeReference Reference { get; }
-    public string Actor { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Actor { get; }
     public int Revision { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CallerAttribution? Attribution { get; }
 }
 
 public sealed record KnowledgeDocumentCreated : KnowledgeDomainEvent
 {
+    public KnowledgeDocumentCreated(KnowledgeDocument document, MutationContext context)
+        : base(document.Id, document.Reference, context, document.Revision)
+    {
+        Kind = document.Kind;
+        Markdown = document.Markdown;
+        Metadata = CopyMetadata(document.Metadata);
+        ConceptType = document.ConceptType;
+        Lifecycle = document.Lifecycle;
+        CreatedAt = document.CreatedAt;
+    }
+
     public KnowledgeDocumentCreated(KnowledgeDocument document, KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         Kind = document.Kind;
         Markdown = document.Markdown;
@@ -58,8 +101,28 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
         IReadOnlyDictionary<string, JsonElement> previousMetadata,
         string? previousConceptType,
         KnowledgeDocumentLifecycle previousLifecycle,
+        MutationContext context)
+        : base(document.Id, document.Reference, context, document.Revision)
+    {
+        PreviousRevision = document.Revision - 1;
+        PreviousMarkdown = previousMarkdown;
+        Markdown = document.Markdown;
+        PreviousMetadata = CopyMetadata(previousMetadata);
+        Metadata = CopyMetadata(document.Metadata);
+        PreviousConceptType = previousConceptType;
+        ConceptType = document.ConceptType;
+        PreviousLifecycle = previousLifecycle;
+        Lifecycle = document.Lifecycle;
+    }
+
+    public KnowledgeDocumentUpdated(
+        KnowledgeDocument document,
+        string previousMarkdown,
+        IReadOnlyDictionary<string, JsonElement> previousMetadata,
+        string? previousConceptType,
+        KnowledgeDocumentLifecycle previousLifecycle,
         KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         PreviousRevision = document.Revision - 1;
         PreviousMarkdown = previousMarkdown;
@@ -92,11 +155,39 @@ public sealed record KnowledgeDocumentMoved : KnowledgeDomainEvent
     public KnowledgeDocumentMoved(
         KnowledgeDocument document,
         KnowledgeReference previousReference,
+        MutationContext context)
+        : base(document.Id, document.Reference, context, document.Revision)
+    {
+        PreviousReference = previousReference;
+    }
+
+    public KnowledgeDocumentMoved(
+        KnowledgeDocument document,
+        KnowledgeReference previousReference,
         KnowledgeMutationContext context)
-        : base(document.Id, document.Reference, context.Actor, document.Revision, context.Now)
+        : base(document.Id, document.Reference, context, document.Revision)
     {
         PreviousReference = previousReference;
     }
 
     public KnowledgeReference PreviousReference { get; }
+}
+
+public sealed record KnowledgeDocumentImported : KnowledgeDomainEvent
+{
+    public KnowledgeDocumentImported(
+        Guid documentId,
+        KnowledgeReference reference,
+        int revision,
+        string operation,
+        string contentHash,
+        KnowledgeMutationContext context)
+        : base(new KnowledgeDocumentId(documentId), reference, context, revision)
+    {
+        Operation = operation;
+        ContentHash = contentHash;
+    }
+
+    public string Operation { get; }
+    public string ContentHash { get; }
 }

@@ -68,8 +68,7 @@ internal static class KnowledgeAssertionValidation
 {
     public static Error? Context(KnowledgeMutationContext context, DateTimeOffset? previousTime = null)
     {
-        if (context is null || string.IsNullOrWhiteSpace(context.Actor)
-            || !KnowledgeDocument.IsUtcTime(context.Now))
+        if (context is null || !context.IsValid)
             return Error.Validation("A knowledge mutation requires a nonempty actor and explicit UTC time.");
         if (previousTime.HasValue && context.Now < previousTime.Value)
             return Error.Validation("Knowledge assertion mutation time cannot move backwards.");

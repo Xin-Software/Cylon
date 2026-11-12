@@ -36,21 +36,33 @@ sources:
     title: Actor creation command handler
   - id: default-handler
     resource: ../../src/Cylon.Application/WorkActors/EnsureDefaultHumanHandler.cs
-    title: Default Human initialization handler
+    title: Default Human command handler
   - id: read-handler
     resource: ../../src/Cylon.Application/WorkActors/GetWorkActorHandler.cs
     title: Actor read handler
   - id: endpoints
     resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
-    title: Human provisioning and actor inspection
+    title: Retired provisioning routes and legacy actor inspection
   - id: initializer
     resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
     title: Repository initialization
+  - id: execution-handler
+    resource: ../../src/Cylon.Application/WorkExecutions/StartWorkExecutionHandler.cs
+    title: Caller execution start handler
+  - id: review-handler
+    resource: ../../src/Cylon.Application/WorkReviews/RecordSuccessfulWorkReviewHandler.cs
+    title: Caller review handler
+  - id: execution-operations
+    resource: ../../src/Cylon.Domain/WorkExecutions/WorkExecutionOperations.cs
+    title: Execution domain operations
+  - id: review-operations
+    resource: ../../src/Cylon.Domain/WorkReviews/WorkReviewOperations.cs
+    title: Review domain operations
 ---
 
 # WorkActor
 
-`WorkActor` represents a human or agent that can be assigned work.
+`WorkActor` retains a historical human or agent record.
 `WorkActorKind` has `Human` and `Agent` values.
 The actor has a generated `WorkActorId`, a display name, an active state, and a version.
 
@@ -73,8 +85,9 @@ They generate an ID through `GuidFactory` when the caller omits it.
 `WorkActor.Deactivate(context)` returns `Result<(WorkActor, Event[])>`.
 It returns one `WorkActorDeactivated` event when it changes an active actor.
 It returns no events and leaves state unchanged when the actor is already inactive.
-An invalid context returns a validation error without changing state.
-Every mutation requires a nonempty context actor ID and non-default time.
+An invalid legacy context returns a validation error without changing state.
+Actor mutations require a nonempty legacy actor ID and non-default time.
+A caller-only context throws `InvalidOperationException` when actor mutations access its missing legacy ID.[^actor-context]
 
 # AgentProfile
 
@@ -87,7 +100,8 @@ An agent actor references an `AgentProfileId`.
 A human actor cannot reference an agent profile.
 The domain checks the identifier shape but does not check profile storage or existence.
 The profile is configuration only.
-Future execution records must snapshot the provider and model that the execution used.
+Agent execution starts receive provider and model from the caller and store both on the attempt.
+The API does not resolve an agent profile for these values.
 
 # Audit events
 
@@ -97,17 +111,19 @@ The event time equals the supplied `MutationContext.Now`.
 Creation events contain actor or profile values needed for an audit snapshot.
 Mutation methods return events; callers decide how to publish them.
 
-The actor's `IsActive` value supports later execution and review validation.
-This domain does not add execution or review operations.
+Caller-attributed execution and review operations do not check an actor's `IsActive` value.
+These caller operations do not require a registered actor.[^caller-operations]
+Legacy execution start and review overloads still require active actors.[^legacy-operations]
 
 # Identifiers
 
 * `WorkActorId` wraps a `Guid`.
 * `AgentProfileId` wraps a `Guid`.
 
-# Default Human provisioning
+# Default Human command
 
-Explicit repository initialization sends `EnsureDefaultHumanCommand` through the application command pipeline.
+`EnsureDefaultHumanCommand` remains an internal legacy command.
+New work, plan, and review operations do not require its Human record.
 The handler uses the reserved Human ID `33333333-3333-4333-8333-333333333333`.
 It creates an active Human named `Human` through `CreateWorkActorCommand` when that ID does not exist.
 It reuses the existing active Human at that ID without another creation event.
@@ -117,23 +133,20 @@ Other actor IDs remain unchanged.
 
 Creation uses the reserved non-human bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This audit identity has no Human actor record and cannot represent human approval.
-Initialization prints the default Human ID and selects it for browser requests in `.cylon/config.json`.
-Repeated initialization preserves an existing browser actor selection.
-The CLI startup path must call initialization with `provisionDefaultHuman: false`.
+The CLI does not invoke the command during `cylon init` and does not report its actor ID.
 
 # HTTP and read contracts
 
-`POST /api/work-actors/humans` accepts a nonblank `displayName` and returns an actor ID with status `201`.
-The endpoint creates only Humans and never accepts a caller-selected ID or profile.
-The command pipeline commits the actor and its audit event together.
-The local API boundary still validates client headers, JSON content types, and browser origins.
-HTTP provisioning uses the configured client identity for audit attribution.
-Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
-The fallback does not represent Human selection or approval.
-The POST has no idempotency guarantee; repeated requests create different actors.
-An unknown outcome requires reconciliation, not an automatic retry.
-See `docs/work-actors.md` for the operator recovery rules.
+`POST /api/work-actors/humans`, `GET /api/work-actors/browser`, and `PUT /api/work-actors/browser`
+return `410 actor_api_retired`.
+These routes do not mutate actor data, audit history, or repository configuration.
+Unsafe requests still require JSON and a matching Origin.
+The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 
 `GET /api/work-actors/{id}` uses `GetWorkActorQuery(Guid Id)`.
 `WorkActorReadModel` exposes `Id`, `Kind`, `DisplayName`, `ProfileId`, `IsActive`, and `Version`.
 Unknown IDs return `404`.
+
+[^caller-operations]: `StartWorkExecutionHandler.cs:11-49`; `RecordSuccessfulWorkReviewHandler.cs:12-53`.
+[^legacy-operations]: `WorkExecutionOperations.cs:18-29`; `WorkReviewOperations.cs:209-234`.
+[^actor-context]: `WorkActorMutations.cs:13-18,31-39`; `MutationContext.cs:32-36`.

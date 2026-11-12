@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkReviews;
@@ -11,7 +12,7 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemLifecycleClientTests
 {
     [Fact]
-    public async Task LifecycleMutations_SendBrowserAttributionVersionAndTypedPayloads()
+    public async Task LifecycleMutations_SendHumanAttributionVersionAndTypedPayloads()
     {
         var item = Guid.NewGuid();
         var execution = Guid.NewGuid();
@@ -20,9 +21,19 @@ public sealed class WorkItemLifecycleClientTests
         using var http = new HttpClient(new Handler(async request =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("browser", Assert.Single(request.Headers.GetValues("X-Cylon-Client")));
+            Assert.False(request.Headers.Contains("X-Cylon-Client"));
+            Assert.False(request.Headers.Contains("Origin"));
             Assert.Equal("\"7\"", request.Headers.IfMatch.Single().ToString());
-            requests.Add((request.RequestUri!.AbsolutePath, await request.Content!.ReadAsStringAsync()));
+            var body = await request.Content!.ReadAsStringAsync();
+            using var json = JsonDocument.Parse(body);
+            Assert.Equal("human", json.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
+            Assert.False(json.RootElement.GetProperty("attribution").TryGetProperty("source", out _));
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal))
+            {
+                Assert.False(json.RootElement.TryGetProperty("provider", out _));
+                Assert.False(json.RootElement.TryGetProperty("model", out _));
+            }
+            requests.Add((request.RequestUri!.AbsolutePath, body));
             return Json("""{"id":"11111111-1111-4111-8111-111111111111"}""");
         })) { BaseAddress = new Uri("http://localhost/") };
         var client = new CylonApiClient(http);

@@ -45,6 +45,13 @@ The local API exposes the supported lifecycle operations.
 Read the current item before every mutation.
 Send its quoted version in `If-Match`.
 The API checks that version again inside the transaction.
+Every unsafe `/api` request also requires exactly one Origin matching the API scheme, host, and effective port.
+Ready, unblock, and cancel writes require root caller attribution.
+They ignore `X-Cylon-Client` and do not require configured actors.
+Execution start and completion also require root caller attribution.
+They ignore `X-Cylon-Client` and do not look up actors or profiles.
+Success, failure, and decomposition reviews also require root caller attribution.
+They do not require a reviewer actor or compare caller claims.
 
 | Action | Route |
 |---|---|
@@ -57,19 +64,20 @@ The API checks that version again inside the transaction.
 | Cancel safely | `POST /api/work-items/{id}/cancel` |
 | Inspect attempts and reviews | `GET /api/work-items/{id}/executions` and `/reviews` |
 
-Start requires a `Ready` or `Rejected` item, an active executor, and completed dependencies.
+Start requires a `Ready` or `Rejected` item and completed dependencies.
+Agent starts require provider and model snapshots in the request.
+Human starts omit provider and model, or send both as null.
 Every completion outcome requires review before another attempt can start.
+Any caller can complete the current attempt with a separate attribution claim.
+The execution, item, and attempt must match.
 Successful review reaches `Done` only after all criteria pass and every child branch closes.
 Failed or abandoned review supports retry, unresolved blocking, safe cancellation, or atomic decomposition.
 The API does not provide an execution provider or autonomous worker.
 
-Mutations use the selected actor for `X-Cylon-Client`.
-The browser selection must identify an active Human.
-The selected actor must be active to start work.
-Only the owning executor can complete an attempt.
-A deactivated owner can complete an existing attempt.
-An active reviewer can review an attempt, including their own.
-The client label provides attribution and does not authenticate a caller.
+Review claims remain separate from execution start and completion claims.
+New reviews leave `reviewerId` and `isSelfReview` null.
+Review history preserves historical reviewer IDs and self-review values.
+The client label provides no identity or permission.
 The API returns actionable ProblemDetails for invalid, stale, and conflicting requests.
 See [Local work item HTTP API](local-work-item-api.md) for request bodies, recovery requirements, and errors.
 
@@ -78,8 +86,11 @@ See [Local work item HTTP API](local-work-item-api.md) for request bodies, recov
 Select an item on the Work Items board to open its details.
 The panel loads the current item, its version, execution history, and review history.
 Its lifecycle section explains the current status.
-Actions use the configured browser actor.
-The panel does not create actors or change the browser selection.
+Execution start and completion send caller attribution.
+The current UI sends caller claims for review actions.
+The HTTP review routes accept those claims without actor lookup.
+Ready, unblock, and cancel actions send caller attribution.
+The panel does not create actors or select caller identities.
 
 | Status | Available action |
 |---|---|

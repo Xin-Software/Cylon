@@ -78,10 +78,10 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
             ("/api/work-items/{id}/decomposition", "post", "200"),
-            ("/api/work-actors/humans", "post", "201"),
+            ("/api/work-actors/humans", "post", "410"),
             ("/api/work-actors/{id}", "get", "200"),
-            ("/api/work-actors/browser", "get", "200"),
-            ("/api/work-actors/browser", "put", "200"),
+            ("/api/work-actors/browser", "get", "410"),
+            ("/api/work-actors/browser", "put", "410"),
             ("/api/plans", "get", "200"),
             ("/api/plans", "post", "201"),
             ("/api/plans/{id}", "get", "200"),
@@ -133,7 +133,10 @@ public sealed class ApiDocumentationTests
             Assert.False(string.IsNullOrWhiteSpace(summary.GetString()), $"{method} {path} has an empty summary.");
             Assert.True(operation.TryGetProperty("description", out var description), $"{method} {path} has no description.");
             Assert.False(string.IsNullOrWhiteSpace(description.GetString()), $"{method} {path} has an empty description.");
-            AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
+            if (successStatus == "410")
+                AssertProblemSchema(operation, "410");
+            else
+                AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
             AssertPathParameters(operation, path);
@@ -141,29 +144,28 @@ public sealed class ApiDocumentationTests
 
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
-            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true)]),
-            ("/api/work-actors/humans", "post", [("displayName", "string", true)]),
-            ("/api/work-actors/browser", "put", [("actorId", "string", true)]),
-            ("/api/work-items/{id}/ready", "post", []),
-            ("/api/work-items/{id}/cancel", "post", [("reason", "string", true)]),
-            ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true)]),
-            ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true)]),
-            ("/api/work-items/{id}/decomposition", "post", [("children", "array", true)]),
-            ("/api/plans", "post", [("title", "string", true), ("body", "string", true)]),
-            ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist", "post", [("text", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}", "put", [("text", "string", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}", "delete", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/order", "put", [("itemIds", "array", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/checklist/{itemId}/checked", "put", [("isChecked", "boolean", true), ("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/agreement", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/withdrawal", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/close", "post", [("expectedRevision", "integer", true)]),
-            ("/api/plans/{id}/abandon", "post", [("expectedRevision", "integer", true)]),
+            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
+            ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/decomposition", "post", [("children", "array", true), ("attribution", "object", true)]),
+            ("/api/plans", "post", [("title", "string", true), ("body", "string", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist", "post", [("text", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "put", [("text", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}", "delete", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/order", "put", [("itemIds", "array", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/checklist/{itemId}/checked", "put", [("isChecked", "boolean", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/agreement", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/withdrawal", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/close", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
+            ("/api/plans/{id}/abandon", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/knowledge/imports", "post", [
-                ("submissionId", "string", true), ("bundleRoot", "string", true), ("documents", "array", true)]),
-            ("/api/knowledge/imports/{submissionId}/apply", "post", []),
+                ("submissionId", "string", true), ("bundleRoot", "string", true), ("documents", "array", true),
+                ("attribution", "object", true)]),
+            ("/api/knowledge/imports/{submissionId}/apply", "post", [("attribution", "object", true)]),
             ("/api/knowledge/search", "post", [
                 ("text", "string", true), ("mode", "string", false), ("pathPrefix", "string", false),
                 ("conceptType", "string", false), ("lifecycle", "string", false), ("pageSize", "integer", false),
@@ -183,11 +185,11 @@ public sealed class ApiDocumentationTests
                 ("reference", "string", true), ("pageSize", "integer", false), ("continuationToken", "string", false)]),
             ("/api/knowledge/concepts", "post", [
                 ("reference", "string", true), ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", false)]),
+                ("conceptType", "string", true), ("lifecycle", "string", false), ("attribution", "object", true)]),
             ("/api/knowledge/concepts/{id}", "put", [
                 ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", true)]),
-            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true)])
+                ("conceptType", "string", true), ("lifecycle", "string", true), ("attribution", "object", true)]),
+            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true), ("attribution", "object", true)])
         };
 
         foreach (var (path, method, properties) in bodyProperties)
@@ -212,8 +214,6 @@ public sealed class ApiDocumentationTests
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
-        AssertMutationHeaders(paths, "/api/work-actors/humans", "post", requiresIfMatch: false);
-        AssertMutationHeaders(paths, "/api/work-actors/browser", "put", requiresIfMatch: false);
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
@@ -304,7 +304,7 @@ public sealed class ApiDocumentationTests
                 : ["id"];
         if (path == "/api/plans/{id}")
             return ["id", "title", "body", "checklist", "status", "version", "revision", "agreedRevision",
-                "agreedBy", "agreedAt", "createdAt", "updatedAt"];
+                "agreedBy", "agreementAttribution", "agreedAt", "createdAt", "updatedAt"];
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
         if (path.StartsWith("/api/knowledge/imports", StringComparison.Ordinal))
@@ -449,14 +449,14 @@ public sealed class ApiDocumentationTests
     private static void AssertMutationHeaders(JsonElement paths, string path, string method, bool requiresIfMatch)
     {
         var parameters = paths.GetProperty(path).GetProperty(method).GetProperty("parameters").EnumerateArray();
-        Assert.Contains(parameters, parameter =>
+        Assert.DoesNotContain(parameters, parameter =>
             parameter.GetProperty("name").GetString() == "X-Cylon-Client"
             && parameter.GetProperty("in").GetString() == "header"
             && parameter.GetProperty("required").GetBoolean());
         var origin = Assert.Single(parameters, parameter =>
             parameter.GetProperty("name").GetString() == "Origin"
             && parameter.GetProperty("in").GetString() == "header");
-        Assert.False(origin.TryGetProperty("required", out var originRequired) && originRequired.GetBoolean());
+        Assert.True(origin.TryGetProperty("required", out var originRequired) && originRequired.GetBoolean());
         Assert.Equal(requiresIfMatch, parameters.Any(parameter =>
             parameter.GetProperty("name").GetString() == "If-Match"
             && parameter.GetProperty("in").GetString() == "header"

@@ -49,14 +49,20 @@ Task<Result<T>> ExecuteAsync<T>(
 Register it with `services.AddSqlitePersistence(databasePath)`.
 The provider rejects blank paths and `:memory:`.
 
-On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades through versions 1, 2, 3, and 4 transactionally.
+On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades supported schemas transactionally through version 7.
 It rejects version 0 files with existing tables because they lack metadata.
 Version 1 upgrades without changing item, dependency, or audit rows.
 Version 2 upgrades without changing existing items, dependencies, executions, actors, profiles, or audit rows.
 Version 3 adds immutable work review storage.
-Version 4 adds plan snapshot storage.
-Databases already at version 4 open unchanged.
-Other versions fail.
+Existing knowledge and plan migrations upgrade supported version 4 and 5 layouts through version 6.
+Version 7 changes only audit storage.
+It permits nullable actor IDs and adds nullable attribution JSON.
+The migration preserves historical audit columns, raw payloads, sequence values, and the sequence counter.
+It restores the existing append-only triggers within the initialization transaction.
+Databases already at version 7 open unchanged.
+Unsupported versions fail.
+Plan, execution, review, and knowledge revision snapshots still use their legacy formats.
+Their caller-attribution adaptations and later snapshot migration remain pending.
 The initializer compares normalized table and safety trigger SQL against exact supported definitions before migration and initialization commit.
 The known definitions include required columns, keys, uniqueness, foreign keys, and `CHECK` constraints.
 Incomplete supported schemas fail without schema or version changes.

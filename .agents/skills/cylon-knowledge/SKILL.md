@@ -42,7 +42,7 @@ Source-code references point to repository files, not stored source copies.
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/documents?pageSize=50"
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/search" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"text":"validation","mode":"keyword","pageSize":10}'
 ```
 
@@ -72,7 +72,7 @@ Query source impact when a source changes:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/knowledge/relationships/source-impact" \
-  -H 'X-Cylon-Client: agent' -H 'Content-Type: application/json' \
+  -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"sourceReference":"source:src/Validator.cs","maxDepth":1}'
 ```
 
@@ -90,7 +90,8 @@ Paths are relative to the bundle root.
 Send the exact UTF-8 Markdown from the selected worktree.
 The server does not read repository files or fetch URLs.
 Inspect the returned preview, conflicts, warnings, fingerprint, and `Location` before applying.
-Send `{}` to `POST /api/knowledge/imports/{submissionId}/apply` only after approval.
+After approval, send caller attribution to `POST /api/knowledge/imports/{submissionId}/apply`.
+Use an `attribution` object with `kind` set to `human` or `agent`.
 Read `GET /api/knowledge/imports/{submissionId}` after an uncertain response.
 Identical submission retries and committed apply retries are safe.
 Reusing an ID with different input returns 409.
@@ -104,9 +105,9 @@ Previously stored Markdown source projections remain read-only through concept w
 
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft"}` |
-| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft"}` |
-| `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation"}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
 
 Creation returns 201; updates and moves return 200.
 Each returns `id`, `reference`, `revision`, `contentHash`, and a quoted revision ETag.

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cylon.Application.Knowledge;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -116,19 +117,21 @@ public sealed class KnowledgeImportApiTests
         {
             Content = new UnknownLengthContent(Encoding.UTF8.GetBytes(body + " "))
         };
-        overflow.Headers.Add("X-Cylon-Client", "agent");
         using var excessive = await client.SendAsync(overflow);
         Assert.Equal(HttpStatusCode.BadRequest, excessive.StatusCode);
         using var invalid = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/imports")
         {
             Content = new UnknownLengthContent([0xff, 0xfe])
         };
-        invalid.Headers.Add("X-Cylon-Client", "agent");
         using var encoding = await client.SendAsync(invalid);
         Assert.Equal(HttpStatusCode.BadRequest, encoding.StatusCode);
         var surrogate = "{\"submissionId\":\"" + Guid.NewGuid()
             + "\",\"bundleRoot\":\"knowledge\",\"documents\":[{\"path\":\"a.md\",\"content\":\"\\ud800\"}]}";
-        using var malformedString = await Send(client, "/api/knowledge/imports", surrogate);
+        using var malformedRequest = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/imports")
+        {
+            Content = new StringContent(surrogate, Encoding.UTF8, "application/json")
+        };
+        using var malformedString = await client.SendAsync(malformedRequest);
         Assert.Equal(HttpStatusCode.BadRequest, malformedString.StatusCode);
     }
 
@@ -230,16 +233,35 @@ public sealed class KnowledgeImportApiTests
     }
 
     private static string Submission(Guid id, string markdown) =>
-        JsonSerializer.Serialize(new { submissionId = id, bundleRoot = "knowledge",
-            documents = new[] { new { path = "a.md", content = markdown } } });
+        JsonSerializer.Serialize(new
+        {
+            submissionId = id,
+            bundleRoot = "knowledge",
+            documents = new[] { new { path = "a.md", content = markdown } },
+            attribution = new { kind = "agent", label = "knowledge import tests" }
+        });
 
     private static async Task<HttpResponseMessage> Send(HttpClient client, string path, string body)
     {
+        if (path == "/api/knowledge/imports" || path.EndsWith("/apply", StringComparison.Ordinal))
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject requestBody && requestBody["attribution"] is null)
+                {
+                    requestBody["attribution"] = JsonSerializer.SerializeToNode(
+                        new { kind = "agent", label = "knowledge import tests" });
+                    body = requestBody.ToJsonString();
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
         using var request = new HttpRequestMessage(HttpMethod.Post, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add("X-Cylon-Client", "agent");
         return await client.SendAsync(request);
     }
 

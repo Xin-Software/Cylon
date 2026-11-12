@@ -19,6 +19,9 @@ sources:
   - id: routes
     resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointRegistration.cs
     title: Explicit work item route registration
+  - id: caller-attribution
+    resource: ../../src/Cylon.Api/WorkItems/WorkItemEndpointSupport.cs
+    title: Caller validation for ordinary work item writes
   - id: knowledge-routes
     resource: ../../src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.cs
     title: Explicit knowledge route registration
@@ -30,16 +33,13 @@ sources:
     title: Explicit plan route registration
   - id: work-actor-routes
     resource: ../../src/Cylon.Api/WorkActors/WorkActorEndpointRegistration.cs
-    title: Work actor provisioning and reads
+    title: Retired provisioning routes and legacy actor reads
   - id: execution-routes
     resource: ../../src/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.cs
     title: Execution start, completion, and history endpoints
   - id: review-routes
     resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
     title: Review, recovery, and history endpoints
-  - id: actor-selection-route
-    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
-    title: Browser actor selection
   - id: plan-store
     resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePlanStore.cs
     title: SQLite plan snapshot store
@@ -88,29 +88,34 @@ It rejects non-loopback DNS names to prevent DNS rebinding through the `Host` he
 
 # Mutation boundary
 
-Every mutation requires `X-Cylon-Client` with the exact value `browser` or `agent`.
-Every mutation requires a JSON content type.
-Browser mutations require a same-origin `Origin` header.
-Any supplied cross-origin header is rejected.
-The client label selects audit attribution and does not authenticate the caller.
+The boundary does not require or interpret `X-Cylon-Client`.
+It does not infer a caller kind from a header or transport property.
+Every unsafe `/api` request requires exactly one `Origin` header matching the request scheme, host, and effective port.
+A missing `Origin` returns `400 same_origin_required`.
+A duplicate, malformed, or nonmatching `Origin` returns `400 cross_origin_request`.
+These Origin checks apply without regard to `X-Cylon-Client`.
+Mutation requests still require a JSON content type.
+Control routes remain outside the unsafe `/api` Origin check and retain their control-token validation.
+The host check still rejects non-loopback request hosts before route handling.
 
-The server obtains mutation timestamps from `TimeProvider`.
-It chooses browser or agent actor IDs from configuration.
-It creates `Cylon.Application.Contracts.MutationContext` with the selected GUID and timestamp.
-Application converts that context into its domain counterpart.
-The default IDs are stable and nonempty.
-`cylon init` creates the reserved default Human through the application command pipeline.
-API startup does not create actors or select that Human.
-The default browser context ID remains reserved for non-human audit attribution.
-It is not a provisioned actor and does not authenticate callers.
+Ordinary work item writes require a root `attribution` object with a `human` or `agent` kind.
+They reject obsolete actor fields before claim validation and do not read `X-Cylon-Client`.
+`WorkItemEndpointSupport` creates caller contexts with server time and no actor ID.[^caller-attribution]
+The claim records audit attribution only; it does not authenticate the caller.
 
-The API exposes human actor provisioning and actor reads under `/api/work-actors`.
-`GET /api/work-actors/browser` reports the persisted selection, effective actor, and restart requirement.
-`PUT /api/work-actors/browser` accepts only an existing, active Human actor ID.
-The endpoint writes `.cylon/config.json` atomically and preserves unrelated properties.
-The API applies the persisted browser selection only after a cold restart.
-An explicit `Cylon:Api:BrowserActorId` configuration value overrides the repository selection.
-The CLI passes the main checkout's config path, so linked worktrees share the selection.
+Execution, review, plan, and knowledge audited writes require root caller attribution.
+They use server time and do not load configured actors or profiles.
+Execution start, completion, and review claims remain separate action records.
+Query-only POST routes do not need attribution.
+`cylon init` creates or validates the repository database without creating or selecting actors.
+API startup does not create or select actors.
+Business API writes do not require configured actors or profiles.
+
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+They do not change actor data, audit history, or repository configuration.
+`GET /api/work-actors/{id}` remains available for legacy actor inspection.
+The API ignores actor ID settings and historical repository selections.
+The CLI preserves legacy configuration files without reading or passing them to the API.
 
 Existing-item mutation routes require one quoted positive integer `If-Match` value.
 The API maps missing, malformed, and stale preconditions to 428, 400, and 412.
@@ -124,16 +129,17 @@ There is no direct block endpoint or application command.
 The unblock endpoint returns those items to Ready after resolution.
 `GET /api/work-items/{id}/reviews` returns immutable criterion and recovery snapshots.
 All lifecycle mutations require the current item's quoted ETag.
-The application preserves actor, dependency, hierarchy, and pending-review domain checks.
+The application preserves dependency, hierarchy, and pending-review domain checks.
 Item, execution, review, recovery children, and audit changes share the existing SQLite transaction.
+Each review write uses the shared audited-request parser.
+It rejects missing or invalid caller attribution and obsolete actor identity fields.
 The API adds no provider or autonomous worker.
 
 Plan routes use `/api/plans`.
 They support creation, detail reads, filtered paged reads, title and body changes, checklist changes, agreement, withdrawal, closure, and abandonment.
 Plan mutation bodies include the expected content `revision`.
-The API supplies `If-Match` aggregate versions and server-created mutation context.
-Agreement and withdrawal load the configured actor from persistence.
-Missing, inactive, and non-Human configured actors return actionable errors.
+The API supplies `If-Match` aggregate versions and server-created caller context.
+Agreement and withdrawal use caller attribution without actor lookup or role authorization.
 Plan snapshots and audit events commit in the same SQLite transaction.
 
 # Error responses
@@ -142,3 +148,5 @@ The API returns ProblemDetails with stable `code` and `traceId` fields.
 It maps typed validation, business-rule, missing-item, and concurrency errors.
 Unexpected exceptions return a generic 500 response without internal messages.
 Middleware normalizes binding errors and unmatched routes to the same ProblemDetails shape.
+
+[^caller-attribution]: WorkItemEndpointSupport.cs

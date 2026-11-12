@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Cylon.Application.Auditing;
 using Cylon.Application.Knowledge;
 using Cylon.Application.WorkItems;
@@ -40,7 +41,6 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-    var actors = LocalApiConfiguration.GetActors(builder.Configuration);
     var knowledgePath = builder.Configuration["Cylon:Knowledge:CorpusPath"] ?? Path.GetFullPath("knowledge");
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
@@ -54,7 +54,6 @@ try
             allowIntegerValues: false));
     });
     builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-    builder.Services.AddSingleton(actors);
     builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
     builder.Services.AddSingleton(provider => provider.GetRequiredService<IConfiguration>()
         .GetSection("Cylon:Knowledge:Imports").Get<KnowledgeImportOptions>() ?? new KnowledgeImportOptions());
@@ -76,7 +75,29 @@ try
     builder.Services.AddHostedService<KnowledgeImportCleanupBackgroundService>();
     if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
         builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
-    builder.Services.AddOpenApi("v1");
+    builder.Services.AddOpenApi("v1", options =>
+        options.AddSchemaTransformer((schema, context, _) =>
+        {
+            if (context.JsonTypeInfo.Type == typeof(CallerAttributionRequest))
+            {
+                var properties = schema.Properties!;
+                properties["kind"] = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Enum = [JsonValue.Create("human")!, JsonValue.Create("agent")!],
+                    Description = "Caller kind must be lowercase human or agent."
+                };
+                properties["label"] = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    // This matches the Unicode whitespace set used by string.IsNullOrWhiteSpace.
+                    Pattern = @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
+                    Description = "An optional nonblank caller label."
+                };
+            }
+
+            return Task.CompletedTask;
+        }));
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
@@ -91,7 +112,6 @@ try
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapWorkActorsEndpoints();
-    app.MapBrowserWorkActorSelection(LocalApiConfiguration.GetRepositoryConfigPath(builder.Configuration));
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");

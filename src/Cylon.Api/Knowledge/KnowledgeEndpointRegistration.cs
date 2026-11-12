@@ -22,12 +22,12 @@ internal static class KnowledgeEndpointRegistration
             .WithName("ImportKnowledge")
             .WithSummary("Preview a submitted Markdown bundle")
             .WithDescription("Submit exact UTF-8 Markdown documents under a repository-relative bundleRoot. Paths are relative to that root. The server never reads files or fetches URLs. Identical submissionId retries return the stored preview and Location; different canonical input returns 409. Fingerprints use versioned SHA-256 over length-prefixed UTF-8 root and ordinal-sorted path/content pairs. Default configurable limits: request 16 MiB, total content 10 MiB, document 1 MiB, 1000 documents, path/root 512 UTF-8 bytes, pending captured content 50 MiB, preview lifetime 24 hours. Current-reference conflicts block the full apply; old move aliases are ignored. Unresolved targets remain warnings. Status is previewed, applied, stale, or expired.")
-            .Accepts<KnowledgeBundleSubmission>("application/json")
+            .Accepts<SubmittedKnowledgeBundleRequest>("application/json")
             .Produces<KnowledgeImportPreview>(StatusCodes.Status201Created)
             .DescribeImportLocation()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict,
                 StatusCodes.Status429TooManyRequests, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapGet("/imports/{submissionId}", (Delegate)(Func<HttpContext, Task<IResult>>)GetImportAsync)
             .WithName("GetKnowledgeImport")
             .WithSummary("Read a durable knowledge import preview")
@@ -45,7 +45,7 @@ internal static class KnowledgeEndpointRegistration
             .DescribeImportId()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
                 StatusCodes.Status410Gone, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapGet("/documents", (Delegate)(Func<HttpContext, Task<IResult>>)ListAsync)
             .WithName("ListKnowledgeDocuments")
             .WithSummary("List knowledge documents")
@@ -76,7 +76,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<SearchKnowledgeQuery>("application/json")
             .Produces<KnowledgeSearchResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapPost("/relationships/query", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipsAsync)
             .WithName("GetKnowledgeRelationships")
             .WithSummary("Query knowledge relationships")
@@ -84,7 +84,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeRelationshipsQuery>("application/json")
             .Produces<KnowledgeRelationshipPage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapPost("/relationships/history", (Delegate)(Func<HttpContext, Task<IResult>>)RelationshipHistoryAsync)
             .WithName("GetKnowledgeRelationshipHistory")
             .WithSummary("Read relationship history")
@@ -92,7 +92,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeRelationshipHistoryQuery>("application/json")
             .Produces<KnowledgeRelationshipHistoryPage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapPost("/relationships/source-impact", (Delegate)(Func<HttpContext, Task<IResult>>)SourceImpactAsync)
             .WithName("GetKnowledgeSourceImpact")
             .WithSummary("Trace source impact")
@@ -100,7 +100,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeSourceImpactQuery>("application/json")
             .Produces<KnowledgeSourceImpactResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapPost("/relationships/path", (Delegate)(Func<HttpContext, Task<IResult>>)PathAsync)
             .WithName("GetKnowledgePath")
             .WithSummary("Find a knowledge relationship path")
@@ -108,7 +108,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgePathQuery>("application/json")
             .Produces<KnowledgePathResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapPost("/relationships/shared-sources", (Delegate)(Func<HttpContext, Task<IResult>>)SharedSourcesAsync)
             .WithName("GetKnowledgeSharedSources")
             .WithSummary("Find concepts with shared sources")
@@ -116,7 +116,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<GetKnowledgeSharedSourcesQuery>("application/json")
             .Produces<KnowledgeSharedSourcePage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader();
+            .DescribeCallerAttribution();
         group.MapGet("/documents/by-reference/revisions", (Delegate)(Func<HttpContext, Task<IResult>>)HistoryAsync)
             .WithName("GetKnowledgeHistory")
             .WithSummary("List knowledge document revisions")
@@ -131,7 +131,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<CreateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
-            .DescribeClientHeader()
+            .DescribeCallerAttribution()
             .DescribeKnowledgeETag("201", includeLocation: true);
         group.MapPut("/concepts/{id:guid}", (Func<Guid, HttpContext, Task<IResult>>)UpdateConceptAsync)
             .WithName("UpdateKnowledgeConcept")
@@ -140,7 +140,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<UpdateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
-            .DescribeIfMatch("knowledge revision")
+            .DescribeCallerIfMatch("knowledge revision")
             .DescribeKnowledgeETag("200");
         group.MapPost("/concepts/{id:guid}/move", (Func<Guid, HttpContext, Task<IResult>>)MoveConceptAsync)
             .WithName("MoveKnowledgeConcept")
@@ -149,7 +149,7 @@ internal static class KnowledgeEndpointRegistration
             .Accepts<MoveConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
-            .DescribeIfMatch("knowledge revision")
+            .DescribeCallerIfMatch("knowledge revision")
             .DescribeKnowledgeETag("200");
         return group;
     }
@@ -228,7 +228,10 @@ internal static class KnowledgeEndpointRegistration
 
     private static async Task<IResult> CreateConceptAsync(HttpContext context)
     {
-        var request = await ReadJsonAsync<CreateConceptRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CreateConceptRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.Reference is null || request.Markdown is null || request.ConceptType is null)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A concept reference, Markdown, and type are required."));
         var command = new CreateKnowledgeConceptCommand(
@@ -237,7 +240,7 @@ internal static class KnowledgeEndpointRegistration
             request.Metadata ?? [],
             request.ConceptType,
             request.Lifecycle,
-            WorkItemEndpointSupport.CreateMutationContext(context));
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
         if (!result.IsSuccess)
@@ -254,7 +257,10 @@ internal static class KnowledgeEndpointRegistration
             return problem;
         if (id == Guid.Empty)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
-        var request = await ReadJsonAsync<UpdateConceptRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<UpdateConceptRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request?.Markdown is null || request.ConceptType is null)
             return KnowledgeApiProblems.FromError(context, Error.Validation("Concept Markdown and type are required."));
         var command = new UpdateKnowledgeConceptCommand(
@@ -264,7 +270,7 @@ internal static class KnowledgeEndpointRegistration
             request.Metadata ?? [],
             request.ConceptType,
             request.Lifecycle,
-            WorkItemEndpointSupport.CreateMutationContext(context));
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
         if (!result.IsSuccess)
@@ -279,14 +285,17 @@ internal static class KnowledgeEndpointRegistration
             return problem;
         if (id == Guid.Empty)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
-        var request = await ReadJsonAsync<MoveConceptRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<MoveConceptRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (string.IsNullOrWhiteSpace(request?.NewReference))
             return KnowledgeApiProblems.FromError(context, Error.Validation("A new concept reference is required."));
         var command = new MoveKnowledgeConceptCommand(
             id,
             expectedRevision,
             request.NewReference,
-            WorkItemEndpointSupport.CreateMutationContext(context));
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
         if (!result.IsSuccess)
@@ -297,25 +306,27 @@ internal static class KnowledgeEndpointRegistration
 
     private static async Task<IResult> ImportAsync(HttpContext context)
     {
-        var body = await ReadImportBodyAsync(context);
+        using var body = await ReadImportBodyAsync(context);
         if (body is null)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A bounded UTF-8 JSON submission is required."));
-        KnowledgeBundleSubmission? submission;
+        var attributionError = WorkItemEndpointSupport.ValidateCallerAttribution(context, body.RootElement, out var attribution);
+        if (attributionError is not null)
+            return attributionError;
+        SubmittedKnowledgeBundleRequest? request;
         try
         {
-            submission = body.RootElement.Deserialize<KnowledgeBundleSubmission>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            request = body.RootElement.Deserialize<SubmittedKnowledgeBundleRequest>(
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
         }
         catch (JsonException)
         {
             return KnowledgeApiProblems.FromError(context, Error.Validation("The bundle submission is invalid."));
         }
-        finally
-        {
-            body.Dispose();
-        }
-        if (submission is null)
+        if (request is null)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A bundle submission is required."));
-        var command = new PreviewKnowledgeImportCommand(submission, WorkItemEndpointSupport.CreateMutationContext(context));
+        var submission = new KnowledgeBundleSubmission(request.SubmissionId, request.BundleRoot, request.Documents);
+        var command = new PreviewKnowledgeImportCommand(
+            submission, WorkItemEndpointSupport.CreateMutationContext(context, attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<PreviewKnowledgeImportCommand, KnowledgeImportPreview>(command, context.RequestAborted);
         return result.IsSuccess
@@ -338,11 +349,17 @@ internal static class KnowledgeEndpointRegistration
         var submissionId = context.Request.RouteValues["submissionId"]?.ToString();
         using var body = await ReadImportBodyAsync(context);
         if (!Guid.TryParse(submissionId, out var id) || id == Guid.Empty || body is null
-            || body.RootElement.ValueKind != JsonValueKind.Object || body.RootElement.EnumerateObject().Any())
-            return KnowledgeApiProblems.FromError(context, Error.Validation("A submission ID and empty JSON object are required."));
+            || body.RootElement.ValueKind != JsonValueKind.Object
+            || body.RootElement.EnumerateObject().Count() != 1
+            || !body.RootElement.EnumerateObject().Any(property =>
+                string.Equals(property.Name, "attribution", StringComparison.OrdinalIgnoreCase)))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A submission ID and caller attribution are required."));
+        var attributionError = WorkItemEndpointSupport.ValidateCallerAttribution(context, body.RootElement, out var attribution);
+        if (attributionError is not null)
+            return attributionError;
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<ApplyKnowledgeImportCommand, KnowledgeImportPreview>(
-                new(id, WorkItemEndpointSupport.CreateMutationContext(context)), context.RequestAborted);
+                new(id, WorkItemEndpointSupport.CreateMutationContext(context, attribution!)), context.RequestAborted);
         if (!result.IsSuccess)
             return KnowledgeApiProblems.FromError(context, result.Error);
         return result.Value!.Status switch
@@ -567,17 +584,25 @@ internal static class KnowledgeEndpointRegistration
         return true;
     }
 
-    private sealed record ApplyKnowledgeImportRequest;
+    private sealed record CallerAttributionRequest(string Kind, string? Label = null);
+    private sealed record SubmittedKnowledgeBundleRequest(
+        Guid SubmissionId,
+        string BundleRoot,
+        KnowledgeBundleDocument[] Documents,
+        CallerAttributionRequest Attribution);
+    private sealed record ApplyKnowledgeImportRequest(CallerAttributionRequest Attribution);
     private sealed record CreateConceptRequest(
         string? Reference,
         string? Markdown,
         Dictionary<string, JsonElement>? Metadata,
         string? ConceptType,
+        CallerAttributionRequest Attribution,
         KnowledgeLifecycle Lifecycle = KnowledgeLifecycle.Stable);
     private sealed record UpdateConceptRequest(
         string? Markdown,
         Dictionary<string, JsonElement>? Metadata,
         string? ConceptType,
+        CallerAttributionRequest Attribution,
         KnowledgeLifecycle Lifecycle);
-    private sealed record MoveConceptRequest(string? NewReference);
+    private sealed record MoveConceptRequest(string? NewReference, CallerAttributionRequest Attribution);
 }

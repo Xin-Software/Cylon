@@ -50,25 +50,20 @@ public sealed class ApiControlTests
     }
 
     [Fact]
-    public async Task Shutdown_RequiresTokenAndMutationHeadersThenStopsHostGracefully()
+    public async Task Shutdown_RequiresControlTokenAndAllowsHeaderFreeControlRequests()
     {
         using var factory = new ApiFactory(controlToken: ControlToken);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateClientWithoutOrigin();
         var applicationLifetime = factory.Services.GetRequiredService<IHostApplicationLifetime>();
 
-        using var missingToken = ShutdownRequest();
+        using var missingToken = ShutdownRequest(clientLabel: "browser");
         using var unauthorized = await client.SendAsync(missingToken);
         Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
         Assert.False(applicationLifetime.ApplicationStopping.IsCancellationRequested);
 
-        using var wrongToken = ShutdownRequest("wrong-token");
+        using var wrongToken = ShutdownRequest("wrong-token", clientLabel: "agent");
         using var wrongTokenResponse = await client.SendAsync(wrongToken);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongTokenResponse.StatusCode);
-        Assert.False(applicationLifetime.ApplicationStopping.IsCancellationRequested);
-
-        using var missingClient = ShutdownRequest(ControlToken, includeClientHeader: false);
-        using var rejectedMutation = await client.SendAsync(missingClient);
-        Assert.Equal(HttpStatusCode.BadRequest, rejectedMutation.StatusCode);
         Assert.False(applicationLifetime.ApplicationStopping.IsCancellationRequested);
 
         using var request = ShutdownRequest(ControlToken);
@@ -79,7 +74,7 @@ public sealed class ApiControlTests
 
     private static HttpRequestMessage ShutdownRequest(
         string? token = null,
-        bool includeClientHeader = true)
+        string? clientLabel = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/_cylon/shutdown")
         {
@@ -87,8 +82,8 @@ public sealed class ApiControlTests
         };
         if (token is not null)
             request.Headers.Add("X-Cylon-Control-Token", token);
-        if (includeClientHeader)
-            request.Headers.Add("X-Cylon-Client", "agent");
+        if (clientLabel is not null)
+            request.Headers.Add("X-Cylon-Client", clientLabel);
         return request;
     }
 

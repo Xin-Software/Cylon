@@ -13,6 +13,7 @@ namespace Cylon.Frontend.Api;
 public sealed class CylonApiClient(HttpClient httpClient)
 {
     private const int PageSize = 100;
+    private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
     public async Task<ApiPage<WorkItemReadModel>> ListWorkItemsAsync(
@@ -85,37 +86,43 @@ public sealed class CylonApiClient(HttpClient httpClient)
         GetAsync<ApiHistory<WorkReviewReadModel>>($"api/work-items/{id:D}/reviews", cancellationToken);
 
     public Task MarkWorkItemReadyAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
-        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/ready", new { }, etag, cancellationToken);
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/ready",
+            new { attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task UnblockWorkItemAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
-        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/unblock", new { }, etag, cancellationToken);
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/unblock",
+            new { attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task CancelWorkItemAsync(Guid id, string reason, string etag, CancellationToken cancellationToken = default) =>
-        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/cancel", new { reason }, etag, cancellationToken);
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/cancel",
+            new { reason, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task StartWorkExecutionAsync(Guid id, string etag, CancellationToken cancellationToken = default) =>
-        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions", new { }, etag, cancellationToken);
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions",
+            new { attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task CompleteWorkExecutionAsync(Guid id, Guid executionId, WorkExecutionOutcome outcome,
         string summary, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/complete",
-            new { outcome, summary }, etag, cancellationToken);
+            new { outcome, summary, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task ReviewSuccessfulExecutionAsync(Guid id, Guid executionId, WorkReviewCriterionInput[] criterionResults,
         string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/success",
-            new { criterionResults }, etag, cancellationToken);
+            new { criterionResults, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task ReviewFailedExecutionAsync(Guid id, Guid executionId, WorkRecoveryDecision recoveryDecision,
         string cause, string recommendation, string? recoveryReason, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/failure",
-            new { recoveryDecision, cause, recommendation, recoveryReason }, etag, cancellationToken);
+            new { recoveryDecision, cause, recommendation, recoveryReason, attribution = HumanAttribution },
+            etag, cancellationToken);
 
     public Task ReviewFailedExecutionAndDecomposeAsync(Guid id, Guid executionId, string cause, string recommendation,
         string recoveryReason, bool resolutionIsClear, WorkItemChildSpecification[] children,
         string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/decompose",
-            new { cause, recommendation, recoveryReason, resolutionIsClear, children }, etag, cancellationToken);
+            new { cause, recommendation, recoveryReason, resolutionIsClear, children, attribution = HumanAttribution },
+            etag, cancellationToken);
 
     public Task<KnowledgeDocumentPage> ListKnowledgeAsync(
         string? continuationToken = null, CancellationToken cancellationToken = default) =>
@@ -137,54 +144,54 @@ public sealed class CylonApiClient(HttpClient httpClient)
     public Task SetPlanTitleAsync(
         Guid id, string title, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/title",
-            new { title, expectedRevision = revision }, etag, cancellationToken);
+            new { title, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task AcceptPlanAsync(
         Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/agreement",
-            new { expectedRevision = revision }, etag, cancellationToken);
+            new { expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task ClosePlanAsync(
         Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/close",
-            new { expectedRevision = revision }, etag, cancellationToken);
+            new { expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task AbandonPlanAsync(
         Guid id, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/abandon",
-            new { expectedRevision = revision }, etag, cancellationToken);
+            new { expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task SetPlanBodyAsync(
         Guid id, string body, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/body",
-            new { body, expectedRevision = revision }, etag, cancellationToken);
+            new { body, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task AddPlanChecklistItemAsync(
         Guid id, string text, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/plans/{id:D}/checklist",
-            new { text, expectedRevision = revision }, etag, cancellationToken);
+            new { text, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task EditPlanChecklistItemAsync(
         Guid id, Guid itemId, string text, int revision, string etag,
         CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}",
-            new { text, expectedRevision = revision }, etag, cancellationToken);
+            new { text, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task RemovePlanChecklistItemAsync(
         Guid id, Guid itemId, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Delete, $"api/plans/{id:D}/checklist/{itemId:D}",
-            new { expectedRevision = revision }, etag, cancellationToken);
+            new { expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task ReorderPlanChecklistAsync(
         Guid id, Guid[] itemIds, int revision, string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/order",
-            new { itemIds, expectedRevision = revision }, etag, cancellationToken);
+            new { itemIds, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     public Task SetPlanChecklistItemCheckedAsync(
         Guid id, Guid itemId, bool isChecked, int revision, string etag,
         CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}/checked",
-            new { isChecked, expectedRevision = revision }, etag, cancellationToken);
+            new { isChecked, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
@@ -218,7 +225,6 @@ public sealed class CylonApiClient(HttpClient httpClient)
         {
             Content = JsonContent.Create(payload, options: JsonOptions)
         };
-        request.Headers.Add("X-Cylon-Client", "browser");
         request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);

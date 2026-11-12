@@ -27,7 +27,7 @@ internal static class ApiStarter
         }
 
         using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
-        databasePath = RepositoryInitializer.Initialize(workingDirectory, provisionDefaultHuman: false);
+        databasePath = RepositoryInitializer.Initialize(workingDirectory);
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var existingState = ReadStateIfPresent(statePath);
         if (existingState is not null)
@@ -148,8 +148,6 @@ internal static class ApiStarter
         {
             Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
         };
-        request.Headers.Add("X-Cylon-Client", "agent");
-
         try
         {
             using var response = client.SendAsync(request)
@@ -311,8 +309,6 @@ internal static class ApiStarter
         };
         startInfo.ArgumentList.Add(apiAssembly);
         startInfo.Environment["Cylon__Api__DatabasePath"] = databasePath;
-        startInfo.Environment["Cylon__Api__RepositoryConfigPath"] =
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(databasePath))!, "config.json");
         startInfo.Environment["Cylon__Api__ControlToken"] = controlToken;
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;
         startInfo.Environment["urls"] = "http://127.0.0.1:0";
@@ -648,7 +644,6 @@ internal static class ApiStarter
                             {
                                 Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
                             };
-                            request.Headers.Add("X-Cylon-Client", "agent");
                             using var response = client.SendAsync(request)
                                 .WaitAsync(HealthTimeout).GetAwaiter().GetResult();
                             if (response.StatusCode == HttpStatusCode.Accepted)

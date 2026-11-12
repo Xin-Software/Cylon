@@ -1,6 +1,11 @@
 # Work actors
 
-`WorkActor` represents a human or an agent that can work on items.
+`WorkActor` preserves legacy human and agent records.
+Current API callers do not need actor provisioning, profiles, or actor selection.
+Audited writes require unverified `human` or `agent` attribution with an optional nonblank label.
+These claims grant no permissions.
+See the [caller attribution contract](caller-attribution-contract.md) for request and compatibility rules.
+
 Its `Kind` property identifies the actor type.
 The factory creates an active actor with an audit event.
 It generates an ID unless the caller supplies an explicit ID.
@@ -40,8 +45,8 @@ Context requires a nonempty actor ID and a non-default time.
 Deactivation increases the version once per loaded instance.
 Version overflow returns a validation error without changing actor state.
 
-The `IsActive` property gives later execution and review rules the actor's current state.
-This document does not define those operations.
+Legacy domain execution and review overloads still check `IsActive`.
+Current API operations do not load actors or enforce actor activity or ownership.
 
 ## Audit events
 
@@ -53,64 +58,35 @@ The caller decides how to publish them.
 
 ## Repository initialization
 
-Run `cylon init` to create the repository database and its default active Human actor.
-The actor's display name is `Human`.
-The command prints the actor ID.
+Run `cylon init` to create or validate the repository database.
+The command does not create, select, or report an actor.
 Initialization uses the main checkout database, including initialization from linked worktrees.
-Repeated or concurrent initialization reuses the same default actor.
-Initialization preserves other actors and their audit records.
-Initialization refuses to replace an inactive or non-human actor at the reserved default ID.
+Repeated or concurrent initialization preserves existing actors and their audit records.
 
 The default Human ID is `33333333-3333-4333-8333-333333333333`.
 This ID identifies a local work actor, not an authenticated person.
-Initialization selects the default Human for browser requests in `.cylon/config.json`.
-Repeated initialization preserves an existing browser actor selection.
+The application still supports explicit default-Human provisioning.
+The CLI does not invoke that application command.
 API startup does not create actors.
+Caller-attributed API writes do not require this actor.
+The bootstrap command remains an internal compatibility operation, not a local setup step.
 
-Default creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
+Explicit default-Human creation uses the reserved bootstrap audit ID `00000000-0000-4000-8000-000000000001`.
 This ID represents non-human initialization activity.
 It has no Human actor record and never represents human approval.
 
-## HTTP provisioning
+## Retired API routes
 
-Send `POST /api/work-actors/humans` with JSON:
+`POST /api/work-actors/humans` returns `410 actor_api_retired`.
+It does not create an actor or an audit event.
 
-```json
-{"displayName":"Operator"}
-```
+`GET /api/work-actors/browser` and `PUT /api/work-actors/browser` return the same retired response.
+They do not read or write browser selection configuration.
 
-The display name must contain a non-whitespace character.
-The endpoint creates an active Human without an agent profile.
-The endpoint returns `201 Created`, `{"id":"<guid>"}`, and a `Location` header.
-The endpoint does not accept a caller-selected actor ID through its request contract.
-Actor storage and its creation audit event commit in one transaction.
-Invalid requests or audit failures do not leave partial actor records.
+Every unsafe API request still requires JSON and one matching `Origin`.
+Invalid transport headers can therefore fail before the retired route returns 410.
+The API ignores `X-Cylon-Client` and caller identity fields on these retired routes.
 
-Mutations require `Content-Type: application/json` and `X-Cylon-Client: browser` or `agent`.
-Browser mutations also require the API's same-origin `Origin` header.
-These local boundary controls do not authenticate a person.
-The configured client identity supplies audit attribution for HTTP provisioning.
-Browser mutations without selection use fallback ID `11111111-1111-4111-8111-111111111111` for reserved non-human audit attribution.
-This fallback does not select the default Human or record human approval.
-Provisioning does not approve any plan or select the new browser actor.
-Provisioning does not provide generic actor management, deactivation, or agent creation.
-
-Send `GET /api/work-actors/{id}` to inspect an actor.
+`GET /api/work-actors/{id}` remains available for legacy actor inspection.
 The response contains `id`, `kind`, `displayName`, `profileId`, `isActive`, and `version`.
 The endpoint returns `404` when the actor does not exist.
-
-## Retries and unknown outcomes
-
-The provisioning POST has no idempotency guarantee.
-Names are not unique.
-Repeating a successful request creates a different actor, even when the name matches.
-
-Do not automatically retry after a timeout, connection loss, or incomplete response.
-The transaction can commit before the client receives its response.
-If you received an ID or `Location`, use GET to inspect that exact actor.
-Verify that its kind, name, and active state match your intended request.
-Do not identify an actor only by its display name.
-
-If you did not receive an ID, stop and reconcile the repository audit evidence with the operator.
-This API does not provide a name search or an automatic unknown-outcome recovery endpoint.
-Only send another POST after the operator resolves the outcome or explicitly accepts possible duplicate creation.

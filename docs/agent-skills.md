@@ -10,71 +10,87 @@ Agents must not install packages automatically.
 ## Discovery and local testing
 
 Use an agent host that discovers `.agents/skills/<name>/SKILL.md`.
-Reload its skill discovery after adding these files.
-Check that it lists these names:
+Reload skill discovery after adding these files.
+Check that the host lists these names:
 
 - `using-cylon`
 - `cylon-planning`
 - `cylon-work-management`
 - `cylon-knowledge`
 
-Invoke `using-cylon` explicitly if the host supports named skill invocation.
+Invoke `using-cylon` explicitly when the host supports named skill invocation.
 Ask it to inspect Cylon capabilities without creating records.
 Check that it uses CLI output and the running `/openapi/v1.json`.
 The CLI output is human-readable.
 The API uses a dynamic loopback port.
+Do not hard-code that port in scripts or documentation.
 
-Use a new disposable Git repository for mutation tests.
-A linked worktree is not isolated because it shares the main checkout's Cylon database.
-Copy all four skill directories into that test repository.
-Initialize Cylon there only after confirming the repository path.
-Start the API with `cylon start`.
-Use only its reported address.
-Never inspect the API state file or write SQLite directly.
+Check the OpenAPI paths, methods, schemas, and responses before every API workflow.
+The shared protocol lists current plan, work, execution, review, knowledge, and actor routes.
+Audited writes require root caller attribution.
+Query-only knowledge POST requests require matching `Origin` but no attribution.
+Every unsafe `/api` request requires one matching `Origin`.
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+Legacy actor reads remain available.
 
-Test these cases against the running OpenAPI contract:
+Do not send mutating examples to a shared API during documentation checks.
+Do not use a linked worktree for mutation tests because it shares the main database.
+Use a disposable repository or isolated test host with its own database.
+Use the code under test and verify its generated OpenAPI before sending requests.
+Never read API state files or write SQLite directly.
+Do not run `cylon init` without permission for the disposable repository.
+Do not stop an API that another task shares.
+
+If examples need runtime checks, use a test API backed by that disposable database.
+Keep its lifecycle control token separate from business requests.
+Send the control token only to configured `/_cylon` control routes.
+Never send that token to work, plan, or knowledge routes.
+Stop only the disposable API after testing.
+Remove the disposable repository after shutdown.
+
+Check these cases against the current source contract:
 
 | Case | Expected result |
 |---|---|
-| Create and read a draft plan | The API returns its ID, draft status, revision, version, and ETag. |
-| Add a checklist item with current revision and ETag | The API returns 200; the subsequent read shows the item. |
-| Repeat a stale conditional write | The API returns 412; the agent re-reads instead of blindly retrying. |
-| Request plan approval without a configured human | The agent reports a blocker and does not impersonate a human. |
-| Create work, set criteria, and request readiness | The API records each supported operation; the agent reads the resulting status. |
-| Run an execution and review with real provider and model metadata | The agent verifies stored `inProgress` before implementation and verifies later transitions through item and history reads. |
-| Start with both provider and model unavailable | The seeded-agent test stores `"unknown"` in both fields and verifies `inProgress`. |
-| Start with a known provider and unavailable model | The seeded-agent test preserves `"example-provider"`, stores `"unknown"` for model, and verifies `inProgress`. |
-| Start with an unavailable provider and known model | The seeded-agent test stores `"unknown"` for provider, preserves `"example-model"`, and verifies `inProgress`. |
-| Start without one or both metadata values | The agent does not infer concrete values from `Auto` or profile defaults. |
-| Request direct `done` status or `PlanId` linking | The agent reports the unsupported capability. |
-| Preview and apply an approved sample bundle, then search | The agent checks captured input, conflicts, unresolved warnings, references, revisions, completeness, and coverage. |
-| Retry a submitted bundle after an uncertain response | The same submission ID returns its durable preview or committed outcome. |
-| Create, update, and move a concept | Conditional writes return revision ETags; the old reference still resolves. |
-| Simulate an ambiguous creation response | The agent investigates records and does not blindly repeat the POST. |
+| Inspect OpenAPI route and body schemas | Every example uses a registered route and current request DTO. |
+| Submit an audited write without attribution | The API returns `400 invalid_attribution` without a state change. |
+| Submit obsolete actor identity fields | The API returns `400 legacy_attribution_not_supported`. |
+| Omit or mismatch `Origin` on an unsafe API request | The API returns `400 same_origin_required` or `400 cross_origin_request`. |
+| Create a plan and change its checklist | Creation uses attribution; existing-plan writes use `ETag` and body `expectedRevision`. |
+| Record plan agreement after the user's decision | The API records a caller claim and does not verify human identity. |
+| Create and prepare work | Creation uses attribution; existing-item writes use the current quoted `ETag`. |
+| Start an agent execution | The request supplies nonblank provider and model values chosen for that run. |
+| Complete and review an execution | Separate caller claims preserve start, completion, and review attribution. |
+| Read execution state after each transition | Start moves to `InProgress`; completion moves to `AwaitingReview`; valid review determines the next status. |
+| Search knowledge or query relationships | The POST request includes `Origin` and JSON but no attribution. |
+| Import or mutate a knowledge concept | Audited writes use attribution; updates and moves use the current revision `ETag`. |
+| Attempt a retired actor route | The API returns `410 actor_api_retired`; legacy actor reads remain available. |
+| Simulate an ambiguous creation response | The agent checks records and does not blindly repeat the POST. |
 
-Stop only the disposable repository's API when testing ends.
-Never stop an API that other work shares.
-Remove the disposable repository after shutdown.
+Use an agent caller claim when the agent sends a request.
+Use `human` only when a human caller sends the request.
+Neither value authenticates a person or grants different permissions.
+The user's decision is a workflow precondition, not verified-human authorization.
+Do not hard-code provider or model metadata.
+Use `Auto` only when the user explicitly approved that supplied value.
 
 ## Copy to another repository
 
-Copy the four directories together, including `using-cylon/references/`.
+Copy all four directories together, including `using-cylon/references/`.
 Their relative links form one portable bundle.
 Do not copy only one skill directory.
 Do not copy `.cylon/`, source files, database files, or API state.
 Merge the short Cylon workflows section from `AGENTS.md` into the target instructions.
-Preserve that repository's existing instructions.
-Reload discovery and repeat the read-only capability check.
+Preserve the target repository's existing instructions.
+Reload skill discovery and repeat the read-only capability check.
 
 ## Limits
 
 Cylon is authoritative for implementation plans and work records, not simple questions.
-Agents cannot create actors or perform human agreement.
-The HTTP API supports execution, completion, review, and recovery.
-Work reaches `done` only through a successful review after all criteria pass and child branches close.
-The HTTP API still cannot set work-item `PlanId`.
-The client header provides attribution, not authentication.
-Plan, work-item, and concept creation do not have idempotency keys.
-Knowledge imports use durable submission IDs and explicit preview/apply requests.
+Agreement records a caller-supplied claim and does not authenticate or verify the caller.
+No actor profile or browser selection supplies identity for new business writes.
+OpenAPI exposes execution and review routes but no direct done-status or `PlanId` route.
+`X-Cylon-Client` is optional and has no effect on attribution or permissions.
+No idempotency keys protect writes.
 Agents must report conflicts, uncertain writes, and blocked operations explicitly.
 Use the running OpenAPI document to check capabilities after upgrades.

@@ -1,7 +1,7 @@
 ---
 type: Architecture Pattern
 title: Repository-local CLI
-description: Current repository discovery, database initialization, and work listing behavior in Cylon.Cli.
+description: Current repository discovery and database initialization behavior in Cylon.Cli.
 tags: [architecture, cli, git, sqlite, local]
 sources:
   - id: program
@@ -25,21 +25,12 @@ sources:
   - id: api-configuration
     resource: ../../src/Cylon.Api/LocalApiConfiguration.cs
     title: Local API listener configuration
-  - id: repository-actor-configuration
-    resource: ../../src/Cylon.Api/RepositoryLocalActorConfiguration.cs
-    title: Repository-local browser actor selection
-  - id: actor-selection-endpoint
-    resource: ../../src/Cylon.Api/WorkActors/BrowserWorkActorSelectionEndpoint.cs
-    title: Browser actor selection API
   - id: api-control-endpoints
     resource: ../../src/Cylon.Api/LocalApiControlEndpoints.cs
     title: Optional local API lifecycle endpoints
   - id: api-host
     resource: ../../src/Cylon.Api/Program.cs
     title: Local API host
-  - id: work-item-lister
-    resource: ../../src/Cylon.Cli/WorkItemLister.cs
-    title: Work-item API listing and output
   - id: cli-project
     resource: ../../src/Cylon.Cli/Cylon.Cli.csproj
     title: CLI tool package and API companion targets
@@ -53,8 +44,8 @@ sources:
 
 # Implemented commands
 
-`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, `cylon stop`, and `cylon work list`.
-Each command rejects calls outside a Git working tree.
+`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+All four commands reject calls outside a Git working tree.
 Git lists the worktrees, and the first listed path supplies the main checkout.
 The CLI checks tracked `.cylon` paths in existing worktrees before initialization.
 
@@ -69,13 +60,12 @@ Git checks confirm that the database and SQLite sidecars are ignored.
 The initializer preserves existing data and upgrades supported schema versions.
 It rejects invalid or unsupported schemas without replacing the database.
 
-`init` creates the reserved default Human through the application command pipeline.
-It saves that Human as the browser actor when `config.json` has no selection.
-Repeated initialization reuses that Human and preserves an existing browser selection.
+`init` creates or validates the shared database without creating or selecting actors.
+Repeated initialization preserves existing actors, audit history, and repository configuration.
 
 `start` resolves the same database path from linked worktrees.
-It passes the main checkout's repository configuration path to the API.
-It initializes the database without provisioning the default Human.
+It does not read or pass the legacy repository configuration to the API.
+It initializes the database and starts the API without provisioning or selecting actors.
 It serializes starts with an exclusive `.cylon/api-start.lock` file.
 It launches the API companion from the CLI output directory.
 The API listens on an OS-assigned IPv4 loopback port.
@@ -96,14 +86,9 @@ It retains state and refuses another API when a live process fails health.
 The control token protects lifecycle routes only.
 It does not authenticate work-item API callers.
 
-The API reads `browserActorId` from `.cylon/config.json` during startup.
-An explicit `Cylon:Api:BrowserActorId` configuration value takes precedence.
-The unselected browser fallback ID is `11111111-1111-4111-8111-111111111111`.
-It is reserved for non-human audit attribution.
-It does not represent a provisioned Human or authenticate callers.
-The API derives a missing repository config path from the configured database directory.
-Standalone launches can set an absolute `Cylon:Api:RepositoryConfigPath`.
-The API does not derive this path from its working directory.
+The API does not receive repository actor-selection configuration.
+The CLI preserves legacy configuration files without reading or changing their contents.
+Business writes use caller-supplied attribution without configured actor IDs or profiles.
 
 `status` requires the shared database to exist and does not initialize it.
 It serializes state reads and stale-state cleanup with the start lock.
@@ -118,22 +103,6 @@ It waits up to five seconds and never force-kills a process.
 It removes state only after confirming process exit or a changed process start time.
 It preserves state when health, ownership, shutdown, or exit confirmation is uncertain.
 It preserves the shared database when the API stops.
-
-## Work item listing
-
-`cylon work list` accepts no filter or one `--status <status>` filter.[^work-list]
-The accepted status values are `backlog`, `ready`, `inProgress`, `blocked`, `awaitingReview`, `rejected`, `done`, and `cancelled`.
-The CLI rejects unknown values, repeated filters, and other work-list arguments with usage and exit code 2.[^program]
-The command obtains the running API address through `ApiStarter.Status`.
-It does not start the API when the API is stopped.
-It reads work items through paged `GET /api/work-items` requests, not direct database access.[^work-list]
-Each request asks for 25 items, and the CLI follows the API's `totalPages` value.
-The CLI adds the same status query filter to every page when the user supplies one.
-It prints the `ID`, `TITLE`, and `STATUS` columns after all pages succeed.
-It JSON-escapes titles so tabs and line breaks remain inside one row.
-An empty result prints `No work items found.`.
-A stopped API reports that users must run `cylon start` and returns exit code 1.
-HTTP failures, transport errors, timeouts, and invalid API responses report an error and return exit code 1.[^program]
 
 # Tool distribution
 
@@ -167,7 +136,7 @@ When `Cylon:Api:ControlToken` is non-empty, the API exposes `GET /_cylon/health`
 Both routes require one matching `X-Cylon-Control-Token` header.
 Missing or incorrect tokens return 401.
 The shutdown route also uses the existing mutation middleware.
-It requires `X-Cylon-Client: agent` and a JSON content type.
+It requires a JSON content type and the matching control token.
 It returns 202 and requests graceful host shutdown after the response completes.
 Without a configured token, neither route is exposed.
 The control token manages lifecycle only. It does not authenticate work-item callers.
@@ -176,5 +145,3 @@ Multi-user access and OS service management are out of scope.
 
 [^cli-project]: CLI tool package and API companion targets
 [^frontend-project]: Frontend hosted-publish placeholder fix
-[^program]: CLI command parsing and error handling
-[^work-list]: Work-item API pagination and terminal output

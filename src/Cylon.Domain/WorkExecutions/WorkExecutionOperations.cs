@@ -6,18 +6,39 @@ namespace Cylon.Domain.WorkExecutions;
 public static class WorkExecutionOperations
 {
     public static Result<(WorkItem, WorkExecution, Event[])> StartExecution(
+        this WorkItem item, IEnumerable<WorkItem> dependencies,
+        string? provider, string? model, MutationContext context)
+    {
+        if (context?.Attribution is null)
+            return Error.Validation("Caller attribution is required.")
+                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        return StartCore(item, dependencies, provider, model, context);
+    }
+
+    // Legacy callers retain their actor checks until application handlers migrate.
+    public static Result<(WorkItem, WorkExecution, Event[])> StartExecution(
         this WorkItem item, WorkActor executor, IEnumerable<WorkItem> dependencies,
         string? provider, string? model, MutationContext context)
     {
-        var contextError = ValidateContext(item, executor, context);
+        var contextError = ValidateLegacyExecutor(executor, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        if (!executor.IsActive)
+            return Error.Validation("An active executor is required.")
+                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        return StartCore(item, dependencies, provider, model, context, executor);
+    }
+
+    private static Result<(WorkItem, WorkExecution, Event[])> StartCore(
+        WorkItem item, IEnumerable<WorkItem> dependencies,
+        string? provider, string? model, MutationContext context, WorkActor? legacyExecutor = null)
+    {
+        var contextError = ValidateContext(item, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         if (item.Status is not (WorkItemStatus.Ready or WorkItemStatus.Rejected)
             || item.CurrentExecutionId.HasValue)
             return Error.Validation("Execution requires a ready or rejected item without an active execution or pending review.")
-                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        if (!executor.IsActive)
-            return Error.Validation("An active executor is required.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         if (dependencies is null)
             return Error.Validation("Declared dependency items are required.")
@@ -36,8 +57,12 @@ public static class WorkExecutionOperations
             return Error.Validation("The attempt count cannot be increased further.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
-        var createResult = WorkExecution.New(new WorkExecutionId(GuidFactory.New()), item.Id, executor.Id,
-            executor.Kind, item.AttemptCount + 1, provider, model, 1, context.Now, null, null, null);
+        var executionId = new WorkExecutionId(GuidFactory.New());
+        var createResult = legacyExecutor is null
+            ? WorkExecution.New(executionId, item.Id, context.Attribution!, item.AttemptCount + 1,
+                provider, model, 1, context.Now, null, null, null, null)
+            : WorkExecution.New(executionId, item.Id, legacyExecutor.Id, legacyExecutor.Kind,
+                item.AttemptCount + 1, provider, model, 1, context.Now, null, null, null);
         if (!createResult.IsSuccessGetValue(out var execution))
             return createResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
@@ -61,21 +86,41 @@ public static class WorkExecutionOperations
     }
 
     public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
+        this WorkItem item, WorkExecution execution,
+        WorkExecutionOutcome outcome, string summary, MutationContext context)
+    {
+        if (context?.Attribution is null)
+            return Error.Validation("Caller attribution is required.")
+                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        return CompleteCore(item, execution, outcome, summary, context);
+    }
+
+    public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
         this WorkItem item, WorkExecution execution, WorkActor executor,
         WorkExecutionOutcome outcome, string summary, MutationContext context)
     {
-        var contextError = ValidateContext(item, executor, context);
+        var contextError = ValidateLegacyExecutor(executor, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        if (execution is null || execution.ExecutorId != executor.Id || execution.ExecutorKind != executor.Kind)
+        if (execution is null || execution.LegacyExecutorId != executor.Id || execution.LegacyExecutorKind != executor.Kind)
             return Error.Validation("Only the owning executor can complete an execution.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        if (item.Status != WorkItemStatus.InProgress || execution.WorkItemId != item.Id
+        return CompleteCore(item, execution, outcome, summary, context);
+    }
+
+    private static Result<(WorkItem, WorkExecution, Event[])> CompleteCore(
+        WorkItem item, WorkExecution execution, WorkExecutionOutcome outcome, string summary, MutationContext context)
+    {
+        var contextError = ValidateContext(item, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        if (execution is null || item.Status != WorkItemStatus.InProgress || execution.WorkItemId != item.Id
             || item.CurrentExecutionId != execution.Id || item.AttemptCount != execution.AttemptNumber)
             return Error.Validation("The execution must match the item's current attempt.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
-        var executionResult = execution.PrepareCompletion(outcome, summary, context.Now);
+        var executionResult = execution.PrepareCompletion(outcome, summary, context.Now,
+            context.Attribution ?? CallerAttribution.UnknownLegacy());
         if (!executionResult.IsSuccessGetValue(out var preparedExecution))
             return executionResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         var itemResult = item.PrepareState(item.CurrentState with
@@ -96,15 +141,26 @@ public static class WorkExecutionOperations
         return (item, execution, events).ToResult();
     }
 
-    private static ValidationError? ValidateContext(WorkItem? item, WorkActor? executor, MutationContext? context)
+    private static ValidationError? ValidateLegacyExecutor(WorkActor? executor, MutationContext? context)
     {
+        if (context?.Attribution is not null)
+            return Error.Validation("Use the caller-attributed operation without an executor.");
         var contextError = WorkActorMutations.ValidateContext(context);
         if (contextError is not null)
             return contextError;
-        if (item is null || executor is null)
-            return Error.Validation("A work item and executor are required.");
+        if (executor is null)
+            return Error.Validation("An executor is required.");
         if (executor.Id != context!.ActorId)
             return Error.Validation("The executor must match the mutation actor.");
+        return null;
+    }
+
+    private static ValidationError? ValidateContext(WorkItem? item, MutationContext? context)
+    {
+        if (item is null || context is null)
+            return Error.Validation("A work item and mutation context are required.");
+        if (context.Now == default)
+            return Error.Validation("The mutation time must not be default.");
         if (context.Now < (item.UpdatedAt ?? item.CreatedAt))
             return Error.Validation("The mutation time must not precede the latest item change.");
         return null;

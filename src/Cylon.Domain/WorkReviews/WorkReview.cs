@@ -2,6 +2,7 @@ using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
 using FluentValidation;
+using System.Text.Json.Serialization;
 
 namespace Cylon.Domain.WorkReviews;
 
@@ -13,9 +14,18 @@ public sealed class WorkReview
     public WorkReviewId Id { get; }
     public WorkItemId WorkItemId { get; }
     public WorkExecutionId ExecutionId { get; }
-    public WorkActorId ExecutorId { get; }
-    public WorkActorId ReviewerId { get; }
-    public bool IsSelfReview { get; }
+    [JsonPropertyName(nameof(ExecutorId))]
+    public WorkActorId? LegacyExecutorId { get; }
+    [JsonIgnore]
+    public WorkActorId ExecutorId => LegacyExecutorId
+        ?? throw new InvalidOperationException("A caller-attributed review has no legacy executor ID.");
+    [JsonPropertyName(nameof(ReviewerId))]
+    public WorkActorId? LegacyReviewerId { get; }
+    [JsonIgnore]
+    public WorkActorId ReviewerId => LegacyReviewerId
+        ?? throw new InvalidOperationException("A caller-attributed review has no legacy reviewer ID.");
+    public bool? IsSelfReview { get; }
+    public CallerAttribution? ReviewAttribution { get; }
     public WorkExecutionOutcome ExecutionOutcome { get; }
     public WorkReviewVerdict Verdict { get; }
     public WorkReviewCriterionResult[] CriterionResults => _criterionResults.ToArray();
@@ -31,9 +41,10 @@ public sealed class WorkReview
         WorkReviewId id,
         WorkItemId workItemId,
         WorkExecutionId executionId,
-        WorkActorId executorId,
-        WorkActorId reviewerId,
-        bool isSelfReview,
+        WorkActorId? executorId,
+        WorkActorId? reviewerId,
+        bool? isSelfReview,
+        CallerAttribution? reviewAttribution,
         WorkExecutionOutcome executionOutcome,
         WorkReviewVerdict verdict,
         WorkReviewCriterionResult[] criterionResults,
@@ -48,9 +59,10 @@ public sealed class WorkReview
         Id = id;
         WorkItemId = workItemId;
         ExecutionId = executionId;
-        ExecutorId = executorId;
-        ReviewerId = reviewerId;
+        LegacyExecutorId = executorId;
+        LegacyReviewerId = reviewerId;
         IsSelfReview = isSelfReview;
+        ReviewAttribution = reviewAttribution;
         ExecutionOutcome = executionOutcome;
         Verdict = verdict;
         _criterionResults = criterionResults.ToArray();
@@ -69,7 +81,7 @@ public sealed class WorkReview
         WorkExecutionId executionId,
         WorkActorId executorId,
         WorkActorId reviewerId,
-        bool isSelfReview,
+        bool? isSelfReview,
         WorkExecutionOutcome executionOutcome,
         WorkReviewVerdict verdict,
         WorkReviewCriterionResult[] criterionResults,
@@ -85,9 +97,41 @@ public sealed class WorkReview
             return Error.Validation("Review criterion results are required.")
                 .ToFailureResult<WorkReview>();
 
-        var review = new WorkReview(id, workItemId, executionId, executorId, reviewerId, isSelfReview,
+        var review = new WorkReview(id, workItemId, executionId, executorId, reviewerId, isSelfReview, null,
             executionOutcome, verdict, criterionResults, cause, recommendation, recoveryDecision,
             recoveryReason, version, reviewedAt, recoveryChildIds ?? []);
+        var validation = Validator.Validate(review).ToResult();
+        if (validation.IsFailure)
+            return validation.Error.ToFailureResult<WorkReview>();
+
+        return review.ToResult();
+    }
+
+    public static Result<WorkReview> NewCaller(
+        WorkReviewId id,
+        WorkItemId workItemId,
+        WorkExecutionId executionId,
+        WorkActorId? legacyExecutorId,
+        CallerAttribution reviewAttribution,
+        WorkExecutionOutcome executionOutcome,
+        WorkReviewVerdict verdict,
+        WorkReviewCriterionResult[] criterionResults,
+        string? cause,
+        string? recommendation,
+        WorkRecoveryDecision? recoveryDecision,
+        string? recoveryReason,
+        int version,
+        DateTimeOffset reviewedAt,
+        WorkItemId[]? recoveryChildIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(reviewAttribution);
+        if (criterionResults is null)
+            return Error.Validation("Review criterion results are required.")
+                .ToFailureResult<WorkReview>();
+
+        var review = new WorkReview(id, workItemId, executionId, legacyExecutorId, null, null,
+            reviewAttribution, executionOutcome, verdict, criterionResults, cause, recommendation,
+            recoveryDecision, recoveryReason, version, reviewedAt, recoveryChildIds ?? []);
         var validation = Validator.Validate(review).ToResult();
         if (validation.IsFailure)
             return validation.Error.ToFailureResult<WorkReview>();
@@ -102,11 +146,13 @@ public sealed class WorkReview
             RuleFor(review => review.Id.Value).NotEmpty();
             RuleFor(review => review.WorkItemId.Value).NotEmpty();
             RuleFor(review => review.ExecutionId.Value).NotEmpty();
-            RuleFor(review => review.ExecutorId.Value).NotEmpty();
-            RuleFor(review => review.ReviewerId.Value).NotEmpty();
-            RuleFor(review => review.IsSelfReview)
-                .Must((review, isSelfReview) => isSelfReview == (review.ExecutorId == review.ReviewerId))
-                .WithMessage("The self-review flag must match the executor and reviewer identities.");
+            RuleFor(review => review.LegacyExecutorId)
+                .Must(id => id is null || id.Value.Value != Guid.Empty);
+            RuleFor(review => review.LegacyReviewerId)
+                .Must(id => id is null || id.Value.Value != Guid.Empty);
+            RuleFor(review => review)
+                .Must(HasValidAttributionIdentity)
+                .WithMessage("Legacy review identities or caller attribution must be preserved explicitly.");
             RuleFor(review => review.ExecutionOutcome).IsInEnum();
             RuleFor(review => review.Verdict).IsInEnum();
             RuleFor(review => review.Version).GreaterThan(0);
@@ -173,6 +219,16 @@ public sealed class WorkReview
                     && !string.IsNullOrWhiteSpace(review.RecoveryReason),
                 _ => false
             };
+        }
+
+        private static bool HasValidAttributionIdentity(WorkReview review)
+        {
+            if (review.ReviewAttribution is null)
+                return review.LegacyExecutorId.HasValue && review.LegacyReviewerId.HasValue
+                    && review.IsSelfReview.HasValue;
+
+            return review.ReviewAttribution.Source == AttributionSource.Caller
+                && !review.LegacyReviewerId.HasValue && !review.IsSelfReview.HasValue;
         }
     }
 

@@ -225,7 +225,8 @@ public sealed record KnowledgeRevisionReadModel(
     string ContentHash,
     string Actor,
     DateTimeOffset ChangedAt,
-    string Operation);
+    string Operation,
+    CallerAttribution Attribution);
 
 public sealed record KnowledgeDocumentWriteResponse(Guid Id, string Reference, int Revision, string ContentHash);
 

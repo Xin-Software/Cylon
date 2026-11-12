@@ -10,7 +10,8 @@ internal sealed class AuditEntryModel
     public required string AggregateType { get; init; }
     public required string AggregateId { get; init; }
     public int AggregateVersion { get; init; }
-    public required string ActorId { get; init; }
+    public string? ActorId { get; init; }
+    public string? Attribution { get; init; }
     public required string OccurredAt { get; init; }
     public required string EventType { get; init; }
     public int SchemaVersion { get; init; }
@@ -30,11 +31,14 @@ internal sealed class AuditEntryModelConfiguration : IEntityTypeConfiguration<Au
         builder.Property(entry => entry.AggregateId).HasColumnName("aggregate_id").HasColumnType("TEXT").IsRequired();
         builder.Property(entry => entry.AggregateVersion).HasColumnName("aggregate_version")
             .HasColumnType("INTEGER").IsRequired();
-        builder.Property(entry => entry.ActorId).HasColumnName("actor_id").HasColumnType("TEXT").IsRequired();
+        builder.Property(entry => entry.ActorId).HasColumnName("actor_id").HasColumnType("TEXT");
+        builder.Property(entry => entry.Attribution).HasColumnName("attribution").HasColumnType("TEXT");
         builder.Property(entry => entry.OccurredAt).HasColumnName("occurred_at").HasColumnType("TEXT").IsRequired();
         builder.Property(entry => entry.EventType).HasColumnName("event_type").HasColumnType("TEXT").IsRequired();
         builder.Property(entry => entry.SchemaVersion).HasColumnName("schema_version").HasColumnType("INTEGER").IsRequired();
         builder.Property(entry => entry.Payload).HasColumnName("payload").HasColumnType("TEXT").IsRequired();
         builder.HasIndex(entry => entry.EntryId).IsUnique();
+        builder.HasIndex(entry => new { entry.AggregateType, entry.AggregateId, entry.Sequence })
+            .HasDatabaseName("audit_entries_aggregate_sequence");
     }
 }

@@ -2,7 +2,7 @@
 
 ## Status
 
-The CLI implements `cylon init`, `cylon start`, `cylon status`, `cylon stop`, and `cylon work list`.
+The CLI implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
 The `Cylon.Cli` .NET tool package contains the CLI and the published API with its frontend.
 The API exposes optional token-verified readiness and shutdown routes when configured.
 
@@ -57,12 +57,10 @@ The API serves the frontend from its published `wwwroot` folder.
 
 The database is `.cylon/work-items.sqlite` in the main checkout.
 Linked worktrees use the database of their main checkout.
-The `.cylon/` folder also contains `config.json`, API state, and the start lock.
-
-The `config.json` file stores the browser actor selection.
-`cylon init` selects the default Human when no selection exists.
-The CLI points the API to this file in the main checkout.
-Linked worktrees share the same selection.
+The `.cylon/` folder can contain legacy `config.json`, API state, and the start lock.
+The CLI preserves `config.json`, including legacy actor-selection keys and unrelated user properties.
+The CLI does not read or pass this file to the API.
+Linked worktrees share the legacy file.
 The file is not a secret and remains local to the repository.
 
 To make a backup, stop the API first:
@@ -131,12 +129,12 @@ cylon stop
 It creates or validates the repository's shared database.
 Repeated initialization preserves existing work and audit history.
 The command reports an incompatible or invalid database rather than replacing it.
-Initialization also creates the default Human actor when it does not exist.
+Initialization does not create, select, or report an actor.
+It preserves existing actors and audit history.
 Starting the API does not create or select an actor.
 
 `cylon start` launches one detached API for the repository and current OS user.
 It resolves the shared database from the main checkout.
-It also passes the main checkout's `.cylon/config.json` path to the API.
 Linked worktrees reuse the same database and API address.
 The API binds an OS-assigned IPv4 loopback port.
 The CLI discovers the address through a startup file.
@@ -151,48 +149,29 @@ It removes stale state only after the process exits or its start time changes.
 If a live API fails health checks, the CLI reports an error and does not start another API.
 The control token manages lifecycle only. It does not authenticate work-item callers.
 
-## Work item listing
+## Legacy actor compatibility
 
-Use `cylon work list` to list repository work items.
-Use `cylon work list --status ready` to list items with one status.
-The command accepts one `--status <status>` filter.
-Supported values are `backlog`, `ready`, `inProgress`, `blocked`, `awaitingReview`, `rejected`, `done`, and `cancelled`.
-The command discovers the API through the same repository lifecycle state as `cylon status`.
-It reads work items only through `GET /api/work-items`.
-It does not read work items directly from SQLite or start the API.
-Run `cylon start` before listing when the API is stopped.
-The command requests 25 items per page and follows every reported page.
-It prints output only after every page succeeds.
-The output uses tab-separated `ID`, `TITLE`, and `STATUS` columns.
-Each item uses one row, and JSON escaping keeps title control characters inside that row.
-The command prints `No work items found.` when no items match.
-Invalid arguments print usage and the supported statuses, then return exit code 2.
-An API that is stopped, unavailable, or returns an error causes exit code 1.
-Malformed API responses and request timeouts also cause exit code 1.
+Human and agent requests need neither actor provisioning nor actor selection.
+Audited business writes require root `attribution` with lowercase `human` or `agent` and an optional nonblank label.
+These unverified claims grant no permissions.
+Human and agent callers have the same application permissions.
+The API does not infer a caller kind from a browser or `X-Cylon-Client`.
+Agent execution starts require supplied provider and model snapshots, not profile defaults.
+Every unsafe business request requires JSON and exactly one Origin matching the API scheme, host, and effective port.
+Caller claims and client labels do not replace that Origin check.
+Existing-record writes retain their ETag checks.
+Existing-plan writes also require `expectedRevision`.
+See the [caller attribution contract](caller-attribution-contract.md) for payloads and errors.
 
-## Browser actor selection
-
-`cylon init` selects the default Human for browser requests.
-The API loads that selection when it starts.
-Use `GET /api/work-actors/browser` to inspect the saved selection and effective actor.
-Use `PUT /api/work-actors/browser` with `{"actorId":"<guid>"}` to select an actor.
-The API accepts only an existing, active Human actor.
-Browser mutations require `X-Cylon-Client: browser` and a same-origin `Origin` header.
-The client label provides audit attribution and does not authenticate the caller.
-The API saves the selection to `.cylon/config.json`.
-Repeated `cylon init` calls preserve the saved selection.
-The running API keeps its current actor until restart.
-The response reports `restartRequired` when the saved and effective actors differ.
-Stop and start the API to apply a saved selection.
-
-An explicit `Cylon:Api:BrowserActorId` configuration value overrides the saved selection.
-The API uses the saved selection when this override is absent.
-When no selection exists, the fallback ID is `11111111-1111-4111-8111-111111111111`.
-It is reserved for non-human audit attribution and is not a provisioned actor.
-It does not authenticate callers or authorize requests.
-Standalone API launches can set `Cylon:Api:RepositoryConfigPath` to an absolute path.
-Otherwise, the API derives `config.json` from its configured database directory.
-The API does not derive this path from its working directory.
+The API returns `410 actor_api_retired` for human provisioning and browser selection routes.
+These routes do not change actor records or repository configuration.
+Unsafe retired routes still require JSON and a matching Origin before they return 410.
+`GET /api/work-actors/{id}` remains available for historical actor reads.
+API business writes use caller-supplied attribution and do not require configured actors.
+The API ignores `Cylon:Api:BrowserActorId`, `Cylon:Api:AgentActorId`, and repository actor selections.
+The CLI leaves existing actor selections in `config.json` unchanged.
+`cylon init` does not provision or select actors.
+No CLI command bootstraps an actor.
 
 `cylon status` reports whether the repository is initialized and whether its API is running.
 It reports the API address only after process identity and token-protected health checks pass.
@@ -206,7 +185,7 @@ It shares the start lock while it reads or cleans up API state.
 If the API is already stopped, the command succeeds and preserves the database.
 Before shutdown, the command verifies process identity and token-protected health.
 It requests graceful shutdown through the token-protected API control route.
-The request includes the required client and JSON headers.
+The request includes the control token and JSON content type.
 The command waits up to five seconds and never force-kills a process.
 It reports an error and preserves state if shutdown times out or ownership is uncertain.
 It removes stale state only after confirming process exit or a changed process start time.
@@ -214,7 +193,7 @@ The command shares the start lock with `start` and `status`.
 
 All implemented commands identify the repository through Git.
 They reject calls outside a Git working tree.
-The API request protections remain unchanged.
+Control routes require the matching control token and do not require `X-Cylon-Client`.
 Multi-user access and OS service management are out of scope.
 
 ## Current behavior

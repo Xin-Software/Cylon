@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Cylon.Application.Contracts.Plans;
+using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Frontend.Api;
 
 namespace Cylon.Tests.Frontend;
@@ -40,7 +44,7 @@ public sealed class CylonApiClientTests
     }
 
     [Fact]
-    public async Task SetPlanTitle_SendsBrowserClientAndCurrentConcurrencyValues()
+    public async Task SetPlanTitle_SendsCallerAttributionAndCurrentConcurrencyValues()
     {
         CapturedRequest? captured = null;
         using var http = CreateHttpClient(request =>
@@ -55,13 +59,16 @@ public sealed class CylonApiClientTests
 
         Assert.Equal(HttpMethod.Put, captured!.Method);
         Assert.Equal("/api/plans/11111111-1111-4111-8111-111111111111/title", captured.Path);
-        Assert.Equal("browser", captured.Headers["X-Cylon-Client"]);
+        Assert.DoesNotContain("X-Cylon-Client", captured.Headers.Keys);
         Assert.Equal("\"8\"", captured.Headers["If-Match"]);
-        Assert.Contains("\"expectedRevision\":4", captured.Body, StringComparison.Ordinal);
+        using var body = JsonDocument.Parse(captured.Body);
+        Assert.Equal(4, body.RootElement.GetProperty("expectedRevision").GetInt32());
+        Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
+        Assert.False(body.RootElement.GetProperty("attribution").TryGetProperty("source", out _));
     }
 
     [Fact]
-    public async Task PlanTerminalMutations_SendBrowserClientAndCurrentConcurrencyValues()
+    public async Task PlanTerminalMutations_SendCallerAttributionAndCurrentConcurrencyValues()
     {
         var requests = new List<CapturedRequest>();
         using var http = CreateHttpClient(request =>
@@ -84,9 +91,11 @@ public sealed class CylonApiClientTests
             requests.Select(request => request.Path));
         Assert.All(requests, request =>
         {
-            Assert.Equal("browser", request.Headers["X-Cylon-Client"]);
+            Assert.DoesNotContain("X-Cylon-Client", request.Headers.Keys);
             Assert.Equal("\"8\"", request.Headers["If-Match"]);
-            Assert.Equal("{\"expectedRevision\":4}", request.Body);
+            using var body = JsonDocument.Parse(request.Body);
+            Assert.Equal(4, body.RootElement.GetProperty("expectedRevision").GetInt32());
+            Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
         });
     }
 
@@ -212,9 +221,11 @@ public sealed class CylonApiClientTests
         Assert.Equal(6, requests.Count);
         Assert.All(requests, request =>
         {
-            Assert.Equal("browser", request.Headers["X-Cylon-Client"]);
+            Assert.DoesNotContain("X-Cylon-Client", request.Headers.Keys);
             Assert.Equal("\"8\"", request.Headers["If-Match"]);
-            Assert.Contains("\"expectedRevision\":4", request.Body, StringComparison.Ordinal);
+            using var body = JsonDocument.Parse(request.Body);
+            Assert.Equal(4, body.RootElement.GetProperty("expectedRevision").GetInt32());
+            Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
         });
         Assert.Equal(
             [
@@ -249,6 +260,69 @@ public sealed class CylonApiClientTests
         Assert.Equal("Reload the plan.", error.Detail);
     }
 
+    [Fact]
+    public async Task HistoryReads_DeserializeActionAttribution()
+    {
+        using var http = CreateHttpClient(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/plans/11111111-1111-4111-8111-111111111111" => VersionedJsonResponse("""
+                {
+                  "id":"11111111-1111-4111-8111-111111111111","title":"Plan","body":"",
+                  "checklist":[],"status":"draft","version":1,"revision":1,"agreedRevision":1,
+                  "agreedBy":null,"agreedAt":null,"createdAt":"2026-11-09T00:00:00Z",
+                  "updatedAt":null,
+                  "agreementAttribution":{"kind":"human","label":"decision caller","source":"caller"}
+                }
+                """, "\"1\""),
+            "/api/work-items/11111111-1111-4111-8111-111111111111/executions" => JsonResponse("""
+                {"items":[{
+                  "id":"22222222-2222-4222-8222-222222222222",
+                  "workItemId":"11111111-1111-4111-8111-111111111111",
+                  "executorId":"33333333-3333-4333-8333-333333333333","executorKind":"human",
+                  "attemptNumber":1,"provider":null,"model":null,"version":1,
+                  "startedAt":"2026-11-09T00:00:00Z","completedAt":null,
+                  "outcome":null,"summary":null,
+                  "startAttribution":{"kind":"human","label":"starter","source":"caller"},
+                  "completionAttribution":null
+                }]}
+                """),
+            "/api/work-items/11111111-1111-4111-8111-111111111111/reviews" => JsonResponse("""
+                {"items":[{
+                  "id":"44444444-4444-4444-8444-444444444444",
+                  "workItemId":"11111111-1111-4111-8111-111111111111",
+                  "executionId":"22222222-2222-4222-8222-222222222222",
+                  "executorId":"33333333-3333-4333-8333-333333333333",
+                  "reviewerId":"55555555-5555-4555-8555-555555555555",
+                  "isSelfReview":false,"executionOutcome":"succeeded","verdict":"approved",
+                  "criterionResults":[],"cause":null,"recommendation":null,
+                  "recoveryDecision":null,"recoveryReason":null,"version":1,
+                  "reviewedAt":"2026-11-09T00:00:00Z","recoveryChildIds":[],
+                  "reviewAttribution":{"kind":"agent","label":"reviewer","source":"caller"}
+                }]}
+                """),
+            _ => throw new InvalidOperationException("Unexpected API path.")
+        });
+        var client = new CylonApiClient(http);
+
+        var plan = await client.GetPlanAsync(Guid.Parse("11111111-1111-4111-8111-111111111111"));
+        var executions = await client.GetWorkExecutionsAsync(Guid.Parse("11111111-1111-4111-8111-111111111111"));
+        var reviews = await client.GetWorkReviewsAsync(Guid.Parse("11111111-1111-4111-8111-111111111111"));
+
+        AssertAttribution(plan.Value.AgreementAttribution, "human", "decision caller");
+        var execution = Assert.Single(executions.Items);
+        AssertAttribution(execution.StartAttribution, "human", "starter");
+        Assert.Null(execution.CompletionAttribution);
+        AssertAttribution(Assert.Single(reviews.Items).ReviewAttribution, "agent", "reviewer");
+    }
+
+    private static void AssertAttribution(CallerAttribution? attribution, string kind, string label)
+    {
+        Assert.NotNull(attribution);
+        Assert.Equal(kind, JsonNamingPolicy.CamelCase.ConvertName(attribution.Kind.ToString()));
+        Assert.Equal(label, attribution.Label);
+        Assert.Equal(AttributionSource.Caller, attribution.Source);
+    }
+
     private static HttpClient CreateHttpClient(Func<HttpRequestMessage, HttpResponseMessage> handler) =>
         new(new StubHandler(handler)) { BaseAddress = new Uri("http://localhost/") };
 
@@ -267,6 +341,13 @@ public sealed class CylonApiClientTests
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
+
+    private static HttpResponseMessage VersionedJsonResponse(string json, string etag)
+    {
+        var response = JsonResponse(json);
+        response.Headers.ETag = System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag);
+        return response;
+    }
 
     private sealed record CapturedRequest(
         HttpMethod Method,

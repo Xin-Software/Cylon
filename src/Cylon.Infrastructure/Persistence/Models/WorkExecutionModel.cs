@@ -8,7 +8,7 @@ internal sealed class WorkExecutionModel
     public required string Id { get; init; }
     public int Version { get; set; }
     public required string WorkItemId { get; init; }
-    public required string ExecutorId { get; init; }
+    public string? ExecutorId { get; init; }
     public int AttemptNumber { get; init; }
     public int Completed { get; set; }
     public required string Payload { get; set; }
@@ -27,7 +27,7 @@ internal sealed class WorkExecutionModelConfiguration : IEntityTypeConfiguration
         builder.Property(execution => execution.WorkItemId).HasColumnName("work_item_id")
             .HasColumnType("TEXT").IsRequired();
         builder.Property(execution => execution.ExecutorId).HasColumnName("executor_id")
-            .HasColumnType("TEXT").IsRequired();
+            .HasColumnType("TEXT");
         builder.Property(execution => execution.AttemptNumber).HasColumnName("attempt_number")
             .HasColumnType("INTEGER").IsRequired();
         builder.Property(execution => execution.Completed).HasColumnName("completed")
@@ -36,8 +36,6 @@ internal sealed class WorkExecutionModelConfiguration : IEntityTypeConfiguration
             .IsRequired().IsConcurrencyToken();
         builder.HasIndex(execution => new { execution.WorkItemId, execution.AttemptNumber }).IsUnique();
         builder.HasOne<WorkItemModel>().WithMany().HasForeignKey(execution => execution.WorkItemId)
-            .OnDelete(DeleteBehavior.NoAction);
-        builder.HasOne<WorkActorModel>().WithMany().HasForeignKey(execution => execution.ExecutorId)
             .OnDelete(DeleteBehavior.NoAction);
     }
 }

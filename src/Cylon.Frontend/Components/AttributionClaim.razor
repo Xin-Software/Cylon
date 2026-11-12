@@ -1,0 +1,31 @@
+@using Cylon.Application.Contracts
+
+<MudText Typo="Typo.body2">
+    @if (Attribution.Source == AttributionSource.Caller)
+    {
+        <span>Unverified caller claim: @KindLabel.</span>
+    }
+    else
+    {
+        <span>Legacy attribution claim: @KindLabel.</span>
+    }
+</MudText>
+@if (!string.IsNullOrWhiteSpace(Attribution.Label))
+{
+    <MudText Typo="Typo.body2">
+        @(Attribution.Source == AttributionSource.Caller ? "Caller-supplied label claim:" : "Legacy label claim:")
+        @Attribution.Label
+    </MudText>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public CallerAttribution Attribution { get; set; } = default!;
+
+    private string KindLabel => Attribution.Kind switch
+    {
+        AttributionKind.Human => "human",
+        AttributionKind.Agent => "agent",
+        _ => "role unknown"
+    };
+}

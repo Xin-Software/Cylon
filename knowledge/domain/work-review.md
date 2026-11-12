@@ -17,24 +17,50 @@ sources:
   - id: recovery
     resource: ../../src/Cylon.Domain/WorkReviews/WorkRecoveryOperations.cs
     title: WorkRecoveryOperations.cs
+  - id: successful-handler
+    resource: ../../src/Cylon.Application/WorkReviews/RecordSuccessfulWorkReviewHandler.cs
+    title: Caller-attributed successful review handler
+  - id: failed-handler
+    resource: ../../src/Cylon.Application/WorkReviews/RecordFailedWorkReviewHandler.cs
+    title: Caller-attributed failed review handler
+  - id: decomposition-handler
+    resource: ../../src/Cylon.Application/WorkReviews/RecordFailedWorkReviewAndDecomposeHandler.cs
+    title: Caller-attributed decomposition review handler
+  - id: application-tests
+    resource: ../../tests/Cylon.Tests.Application/WorkReviews/
+    title: Actor-free review command tests
   - id: tests
     resource: ../../tests/Cylon.Tests.Domain/WorkReviews/
     title: Work review tests
+  - id: persistence
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkReviewStore.cs
+    title: SQLite work review snapshots
+  - id: history
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteWorkReviewReader.cs
+    title: Persisted review history
+  - id: schema
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqliteDatabase.cs
+    title: Review storage migration
+  - id: http
+    resource: ../../src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.cs
+    title: Caller-attributed review endpoints
+  - id: http-tests
+    resource: ../../tests/Cylon.Tests.Api/WorkItemLifecycleApiTests.cs
+    title: Caller-attributed review API tests
 ---
 
 # Review identity and state
 
 `WorkReview` is a separate immutable aggregate.
-It links the work item, execution, executor, and reviewer.
-It records the reviewer, `IsSelfReview`, execution outcome, verdict, criterion snapshots, cause, recommendation, and recovery decision.
+It links the work item and execution, and it preserves optional legacy executor and reviewer IDs.
+It records nullable `IsSelfReview`, caller review attribution, execution outcome, verdict, criterion snapshots, cause, recommendation, and recovery decision.
 It also records the recovery reason, recovery child IDs, version, and review time.
 The factory `WorkReview.New(...)` validates stored state and emits no events.
 
-```csharp
-WorkReview.New(id, workItemId, executionId, executorId, reviewerId, isSelfReview,
-    executionOutcome, verdict, criterionResults, cause, recommendation,
-    recoveryDecision, recoveryReason, version, reviewedAt, recoveryChildIds);
-```
+`WorkReview.New(...)` hydrates a legacy review with stored executor and reviewer IDs.
+It preserves the stored self-review Boolean as a historical claim without rechecking identity equality.
+`WorkReview.NewCaller(...)` creates a caller-attributed review with no reviewer ID or self-review claim.
+It may preserve an execution's legacy executor ID but never invents an ID.
 
 The factory accepts `WorkReviewCriterionResult[]`.
 The optional final `WorkItemId[]? recoveryChildIds = null` argument preserves compatibility for reviews without recovery children.
@@ -79,13 +105,26 @@ These explicit prerequisites prevent retries until all recovery children are `Do
 Cancelled recovery children do not satisfy prerequisites.
 See [failure recovery documentation](../../docs/work-recovery.md) for the complete API and transaction boundary.
 
-All review operations require an active reviewer whose ID matches the mutation context.
-The executor can review their own execution.
-The review event records the self-review flag.
-The item must retain the matching current execution ID in `AwaitingReview`.
+Legacy review operations require an active reviewer whose ID matches the mutation context.
+Caller review operations require caller attribution but do not load an actor or check reviewer identity.
+New caller reviews preserve any legacy executor ID, leave reviewer ID null, and leave `IsSelfReview` null.
+They do not infer self-review or independence from attribution kind, label, or equal values.
+Both operation paths require the matching current execution ID, item, and attempt in `AwaitingReview`.
 The operation clears that reference after it validates both the review and item states.
 It returns no aggregates or events and changes neither state on failure.
 Storage must enforce one review per execution and protect item updates with compare-and-swap.
+Application review handlers use caller-attributed domain operations without actor or profile stores.
+They load the current item and execution, plus authoritative hierarchy data where required.
+They preserve successful-review criteria, current-attempt validation, one-review uniqueness, and transactional writes.
+Persistence stores caller review claims without reviewer actor IDs or actor lookups.
+Review history preserves legacy executor and reviewer IDs when they exist.
+It returns unknown legacy attribution when old snapshots lack reviewer role data.
+It preserves legacy self-review values and returns null for new caller reviews.
+Schema version 9 removes review actor foreign keys and keeps item and execution references.
+HTTP success, failure, and decomposition routes require root caller attribution.
+They use the shared audited-request parser and server time.
+They do not load reviewer actors, compare caller claims, or infer self-review.
+Review attribution remains separate from execution start and completion attribution.
 
 All item content edits fail during execution and pending review.
 The review stores copied criterion snapshots so later item edits cannot change its basis.
@@ -93,10 +132,10 @@ The review stores copied criterion snapshots so later item edits cannot change i
 # Events
 
 Review operations return `WorkReviewRecorded` and `WorkItemReviewRecorded`.
-Each event records aggregate identity, actor, version, and occurrence time.
-The review event stores copied criterion snapshots, review links, verdict, and recovery details.
+Each event records aggregate identity, available legacy actor IDs, caller attribution, version, and occurrence time.
+The review event stores copied criterion snapshots, review links, nullable historical self-review claim, verdict, and recovery details.
 Coordinated recovery then returns `WorkItemDecomposed`, ordered child creation events, and `WorkItemDependenciesChanged`.
 All parent events use the final parent version, with one increase per loaded parent.
-Every event uses the same reviewer actor and mutation time.
+Every event uses the same mutation context and time.
 
 See [work execution](work-execution.md) and [work item lifecycle](work-item-status-lifecycle.md).

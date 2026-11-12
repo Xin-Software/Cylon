@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -21,7 +22,7 @@ internal static class SetWorkItemDependenciesEndpoint
             .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
-            .DescribeIfMatch();
+            .DescribeCallerIfMatch();
     }
 
     private static async Task<IResult> Handle(
@@ -34,14 +35,18 @@ internal static class SetWorkItemDependenciesEndpoint
         if (id == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item ID must not be empty.");
 
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<SetDependenciesRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<SetDependenciesRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+
+        var request = auditedRequest.Body;
         if (request?.Dependencies is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A dependency ID array is required.");
 
         var command = new SetWorkItemDependenciesCommand(
             id,
             request.Dependencies,
-            WorkItemEndpointSupport.CreateMutationContext(context),
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
             expectedVersion);
         var result = await commandBus.SendAsync<SetWorkItemDependenciesCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var changedId))
@@ -50,5 +55,7 @@ internal static class SetWorkItemDependenciesEndpoint
         return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
     }
 
-    private sealed record SetDependenciesRequest(Guid[]? Dependencies);
+    private sealed record SetDependenciesRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        Guid[]? Dependencies);
 }

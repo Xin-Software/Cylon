@@ -10,23 +10,7 @@ Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
 The Work Items board filters by status and kind.
-It loads every matching work item and plan API page before it shows results.
-The board groups items by plan and shows unplanned items under `No plan`.
-Each plan group contains only lifecycle sections with matching items.
-Each section header shows its status and matching count.
-Use the header button to expand or collapse that section.
-The button supports Enter and Space.
-Done and Cancelled start collapsed.
-All other populated sections start expanded.
-Section choices remain per plan and status during filters and data refresh on the current page.
-Leaving the page or reloading the browser resets these choices.
-An empty repository or a filter without matches shows one page-level message.
-Plan data errors show an error and retry control instead of placing linked items under `No plan`.
-
-Cards emphasize titles and show plan titles and kind labels as secondary text.
-Long titles wrap within the card.
-Cards show hover, selection, and keyboard focus states.
-Full identifiers remain in the details panel.
+It loads every matching API page and shows the returned totals.
 Select a work item to view its description, dependencies, and verification criteria.
 The right-side panel preserves the board and shows the existing record values.
 The panel fills narrow screens.
@@ -43,28 +27,18 @@ Use Retry after a failed read.
 The page does not provide search or mutations.
 
 The Plans page lists plans by API page.
-Use the status filter to find completed or abandoned plans.
-The interface labels the existing `Closed` status as `Completed`.
-The API and stored status remain `Closed`.
+Use the status filter to find closed or abandoned plans.
 Select a plan to view its revision, status, and checklist progress.
 Save the title and body separately.
 Add, edit, remove, reorder, and check checklist items.
 Closed and abandoned plans remain read-only.
 
-Use Complete plan to close a Draft or Agreed plan.
-Use Abandon plan to abandon a Draft or Agreed plan.
-Neither action requires agreement, checklist completion, or completed work items.
-Save or discard title, body, checklist, and new-item drafts before either action.
-Busy mutations, terminal plans, unresolved conflicts, and required refreshes disable both actions.
-Each action uses browser attribution, the current quoted ETag, and the saved revision.
-The page reloads authoritative plan state after each successful action.
-
-Use Accept plan to record human acceptance of the current saved revision.
+A user must approve the current saved revision before selecting Accept plan.
 Save or discard title, body, checklist, and new-item drafts before acceptance.
-The action requires the API's configured active human browser actor.
-The frontend does not create actors or change their identity.
-Acceptance uses the existing agreement endpoint with browser attribution, the quoted ETag, and the saved revision.
-The page shows the agreement actor ID, time, and revision.
+Acceptance sends `{"attribution":{"kind":"human"}}` as an unverified caller claim and does not select or register an actor.
+Acceptance uses the agreement endpoint, the quoted ETag, and the saved revision.
+The page shows caller attribution when present and any historical actor ID as a legacy claim, with time and revision.
+The claim does not verify identity or authorize the decision.
 Content edits can make an agreement outdated.
 Review the changed plan before accepting its current revision again.
 Terminal plans, ongoing mutations, unresolved conflicts, and required refreshes disable acceptance.
@@ -93,20 +67,3 @@ Run the frontend regression tests with:
 ```sh
 dotnet test tests/Cylon.Tests.Frontend/Cylon.Tests.Frontend.csproj
 ```
-
-The browser interaction regression uses the available Playwright MCP tool without additional packages.
-Start the application from the implementation worktree.
-Navigate the browser to that host's `/work-items` route.
-Run `browser_run_code_unsafe` with `filename` set to the absolute path of this file:
-
-```text
-tests/Cylon.Tests.Frontend/Browser/work-items-interactions.js
-```
-
-If the MCP file root excludes the worktree, pass the file contents through the tool's `code` parameter instead.
-The test intercepts work item reads with isolated fixtures.
-It rejects mutation requests and removes its route handler after execution.
-It activates rendered controls with Enter, Space, and mouse clicks.
-It checks independent expansion, visible counts, and each selected card's title and full identifier in details.
-Assertion failures fail the tool call.
-Success returns `result: "PASS"`.

@@ -67,7 +67,7 @@ A failed criterion records `rejected`.
 Failure recovery records `ready`, `blocked`, or `cancelled` through its supported review decision.
 Read the item, execution history, and review history to confirm stored state.
 Prose does not replace a required state change.
-Agent requests can share one configured actor.
-Do not claim separate actor attribution from separate agent processes.
+Mutation requests require caller attribution with kind `agent` or `human`.
+These unverified claims do not identify separate processes or authenticate callers.
 
 [^agents]: AGENTS.md

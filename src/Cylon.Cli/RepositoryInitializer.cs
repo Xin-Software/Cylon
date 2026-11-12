@@ -1,15 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using Cylon.Application.Auditing;
-using Cylon.Application.Contracts.WorkActors;
-using Cylon.Application.WorkActors;
-using Cylon.Infrastructure;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
-using Xin.Libs.Framework;
 
 namespace Cylon.Cli;
 
@@ -18,7 +10,7 @@ internal static class RepositoryInitializer
     private const string ExcludeRule = "/.cylon/";
     private const string DatabaseRelativePath = ".cylon/work-items.sqlite";
 
-    public static string Initialize(string workingDirectory, bool provisionDefaultHuman = true)
+    public static string Initialize(string workingDirectory)
     {
         var repository = ResolveRepository(workingDirectory);
 
@@ -30,11 +22,6 @@ internal static class RepositoryInitializer
         {
             Directory.CreateDirectory(Path.GetDirectoryName(repository.DatabasePath)!);
             SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
-            if (provisionDefaultHuman)
-            {
-                EnsureDefaultHuman(repository.DatabasePath);
-                EnsureDefaultBrowserActorSelection(repository.DatabasePath);
-            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidOperationException or SqliteException)
@@ -43,83 +30,6 @@ internal static class RepositoryInitializer
         }
 
         return repository.DatabasePath;
-    }
-
-    private static void EnsureDefaultHuman(string databasePath)
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<TimeProvider>(TimeProvider.System);
-        services.AddSqlitePersistence(databasePath);
-        services.AddScoped<IAfterCommitActions, AfterCommitActions>();
-        services.AddApplicationFrameworkServices()
-            .AddApplicationFrameworkMiddleware()
-            .AddCommandHandlersFromAssembly(typeof(CreateWorkActorHandler).Assembly)
-            .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var result = scope.ServiceProvider.GetRequiredService<ICommandBus>()
-            .SendAsync<EnsureDefaultHumanCommand, WorkActorIdResponse>(new EnsureDefaultHumanCommand())
-            .GetAwaiter().GetResult();
-        if (result.IsFailure)
-            throw new InitializationException($"Default Human provisioning failed: {result.Error?.Message}");
-    }
-
-    private static void EnsureDefaultBrowserActorSelection(string databasePath)
-    {
-        var configPath = Path.Combine(Path.GetDirectoryName(databasePath)!, "config.json");
-        JsonObject configuration;
-        try
-        {
-            configuration = JsonNode.Parse(File.ReadAllText(configPath)) as JsonObject
-                ?? throw new JsonException("The repository configuration must be a JSON object.");
-        }
-        catch (FileNotFoundException)
-        {
-            configuration = new JsonObject();
-        }
-        catch (DirectoryNotFoundException)
-        {
-            configuration = new JsonObject();
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-            or JsonException or ArgumentException or NotSupportedException)
-        {
-            throw new InitializationException($"Repository configuration update failed: {exception.Message}");
-        }
-
-        if (configuration.ContainsKey("browserActorId"))
-            return;
-
-        configuration["browserActorId"] =
-            EnsureDefaultHumanHandler.DefaultHumanActorId.ToString("D");
-        var temporaryPath = Path.Combine(Path.GetDirectoryName(configPath)!, $".config-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllText(temporaryPath, configuration.ToJsonString(new JsonSerializerOptions
-            {
-                WriteIndented = true
-            }));
-            File.Move(temporaryPath, configPath, overwrite: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-            or JsonException or ArgumentException or NotSupportedException)
-        {
-            throw new InitializationException($"Repository configuration update failed: {exception.Message}");
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
-        }
     }
 
     public static string ResolveDatabasePath(string workingDirectory) =>

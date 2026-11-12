@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class ClosePlanEndpoint
         group.MapPost("/{id}/close", Handle)
             .WithName("ClosePlan")
             .WithSummary("Close a plan")
-            .WithDescription("Close a plan at the supplied expected content revision. Send the current aggregate version in If-Match.")
+            .WithDescription("Close a plan with caller attribution at the supplied expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<ClosePlanRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -21,14 +22,20 @@ internal static class ClosePlanEndpoint
         var problem = PlanEndpointSupport.ValidateMutation(context, id, out var version);
         if (problem is not null)
             return problem;
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<ClosePlanRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<ClosePlanRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A positive expected revision is required.");
         return await PlanEndpointSupport.SendMutationAsync(
-            new ClosePlanCommand(id, revision, WorkItemEndpointSupport.CreateMutationContext(context), version),
+            new ClosePlanCommand(id, revision,
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version),
             context, commandBus);
     }
 
-    private sealed record ClosePlanRequest(int? ExpectedRevision);
+    private sealed record ClosePlanRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        int? ExpectedRevision);
 }

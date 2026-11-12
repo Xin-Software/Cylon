@@ -16,6 +16,15 @@ sources:
   - id: frontend-api
     resource: ../../src/Cylon.Frontend/Api/CylonApiClient.cs
     title: Typed API client
+  - id: plan-contracts
+    resource: ../../src/Cylon.Application.Contracts/Plans/PlanContracts.cs
+    title: Plan read models
+  - id: execution-contracts
+    resource: ../../src/Cylon.Application.Contracts/WorkExecutions/WorkExecutionContracts.cs
+    title: Execution read models
+  - id: review-contracts
+    resource: ../../src/Cylon.Application.Contracts/WorkReviews/WorkReviewContracts.cs
+    title: Review read models
   - id: work-items-page
     resource: ../../src/Cylon.Frontend/Pages/WorkItems.razor
     title: Work Items page
@@ -31,6 +40,9 @@ sources:
   - id: plan-editor
     resource: ../../src/Cylon.Frontend/Components/Plans/PlanEditor.razor
     title: Plan editor
+  - id: attribution-display
+    resource: ../../src/Cylon.Frontend/Components/AttributionClaim.razor
+    title: Unverified caller and legacy attribution display
   - id: layout
     resource: ../../src/Cylon.Frontend/Layout/MainLayout.razor
     title: Header navigation
@@ -82,6 +94,16 @@ The header replaces the left drawer with accessible Plans, Work Items, and Knowl
 Links provide tooltips and `aria-current` page state.
 `WorkItemsNavLink` also recognizes the root route as Work Items.
 
+# Caller attribution rollout
+
+The client targets the approved caller-attribution contract.
+Every UI mutation sends `{"attribution":{"kind":"human"}}` in its JSON body.
+The client omits `X-Cylon-Client` and never sets `Origin`.
+The browser supplies `Origin` automatically.
+The UI does not expose agent execution starts.
+Agent starts from other clients must supply provider and model values.
+The UI displays supplied caller claims as unverified.
+
 # Work Items
 
 The Work Items page filters status and kind through `/api/work-items`.
@@ -113,14 +135,17 @@ It exposes no direct block action.
 Blocked items can return to Ready through unblocking after the cause is resolved.
 Successful review closes an item as Done; no direct close action bypasses review.
 Terminal items expose inspection only.
-Every mutation uses browser attribution and the current item's ETag.
+Every mutation sends human caller attribution and the current item's ETag.
 Criterion reviews require an explicit result for every criterion.
 Lifecycle forms use native selects because global popup layers cannot receive input outside a modal native dialog.
 Recovery decomposition requires a clear resolution and direct child specifications.
 The UI creates recovery children without additional criteria or dependencies.
 The API accepts complete child specifications.
-Start and review require an active actor; completion requires the recorded executor.
-The panel does not provision actors.
+The panel does not select or provision actors.
+Execution and review history displays separate caller claims for starts, completion, and review.
+It marks provider/model metadata as unverified and keeps historical actor IDs as legacy claims.
+Unknown legacy roles stay unknown, and null self-review states do not imply identity or independence.
+Historical self-review values remain unverified legacy claims.
 Mutations disable controls until the item and both histories refresh.
 Only a successful refresh permits a success notice.
 HTTP 409 and 412 lock mutations until an explicit reload succeeds.
@@ -149,14 +174,14 @@ Selecting a row loads its authoritative detail and quoted ETag.
 Only the current detail selection can update the editor, and Back invalidates pending detail loads.
 Read timeouts show an explicit error and retain the retry control.
 Page handlers do not request cancellation; generation guards ignore failures from superseded requests.
-Title, body, and checklist mutations send `X-Cylon-Client: browser`, `If-Match`, and `expectedRevision`.
+Title, body, and checklist mutations send caller attribution, `If-Match`, and `expectedRevision`.
 Accept plan sends the saved revision to `POST /api/plans/{id}/agreement` through the same mutation helper.
-The frontend uses browser attribution and never provisions an actor.
-The API requires its configured active human browser actor.
+The plan read model includes current agreement attribution.
 Acceptance rejects unsaved title, body, checklist-text, and new-item drafts.
 Draft fields update immediately, so acceptance remains disabled while the user types.
 Busy, terminal, conflict, and refresh-required states also block acceptance.
-Agreement details show actor ID, time, revision, and outdated acceptance after content edits.
+Agreement details show caller attribution, any legacy actor ID claim, time, revision, and outdated acceptance after content edits.
+The page states that an agreement claim does not verify identity or authorize the decision.
 Nonterminal plans support reacceptance of their current saved revision.
 Each successful mutation reloads authoritative plan state and its ETag.
 Complete closes a Draft or Agreed plan; Abandon abandons either status.

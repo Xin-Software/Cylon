@@ -3,8 +3,10 @@
 The local API exposes the SQLite knowledge corpus at `/api/knowledge`.
 The canonical OpenAPI document is available at `/openapi/v1.json`.
 It describes operation purpose, request and response schemas, query parameters, and ProblemDetails errors.
-Every POST or PUT request must include JSON content and `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-For audited writes, this header selects a configured actor; it does not authenticate the caller.
+Every unsafe API request requires one matching `Origin` header and JSON content.
+Mutation requests also require a root `attribution` object with `kind` set to `human` or `agent`.
+Attribution claims are unverified and do not authenticate callers.
+Query-only POST requests require `Origin` but do not require attribution.
 
 ## Import and read
 
@@ -12,7 +14,7 @@ For audited writes, this header selects a configured actor; it does not authenti
 |---|---|
 | `POST /api/knowledge/imports` | Capture submitted Markdown and return a durable preview. |
 | `GET /api/knowledge/imports/{submissionId}` | Read the durable preview, status, and committed outcome. |
-| `POST /api/knowledge/imports/{submissionId}/apply` | Apply the exact captured preview with an empty JSON object. |
+| `POST /api/knowledge/imports/{submissionId}/apply` | Apply the exact captured preview with caller attribution. |
 | `GET /api/knowledge/documents` | Browse documents with snapshot-bound continuation tokens. |
 | `GET /api/knowledge/documents/by-reference` | Read a document or a revision-bound line range. |
 | `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
@@ -44,7 +46,8 @@ The replacement accepts this shape:
       "path": "guidelines/validation.md",
       "content": "---\ntype: Guideline\ntitle: Validation\n---\n# Validation\nReject invalid input.\n"
     }
-  ]
+  ],
+  "attribution": {"kind":"agent","label":"knowledge import"}
 }
 ```
 
@@ -91,9 +94,10 @@ Alias targets resolve to current references while original targets remain unchan
 Authored assertions and inferred proposals remain separate from imported links.
 Identical records keep their IDs, revisions, timestamps, indexing jobs, and audit history.
 
-After inspecting the preview, send `{}` to its `/apply` URL.
+After inspecting the preview, send caller attribution to its `/apply` URL.
+Use `{"attribution":{"kind":"agent","label":"knowledge import"}}` as the apply body.
 Document, metadata, relationship, revision, audit, change-feed, and indexing effects commit in one transaction.
-The server stores relative paths, content hashes, submitting actors, bundle roots, and import times separately as provenance.
+The server stores relative paths, content hashes, caller claims, bundle roots, and import times separately as provenance.
 Database-owned concepts remain editable when their original files or directories are absent.
 Embedding availability does not affect import success.
 
@@ -174,9 +178,9 @@ They report partial results when traversal reaches its 500-result bound.
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/knowledge/concepts` | Create a concept with its metadata and lifecycle. |
-| `PUT /api/knowledge/concepts/{id}` | Update a concept at the expected revision. |
-| `POST /api/knowledge/concepts/{id}/move` | Move a concept and preserve its old reference as an alias. |
+| `POST /api/knowledge/concepts` | Create a concept with metadata, lifecycle, and caller attribution. |
+| `PUT /api/knowledge/concepts/{id}` | Update a concept with caller attribution at the expected revision. |
+| `POST /api/knowledge/concepts/{id}/move` | Move a concept with caller attribution and preserve its old alias. |
 
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.

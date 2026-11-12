@@ -3,7 +3,7 @@ namespace Cylon.Domain.WorkActors;
 public sealed record WorkActorCreated : WorkDomainEvent
 {
     public WorkActorCreated(WorkActor workActor, MutationContext context)
-        : base(workActor.Id.Value, nameof(WorkActor), context.ActorId, workActor.Version, context.Now)
+        : base(workActor.Id.Value, nameof(WorkActor), context, workActor.Version)
     {
         Kind = workActor.Kind;
         DisplayName = workActor.DisplayName;
@@ -20,7 +20,7 @@ public sealed record WorkActorCreated : WorkDomainEvent
 public sealed record WorkActorDeactivated : WorkDomainEvent
 {
     public WorkActorDeactivated(WorkActor workActor, MutationContext context)
-        : base(workActor.Id.Value, nameof(WorkActor), context.ActorId, workActor.Version, context.Now)
+        : base(workActor.Id.Value, nameof(WorkActor), context, workActor.Version)
     {
         Kind = workActor.Kind;
         DisplayName = workActor.DisplayName;

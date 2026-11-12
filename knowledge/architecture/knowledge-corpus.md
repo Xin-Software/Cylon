@@ -86,7 +86,7 @@ It accepts `submissionId`, `bundleRoot`, and document `path`/`content` pairs.
 Legacy empty-object and confirmation-only requests cannot mutate the corpus.
 Preview creation changes no corpus documents, revisions, relationships, search indexes, or indexing jobs.
 GET by submission ID returns `previewed`, `applied`, `stale`, or `expired` status after restarts.
-Apply requires an empty JSON object at the submission's `/apply` URL.
+Apply requires caller attribution in the JSON body at the submission's `/apply` URL.
 Retries retain the original submission identity and committed outcome.
 Reusing an ID with different canonical input returns 409.
 
@@ -107,7 +107,7 @@ Indexing-only progress does not invalidate previews.
 Apply returns 409 for stale previews, 410 for expired previews, and 429 for unavailable pending capacity.
 Identical documents keep their identities, revisions, timestamps, and audit history.
 New documents use the existing revision, audit-log, indexing, and FTS transaction boundaries.
-Per-document provenance retains relative paths, bundle roots, content hashes, submitting actors, and import times.
+Per-document provenance retains relative paths, bundle roots, content hashes, caller claims, and import times.
 Later concept editing resolves links against that captured root without requiring source files.
 
 `Cylon:Knowledge:Imports` configures request, content, document, count, path, pending-content, and lifetime limits.
@@ -152,7 +152,8 @@ Retrieval scores indicate similarity, not factual confidence.
 
 # Current implementation limits
 
-The `X-Cylon-Client` header selects a configured audit actor, but it does not authenticate the caller.
+Mutation audit entries record caller-supplied kind and optional label claims.
+The claims do not authenticate callers or load configured actors.
 Optional authored relationship writes and OKF export are not implemented.
 Source-code references remain links to repository files rather than copied documents.
 The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.

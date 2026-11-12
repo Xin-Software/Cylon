@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -12,16 +13,22 @@ public sealed class PreviewKnowledgeImportHandler(
     public Task<Result<KnowledgeImportPreview>> HandleAsync(
         PreviewKnowledgeImportCommand command, CancellationToken cancellationToken = default)
     {
-        if (command.Context is null || command.Context.ActorId == Guid.Empty
-            || command.Context.Now == default || command.Context.Now.Offset != TimeSpan.Zero)
-            return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
+        if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
+            return Task.FromResult(Error.Validation("A knowledge import requires valid caller attribution or a legacy actor and UTC time.")
                 .ToFailureResult<KnowledgeImportPreview>());
         var parsed = reader.Parse(command.Submission, options);
         if (!parsed.IsSuccessGetValue(out var bundle))
             return Task.FromResult(parsed.Error.ToFailureResult<KnowledgeImportPreview>());
+        var submittedBy = context.Attribution is { } attribution
+            ? JsonSerializer.Serialize(new
+            {
+                kind = attribution.Kind == Cylon.Domain.AttributionKind.Human ? "human" : "agent",
+                label = attribution.Label
+            })
+            : context.Actor;
         return unitOfWork.ExecuteAsync(ct => store.PreviewAsync(
             command.Submission.SubmissionId, bundle, clock.GetUtcNow(),
-            command.Context.ActorId.ToString("D"), options, ct), cancellationToken);
+            submittedBy, options, ct), cancellationToken);
     }
 
 }
@@ -54,6 +61,6 @@ public sealed class ApplyKnowledgeImportHandler(
             return Task.FromResult(Error.Validation("A knowledge import requires an actor and UTC timestamp.")
                 .ToFailureResult<KnowledgeImportPreview>());
         return unitOfWork.ExecuteAsync(ct => store.ApplyPreviewAsync(command.SubmissionId,
-            new(context.Actor, clock.GetUtcNow()), ct), cancellationToken);
+            context.WithNow(clock.GetUtcNow()), ct), cancellationToken);
     }
 }

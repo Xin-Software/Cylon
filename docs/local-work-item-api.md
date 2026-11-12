@@ -4,7 +4,7 @@ The API exposes work items over loopback HTTP. It stores work items and audit ev
 Work-item routes do not provide caller authentication, retries, or idempotency keys.
 
 For the intended repository-local workflow, see [Repository-local use and CLI](repository-local-use.md).
-The CLI process commands remain future work.
+The CLI starts, discovers, reports, and stops the repository's shared API.
 For plan routes and their content-revision rules, see [Local plan HTTP API](local-plans-api.md).
 Optional API control routes are implemented when a control token is configured.
 
@@ -37,7 +37,7 @@ Both `/openapi` and `/openapi/v1.json` return the OpenAPI JSON directly with sta
 These routes remain available in Development and Production, including when the CLI starts the API.
 Use the running API address for each path.
 The existing loopback checks and mutation requirements still apply.
-The OpenAPI document describes the work item, plan, and knowledge operations.
+The OpenAPI document describes work-item, plan, knowledge, and legacy actor operations.
 It excludes optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
 These routes retain their runtime behavior.
 
@@ -55,20 +55,18 @@ curl -i http://localhost:5280/_cylon/health \
 ```
 
 `POST /_cylon/shutdown` returns 202 and requests graceful host shutdown after the response completes.
-The existing mutation middleware still applies.
-Send `X-Cylon-Client: agent` and a JSON content type:
+The control route requires its token and a JSON content type.
+It does not require `Origin` or `X-Cylon-Client`:
 
 ```sh
 curl -i -X POST http://localhost:5280/_cylon/shutdown \
   -H 'X-Cylon-Control-Token: YOUR_RANDOM_TOKEN' \
-  -H 'X-Cylon-Client: agent' \
   -H 'Content-Type: application/json' \
   -d '{}'
 ```
 
 The control token manages lifecycle only.
 It does not authenticate work-item API callers.
-The CLI does not yet start, discover, report, or stop API processes.
 
 The default database path is `Data/work-items.sqlite`, relative to the process working directory.
 Set `Cylon__Api__DatabasePath` to use another file.
@@ -76,27 +74,49 @@ The server creates the containing directory when required.
 
 ## Audit attribution
 
-Every mutation requires `X-Cylon-Client: browser` or `X-Cylon-Client: agent`.
-The server selects the actor ID from its configuration.
-It does not accept an actor ID from the request body.
+Every unsafe `/api` request requires exactly one matching `Origin` header.
+The Origin must match the request scheme, host, and effective port.
+Missing Origin returns `400 same_origin_required`.
+Duplicate, malformed, or nonmatching Origin returns `400 cross_origin_request`.
+Work-item creation and ordinary work-item mutations require a root `attribution` object.
+The object requires `kind` set to lowercase `human` or `agent`.
+It accepts an optional nonblank `label`.
+These unverified claims grant no permissions.
+Human and agent callers have the same application permissions.
+Neither caller kind requires actor registration or selection.
+The server stores the claim with audit events without actor lookup.
+The server assigns timestamps and does not infer a kind from headers or transport.
+These routes ignore `X-Cylon-Client`.
+They reject `actorId`, `executorId`, `reviewerId`, and `agreedBy` with `400 legacy_attribution_not_supported`.
+Missing or invalid attribution returns `400 invalid_attribution`.
+Execution start and completion also require root caller attribution.
+They ignore `X-Cylon-Client` and do not load configured actors or profiles.
+Agent execution starts require explicit nonblank provider and model values.
+Human starts may omit both values or send them as null.
+Completion records a separate caller claim and accepts any caller for the current attempt.
+Execution history preserves caller claims and nullable legacy executor fields.
+Success, failure, and decomposition reviews also require root caller attribution.
+They use the shared audited-request parser and do not look up reviewers or actors.
+Review attribution stays separate from execution start and completion attribution.
+New reviews return null legacy reviewer and self-review fields.
+Review history preserves historical reviewer IDs and self-review claims.
+Query-only POST requests do not require caller attribution.
+They do not create audit events.
+The API ignores `X-Cylon-Client` and does not resolve configured actor IDs.
 
-The default browser actor ID is `11111111-1111-4111-8111-111111111111`.
-The default agent actor ID is `22222222-2222-4222-8222-222222222222`.
-Set `Cylon__Api__BrowserActorId` or `Cylon__Api__AgentActorId` to override either value.
-Each configured value must be a nonempty GUID.
-These stable IDs provide local audit attribution only.
-They do not identify or authenticate a caller.
-The API does not seed actor records for these IDs.
+Actor provisioning and browser-selection routes return `410 actor_api_retired`.
+They do not mutate actor data or repository configuration.
+`GET /api/work-actors/{id}` remains available for legacy actor reads.
 
-Browser mutations must include a same-origin `Origin` header.
-The server rejects cross-origin mutations.
-Mutations also require a JSON content type and the custom client header.
+All unsafe API requests require the matching Origin, regardless of caller claim.
+Mutations also require a JSON content type.
 These requirements block ordinary cross-site form submissions.
 They do not replace authentication or protect against code already running on the local machine.
 
 ## Application callers
 
-HTTP routes and payloads remain unchanged.
+Application commands use caller mutation contexts.
+Audited work-item API writes include root caller attribution.
 .NET callers import `Cylon.Application.Contracts.WorkItems` for messages, enums, supporting DTOs, and read models.
 The definitions are in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
 Callers use `Cylon.Application.Contracts.MutationContext` from `src/Cylon.Application.Contracts/MutationContext.cs`.
@@ -107,7 +127,8 @@ They return `WorkItemIdResponse` or `WorkItemIdsResponse` instead of domain IDs.
 
 Handlers remain in `Cylon.Application.WorkItems`.
 Application performs domain conversions and preserves domain validation.
-The API keeps its response wrappers and uses contract enums without changing the OpenAPI wire shape.
+The API keeps its response wrappers and uses contract enums.
+History responses add separate attribution fields and make legacy identity fields nullable.
 
 ## Routes
 
@@ -140,29 +161,36 @@ Invalid values return 400 instead of being clamped.
 The list order uses creation time descending, then ID descending.
 Filters use enum names such as `status=backlog` and `kind=general`.
 
-The create request uses `title`, `description`, and `kind`.
-The cancel and block requests use a nonblank `reason`.
+The create request uses `title`, `description`, `kind`, and root `attribution`.
+Every ordinary work-item write request requires root `attribution`.
+The cancel request uses a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.
 The criteria request uses `verificationCriteria`, an array of objects with `id`, `description`, `verificationMethod`, and optional `verificationHint`.
 The decomposition request uses a `children` array.
 Each child has a temporary `referenceId`, a `parentId`, a title, description, kind, dependencies, and verification criteria.
 The server replaces each temporary child reference with a new item ID.
 Child parent and dependency references can point to the parent item or another child reference.
+The root attribution applies to every event in an atomic decomposition.
 
-The ready route accepts an empty JSON object.
+Ready and unblock requests use a root `attribution` object.
 
 ## Execution and review
 
 Start an attempt only when the item is `Ready` or `Rejected`.
 Every declared dependency must be `Done`.
-The configured actor must be active and must match the mutation context.
-An agent start must include the provider and model that the attempt will use.
-A Human start must omit both values.
+Include a root `attribution` object in every start and completion request.
+Use lowercase `human` or `agent` for `attribution.kind`.
+The optional `label` must contain non-whitespace text.
+An agent start must include the actual provider and model for that attempt.
+The server stores both supplied values unchanged as immutable attempt snapshots.
+A human start may omit both metadata fields or send both as null.
 The API records an attempt; it does not run an execution provider or worker.
 
 Complete an attempt with `outcome` set to `succeeded`, `failed`, or `abandoned`.
 Include a nonblank `summary`.
-The owning executor must complete the attempt.
+Use completion attribution that describes this caller, not the starting caller.
+The caller can differ from the start claim.
+The current execution ID, item ID, and attempt number must match.
 All outcomes move the item to `AwaitingReview`.
 The item retains its current execution ID until a review succeeds.
 Do not retry an attempt after an uncertain response.
@@ -187,19 +215,61 @@ It creates the review, recovery children, prerequisite links, and audit events i
 Every recovery child must become `Done` before the parent can start again.
 Cancelled prerequisites do not satisfy this rule.
 
-Start and review require an active actor selected by `X-Cylon-Client`.
-Completion requires the recorded executor, even if that executor has since become inactive.
-The `browser` client label uses the selected browser actor.
-The `agent` client label uses the configured agent actor.
-The browser selection must identify an active Human.
-The owning executor can review their own attempt.
-Client labels and actor IDs do not authenticate a caller.
-Use the existing actor selection API to change the browser actor.
+Each review route requires a root `attribution` object.
+Use lowercase `human` or `agent` for `attribution.kind`.
+The optional `label` must contain non-whitespace text.
+The claim describes the review caller without verifying identity.
+It does not authenticate a reviewer or compare the review claim with earlier claims.
+The review history exposes `reviewAttribution` separately from execution start and completion claims.
+New reviews return null for legacy `reviewerId` and `isSelfReview`.
+Historical reviews preserve their stored reviewer ID and self-review value.
 
 History responses contain an `items` array.
-Execution entries include actor, attempt, provider/model, start/completion time, outcome, and summary.
-Review entries include the reviewer, verdict, criterion snapshots, recovery details, and recovery child IDs.
+Execution entries include nullable legacy executor fields, attempt metadata, outcome, and summary.
+Each execution entry includes separate `startAttribution` and nullable `completionAttribution` objects.
+Old completed executions without a reliable completion claim expose `unknown` legacy attribution.
+Review entries preserve nullable legacy executor and reviewer IDs plus historical `isSelfReview`.
+They expose separate `reviewAttribution` with `kind`, `label`, and `source`.
+New reviews use `source: "caller"` and null legacy reviewer and self-review values.
+Legacy reviews retain stored IDs and self-review claims with `source: "legacy"`.
 An unknown item returns 404.
+
+An agent start request uses this JSON body:
+
+```json
+{
+  "provider": "example-provider",
+  "model": "example-model",
+  "attribution": {
+    "kind": "agent",
+    "label": "build worker"
+  }
+}
+```
+
+Human starts may omit provider and model:
+
+```json
+{
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```
+
+Completion supplies its own caller claim:
+
+```json
+{
+  "outcome": "succeeded",
+  "summary": "The attempt passed.",
+  "attribution": {
+    "kind": "human",
+    "label": "operator"
+  }
+}
+```
 
 Successful review request:
 
@@ -207,7 +277,11 @@ Successful review request:
 {
   "criterionResults": [
     { "criterionId": "11111111-1111-4111-8111-111111111111", "passed": true }
-  ]
+  ],
+  "attribution": {
+    "kind": "agent",
+    "label": "quality reviewer"
+  }
 }
 ```
 
@@ -221,7 +295,11 @@ Failure review request:
   "recoveryDecision": "unresolved",
   "cause": "The required service is unavailable",
   "recommendation": "Restore the service before another attempt",
-  "recoveryReason": "External input is missing"
+  "recoveryReason": "External input is missing",
+  "attribution": {
+    "kind": "human",
+    "label": "recovery reviewer"
+  }
 }
 ```
 
@@ -233,6 +311,10 @@ Recovery decomposition request:
   "recommendation": "Correct the defect before retrying",
   "recoveryReason": "The correction has a clear scope",
   "resolutionIsClear": true,
+  "attribution": {
+    "kind": "agent",
+    "label": "recovery reviewer"
+  },
   "children": [
     {
       "id": "22222222-2222-4222-8222-222222222222",
@@ -253,6 +335,8 @@ Each `id` is a unique client reference, not a persisted child ID.
 The application assigns persisted IDs and remaps child references.
 Read `recoveryChildIds` from the saved review to identify the resulting children.
 The recovery endpoint uses `id`, unlike normal decomposition's `referenceId`.
+All three review routes reject missing or invalid attribution with `400 invalid_attribution`.
+They reject `actorId`, `executorId`, `reviewerId`, or `agreedBy` with `400 legacy_attribution_not_supported`.
 
 The Work Items panel exposes these lifecycle actions and history.
 See [Work item lifecycle](work-item-lifecycle.md#work-items-ui) for controls and reconciliation rules.
@@ -262,8 +346,8 @@ Example create request:
 ```sh
 curl -i http://localhost:5280/api/work-items \
   -H 'Content-Type: application/json' \
-  -H 'X-Cylon-Client: agent' \
-  -d '{"title":"Review API","description":"Review the local API","kind":"general"}'
+  -H 'Origin: http://localhost:5280' \
+  -d '{"title":"Review API","description":"Review the local API","kind":"general","attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
 Example conditional mutation:
@@ -271,9 +355,9 @@ Example conditional mutation:
 ```sh
 curl -i -X POST http://localhost:5280/api/work-items/ITEM_ID/ready \
   -H 'Content-Type: application/json' \
-  -H 'X-Cylon-Client: agent' \
+  -H 'Origin: http://localhost:5280' \
   -H 'If-Match: "1"' \
-  -d '{}'
+  -d '{"attribution":{"kind":"human","label":"operator"}}'
 ```
 
 ## Preconditions and errors
@@ -289,14 +373,17 @@ Therefore, a successful mutation returns an identifier without a new `ETag`.
 | Malformed, weak, wildcard, or multiple `If-Match` values | 400 | `invalid_precondition` |
 | Stale item version | 412 | `stale_version` |
 | Invalid input or domain validation | 400 | `invalid_request` |
+| Missing or invalid caller attribution | 400 | `invalid_attribution` |
+| Agent metadata is missing, or a human start supplies metadata | 400 | `invalid_execution_metadata` |
+| Obsolete actor identity field in an audited write | 400 | `legacy_attribution_not_supported` |
 | Business rule violation | 409 | `business_rule_violation` |
 | Missing item or route | 404 | `not_found` |
-| Missing configured execution or review actor | 404 | `configured_actor_missing` |
 | Unsupported request content type | 415 | `json_required` |
 | Unexpected server error | 500 | `internal_error` |
 
 Every error uses ProblemDetails with `code` and `traceId` fields.
 Unexpected errors do not expose internal messages.
+Execution start and completion do not return `configured_actor_missing`.
 The production OpenAPI document is available at `/openapi/v1.json`.
 
 The API does not make creation idempotent.

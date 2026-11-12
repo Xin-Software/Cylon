@@ -1,7 +1,6 @@
 using Cylon.Application;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Domain.Plans;
-using Cylon.Domain.WorkActors;
 using Xin.Libs.Framework;
 using Xin.Libs.Framework.Contracts;
 using Xin.Libs.Results;
@@ -92,26 +91,22 @@ public sealed class SetPlanChecklistItemCheckedHandler(IStore<Plan, PlanId> plan
 
 public sealed class AgreePlanHandler(
     IStore<Plan, PlanId> plans,
-    IStore<WorkActor, WorkActorId> actors,
     IEventSink eventSink)
     : ICommandHandler<AgreePlanCommand, PlanIdResponse>
 {
     public Task<Result<PlanIdResponse>> HandleAsync(AgreePlanCommand command, CancellationToken cancellationToken = default) =>
-        PlanMutationSupport.ExecuteWithActorAsync(command.PlanId, command.ExpectedVersion, command.Context.ActorId,
-            plans, actors, eventSink, cancellationToken,
-            (plan, actor) => plan.Agree(command.ExpectedRevision, actor, command.Context.ToDomain()!));
+        PlanMutationSupport.ExecuteAsync(command.PlanId, command.ExpectedVersion, plans, eventSink, cancellationToken,
+            plan => Task.FromResult(plan.Agree(command.ExpectedRevision, command.Context.ToDomain()!)));
 }
 
 public sealed class WithdrawPlanAgreementHandler(
     IStore<Plan, PlanId> plans,
-    IStore<WorkActor, WorkActorId> actors,
     IEventSink eventSink)
     : ICommandHandler<WithdrawPlanAgreementCommand, PlanIdResponse>
 {
     public Task<Result<PlanIdResponse>> HandleAsync(WithdrawPlanAgreementCommand command, CancellationToken cancellationToken = default) =>
-        PlanMutationSupport.ExecuteWithActorAsync(command.PlanId, command.ExpectedVersion, command.Context.ActorId,
-            plans, actors, eventSink, cancellationToken,
-            (plan, actor) => plan.WithdrawAgreement(command.ExpectedRevision, actor, command.Context.ToDomain()!));
+        PlanMutationSupport.ExecuteAsync(command.PlanId, command.ExpectedVersion, plans, eventSink, cancellationToken,
+            plan => Task.FromResult(plan.WithdrawAgreement(command.ExpectedRevision, command.Context.ToDomain()!)));
 }
 
 public sealed class ClosePlanHandler(IStore<Plan, PlanId> plans, IEventSink eventSink)
@@ -206,50 +201,6 @@ internal static class PlanMutationSupport
         return new PlanIdResponse(plan.Id.Value).ToResult();
     }
 
-    public static async Task<Result<PlanIdResponse>> ExecuteWithActorAsync(
-        Guid planId,
-        int? expectedVersion,
-        Guid actorId,
-        IStore<Plan, PlanId> plans,
-        IStore<WorkActor, WorkActorId> actors,
-        IEventSink eventSink,
-        CancellationToken cancellationToken,
-        Func<Plan, WorkActor, Result<(Plan, Event[])>> mutate)
-    {
-        var error = ValidateExpectedVersion(expectedVersion);
-        if (error is not null)
-            return error.ToFailureResult<PlanIdResponse>();
-        var loaded = await plans.LoadAsync(new PlanId(planId), cancellationToken).ConfigureAwait(false);
-        if (!loaded.IsSuccessGetValue(out var plan))
-            return loaded.Error.ToFailureResult<PlanIdResponse>();
-        error = ValidateExpectedVersion(expectedVersion, plan.Version);
-        if (error is not null)
-            return error.ToFailureResult<PlanIdResponse>();
-        var actorResult = await actors.LoadAsync(new WorkActorId(actorId), cancellationToken).ConfigureAwait(false);
-        if (!actorResult.IsSuccessGetValue(out var actor))
-        {
-            if (actorResult.Error is NotFoundError)
-                return new NotFoundError($"Configured plan actor '{actorId:D}'")
-                    .ToFailureResult<PlanIdResponse>();
-            return actorResult.Error.ToFailureResult<PlanIdResponse>();
-        }
-        if (actor.Kind != WorkActorKind.Human)
-            return new ValidationError("The configured plan actor is not a Human.")
-                .ToFailureResult<PlanIdResponse>();
-        if (!actor.IsActive)
-            return new ValidationError("The configured plan actor is inactive.")
-                .ToFailureResult<PlanIdResponse>();
-
-        var result = mutate(plan, actor);
-        if (!result.IsSuccessGetValue(out var changed))
-            return result.Error.ToFailureResult<PlanIdResponse>();
-        var saved = await plans.SaveAsync(plan, cancellationToken).ConfigureAwait(false);
-        if (saved.IsFailure)
-            return saved.Error.ToFailureResult<PlanIdResponse>();
-        eventSink.AddRange(changed.Item2);
-        return new PlanIdResponse(plan.Id.Value).ToResult();
-    }
-
     private static Error? ValidateExpectedVersion(int? expectedVersion, int? currentVersion = null)
     {
         if (expectedVersion is null or <= 0)
@@ -267,7 +218,15 @@ public static class PlanContractMappings
         new(plan.Id.Value, plan.Title, plan.Body,
             plan.Checklist.Select(item => new PlanChecklistItemReadModel(item.Id.Value, item.Text, item.IsChecked)).ToArray(),
             (ContractPlanStatus)plan.Status, plan.Version, plan.Revision, plan.AgreedRevision,
-            plan.AgreedBy?.Value, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt);
+            plan.AgreedBy?.Value, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt,
+            MapAgreementAttribution(plan));
+
+    private static Cylon.Application.Contracts.CallerAttribution? MapAgreementAttribution(Plan plan) =>
+        plan.AgreementAttribution is { } attribution
+            ? ContractMappings.ToContract(attribution)
+            : plan.AgreedRevision.HasValue
+                ? ContractMappings.ToContract(Cylon.Domain.CallerAttribution.UnknownLegacy())
+                : null;
 
     public static DomainPlanStatus ToDomain(this ContractPlanStatus status) => (DomainPlanStatus)status;
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Cylon.Api.WorkItems;
 using Cylon.Application.Contracts.Plans;
 using Xin.Libs.Framework;
@@ -11,7 +12,7 @@ internal static class RemovePlanChecklistItemEndpoint
         group.MapDelete("/{id}/checklist/{itemId}", Handle)
             .WithName("RemovePlanChecklistItem")
             .WithSummary("Remove a plan checklist item")
-            .WithDescription("Remove one checklist item at the expected content revision. Send the current aggregate version in If-Match.")
+            .WithDescription("Remove one checklist item with caller attribution at the expected content revision. Send the current aggregate version in If-Match.")
             .Accepts<RemovePlanChecklistItemRequest>("application/json")
             .DescribePlanMutation();
     }
@@ -24,14 +25,19 @@ internal static class RemovePlanChecklistItemEndpoint
         if (itemId == Guid.Empty)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "The checklist item ID must not be empty.");
-        var request = await WorkItemEndpointSupport.ReadJsonAsync<RemovePlanChecklistItemRequest>(context);
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<RemovePlanChecklistItemRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
         if (request is null || !PlanEndpointSupport.TryExpectedRevision(request.ExpectedRevision, out var revision))
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest,
                 "invalid_request", "A positive expected revision is required.");
         return await PlanEndpointSupport.SendMutationAsync(
             new RemovePlanChecklistItemCommand(id, itemId, revision,
-                WorkItemEndpointSupport.CreateMutationContext(context), version), context, commandBus);
+                WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), version), context, commandBus);
     }
 
-    private sealed record RemovePlanChecklistItemRequest(int? ExpectedRevision);
+    private sealed record RemovePlanChecklistItemRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        int? ExpectedRevision);
 }

@@ -99,22 +99,44 @@ public class PlanLifecycleTests
         Assert.True(abandonedDraft.Abandon(1, Context).IsSuccess);
     }
 
-    [Fact]
-    public void Agreement_RejectsAgentsInactiveActorsMismatchesAndStaleRevisions()
+    [Theory]
+    [InlineData(AttributionKind.Human)]
+    [InlineData(AttributionKind.Agent)]
+    public void CallerClaims_CanRecordAndWithdrawAgreementWithoutActorRecords(AttributionKind kind)
     {
         var plan = NewPlan();
-        var agent = WorkActor.New(ActorId(11), WorkActorKind.Agent, "Agent",
-            new AgentProfileId(Guid.NewGuid()), 1, true).ToValueOrThrow();
-        var inactive = WorkActor.New(HumanId, WorkActorKind.Human, "Human", null, 1, false).ToValueOrThrow();
-        var otherHuman = Human(ActorId(12));
+        var attribution = CallerAttribution.CreateCaller(kind, "decision caller").ToValueOrThrow();
+        var agreeContext = MutationContext.ForCaller(attribution, Context.Now);
 
-        Assert.True(plan.Agree(1, agent, Context with { ActorId = agent.Id }).IsFailure);
-        Assert.True(plan.Agree(1, inactive, Context).IsFailure);
-        Assert.True(plan.Agree(1, otherHuman, Context).IsFailure);
-        Assert.True(plan.Agree(2, Human(HumanId), Context).IsFailure);
-        Assert.Equal(PlanStatus.Draft, plan.Status);
+        var agreed = plan.Agree(1, agreeContext).ToValueOrThrow();
+        var agreementEvent = Assert.IsType<PlanAgreed>(Assert.Single(agreed.Item2));
+        Assert.Equal(PlanStatus.Agreed, plan.Status);
+        Assert.Equal(1, plan.AgreedRevision);
         Assert.Null(plan.AgreedBy);
-        Assert.Equal(1, plan.Version);
+        Assert.Equal(attribution, plan.AgreementAttribution);
+        Assert.Equal(attribution, agreementEvent.Attribution);
+        Assert.Null(agreementEvent.ActorId);
+        Assert.Null(agreementEvent.AgreedBy);
+        Assert.Equal(Context.Now, agreementEvent.OccurredAtUtc);
+
+        plan.SetBody(1, "Changed after agreement", Context with { Now = Context.Now.AddMinutes(1) })
+            .ToValueOrThrow();
+        Assert.Equal(1, plan.AgreedRevision);
+        Assert.Equal(attribution, plan.AgreementAttribution);
+
+        var withdrawn = plan.WithdrawAgreement(
+            2, MutationContext.ForCaller(attribution, Context.Now.AddMinutes(2))).ToValueOrThrow();
+        var withdrawalEvent = Assert.IsType<PlanAgreementWithdrawn>(Assert.Single(withdrawn.Item2));
+        Assert.Equal(PlanStatus.Draft, plan.Status);
+        Assert.Null(plan.AgreedRevision);
+        Assert.Null(plan.AgreedBy);
+        Assert.Null(plan.AgreedAt);
+        Assert.Null(plan.AgreementAttribution);
+        Assert.Null(withdrawalEvent.PreviousAgreedBy);
+        Assert.Equal(attribution, withdrawalEvent.Attribution);
+        Assert.Null(withdrawalEvent.ActorId);
+        Assert.Equal(Context.Now.AddMinutes(2), withdrawalEvent.OccurredAtUtc);
+        Assert.Equal(2, plan.Version);
     }
 
     [Fact]
@@ -140,17 +162,26 @@ public class PlanLifecycleTests
     }
 
     [Fact]
-    public void Withdrawal_RequiresExistingAgreementAndHumanActor()
+    public void CallerDecisions_RejectStaleRevisionsBackwardsTimeAndTerminalPlans()
     {
         var plan = NewPlan();
-        var human = Human(HumanId);
-        Assert.True(plan.WithdrawAgreement(1, human, Context).IsFailure);
+        var caller = CallerContext(AttributionKind.Agent);
+        var before = JsonSerializer.Serialize(plan);
 
-        plan.Agree(1, human, Context).ToValueOrThrow();
-        var agent = WorkActor.New(ActorId(11), WorkActorKind.Agent, "Agent",
-            new AgentProfileId(Guid.NewGuid()), 1, true).ToValueOrThrow();
-        Assert.True(plan.WithdrawAgreement(1, agent, Context with { ActorId = agent.Id }).IsFailure);
-        Assert.Equal(PlanStatus.Agreed, plan.Status);
+        Assert.True(plan.Agree(2, caller).IsFailure);
+        Assert.True(plan.Agree(1, caller with { Now = plan.CreatedAt.AddTicks(-1) }).IsFailure);
+        Assert.True(plan.WithdrawAgreement(1, caller).IsFailure);
+        Assert.Equal(before, JsonSerializer.Serialize(plan));
+
+        plan.Agree(1, caller).ToValueOrThrow();
+        Assert.True(plan.WithdrawAgreement(2, caller with { Now = Context.Now.AddMinutes(1) }).IsFailure);
+        plan.Close(1, Context with { Now = Context.Now.AddMinutes(1) }).ToValueOrThrow();
+        Assert.True(plan.WithdrawAgreement(1, caller with { Now = Context.Now.AddMinutes(2) }).IsFailure);
+        Assert.Equal(PlanStatus.Closed, plan.Status);
+
+        var terminalDraft = NewPlan();
+        terminalDraft.Close(1, Context).ToValueOrThrow();
+        Assert.True(terminalDraft.Agree(1, caller with { Now = Context.Now.AddMinutes(1) }).IsFailure);
     }
 
     private static Plan NewPlan(PlanChecklistItem[]? checklist = null) =>
@@ -160,6 +191,11 @@ public class PlanLifecycleTests
 
     private static WorkActor Human(WorkActorId id) =>
         WorkActor.New(id, WorkActorKind.Human, "Human", null, 1, true).ToValueOrThrow();
+
+    private static MutationContext CallerContext(AttributionKind kind, DateTimeOffset? now = null) =>
+        MutationContext.ForCaller(
+            CallerAttribution.CreateCaller(kind, "decision caller").ToValueOrThrow(),
+            now ?? Context.Now);
 
     private static WorkActorId ActorId(int value) => new(Guid.Parse(
         $"00000000-0000-0000-0000-{value:000000000000}"));

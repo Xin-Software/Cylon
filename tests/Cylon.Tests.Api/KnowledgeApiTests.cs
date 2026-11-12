@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Cylon.Tests.Api;
 
@@ -223,21 +224,36 @@ public sealed class KnowledgeApiTests
             .Select(path => new { path = Path.GetRelativePath(root, path).Replace('\\', '/'), content = File.ReadAllText(path) })
             .ToArray();
         using var request = AgentPost("/api/knowledge/imports",
-            JsonSerializer.Serialize(new { submissionId = id, bundleRoot = "knowledge", documents }));
+            JsonSerializer.Serialize(new
+            {
+                submissionId = id,
+                bundleRoot = "knowledge",
+                documents,
+                attribution = new { kind = "agent", label = "knowledge API tests" }
+            }));
         using var preview = await client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.Created, preview.StatusCode);
-        using var apply = AgentPost($"/api/knowledge/imports/{id:D}/apply", "{}");
+        Assert.True(preview.StatusCode == HttpStatusCode.Created,
+            $"{preview.StatusCode}: {await preview.Content.ReadAsStringAsync()}");
+        using var apply = AgentPost($"/api/knowledge/imports/{id:D}/apply",
+            """{"attribution":{"kind":"agent","label":"knowledge API tests"}}""");
         return await client.SendAsync(apply);
+    }
+
+    private static string AddAttribution(string body)
+    {
+        var root = JsonNode.Parse(body)!.AsObject();
+        root["attribution"] ??= JsonSerializer.SerializeToNode(new { kind = "agent", label = "knowledge API tests" });
+        return root.ToJsonString();
     }
 
     private static HttpRequestMessage AgentPost(string path, string body)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, path)
+        if (path == "/api/knowledge/imports" || path.StartsWith("/api/knowledge/concepts", StringComparison.Ordinal))
+            body = AddAttribution(body);
+        return new HttpRequestMessage(HttpMethod.Post, path)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add("X-Cylon-Client", "agent");
-        return request;
     }
 
     private static HttpRequestMessage AgentPut(string path, string body, string ifMatch)
@@ -246,7 +262,7 @@ public sealed class KnowledgeApiTests
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add("X-Cylon-Client", "agent");
+        request.Content = new StringContent(AddAttribution(body), Encoding.UTF8, "application/json");
         request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
         return request;
     }

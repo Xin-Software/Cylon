@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cylon.Domain;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
@@ -26,8 +27,11 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
 
     protected override Result<Unit> ValidateChange(WorkExecution item, WorkExecution original) =>
         !original.IsCompleted && item.IsCompleted
-        && item.WorkItemId == original.WorkItemId && item.ExecutorId == original.ExecutorId
-        && item.ExecutorKind == original.ExecutorKind && item.AttemptNumber == original.AttemptNumber
+        && item.WorkItemId == original.WorkItemId
+        && item.LegacyExecutorId == original.LegacyExecutorId
+        && item.LegacyExecutorKind == original.LegacyExecutorKind
+        && item.StartAttribution == original.StartAttribution
+        && item.AttemptNumber == original.AttemptNumber
         && item.Provider == original.Provider && item.Model == original.Model && item.StartedAt == original.StartedAt
             ? Result<Unit>.Success()
             : Error.Validation("Only completion can change an execution; its identity and snapshots are immutable.").ToFailureResult<Unit>();
@@ -42,7 +46,7 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
             Id = Id(item).ToString(),
             Version = Version(item),
             WorkItemId = item.WorkItemId.Value.ToString(),
-            ExecutorId = item.ExecutorId.Value.ToString(),
+            ExecutorId = item.LegacyExecutorId is { } executorId ? executorId.Value.ToString() : null,
             AttemptNumber = item.AttemptNumber,
             Completed = item.IsCompleted ? 1 : 0,
             Payload = payload
@@ -61,13 +65,51 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
     {
         var data = JsonSerializer.Deserialize<Snapshot>(payload)
             ?? throw new InvalidOperationException("The stored execution is invalid.");
-        return WorkExecution.New(data.Id, data.WorkItemId, data.ExecutorId, data.ExecutorKind,
+        var startAttribution = ToAttribution(data.StartAttribution);
+        var completionAttribution = ToAttribution(data.CompletionAttribution);
+        if (startAttribution is null)
+        {
+            if (!data.ExecutorId.HasValue || !data.ExecutorKind.HasValue)
+                throw new InvalidOperationException("The stored legacy execution has no executor snapshot.");
+            return WorkExecution.New(data.Id, data.WorkItemId, data.ExecutorId.Value, data.ExecutorKind.Value,
+                data.AttemptNumber, data.Provider, data.Model, data.Version, data.StartedAt,
+                data.CompletedAt, data.Outcome, data.Summary).Value
+                ?? throw new InvalidOperationException("The stored execution is invalid.");
+        }
+
+        return WorkExecution.New(data.Id, data.WorkItemId, startAttribution,
             data.AttemptNumber, data.Provider, data.Model, data.Version, data.StartedAt,
-            data.CompletedAt, data.Outcome, data.Summary).Value
+            data.CompletedAt, data.Outcome, data.Summary, completionAttribution,
+            data.ExecutorId, data.ExecutorKind).Value
             ?? throw new InvalidOperationException("The stored execution is invalid.");
     }
 
-    private sealed record Snapshot(WorkExecutionId Id, WorkItemId WorkItemId, WorkActorId ExecutorId,
-        WorkActorKind ExecutorKind, int AttemptNumber, string? Provider, string? Model, int Version,
-        DateTimeOffset StartedAt, DateTimeOffset? CompletedAt, WorkExecutionOutcome? Outcome, string? Summary);
+    private static CallerAttribution? ToAttribution(AttributionSnapshot? value) =>
+        value is null ? null : value.Source switch
+        {
+            AttributionSource.Caller => CallerAttribution.CreateCaller(value.Kind, value.Label).ToValueOrThrow(),
+            AttributionSource.Legacy => CallerAttribution.CreateLegacy(value.Kind, value.Label).ToValueOrThrow(),
+            _ => throw new InvalidOperationException("The stored execution attribution is invalid.")
+        };
+
+    private sealed record Snapshot(
+        WorkExecutionId Id,
+        WorkItemId WorkItemId,
+        WorkActorId? ExecutorId,
+        WorkActorKind? ExecutorKind,
+        AttributionSnapshot? StartAttribution,
+        int AttemptNumber,
+        string? Provider,
+        string? Model,
+        int Version,
+        DateTimeOffset StartedAt,
+        DateTimeOffset? CompletedAt,
+        WorkExecutionOutcome? Outcome,
+        string? Summary,
+        AttributionSnapshot? CompletionAttribution);
+
+    private sealed record AttributionSnapshot(
+        AttributionKind Kind,
+        string? Label,
+        AttributionSource Source);
 }
