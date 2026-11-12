@@ -81,7 +81,8 @@ public sealed class WorkItemViewState
                (Context.PlanFilter is null || item.PlanId == Context.PlanFilter) &&
                (search.Length == 0 ||
                 item.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0);
+                item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                item.Id.ToString("N")[..8].IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0);
     }
 
     public IReadOnlyList<WorkItemReadModel> FilterItems(IEnumerable<WorkItemReadModel> items)

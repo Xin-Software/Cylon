@@ -173,6 +173,28 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_SearchFindsWorkItemByDisplayedShortId()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Identifier-only match") with
+        {
+            Id = Guid.Parse("abcdef12-3456-4789-8abc-def012345678"),
+            Description = "No identifier appears in this description."
+        };
+        var shortId = item.Id.ToString("N")[..8];
+        await using var board = new Board(_ => Task.FromResult(Response([item])));
+
+        var initialHtml = await board.RenderAsync();
+        Assert.Contains(shortId, initialHtml);
+        Assert.Contains(item.Title, initialHtml);
+
+        var filteredHtml = await board.InvokeAsync("ChangeSearchAsync", shortId);
+
+        Assert.Contains("1 MATCHING", filteredHtml);
+        Assert.Contains(shortId, filteredHtml);
+        Assert.Contains(item.Title, filteredHtml);
+    }
+
+    [Fact]
     public async Task Hierarchy_PlanGroupsCollapseAndRestoreTheirTreeRows()
     {
         var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
