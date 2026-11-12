@@ -197,6 +197,14 @@
             default:
                 var hierarchyGroups = HierarchyGroups();
                 <div class="work-items-hierarchy" aria-label="Work item hierarchy">
+                    <div class="work-item-hierarchy-controls" role="group" aria-label="Hierarchy expansion">
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   OnClick="ExpandAllHierarchyAsync">Expand all</MudButton>
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   OnClick="CollapseAllHierarchy">Collapse all</MudButton>
+                    </div>
                     @foreach (var group in hierarchyGroups)
                     {
                         var focusedTreeItemId = FocusedTreeItemId(group.Rows);
@@ -264,10 +272,10 @@
                                                             {
                                                                 <button type="button"
                                                                         class="work-item-tree-expander"
-                                                                        aria-label="@($"{(ViewState.IsExpanded(item.Id) ? "Collapse" : "Expand")} {item.Title}")"
-                                                                        aria-expanded="@ViewState.IsExpanded(item.Id).ToString().ToLowerInvariant()"
+                                                                        aria-label="@($"{(row.IsExpanded ? "Collapse" : "Expand")} {item.Title}")"
+                                                                        aria-expanded="@row.IsExpanded.ToString().ToLowerInvariant()"
                                                                         tabindex="-1"
-                                                                        @onclick="@(() => ToggleTreeItem(item.Id))"
+                                                                        @onclick="@(() => ToggleTreeItem(item.Id, row.IsExpanded))"
                                                                         @onclick:stopPropagation="true">
                                                                     <span aria-hidden="true">@(ViewState.IsExpanded(item.Id) ? "⌄" : "›")</span>
                                                                 </button>
@@ -380,6 +388,8 @@
 }
 
 @code {
+    private const int ExpandAllConfirmationThreshold = 200;
+
     private static readonly WorkItemStatus[] Statuses =
     [
         WorkItemStatus.Backlog,
@@ -771,6 +781,9 @@
 
     private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
 
+    private IReadOnlyList<WorkItemTreeFilterEntry> HierarchyScopeEntries() =>
+        WorkItemTree.Build(_items).ProjectFilter(ViewState.Matches);
+
     private IReadOnlyList<HierarchyGroup> HierarchyGroups()
     {
         var tree = WorkItemTree.Build(_items);
@@ -791,6 +804,7 @@
                     .Where(entry => entry.Item.ParentId is { } parentId && groupIds.Contains(parentId))
                     .GroupBy(entry => entry.Item.ParentId!.Value)
                     .ToDictionary(children => children.Key, children => children.ToArray());
+                var searchExpandedIds = SearchExpandedIds(entries, tree.ItemsById);
                 var isExpanded = IsHierarchyGroupExpanded(group.Key);
                 var visibleExpandedParents = new HashSet<Guid>();
                 var rows = new List<HierarchyRow>();
@@ -813,14 +827,17 @@
                         var directChildCount = tree.ChildrenByParentId.TryGetValue(entry.Item.Id, out var children)
                             ? children.Count
                             : 0;
+                        var isRowExpanded = ViewState.IsExpanded(entry.Item.Id) ||
+                                            searchExpandedIds.Contains(entry.Item.Id);
                         rows.Add(new HierarchyRow(
                             entry,
                             siblings.Length,
                             Array.FindIndex(siblings, sibling => sibling.Item.Id == entry.Item.Id) + 1,
                             directChildCount,
-                            hasChildren));
+                            hasChildren,
+                            isRowExpanded));
 
-                        if (hasChildren && ViewState.IsExpanded(entry.Item.Id))
+                        if (hasChildren && isRowExpanded)
                             visibleExpandedParents.Add(entry.Item.Id);
                     }
                 }
@@ -833,6 +850,30 @@
                     rows);
             })
             .ToArray();
+    }
+
+    private HashSet<Guid> SearchExpandedIds(
+        IReadOnlyList<WorkItemTreeFilterEntry> entries,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
+    {
+        var expandedIds = new HashSet<Guid>();
+        if (string.IsNullOrWhiteSpace(ViewState.Context.SearchText))
+            return expandedIds;
+
+        foreach (var entry in entries.Where(entry => entry.IsDirectMatch))
+        {
+            var visited = new HashSet<Guid> { entry.Item.Id };
+            var item = entry.Item;
+            while (item.ParentId is { } parentId &&
+                   itemsById.TryGetValue(parentId, out var parent) &&
+                   visited.Add(parentId))
+            {
+                expandedIds.Add(parentId);
+                item = parent;
+            }
+        }
+
+        return expandedIds;
     }
 
     private Guid? FocusedTreeItemId(IReadOnlyList<HierarchyRow> rows)
@@ -904,10 +945,50 @@
 
     private void SetFocusedTreeItem(Guid itemId) => _focusedTreeItemId = itemId;
 
-    private void ToggleTreeItem(Guid itemId)
+    private void ToggleTreeItem(Guid itemId, bool isExpanded)
     {
-        ViewState.SetExpanded(itemId, !ViewState.IsExpanded(itemId));
+        ViewState.SetExpanded(itemId, !isExpanded);
         _focusedTreeItemId = itemId;
+    }
+
+    private async Task ExpandAllHierarchyAsync()
+    {
+        var entries = HierarchyScopeEntries();
+        if (entries.Count > ExpandAllConfirmationThreshold)
+        {
+            var confirmed = await JS.InvokeAsync<bool>(
+                "confirm",
+                $"Expand all {entries.Count} work-item rows? This may take time.");
+            if (!confirmed)
+                return;
+        }
+
+        ViewState.SetScopeExpanded(HierarchyScopeExpandableIds(entries), true);
+        var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
+        _focusedTreeItemId = rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
+    }
+
+    private void CollapseAllHierarchy()
+    {
+        var entries = HierarchyScopeEntries();
+        var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
+        ViewState.SetScopeExpanded(HierarchyScopeExpandableIds(entries), false);
+        _focusedTreeItemId = entries
+            .Where(entry => entry.Item.ParentId is not { } parentId || !itemIds.Contains(parentId))
+            .Select(entry => (Guid?)entry.Item.Id)
+            .FirstOrDefault();
+    }
+
+    private static Guid[] HierarchyScopeExpandableIds(IReadOnlyList<WorkItemTreeFilterEntry> entries)
+    {
+        var parentIds = entries
+            .Where(entry => entry.Item.ParentId is not null)
+            .Select(entry => entry.Item.ParentId!.Value)
+            .ToHashSet();
+        return entries
+            .Where(entry => parentIds.Contains(entry.Item.Id))
+            .Select(entry => entry.Item.Id)
+            .ToArray();
     }
 
     private bool IsHierarchyGroupExpanded(Guid? planId) =>
@@ -926,7 +1007,7 @@
     private bool IsSelected(WorkItemReadModel item) => _selectedItemId == item.Id;
 
     private string? TreeRowExpanded(HierarchyRow row) =>
-        row.HasChildren ? ViewState.IsExpanded(row.Entry.Item.Id).ToString().ToLowerInvariant() : null;
+        row.HasChildren ? row.IsExpanded.ToString().ToLowerInvariant() : null;
 
     private static string TreeRowId(Guid itemId) => $"work-item-tree-row-{itemId:N}";
 
@@ -996,7 +1077,8 @@
         int SetSize,
         int Position,
         int DirectChildCount,
-        bool HasChildren);
+        bool HasChildren,
+        bool IsExpanded);
 
     public async ValueTask DisposeAsync()
     {

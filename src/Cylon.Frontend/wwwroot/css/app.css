@@ -228,6 +228,12 @@
     min-width: 0;
 }
 
+.work-item-hierarchy-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
 .work-item-tree-plan {
     min-width: 0;
     border-bottom: 1px solid var(--mud-palette-divider);

@@ -125,7 +125,9 @@ The pure filter projection keeps direct matches and their complete ancestor path
 The toolbar stores view, status, kind, plan, search, and selected-item state in the URL.
 Board and Flat List filter status and kind through `/api/work-items`.
 Search and plan filters apply to loaded items in every view.
+Work-item search matches title, description, and the displayed eight-character ID prefix.
 Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
+During search, hierarchy rows expand their matching paths without changing saved per-node expansion choices.
 The typed client requests every API page for work items and plans before rendering.
 When the API omits an unfiltered count, filtered requests load the unfiltered count separately.
 Only the latest status or kind filter request can update results, errors, or loading state.
@@ -135,6 +137,8 @@ Arrow Up and Down move between visible rows. Arrow Right expands a branch or ent
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
 Enter opens the selected row in the existing details panel.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
+Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
+Expand All asks for confirmation when the scope contains more than 200 rows.
 Board groups plan columns into lifecycle sections.
 Flat List renders all matching items as independent rows.
 All view selections persist in the URL.

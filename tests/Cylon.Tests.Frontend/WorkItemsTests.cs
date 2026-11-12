@@ -195,6 +195,98 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_SearchExpandsNestedShortIdMatchPathAndRestoresCollapsedState()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Collapsed root");
+        var parent = Item(WorkItemStatus.Ready, title: "Collapsed parent", parentId: root.Id);
+        var match = Item(WorkItemStatus.Ready, title: "Nested ID match", parentId: parent.Id) with
+        {
+            Id = Guid.Parse("fedcba98-7654-4321-8765-43210fedcba9"),
+            Description = "No identifier appears in this description."
+        };
+        var shortId = match.Id.ToString("N")[..8];
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, parent, match])));
+        await board.RenderAsync();
+
+        var filteredHtml = await board.InvokeAsync("ChangeSearchAsync", shortId);
+
+        Assert.Contains("1 MATCHING", filteredHtml);
+        Assert.Contains(match.Title, filteredHtml);
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(filteredHtml, root.Id));
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(filteredHtml, parent.Id));
+        Assert.False(board.State.IsExpanded(root.Id));
+        Assert.False(board.State.IsExpanded(parent.Id));
+
+        var clearedHtml = await board.InvokeAsync("ChangeSearchAsync", "");
+
+        Assert.DoesNotContain(match.Title, clearedHtml);
+        Assert.False(board.State.IsExpanded(root.Id));
+        Assert.False(board.State.IsExpanded(parent.Id));
+    }
+
+    [Fact]
+    public async Task Hierarchy_ExpandAllAndCollapseAllApplyOnlyToFilteredScope()
+    {
+        var unrelatedRoot = Item(WorkItemStatus.Ready, title: "Unrelated root");
+        var unrelatedChild = Item(WorkItemStatus.Ready, title: "Unrelated child", parentId: unrelatedRoot.Id);
+        var matchingRoot = Item(WorkItemStatus.Ready, title: "Matching root");
+        var matchingChild = Item(WorkItemStatus.Ready, title: "Scoped child", parentId: matchingRoot.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([unrelatedRoot, unrelatedChild, matchingRoot, matchingChild])));
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeSearchAsync", "Scoped child");
+
+        Assert.Contains("Expand all", html);
+        Assert.Contains("Collapse all", html);
+
+        html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+
+        Assert.True(board.State.IsExpanded(matchingRoot.Id));
+        Assert.False(board.State.IsExpanded(unrelatedRoot.Id));
+        Assert.Contains(matchingChild.Title, html);
+
+        html = await board.InvokeAsync("CollapseAllHierarchy");
+
+        Assert.False(board.State.IsExpanded(matchingRoot.Id));
+        Assert.False(board.State.IsExpanded(unrelatedRoot.Id));
+        Assert.Contains(matchingChild.Title, html);
+        html = await board.InvokeAsync("ChangeSearchAsync", "");
+        Assert.DoesNotContain(matchingChild.Title, html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_ExpandAllRequestsConfirmationAboveRowThreshold()
+    {
+        var items = new WorkItemReadModel[201];
+        for (var index = 0; index < items.Length; index++)
+        {
+            Guid? parentId = index == 0 ? null : items[index - 1].Id;
+            items[index] = Item(WorkItemStatus.Ready, title: $"Threshold row {index}", parentId: parentId);
+        }
+
+        var sessionStorage = new FakeSessionStorage { ConfirmExpandAll = false };
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            sessionStorage: sessionStorage);
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+
+        Assert.Equal(1, sessionStorage.ExpandAllConfirmationRequests);
+        Assert.Contains("201 work-item rows", sessionStorage.ExpandAllConfirmationMessage);
+        Assert.False(board.State.IsExpanded(items[0].Id));
+        Assert.DoesNotContain(items[1].Title, html);
+
+        sessionStorage.ConfirmExpandAll = true;
+        html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+
+        Assert.Equal(2, sessionStorage.ExpandAllConfirmationRequests);
+        Assert.True(board.State.IsExpanded(items[0].Id));
+        Assert.Contains(items[^1].Title, html);
+    }
+
+    [Fact]
     public async Task Hierarchy_PlanGroupsCollapseAndRestoreTheirTreeRows()
     {
         var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
@@ -1013,6 +1105,9 @@ public sealed class WorkItemsTests
         public string? Value { get; set; }
         public bool FailReads { get; set; }
         public bool FailWrites { get; set; }
+        public bool ConfirmExpandAll { get; set; } = true;
+        public int ExpandAllConfirmationRequests { get; private set; }
+        public string? ExpandAllConfirmationMessage { get; private set; }
 
         public string? Load()
         {
@@ -1027,6 +1122,13 @@ public sealed class WorkItemsTests
                 throw new JSException("sessionStorage write failed");
             Value = value;
         }
+
+        public bool Confirm(string message)
+        {
+            ExpandAllConfirmationRequests++;
+            ExpandAllConfirmationMessage = message;
+            return ConfirmExpandAll;
+        }
     }
 
     private sealed class FakeJavaScript(FakeSessionStorage storage) : IJSRuntime
@@ -1039,6 +1141,9 @@ public sealed class WorkItemsTests
             CancellationToken cancellationToken,
             object?[]? args)
         {
+            if (identifier == "confirm" && args is [string message])
+                return ValueTask.FromResult((TValue)(object)storage.Confirm(message));
+
             if (identifier != "import" || args is not [string path] ||
                 path is not ("./js/workItemViewState.js" or "./js/workItemPanel.js"))
                 throw new JSException($"Unexpected JS call: {identifier}");
