@@ -174,6 +174,33 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_RendersSixLevelTreeWithMatchingIndentationAndAriaLevel()
+    {
+        var items = new List<WorkItemReadModel>();
+        Guid? parentId = null;
+        for (var depth = 0; depth < 6; depth++)
+        {
+            var item = Item(
+                WorkItemStatus.Ready,
+                title: $"Depth {depth}",
+                parentId: parentId);
+            items.Add(item);
+            parentId = item.Id;
+        }
+
+        await using var board = new Board(_ => Task.FromResult(Response(items.ToArray())));
+        foreach (var item in items.Take(items.Count - 1))
+            board.State.SetExpanded(item.Id, true);
+
+        var html = await board.RenderAsync();
+        var deepestRow = TreeRow(html, items[^1].Id);
+
+        Assert.Contains("data-depth=\"5\"", deepestRow);
+        Assert.Contains("aria-level=\"6\"", deepestRow);
+        Assert.Contains("style=\"--tree-depth:5\"", deepestRow);
+    }
+
+    [Fact]
     public async Task Hierarchy_SearchFindsWorkItemByDisplayedShortId()
     {
         var item = Item(WorkItemStatus.Ready, title: "Identifier-only match") with
@@ -599,6 +626,56 @@ public sealed class WorkItemsTests
         await board.InvokeAsync(
             "HandleTreeKeyAsync", firstChild.Id, new KeyboardEventArgs { Key = "ArrowLeft" });
         Assert.Equal(root.Id, board.FocusedTreeItemId);
+    }
+
+    [Fact]
+    public async Task Hierarchy_KeyboardNavigationSupportsVerticalAndBoundaryKeysWithRovingTabIndex()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "First root");
+        var child = Item(WorkItemStatus.Backlog, title: "First child", parentId: root.Id);
+        var grandchild = Item(WorkItemStatus.Backlog, title: "Grandchild", parentId: child.Id);
+        var secondRoot = Item(WorkItemStatus.Ready, title: "Second root");
+        var secondChild = Item(WorkItemStatus.Backlog, title: "Second child", parentId: secondRoot.Id);
+        var items = new[] { root, child, grandchild, secondRoot, secondChild };
+        await using var board = new Board(_ => Task.FromResult(Response(items)));
+        board.State.SetExpanded(root.Id, true);
+        board.State.SetExpanded(child.Id, true);
+        board.State.SetExpanded(secondRoot.Id, true);
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("aria-level=\"1\"", TreeRow(html, root.Id));
+        Assert.Contains("aria-level=\"2\"", TreeRow(html, child.Id));
+        Assert.Contains("aria-level=\"3\"", TreeRow(html, grandchild.Id));
+        Assert.Contains("tabindex=\"0\"", TreeRow(html, root.Id));
+        Assert.Contains("tabindex=\"-1\"", TreeRow(html, child.Id));
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "ArrowDown" });
+        Assert.Equal(child.Id, board.FocusedTreeItemId);
+        Assert.Contains("tabindex=\"0\"", TreeRow(html, child.Id));
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", child.Id, new KeyboardEventArgs { Key = "ArrowDown" });
+        Assert.Equal(grandchild.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", grandchild.Id, new KeyboardEventArgs { Key = "ArrowUp" });
+        Assert.Equal(child.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", child.Id, new KeyboardEventArgs { Key = "Home" });
+        Assert.Equal(root.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "End" });
+        Assert.Equal(secondChild.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", secondChild.Id, new KeyboardEventArgs { Key = "ArrowUp" });
+        Assert.Equal(secondRoot.Id, board.FocusedTreeItemId);
+        Assert.Contains("tabindex=\"0\"", TreeRow(html, secondRoot.Id));
+        Assert.Contains("tabindex=\"-1\"", TreeRow(html, secondChild.Id));
     }
 
     [Fact]
