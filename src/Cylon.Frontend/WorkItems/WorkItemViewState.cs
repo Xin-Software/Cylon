@@ -64,11 +64,27 @@ public sealed class WorkItemViewState
             KindFilter = kind
         };
 
+    public void SetPlanFilter(Guid? planId) =>
+        Context = Context with { PlanFilter = planId };
+
     public void SetSearchText(string searchText) =>
         Context = Context with { SearchText = searchText };
 
     public void SetSelectedItem(Guid? itemId) =>
         Context = Context with { SelectedItemId = itemId };
+
+    public IReadOnlyList<WorkItemReadModel> FilterItems(IEnumerable<WorkItemReadModel> items)
+    {
+        var search = Context.SearchText.Trim();
+        return items.Where(item =>
+                (Context.StatusFilter is null || item.Status == Context.StatusFilter) &&
+                (Context.KindFilter is null || item.Kind == Context.KindFilter) &&
+                (Context.PlanFilter is null || item.PlanId == Context.PlanFilter) &&
+                (search.Length == 0 ||
+                 item.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0))
+            .ToArray();
+    }
 
     public void ReadUrl(string url)
     {
@@ -77,12 +93,14 @@ public sealed class WorkItemViewState
         var view = GetSingle(query, "view");
         var status = GetSingle(query, "status");
         var kind = GetSingle(query, "kind");
+        var plan = GetSingle(query, "plan");
         var item = GetSingle(query, "item");
 
         Context = new WorkItemViewContext(
             SupportedViews.Contains(view, StringComparer.OrdinalIgnoreCase) ? view!.ToLowerInvariant() : "tree",
             ParseEnum<WorkItemStatus>(status),
             ParseEnum<WorkItemKind>(kind),
+            Guid.TryParse(plan, out var planId) && planId != Guid.Empty ? planId : null,
             GetSingle(query, "search") ?? "",
             Guid.TryParse(item, out var selectedItemId) && selectedItemId != Guid.Empty
                 ? selectedItemId
@@ -93,7 +111,7 @@ public sealed class WorkItemViewState
     {
         var uri = new Uri(url, UriKind.Absolute);
         var query = ParseQuery(uri.Query);
-        foreach (var key in new[] { "view", "status", "kind", "search", "item" })
+        foreach (var key in new[] { "view", "status", "kind", "plan", "search", "item" })
             query.Remove(key);
 
         Add(query, "view", Context.View == "tree" ? null : Context.View);
@@ -103,6 +121,7 @@ public sealed class WorkItemViewState
         Add(query, "kind", Context.KindFilter is { } kind
             ? JsonNamingPolicy.CamelCase.ConvertName(kind.ToString())
             : null);
+        Add(query, "plan", Context.PlanFilter?.ToString("D"));
         Add(query, "search", string.IsNullOrEmpty(Context.SearchText) ? null : Context.SearchText);
         Add(query, "item", Context.SelectedItemId?.ToString("D"));
 
@@ -211,8 +230,9 @@ public sealed record WorkItemViewContext(
     string View,
     WorkItemStatus? StatusFilter,
     WorkItemKind? KindFilter,
+    Guid? PlanFilter,
     string SearchText,
     Guid? SelectedItemId)
 {
-    public static WorkItemViewContext Default { get; } = new("tree", null, null, "", null);
+    public static WorkItemViewContext Default { get; } = new("tree", null, null, null, "", null);
 }

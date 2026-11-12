@@ -20,7 +20,7 @@
         @if (!_loading && _error is null)
         {
             <MudText Typo="Typo.caption" Color="Color.Secondary">
-                @_totalCount MATCHING · @(_unfilteredTotalCount ?? _totalCount) TOTAL
+                @MatchingItemCount MATCHING · @(_unfilteredTotalCount ?? _totalCount) TOTAL
             </MudText>
         }
     </MudStack>
@@ -30,8 +30,18 @@
         <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" role="status">@_notice</MudAlert>
     }
 
-    <MudGrid Spacing="2">
-        <MudItem xs="12" sm="6" md="4">
+    <MudGrid Spacing="1" Class="work-items-toolbar">
+        <MudItem xs="12" sm="6" md="3">
+            <MudTextField T="string"
+                          Label="Search work items"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Clearable="true"
+                          Immediate="true"
+                          Value="@ViewState.Context.SearchText"
+                          ValueChanged="ChangeSearchAsync" />
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
             <MudSelect T="WorkItemStatus?"
                        Label="Status filter"
                        Variant="Variant.Outlined"
@@ -45,7 +55,7 @@
                 }
             </MudSelect>
         </MudItem>
-        <MudItem xs="12" sm="6" md="4">
+        <MudItem xs="12" sm="6" md="3">
             <MudSelect T="WorkItemKind?"
                        Label="Kind filter"
                        Variant="Variant.Outlined"
@@ -59,7 +69,39 @@
                 }
             </MudSelect>
         </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudSelect T="Guid?"
+                       Label="Plan filter"
+                       Variant="Variant.Outlined"
+                       Dense="true"
+                       Value="@ViewState.Context.PlanFilter"
+                       ValueChanged="ChangePlanAsync">
+                <MudSelectItem T="Guid?" Value="@((Guid?)null)">All plans</MudSelectItem>
+                @foreach (var plan in _planTitles.OrderBy(pair => pair.Value, StringComparer.OrdinalIgnoreCase))
+                {
+                    <MudSelectItem T="Guid?" Value="@((Guid?)plan.Key)">@plan.Value</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
     </MudGrid>
+
+    <div role="group" aria-label="Work item view" class="work-item-view-switch">
+        <MudButton Variant="@ViewVariant("tree")"
+                   Color="Color.Primary"
+                   Size="Size.Small"
+                   aria-pressed="@(ViewState.Context.View == "tree" ? "true" : "false")"
+                   OnClick="@(() => ChangeView("tree"))">Hierarchy</MudButton>
+        <MudButton Variant="@ViewVariant("board")"
+                   Color="Color.Primary"
+                   Size="Size.Small"
+                   aria-pressed="@(ViewState.Context.View == "board" ? "true" : "false")"
+                   OnClick="@(() => ChangeView("board"))">Board</MudButton>
+        <MudButton Variant="@ViewVariant("list")"
+                   Color="Color.Primary"
+                   Size="Size.Small"
+                   aria-pressed="@(ViewState.Context.View == "list" ? "true" : "false")"
+                   OnClick="@(() => ChangeView("list"))">Flat List</MudButton>
+    </div>
 
     @if (_loading)
     {
@@ -76,6 +118,12 @@
         </MudAlert>
     }
     else if (_totalCount == 0)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+            No work items yet.
+        </MudAlert>
+    }
+    else if (MatchingItemCount == 0)
     {
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
             No work items match the selected filters.
@@ -213,7 +261,7 @@
             {
                 _items = result.Items;
                 _planTitles = planTitles;
-                _totalCount = result.TotalCount;
+                _totalCount = result.UnfilteredTotalCount ?? result.TotalCount;
                 _unfilteredTotalCount = result.UnfilteredTotalCount;
                 _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
                 if (selectionWasRemoved)
@@ -269,6 +317,29 @@
         UpdateUrl();
         await LoadAsync();
     }
+
+    private Task ChangeSearchAsync(string searchText)
+    {
+        ViewState.SetSearchText(searchText);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private Task ChangePlanAsync(Guid? planId)
+    {
+        ViewState.SetPlanFilter(planId);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private void ChangeView(string view)
+    {
+        ViewState.SetView(view);
+        UpdateUrl();
+    }
+
+    private Variant ViewVariant(string view) =>
+        ViewState.Context.View == view ? Variant.Filled : Variant.Outlined;
 
     private void ToggleDetails(WorkItemReadModel item)
     {
@@ -372,13 +443,15 @@
         }
     }
 
+    private int MatchingItemCount => ViewState.FilterItems(_items).Count;
+
     private IReadOnlyList<WorkItemReadModel> ItemsFor(
-        IReadOnlyList<WorkItemReadModel> items,
-        WorkItemStatus status) =>
-        items.Where(item => item.Status == status).ToArray();
+    IReadOnlyList<WorkItemReadModel> items,
+    WorkItemStatus status) =>
+    items.Where(item => item.Status == status).ToArray();
 
     private IReadOnlyList<PlanGroup> PlanGroups() =>
-        _items.GroupBy(item => item.PlanId)
+    ViewState.FilterItems(_items).GroupBy(item => item.PlanId)
             .Select(group => new PlanGroup(
                 group.Key,
                 group.Key is { } planId ? _planTitles[planId] : "No plan",

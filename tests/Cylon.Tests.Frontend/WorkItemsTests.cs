@@ -146,13 +146,103 @@ public sealed class WorkItemsTests
         await using var board = new Board(_ => Task.FromResult(Response([], total)));
         var html = await board.RenderAsync();
 
-        Assert.Contains("No work items match the selected filters.", html);
+        Assert.Contains(total == 0 ? "No work items yet." : "No work items match the selected filters.", html);
         Assert.DoesNotContain("status-accent", html);
         Assert.DoesNotContain("No work items in this status.", html);
         Assert.Contains("Status filter", html);
         Assert.Contains("Kind filter", html);
         Assert.Contains("0 MATCHING", html);
         Assert.Contains($"{total} TOTAL", html);
+    }
+
+    [Fact]
+    public async Task Toolbar_SearchAndSharedFiltersUpdateMatchesAndUrl()
+    {
+        var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var items = new[]
+        {
+            Item(WorkItemStatus.Ready, firstPlan, "Needle design ready"),
+            Item(WorkItemStatus.Backlog, firstPlan, "Needle design backlog"),
+            Item(WorkItemStatus.Ready, secondPlan, "Needle design elsewhere"),
+            Item(WorkItemStatus.Ready, firstPlan, "Unrelated design work")
+        };
+        await using var board = new Board(
+            request =>
+            {
+                var query = request.RequestUri!.Query;
+                var matching = items.Where(item =>
+                    (!query.Contains("status=ready", StringComparison.OrdinalIgnoreCase) ||
+                     item.Status == WorkItemStatus.Ready) &&
+                    (!query.Contains("kind=documentation", StringComparison.OrdinalIgnoreCase) ||
+                     item.Kind == WorkItemKind.Documentation));
+                return Task.FromResult(Response(matching.ToArray(), items.Length));
+            },
+            _ => Task.FromResult(PlansResponse([Plan(firstPlan, "Alpha"), Plan(secondPlan, "Beta")])));
+
+        var html = await board.RenderAsync();
+        Assert.Contains("Search work items", html);
+        Assert.Contains("Plan filter", html);
+        Assert.Contains("4 MATCHING", html);
+
+        html = await board.InvokeAsync("ChangeSearchAsync", "needle");
+        Assert.Contains("3 MATCHING", html);
+        Assert.Contains("search=needle", board.Navigation.Uri);
+
+        html = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Ready);
+        Assert.Contains("2 MATCHING", html);
+        Assert.Contains("status=ready", board.Navigation.Uri);
+
+        html = await board.InvokeAsync("ChangePlanAsync", (Guid?)firstPlan);
+        Assert.Contains("1 MATCHING", html);
+        Assert.Contains("plan=11111111-1111-4111-8111-111111111111", board.Navigation.Uri);
+        Assert.Contains("Needle design ready", html);
+        Assert.DoesNotContain("Needle design elsewhere", html);
+
+        html = await board.InvokeAsync("ChangeKindAsync", WorkItemKind.Documentation);
+        Assert.Contains("No work items match the selected filters.", html);
+        Assert.Contains("0 MATCHING", html);
+        Assert.Contains("4 TOTAL", html);
+    }
+
+    [Fact]
+    public async Task Toolbar_ViewChoicesUpdateSharedUrlState()
+    {
+        await using var board = new Board(_ => Task.FromResult(Response([Item(WorkItemStatus.Ready)])));
+        var html = await board.RenderAsync();
+
+        Assert.Contains("Hierarchy", html);
+        Assert.Contains("Board", html);
+        Assert.Contains("Flat List", html);
+
+        html = await board.InvokeAsync("ChangeView", "board");
+
+        Assert.Equal("board", board.State.Context.View);
+        Assert.Contains("view=board", board.Navigation.Uri);
+        Assert.Contains("aria-pressed=\"true\"", html);
+        Assert.Contains(">Ready<", html);
+
+        await board.InvokeAsync("ChangeView", "list");
+        Assert.Equal("list", board.State.Context.View);
+        Assert.Contains("view=list", board.Navigation.Uri);
+
+        await board.InvokeAsync("ChangeView", "tree");
+        Assert.Equal("tree", board.State.Context.View);
+        Assert.DoesNotContain("view=", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task Toolbar_SearchWithNoMatchesShowsFilteredEmptyState()
+    {
+        await using var board = new Board(
+            _ => Task.FromResult(Response([Item(WorkItemStatus.Ready), Item(WorkItemStatus.Backlog)])));
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("ChangeSearchAsync", "missing");
+
+        Assert.Contains("No work items match the selected filters.", html);
+        Assert.Contains("0 MATCHING", html);
+        Assert.Contains("2 TOTAL", html);
     }
 
     [Fact]
@@ -284,7 +374,7 @@ public sealed class WorkItemsTests
     [Fact]
     public async Task PageRemount_RestoresUrlAndExpandedSectionsThroughSessionStorageInterop()
     {
-        var item = Item(WorkItemStatus.Done, title: "Completed work");
+        var item = Item(WorkItemStatus.Done, title: "Term: Completed work");
         var sessionStorage = new FakeSessionStorage();
         await using var firstPage = new Board(
             request => Task.FromResult(PageResponse(request, item)),

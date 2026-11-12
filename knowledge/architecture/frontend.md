@@ -28,6 +28,9 @@ sources:
   - id: work-items-page
     resource: ../../src/Cylon.Frontend/Pages/WorkItems.razor
     title: Work Items page
+  - id: work-item-view-state
+    resource: ../../src/Cylon.Frontend/WorkItems/WorkItemViewState.cs
+    title: Shared work item filters and URL state
   - id: work-item-tree
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemTree.cs
     title: Client-side work item hierarchy index and traversal
@@ -113,13 +116,17 @@ The UI displays supplied caller claims as unverified.
 Items without a parent or with a missing parent are roots.
 Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
 The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
-The Work Items page filters status and kind through `/api/work-items`.
-The typed client requests every API page for work items and plans before the board displays results.
+The toolbar stores view, status, kind, plan, search, and selected-item state in the URL.
+The page filters status and kind through `/api/work-items`; search and plan filters apply to loaded items.
+The typed client requests every API page for work items and plans before rendering.
 Only the latest status or kind filter request can update results, errors, or loading state.
+Hierarchy, Board, and Flat List selections persist in the URL; the current lifecycle presentation remains visible for each choice.
+Totals show filtered matches and the full item count.
+The page distinguishes an empty workspace from filtered-empty results and retains loading, API error, and retry states.
 The board resolves plan titles and groups items under their plans, with unplanned items under `No plan`.
 Each plan group contains lifecycle sections in the domain's status order.
 Only statuses with matching items render sections.
-Zero matches show one page-level message while filters and totals remain visible.
+Filtered-empty results show one page-level message while filters and totals remain visible.
 Plan data failures show an error instead of treating linked items as unplanned.
 Native section buttons expose `aria-expanded` and `aria-controls`, with labels and counts visible when collapsed.
 Done and Cancelled start collapsed; nonterminal sections start expanded.

@@ -115,6 +115,14 @@
     .page-container {
         padding: 1rem;
     }
+
+    .work-item-view-switch {
+        width: 100%;
+    }
+
+    .work-item-view-switch > * {
+        flex: 1 1 0;
+    }
 }
 
 .status-accent {
@@ -162,6 +170,16 @@
 
 .work-items-heading {
     flex-wrap: wrap;
+}
+
+.work-item-view-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.work-item-view-switch > * {
+    min-width: 0;
 }
 
 .work-item-card {
