@@ -9,14 +9,23 @@ The header provides Plans, Work Items, and Knowledge icon links.
 Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
-The Work Items board filters by status and kind.
-It loads every matching API page and shows the returned totals.
-Select a work item to view its description, dependencies, and verification criteria.
-The right-side panel preserves the board and shows the existing record values.
+The Work Items page provides Hierarchy, Board, and Flat List views.
+Search, status, kind, and plan filters apply across all views.
+The page loads every required API page and shows matching and unfiltered totals.
+The Hierarchy view groups compact treegrids by plan.
+Rows show indentation, short IDs, kind, status, direct-child counts, and updated times.
+Use Arrow Up and Arrow Down to move between visible rows.
+Use Arrow Right to expand a branch or move to its first child.
+Use Arrow Left to collapse a branch or move to its parent.
+Use Home and End to move to the first or last visible row.
+Press Enter or select a row to open its details.
+The Board groups work items by plan and lifecycle status.
+The Flat List shows matching work items without hierarchy.
+Use New work item to create a work item.
+The right-side panel preserves the current view and shows the existing record values.
 The panel fills narrow screens.
 Use the close button or Escape to close the panel.
 The browser returns keyboard focus to the selected work item.
-The frontend does not create or mutate work items.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.

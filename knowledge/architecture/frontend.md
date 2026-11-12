@@ -34,6 +34,9 @@ sources:
   - id: work-item-view-state
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemViewState.cs
     title: Shared work item filters and URL state
+  - id: work-item-view-state-script
+    resource: ../../src/Cylon.Frontend/wwwroot/js/workItemViewState.js
+    title: Expansion storage and tree row focus
   - id: work-item-tree
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemTree.cs
     title: Client-side work item hierarchy index and traversal
@@ -126,7 +129,12 @@ Hierarchy mode loads unfiltered items so matching descendants keep their ancesto
 The typed client requests every API page for work items and plans before rendering.
 When the API omits an unfiltered count, filtered requests load the unfiltered count separately.
 Only the latest status or kind filter request can update results, errors, or loading state.
-Hierarchy renders parent-ordered rows with indentation and matching-ancestor context.
+Hierarchy groups rows by plan and renders compact ARIA treegrids with connector lines, short IDs, kind, status, direct-child counts, and updated times.
+Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
+Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.
+Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
+Enter opens the selected row in the existing details panel.
+Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Board groups plan columns into lifecycle sections.
 Flat List renders all matching items as independent rows.
 All view selections persist in the URL.

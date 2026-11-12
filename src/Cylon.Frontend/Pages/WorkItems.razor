@@ -195,28 +195,120 @@
                 </ul>
                 break;
             default:
-                <section class="work-items-hierarchy" aria-label="Work item hierarchy">
-                    @foreach (var entry in HierarchyEntries())
+                var hierarchyGroups = HierarchyGroups();
+                <div class="work-items-hierarchy" aria-label="Work item hierarchy">
+                    @foreach (var group in hierarchyGroups)
                     {
-                        var item = entry.Item;
-                        <button @key="item.Id"
-                                type="button"
-                                class="@($"work-item-card work-item-hierarchy-row{(IsSelected(item) ? " work-item-card-selected" : "")}")"
-                                style="@($"margin-inline-start:{entry.Depth * 1.5}rem")"
-                                data-depth="@entry.Depth"
-                                data-context="@((!entry.IsDirectMatch).ToString().ToLowerInvariant())"
-                                aria-haspopup="dialog"
-                                aria-label="@($"Show details for {item.Title}")"
-                                @onclick="@(() => ToggleDetails(item))">
-                            <span class="work-item-card-title">@item.Title</span>
-                            <span class="work-item-list-meta">
-                                <span>@StatusLabel(item.Status)</span>
-                                <span>@item.Kind</span>
-                                <span>@PlanTitle(item)</span>
-                            </span>
-                        </button>
+                        var focusedTreeItemId = FocusedTreeItemId(group.Rows);
+                        <section @key="group.PlanId" class="work-item-tree-plan">
+                            <h2 class="work-item-tree-plan-heading">
+                                <button type="button"
+                                        class="work-item-tree-plan-toggle"
+                                        aria-controls="@HierarchyContentId(group.PlanId)"
+                                        aria-expanded="@group.IsExpanded.ToString().ToLowerInvariant()"
+                                        @onclick="@(() => ToggleHierarchyGroup(group.PlanId))">
+                                    <span class="work-item-tree-plan-chevron" aria-hidden="true">
+                                        @(group.IsExpanded ? "⌄" : "›")
+                                    </span>
+                                    <span>@group.Title</span>
+                                    <span class="work-item-tree-plan-count">@group.DirectMatchCount</span>
+                                </button>
+                            </h2>
+                            <div id="@HierarchyContentId(group.PlanId)" hidden="@(!group.IsExpanded)">
+                                @if (group.IsExpanded)
+                                {
+                                    <div class="work-item-tree-scroll">
+                                        <table role="treegrid"
+                                               aria-label="@($"{group.Title} work item hierarchy")"
+                                               class="work-item-tree-table">
+                                            <thead>
+                                                <tr role="row">
+                                                    <th role="columnheader" scope="col">Work item</th>
+                                                    <th role="columnheader" scope="col">ID</th>
+                                                    <th role="columnheader" scope="col">Kind</th>
+                                                    <th role="columnheader" scope="col">Status</th>
+                                                    <th role="columnheader" scope="col">Children</th>
+                                                    <th role="columnheader" scope="col">Updated</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach (var row in group.Rows)
+                                                {
+                                                    var item = row.Entry.Item;
+                                                    <tr @key="item.Id"
+                                                        id="@TreeRowId(item.Id)"
+                                                        role="row"
+                                                        aria-level="@(row.Entry.Depth + 1)"
+                                                        aria-setsize="@row.SetSize"
+                                                        aria-posinset="@row.Position"
+                                                        aria-expanded="@TreeRowExpanded(row)"
+                                                        aria-selected="@IsSelected(item).ToString().ToLowerInvariant()"
+                                                        aria-haspopup="dialog"
+                                                        tabindex="@(focusedTreeItemId == item.Id ? "0" : "-1")"
+                                                        class="@($"work-item-tree-row{(IsSelected(item) ? " work-item-tree-row-selected" : "")}")"
+                                                        data-depth="@row.Entry.Depth"
+                                                        data-context="@((!row.Entry.IsDirectMatch).ToString().ToLowerInvariant())"
+                                                        @onfocus="@(() => SetFocusedTreeItem(item.Id))"
+                                                        @onkeydown="@((args) => HandleTreeKeyAsync(item.Id, args))"
+                                                        @onclick="@(() => ToggleDetails(item))">
+                                                        <td role="gridcell"
+                                                            class="work-item-tree-title-cell"
+                                                            style="@($"--tree-depth:{row.Entry.Depth}")">
+                                                            <span class="work-item-tree-indent" aria-hidden="true">
+                                                                @if (row.Entry.Depth > 0)
+                                                                {
+                                                                    <span class="work-item-tree-branch"></span>
+                                                                }
+                                                            </span>
+                                                            @if (row.HasChildren)
+                                                            {
+                                                                <button type="button"
+                                                                        class="work-item-tree-expander"
+                                                                        aria-label="@($"{(ViewState.IsExpanded(item.Id) ? "Collapse" : "Expand")} {item.Title}")"
+                                                                        aria-expanded="@ViewState.IsExpanded(item.Id).ToString().ToLowerInvariant()"
+                                                                        tabindex="-1"
+                                                                        @onclick="@(() => ToggleTreeItem(item.Id))"
+                                                                        @onclick:stopPropagation="true">
+                                                                    <span aria-hidden="true">@(ViewState.IsExpanded(item.Id) ? "⌄" : "›")</span>
+                                                                </button>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span class="work-item-tree-expander-placeholder" aria-hidden="true"></span>
+                                                            }
+                                                            <span class="work-item-tree-title">@item.Title</span>
+                                                        </td>
+                                                        <td role="gridcell">
+                                                            <span class="technical-value work-item-tree-id"
+                                                                  title="@item.Id.ToString("D")">@ShortId(item.Id)</span>
+                                                        </td>
+                                                        <td role="gridcell">@item.Kind</td>
+                                                        <td role="gridcell">
+                                                            <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                                                                  aria-hidden="true"></span>
+                                                            <span>@StatusLabel(item.Status)</span>
+                                                        </td>
+                                                        <td role="gridcell" class="work-item-tree-child-count">@row.DirectChildCount</td>
+                                                        <td role="gridcell">
+                                                            @if (item.UpdatedAt is { } updatedAt)
+                                                            {
+                                                                <time datetime="@updatedAt.ToString("O")">@UpdatedLabel(updatedAt)</time>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span aria-label="Not updated">—</span>
+                                                            }
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                }
+                            </div>
+                        </section>
                     }
-                </section>
+                </div>
                 break;
         }
     }
@@ -315,6 +407,7 @@
     private bool _createDialogOpen;
     private bool _createDialogShown;
     private bool _creating;
+    private Guid? _focusedTreeItemId;
     private string _newTitle = "";
     private string _newDescription = "";
     private WorkItemKind _newKind = WorkItemKind.Implementation;
@@ -565,7 +658,17 @@
     {
         _selectedWorkItem = _selectedItemId == item.Id ? null : item;
         _selectedItemId = _selectedWorkItem?.Id;
+        _focusedTreeItemId = item.Id;
         ViewState.SetSelectedItem(_selectedItemId);
+        UpdateUrl();
+    }
+
+    private void OpenDetails(WorkItemReadModel item)
+    {
+        _selectedWorkItem = item;
+        _selectedItemId = item.Id;
+        _focusedTreeItemId = item.Id;
+        ViewState.SetSelectedItem(item.Id);
         UpdateUrl();
     }
 
@@ -668,10 +771,169 @@
 
     private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
 
-    private IReadOnlyList<WorkItemTreeFilterEntry> HierarchyEntries() =>
-    WorkItemTree.Build(_items).ProjectFilter(ViewState.Matches);
+    private IReadOnlyList<HierarchyGroup> HierarchyGroups()
+    {
+        var tree = WorkItemTree.Build(_items);
+        var projected = tree.ProjectFilter(ViewState.Matches);
+        return projected.GroupBy(entry => entry.Item.PlanId)
+            .OrderBy(group => group.Key is null)
+            .ThenBy(group => group.Key is { } planId ? _planTitles.GetValueOrDefault(planId, "") : "No plan",
+                StringComparer.OrdinalIgnoreCase)
+            .ThenBy(group => group.Key)
+            .Select(group =>
+            {
+                var entries = group.ToArray();
+                var groupIds = entries.Select(entry => entry.Item.Id).ToHashSet();
+                var roots = entries
+                    .Where(entry => entry.Item.ParentId is not { } parentId || !groupIds.Contains(parentId))
+                    .ToArray();
+                var childrenByParentId = entries
+                    .Where(entry => entry.Item.ParentId is { } parentId && groupIds.Contains(parentId))
+                    .GroupBy(entry => entry.Item.ParentId!.Value)
+                    .ToDictionary(children => children.Key, children => children.ToArray());
+                var isExpanded = IsHierarchyGroupExpanded(group.Key);
+                var visibleExpandedParents = new HashSet<Guid>();
+                var rows = new List<HierarchyRow>();
+
+                if (isExpanded)
+                {
+                    foreach (var entry in entries)
+                    {
+                        var parentId = entry.Item.ParentId is { } id && groupIds.Contains(id)
+                            ? id
+                            : (Guid?)null;
+                        if (parentId is { } visibleParentId &&
+                            !visibleExpandedParents.Contains(visibleParentId))
+                            continue;
+
+                        var siblings = parentId is { } siblingParentId
+                            ? childrenByParentId[siblingParentId]
+                            : roots;
+                        var hasChildren = childrenByParentId.ContainsKey(entry.Item.Id);
+                        var directChildCount = tree.ChildrenByParentId.TryGetValue(entry.Item.Id, out var children)
+                            ? children.Count
+                            : 0;
+                        rows.Add(new HierarchyRow(
+                            entry,
+                            siblings.Length,
+                            Array.FindIndex(siblings, sibling => sibling.Item.Id == entry.Item.Id) + 1,
+                            directChildCount,
+                            hasChildren));
+
+                        if (hasChildren && ViewState.IsExpanded(entry.Item.Id))
+                            visibleExpandedParents.Add(entry.Item.Id);
+                    }
+                }
+
+                return new HierarchyGroup(
+                    group.Key,
+                    group.Key is { } planId ? _planTitles.GetValueOrDefault(planId, "Unknown plan") : "No plan",
+                    entries.Count(entry => entry.IsDirectMatch),
+                    isExpanded,
+                    rows);
+            })
+            .ToArray();
+    }
+
+    private Guid? FocusedTreeItemId(IReadOnlyList<HierarchyRow> rows)
+    {
+        var visibleIds = rows.Select(row => row.Entry.Item.Id).ToHashSet();
+        if (_focusedTreeItemId is { } focusedId && visibleIds.Contains(focusedId))
+            return focusedId;
+        if (_selectedItemId is { } selectedId && visibleIds.Contains(selectedId))
+            return selectedId;
+        return rows
+            .Select(row => (Guid?)row.Entry.Item.Id)
+            .FirstOrDefault();
+    }
+
+    private async Task HandleTreeKeyAsync(Guid itemId, KeyboardEventArgs args)
+    {
+        var groups = HierarchyGroups();
+        var rows = groups.SelectMany(group => group.Rows).ToArray();
+        var currentIndex = Array.FindIndex(rows, row => row.Entry.Item.Id == itemId);
+        if (currentIndex < 0)
+            return;
+
+        var row = rows[currentIndex];
+        switch (args.Key)
+        {
+            case "ArrowDown" when currentIndex < rows.Length - 1:
+                await FocusTreeItemAsync(rows[currentIndex + 1].Entry.Item.Id);
+                break;
+            case "ArrowUp" when currentIndex > 0:
+                await FocusTreeItemAsync(rows[currentIndex - 1].Entry.Item.Id);
+                break;
+            case "Home":
+                await FocusTreeItemAsync(rows[0].Entry.Item.Id);
+                break;
+            case "End":
+                await FocusTreeItemAsync(rows[^1].Entry.Item.Id);
+                break;
+            case "ArrowRight" when row.HasChildren && !ViewState.IsExpanded(itemId):
+                ViewState.SetExpanded(itemId, true);
+                _focusedTreeItemId = itemId;
+                break;
+            case "ArrowRight" when row.HasChildren:
+            {
+                var child = rows.FirstOrDefault(candidate => candidate.Entry.Item.ParentId == itemId);
+                if (child is not null)
+                    await FocusTreeItemAsync(child.Entry.Item.Id);
+                break;
+            }
+            case "ArrowLeft" when row.HasChildren && ViewState.IsExpanded(itemId):
+                ViewState.SetExpanded(itemId, false);
+                _focusedTreeItemId = itemId;
+                break;
+            case "ArrowLeft" when row.Entry.Item.ParentId is { } parentId &&
+                                  rows.Any(candidate => candidate.Entry.Item.Id == parentId):
+                await FocusTreeItemAsync(parentId);
+                break;
+            case "Enter":
+                OpenDetails(row.Entry.Item);
+                break;
+        }
+    }
+
+    private async Task FocusTreeItemAsync(Guid itemId)
+    {
+        _focusedTreeItemId = itemId;
+        if (_viewStateModule is not null)
+            await _viewStateModule.InvokeVoidAsync("focusTreeRow", TreeRowId(itemId));
+    }
+
+    private void SetFocusedTreeItem(Guid itemId) => _focusedTreeItemId = itemId;
+
+    private void ToggleTreeItem(Guid itemId)
+    {
+        ViewState.SetExpanded(itemId, !ViewState.IsExpanded(itemId));
+        _focusedTreeItemId = itemId;
+    }
+
+    private bool IsHierarchyGroupExpanded(Guid? planId) =>
+        ViewState.IsSectionExpanded(HierarchySectionId(planId), true);
+
+    private Task ToggleHierarchyGroup(Guid? planId)
+    {
+        var groups = HierarchyGroups();
+        var group = groups.FirstOrDefault(candidate => candidate.PlanId == planId);
+        if (group is { IsExpanded: true, Rows.Count: > 0 })
+            _focusedTreeItemId = group.Rows[0].Entry.Item.Id;
+        ViewState.SetSectionExpanded(HierarchySectionId(planId), !IsHierarchyGroupExpanded(planId));
+        return Task.CompletedTask;
+    }
 
     private bool IsSelected(WorkItemReadModel item) => _selectedItemId == item.Id;
+
+    private string? TreeRowExpanded(HierarchyRow row) =>
+        row.HasChildren ? ViewState.IsExpanded(row.Entry.Item.Id).ToString().ToLowerInvariant() : null;
+
+    private static string TreeRowId(Guid itemId) => $"work-item-tree-row-{itemId:N}";
+
+    private static string ShortId(Guid itemId) => itemId.ToString("N")[..8];
+
+    private static string UpdatedLabel(DateTimeOffset updatedAt) =>
+        updatedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'");
 
     private string PlanTitle(WorkItemReadModel item) =>
     item.PlanId is { } planId && _planTitles.TryGetValue(planId, out var title)
@@ -680,6 +942,12 @@
 
     private string PlanHeadingId(Guid? planId) =>
     $"work-item-plan-{planId?.ToString("N") ?? "unplanned"}";
+
+    private static string HierarchySectionId(Guid? planId) =>
+        $"work-item-tree-{planId?.ToString("N") ?? "unplanned"}";
+
+    private static string HierarchyContentId(Guid? planId) =>
+        $"work-item-tree-content-{planId?.ToString("N") ?? "unplanned"}";
 
     private IReadOnlyList<WorkItemReadModel> ItemsFor(
     IReadOnlyList<WorkItemReadModel> items,
@@ -715,6 +983,20 @@
     }
 
     private sealed record PlanGroup(Guid? PlanId, string Title, IReadOnlyList<WorkItemReadModel> Items);
+
+    private sealed record HierarchyGroup(
+        Guid? PlanId,
+        string Title,
+        int DirectMatchCount,
+        bool IsExpanded,
+        IReadOnlyList<HierarchyRow> Rows);
+
+    private sealed record HierarchyRow(
+        WorkItemTreeFilterEntry Entry,
+        int SetSize,
+        int Position,
+        int DirectChildCount,
+        bool HasChildren);
 
     public async ValueTask DisposeAsync()
     {

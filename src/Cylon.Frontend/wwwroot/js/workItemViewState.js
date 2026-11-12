@@ -7,3 +7,7 @@ export function loadExpandedState() {
 export function saveExpandedState(serializedState) {
     sessionStorage.setItem(storageKey, serializedState);
 }
+
+export function focusTreeRow(rowId) {
+    requestAnimationFrame(() => document.getElementById(rowId)?.focus());
+}

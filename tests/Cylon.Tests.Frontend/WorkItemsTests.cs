@@ -141,6 +141,147 @@ public sealed class WorkItemsTests
         Assert.Contains("Retry", html);
     }
 
+    [Fact]
+    public async Task Hierarchy_RendersTreegridAriaAndCompactMetadata()
+    {
+        var updatedAt = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var root = Item(WorkItemStatus.Ready, title: "Hierarchy root") with { UpdatedAt = updatedAt };
+        var child = Item(WorkItemStatus.Backlog, title: "Hierarchy child", parentId: root.Id);
+        var sibling = Item(WorkItemStatus.Done, title: "Second root");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, child, sibling])));
+
+        var html = await board.RenderAsync();
+        var row = TreeRow(html, root.Id);
+
+        Assert.Contains("role=\"treegrid\"", html);
+        Assert.Contains(">Work item<", html);
+        Assert.Contains(">ID<", html);
+        Assert.Contains(">Kind<", html);
+        Assert.Contains(">Status<", html);
+        Assert.Contains(">Children<", html);
+        Assert.Contains(">Updated<", html);
+        Assert.Contains($"aria-level=\"1\"", row);
+        Assert.Contains("aria-posinset=\"1\"", row);
+        Assert.Contains("aria-setsize=\"2\"", row);
+        Assert.Contains("aria-expanded=\"false\"", row);
+        Assert.Contains("aria-selected=\"false\"", row);
+        Assert.Contains(root.Id.ToString("N")[..8], row);
+        Assert.Contains(">1<", row);
+        Assert.Contains("2026-11-12", row);
+        Assert.DoesNotContain("Hierarchy child", html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_PlanGroupsCollapseAndRestoreTheirTreeRows()
+    {
+        var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var item = Item(WorkItemStatus.Ready, planId, "Planned hierarchy item");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([item])),
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Operations plan")])));
+        var html = await board.RenderAsync();
+
+        Assert.Contains("Operations plan", html);
+        Assert.Contains(item.Title, html);
+        AssertHierarchyGroupExpanded(html, planId, true);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)planId);
+
+        AssertHierarchyGroupExpanded(html, planId, false);
+        Assert.DoesNotContain(item.Title, html);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)planId);
+
+        AssertHierarchyGroupExpanded(html, planId, true);
+        Assert.Contains(item.Title, html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_KeyboardExpandsAndCollapsesBranchesIndependently()
+    {
+        var firstRoot = Item(WorkItemStatus.Ready, title: "First root");
+        var firstChild = Item(WorkItemStatus.Backlog, title: "First child", parentId: firstRoot.Id);
+        var secondRoot = Item(WorkItemStatus.Ready, title: "Second root");
+        var secondChild = Item(WorkItemStatus.Backlog, title: "Second child", parentId: secondRoot.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([firstRoot, firstChild, secondRoot, secondChild])));
+        var html = await board.RenderAsync();
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstRoot.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+
+        Assert.True(board.State.IsExpanded(firstRoot.Id));
+        Assert.False(board.State.IsExpanded(secondRoot.Id));
+        Assert.Contains("First child", html);
+        Assert.DoesNotContain("Second child", html);
+        Assert.Contains("aria-expanded=\"false\"", TreeRow(html, secondRoot.Id));
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstRoot.Id, new KeyboardEventArgs { Key = "ArrowLeft" });
+
+        Assert.False(board.State.IsExpanded(firstRoot.Id));
+        Assert.DoesNotContain("First child", html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_KeyboardNavigationMovesBetweenVisibleChildrenAndParents()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Navigation root");
+        var firstChild = Item(WorkItemStatus.Backlog, title: "First child", parentId: root.Id);
+        var grandchild = Item(WorkItemStatus.Backlog, title: "Grandchild", parentId: firstChild.Id);
+        var secondChild = Item(WorkItemStatus.Backlog, title: "Second child", parentId: root.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, firstChild, grandchild, secondChild])));
+        var html = await board.RenderAsync();
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+        Assert.Equal(firstChild.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstChild.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstChild.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+        Assert.Contains("Grandchild", html);
+        Assert.Equal(grandchild.Id, board.FocusedTreeItemId);
+
+        html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", grandchild.Id, new KeyboardEventArgs { Key = "ArrowLeft" });
+        Assert.Equal(firstChild.Id, board.FocusedTreeItemId);
+
+        await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstChild.Id, new KeyboardEventArgs { Key = "ArrowLeft" });
+        Assert.False(board.State.IsExpanded(firstChild.Id));
+        await board.InvokeAsync(
+            "HandleTreeKeyAsync", firstChild.Id, new KeyboardEventArgs { Key = "ArrowLeft" });
+        Assert.Equal(root.Id, board.FocusedTreeItemId);
+    }
+
+    [Fact]
+    public async Task Hierarchy_EnterSelectsTheRowAndOpensDetailsWithoutLosingContext()
+    {
+        var selected = Item(WorkItemStatus.Ready, title: "Selected hierarchy item");
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, selected)),
+            initialUri: "http://localhost/work-items?view=tree&search=Selected");
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync(
+            "HandleTreeKeyAsync", selected.Id, new KeyboardEventArgs { Key = "Enter" });
+
+        Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
+        Assert.Equal(selected.Id, board.SelectedItem?.Id);
+        Assert.Equal("tree", board.State.Context.View);
+        Assert.Equal("Selected", board.State.Context.SearchText);
+        Assert.DoesNotContain("view=tree", board.Navigation.Uri);
+        Assert.Contains("search=Selected", board.Navigation.Uri);
+        Assert.Contains("class=\"work-item-panel\"", html);
+        Assert.Contains("aria-selected=\"true\"", TreeRow(html, selected.Id));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(12)]
@@ -246,9 +387,14 @@ public sealed class WorkItemsTests
             initialUri: "http://localhost/work-items?status=ready");
         var html = await hierarchy.RenderAsync();
         Assert.Contains("class=\"work-items-hierarchy\"", html);
-        Assert.DoesNotContain("role=\"tree\"", html);
+        Assert.Contains("role=\"treegrid\"", html);
         Assert.Contains("aria-label=\"Work item hierarchy\"", html);
         Assert.Contains("data-depth=\"0\"", html);
+        Assert.DoesNotContain("data-depth=\"1\"", html);
+
+        html = await hierarchy.InvokeAsync(
+            "HandleTreeKeyAsync", parent.Id, new KeyboardEventArgs { Key = "ArrowRight" });
+
         Assert.Contains("data-depth=\"1\"", html);
         Assert.Contains("data-context=\"true\"", html);
         Assert.DoesNotContain("work-item-board-column", html);
@@ -617,11 +763,28 @@ public sealed class WorkItemsTests
     private static void AssertSectionExpanded(string html, WorkItemStatus status, bool expanded)
         => AssertSectionExpanded(html, SectionId(null, status), expanded);
 
+    private static void AssertHierarchyGroupExpanded(string html, Guid planId, bool expanded)
+    {
+        var control = Regex.Match(html, $"<button[^>]*aria-controls=\"work-item-tree-content-{planId:N}\"[^>]*>").Value;
+        Assert.NotEmpty(control);
+        Assert.Contains($"aria-expanded=\"{expanded.ToString().ToLowerInvariant()}\"", control);
+    }
+
     private static void AssertSectionExpanded(string html, string sectionId, bool expanded)
     {
         var control = Regex.Match(html, $"<button[^>]*aria-controls=\"{sectionId}\"[^>]*>").Value;
         Assert.NotEmpty(control);
         Assert.Contains($"aria-expanded=\"{expanded.ToString().ToLowerInvariant()}\"", control);
+    }
+
+    private static string TreeRow(string html, Guid itemId)
+    {
+        var marker = html.IndexOf($"id=\"work-item-tree-row-{itemId:N}\"", StringComparison.Ordinal);
+        Assert.True(marker >= 0, $"No tree row found for {itemId:D}.");
+        var start = html.LastIndexOf("<tr", marker, StringComparison.Ordinal);
+        var end = html.IndexOf("</tr>", marker, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end >= start, $"The tree row for {itemId:D} is incomplete.");
+        return html[start..(end + "</tr>".Length)];
     }
 
     private static string SectionId(Guid? planId, WorkItemStatus status) =>
@@ -698,6 +861,9 @@ public sealed class WorkItemsTests
         public WorkItemReadModel? SelectedItem =>
             (WorkItemReadModel?)typeof(WorkItems).GetField(
                 "_selectedWorkItem", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_activator.Page);
+        public Guid? FocusedTreeItemId =>
+            (Guid?)typeof(WorkItems).GetField(
+                "_focusedTreeItemId", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(_activator.Page);
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
 
@@ -873,6 +1039,7 @@ public sealed class WorkItemsTests
             {
                 "loadExpandedState" => storage.Load(),
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
+                "focusTreeRow" => null,
                 "open" or "close" => null,
                 _ => throw new JSException($"Unexpected module call: {identifier}")
             };
