@@ -358,11 +358,13 @@ public sealed class WorkItemsTests
         Assert.Contains(matchingChild.Title, html);
         Assert.Contains(secondMatchingChild.Title, html);
 
+        board.State.SetExpanded(unrelatedRoot.Id, true);
+        Assert.True(board.State.IsExpanded(unrelatedRoot.Id));
         html = await board.InvokeAsync("CollapseAllHierarchy");
 
         Assert.False(board.State.IsExpanded(matchingRoot.Id));
         Assert.False(board.State.IsExpanded(secondMatchingRoot.Id));
-        Assert.False(board.State.IsExpanded(unrelatedRoot.Id));
+        Assert.True(board.State.IsExpanded(unrelatedRoot.Id));
         Assert.Contains(matchingChild.Title, html);
         Assert.Contains(secondMatchingChild.Title, html);
         html = await board.InvokeAsync("ChangeSearchAsync", "");
