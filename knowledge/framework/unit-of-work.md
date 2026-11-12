@@ -49,7 +49,7 @@ Task<Result<T>> ExecuteAsync<T>(
 Register it with `services.AddSqlitePersistence(databasePath)`.
 The provider rejects blank paths and `:memory:`.
 
-On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades supported schemas transactionally through version 7.
+On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades supported schemas transactionally through version 11.
 It rejects version 0 files with existing tables because they lack metadata.
 Version 1 upgrades without changing item, dependency, or audit rows.
 Version 2 upgrades without changing existing items, dependencies, executions, actors, profiles, or audit rows.
@@ -59,11 +59,15 @@ Version 7 changes only audit storage.
 It permits nullable actor IDs and adds nullable attribution JSON.
 The migration preserves historical audit columns, raw payloads, sequence values, and the sequence counter.
 It restores the existing append-only triggers within the initialization transaction.
-Databases already at version 7 open unchanged.
+Version 8 makes execution actor IDs optional and removes their actor foreign key.
+Version 9 makes review executor and reviewer IDs optional and removes their actor foreign keys.
+Version 10 adds the audit aggregate lookup index.
+Version 11 adds submitted-import preview and provenance tables with a provenance document index.
+Plan, execution, review, knowledge revision, audit, and import provenance snapshots now preserve caller attribution.
+Legacy records without caller attribution remain readable.
+Databases already at version 11 open unchanged.
 Unsupported versions fail.
-Plan, execution, review, and knowledge revision snapshots still use their legacy formats.
-Their caller-attribution adaptations and later snapshot migration remain pending.
-The initializer compares normalized table and safety trigger SQL against exact supported definitions before migration and initialization commit.
+The initializer compares normalized table, safety trigger, and required index SQL against supported definitions before initialization commits.
 The known definitions include required columns, keys, uniqueness, foreign keys, and `CHECK` constraints.
 Incomplete supported schemas fail without schema or version changes.
 Named no-op safety triggers also fail.

@@ -321,15 +321,11 @@ internal sealed class SqliteDatabase
             }
             if (!HasTable(command, "knowledge_import_provenance"))
             {
-                command.CommandText = ExpectedTableSql("knowledge_import_provenance", 11)
-                    + "; CREATE INDEX knowledge_import_provenance_document ON knowledge_import_provenance(document_id);";
+                command.CommandText = ExpectedTableSql("knowledge_import_provenance", 11);
                 command.ExecuteNonQuery();
             }
-            else
-            {
-                command.CommandText = "CREATE INDEX IF NOT EXISTS knowledge_import_provenance_document ON knowledge_import_provenance(document_id);";
-                command.ExecuteNonQuery();
-            }
+            command.CommandText = "CREATE INDEX IF NOT EXISTS knowledge_import_provenance_document ON knowledge_import_provenance(document_id);";
+            command.ExecuteNonQuery();
             command.CommandText = "PRAGMA user_version = 11;";
             command.ExecuteNonQuery();
             version = 11;
@@ -415,6 +411,8 @@ internal sealed class SqliteDatabase
             if (version >= 6 || hasPlansSchema)
                 tables.Add("plans");
         }
+        if (version >= 11)
+            tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
         foreach (var table in tables)
         {
             command.Parameters.Clear();
@@ -434,8 +432,6 @@ internal sealed class SqliteDatabase
                 || NormalizeSql(definition) != NormalizeSql(ExpectedTriggerSql(trigger.Name)))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid safety trigger {trigger.Name}.");
         }
-        if (version >= 11)
-            tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
         if (version >= 10)
         {
             command.Parameters.Clear();
@@ -446,6 +442,18 @@ internal sealed class SqliteDatabase
             if (command.ExecuteScalar() is not string definition
                 || NormalizeSql(definition) != NormalizeSql(AuditAggregateIndexSql))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid audit aggregate index.");
+        }
+        if (version >= 11)
+        {
+            command.Parameters.Clear();
+            command.CommandText = """
+                SELECT sql FROM sqlite_master
+                WHERE type = 'index' AND name = 'knowledge_import_provenance_document'
+                    AND tbl_name = 'knowledge_import_provenance'
+                """;
+            if (command.ExecuteScalar() is not string definition
+                || NormalizeSql(definition) != NormalizeSql(KnowledgeImportProvenanceIndexSql))
+                throw new InvalidOperationException($"SQLite schema version {version} has an invalid knowledge import provenance index.");
         }
         command.Parameters.Clear();
     }
@@ -739,6 +747,11 @@ internal sealed class SqliteDatabase
     private const string AuditAggregateIndexSql = """
         CREATE INDEX audit_entries_aggregate_sequence
         ON audit_entries(aggregate_type, aggregate_id, sequence)
+        """;
+
+    private const string KnowledgeImportProvenanceIndexSql = """
+        CREATE INDEX knowledge_import_provenance_document
+        ON knowledge_import_provenance(document_id)
         """;
 
     private const string PlanSchemaSql = """
