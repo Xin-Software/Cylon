@@ -59,9 +59,10 @@ Check these cases against the current source contract:
 | Create a plan and change its checklist | Creation uses attribution; existing-plan writes use `ETag` and body `expectedRevision`. |
 | Record plan agreement after the user's decision | The API records a caller claim and does not verify human identity. |
 | Create and prepare work | Creation uses attribution; existing-item writes use the current quoted `ETag`. |
-| Start an agent execution | The request supplies nonblank provider and model values chosen for that run. |
+| Start an agent execution | The request supplies runtime values or literal `unknown` for each unavailable field. |
 | Complete and review an execution | Separate caller claims preserve start, completion, and review attribution. |
 | Read execution state after each transition | Start moves to `InProgress`; completion moves to `AwaitingReview`; valid review determines the next status. |
+| Record unavailable execution metadata | Isolated API tests verify `unknown`/`unknown` and both known/unknown field combinations. |
 | Search knowledge or query relationships | The POST request includes `Origin` and JSON but no attribution. |
 | Import or mutate a knowledge concept | Audited writes use attribution; updates and moves use the current revision `ETag`. |
 | Attempt a retired actor route | The API returns `410 actor_api_retired`; legacy actor reads remain available. |
@@ -73,6 +74,16 @@ Neither value authenticates a person or grants different permissions.
 The user's decision is a workflow precondition, not verified-human authorization.
 Do not hard-code provider or model metadata.
 Use `Auto` only when the user explicitly approved that supplied value.
+Send `unknown` separately for each unavailable provider or model value.
+
+Run the focused metadata contract test with this command:
+
+```sh
+dotnet test tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj --filter FullyQualifiedName~WorkItemLifecycleApiTests.AgentExecutionStart_PersistsUnknownAndMixedMetadata
+```
+
+The test uses `ApiFactory` and its isolated SQLite database.
+Do not send mutating examples to the shared API.
 
 ## Copy to another repository
 

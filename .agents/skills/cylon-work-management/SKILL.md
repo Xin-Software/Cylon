@@ -21,6 +21,21 @@ Check the current OpenAPI contract before requests.
 8. Use execution and review routes for execution workflow.
 9. Report the stored status separately from verification evidence.
 
+## Assigned handoffs and execution ownership
+
+An assigned handoff names the agreed plan ID and revision.
+It lists each work-item ID, criterion ID and description, and dependency ID.
+It names the execution owner, current execution ID, independent reviewer, and expected final stored status.
+Read the plan and confirm its status is agreed at the supplied revision.
+Read the work item and execution history before implementation.
+Confirm the item status is `inProgress` and `currentExecutionId` matches the handoff.
+Confirm history contains the same open execution and accurate provider and model values.
+Do not begin implementation until these stored checks pass.
+Resume only when the handoff still assigns the current execution to you.
+Stop and report any owner, item, or execution mismatch.
+Do not start another execution to replace an existing current execution.
+The handoff names an owner, but API attribution does not prove process identity.
+
 ## Current work, execution, and review routes
 
 Every listed write requires root `attribution`, matching `Origin`, and JSON.
@@ -117,9 +132,11 @@ Read created children before using their stored identities.
 Execution starts require a ready or rejected item without a pending execution or review.
 Dependencies must be complete before an execution starts.
 Agent starts require nonblank `provider` and `model` strings.
-Use the actual provider and model selected for this run.
-Do not invent or hard-code model metadata.
-Use `Auto` only when the user explicitly approved that supplied value.
+Use the actual provider and model values selected for this run.
+Send the literal `unknown` for each unavailable value.
+Keep a known value when the other value is unknown.
+Do not infer values from profile defaults or `Auto`.
+Use `Auto` only when the user explicitly approved that value.
 Human starts may omit provider and model or send them as `null`.
 
 Start an agent execution with the current item `ETag`:
@@ -135,7 +152,8 @@ curl -i --silent --show-error -X POST \
 Replace both metadata placeholders with the actual supplied values.
 Do not submit placeholder text as execution metadata.
 Starting an execution moves the item to `InProgress`.
-Read the item and execution history before the next write.
+Read the item and execution history before implementation begins.
+Confirm the stored status is `InProgress` and the current execution ID matches.
 
 Complete the current execution using the newest item `ETag`:
 
@@ -149,7 +167,9 @@ curl -i --silent --show-error -X POST \
 
 Completion attribution is separate from start attribution.
 Every completion outcome moves the item to `AwaitingReview`.
-Read the item and execution history before review.
+Read the item and execution history after completion.
+Confirm the item is `AwaitingReview` and history stores the outcome, summary, and completion attribution.
+The execution owner completes the attempt but does not replace the required independent review.
 
 Review a successful execution with exactly one result per current criterion:
 
@@ -163,17 +183,27 @@ curl -i --silent --show-error -X POST \
 
 Replace the criterion placeholder with a real criterion ID.
 Include every criterion exactly once.
-The review can set `Done` only when every result passes and child requirements pass.
-Failed or incomplete criteria can set `Rejected`.
-Read the item and review history after each review.
+An omitted, duplicate, or extra criterion result fails validation without recording a review.
+Any failed result records `Rejected`.
+The review records `Done` only when every result passes and all child branches meet completion rules.
+Assign a reviewer who did not implement the work to compare the diff with the plan revision and every criterion.
+Caller kind, label, and matching values do not prove independent review.
+Read the item, execution history, and review history after each review.
+Report `Done` only after those reads confirm the valid review and stored item status.
+An item rejected after a failed criterion review can start another execution.
 
 Use `/review/failure` for failed or abandoned executions.
 Supply `recoveryDecision`, `cause`, and `recommendation`.
 `unresolved` and `cancel` decisions also require `recoveryReason`.
 Use `/review/decompose` for an atomic failure review and recovery-child creation.
 That request also requires `cause`, `recommendation`, `recoveryReason`, `resolutionIsClear`, and complete child specifications.
+`retry` moves the item to `Ready`.
+`unresolved` moves the item to `Blocked`.
+`cancel` moves the item to `Cancelled`.
+Decomposition moves the parent to `Ready` and adds the new children as prerequisites.
+Check the item and review history after recovery.
+Start recovery work only after its assigned execution is stored and verified.
 Review attribution is separate from start and completion attribution.
-Caller kind, label, and matching values do not prove independent review.
 
 There is no direct done-status route.
 Only a valid review can set `Done`.

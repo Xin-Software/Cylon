@@ -42,6 +42,22 @@ Use the running OpenAPI contract and shared [HTTP protocol](./references/http.md
 The protocol lists current plan, work, execution, review, knowledge, and actor routes.
 It distinguishes audited writes from query-only POST requests.
 
+## Delegated implementation handoffs
+
+An assigned handoff names the agreed plan ID and revision.
+It lists each work-item ID, criterion ID and description, and dependency ID.
+It names the execution owner, current execution ID, independent reviewer, and expected final stored status.
+Read the plan, item, and execution history before implementation.
+Confirm the plan remains agreed at the supplied revision.
+Confirm the item is `inProgress` and `currentExecutionId` matches the handoff.
+Confirm execution history contains the same open execution and accurate provider and model values.
+Do not begin implementation until these stored checks pass.
+Resume only when the handoff still assigns the current execution to you.
+Stop and report any owner, item, or execution mismatch.
+Do not start another execution to replace an existing current execution.
+Caller attribution and labels do not prove process identity or review independence.
+Use [cylon-work-management](../cylon-work-management/SKILL.md) for execution, completion, review, and recovery.
+
 ## Caller and approval limits
 
 Audited writes require root caller attribution.

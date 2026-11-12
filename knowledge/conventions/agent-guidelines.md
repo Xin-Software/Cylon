@@ -49,16 +49,15 @@ The [local testing guide](../../docs/agent-skills.md) explains adoption and isol
 
 ## Delegated work-item lifecycle
 
-Handoffs include the agreed plan ID and revision, work-item IDs, criteria, and dependencies.
-Continuing work also includes its execution owner and current execution ID.
-Name the independent reviewer and the expected final stored state.
+Handoffs include the agreed plan ID and revision, work-item IDs, criteria, and dependency IDs.
+They name the execution owner, current execution ID, independent reviewer, and expected final stored state.
 Use [cylon-work-management](../../.agents/skills/cylon-work-management/SKILL.md) for execution and review.
 Preserve each known runtime provider or model value.
 Send the literal `unknown` separately for each unavailable field.
 Never infer concrete metadata from profile defaults or `Auto`.
 Unknown metadata does not block tracking or implementation.
-Start execution and verify stored `inProgress` and matching `currentExecutionId` before assigned implementation begins.
-Verify the existing execution owner and ID before resuming continuing work.
+Verify the agreed plan revision, stored `inProgress` status, and matching `currentExecutionId` before implementation.
+Verify the assigned owner and current execution ID before resuming existing work.
 Apply the same execution and metadata requirements before implementing recovery work.
 Every completion moves the item to `awaitingReview`, not `done`.
 Record a review before reporting the item complete.
@@ -69,5 +68,6 @@ Read the item, execution history, and review history to confirm stored state.
 Prose does not replace a required state change.
 Mutation requests require caller attribution with kind `agent` or `human`.
 These unverified claims do not identify separate processes or authenticate callers.
+Caller labels do not prove execution ownership or independent review.
 
 [^agents]: AGENTS.md

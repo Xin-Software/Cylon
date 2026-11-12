@@ -157,6 +157,33 @@ public sealed class WorkItemLifecycleApiTests
         Assert.Equal("caller", execution.GetProperty("completionAttribution").GetProperty("source").GetString());
     }
 
+    [Theory]
+    [InlineData("unknown", "unknown")]
+    [InlineData("test-provider", "unknown")]
+    [InlineData("unknown", "test-model")]
+    public async Task AgentExecutionStart_PersistsUnknownAndMixedMetadata(string provider, string model)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var body = JsonSerializer.Serialize(new
+        {
+            provider,
+            model,
+            attribution = new { kind = "agent", label = "worker" }
+        });
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", body, "\"2\"");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await AssertStatusAsync(client, itemId, "inProgress");
+        var execution = await ReadSingleExecutionAsync(client, itemId);
+        Assert.Equal(provider, execution.GetProperty("provider").GetString());
+        Assert.Equal(model, execution.GetProperty("model").GetString());
+    }
+
     [Fact]
     public async Task CallerReview_CanReviewPendingLegacyExecutionWithoutActorProvisioning()
     {
