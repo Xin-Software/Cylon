@@ -253,6 +253,44 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_SearchExpandedBranchUsesEffectiveStateForIconAndClickToggle()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Collapsed root");
+        var parent = Item(WorkItemStatus.Ready, title: "Collapsed parent", parentId: root.Id);
+        var match = Item(WorkItemStatus.Ready, title: "Nested ID match", parentId: parent.Id) with
+        {
+            Id = Guid.Parse("fedcba98-7654-4321-8765-43210fedcba9"),
+            Description = "No identifier appears in this description."
+        };
+        var shortId = match.Id.ToString("N")[..8];
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, parent, match])));
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ChangeSearchAsync", shortId);
+
+        var expander = TreeExpander(html, root.Id);
+        Assert.Contains("aria-expanded=\"true\"", expander);
+        Assert.Contains("aria-label=\"Collapse Collapsed root\"", expander);
+        Assert.Contains("⌄", expander);
+
+        html = await board.InvokeAsync("ToggleTreeItem", root.Id, true);
+
+        expander = TreeExpander(html, root.Id);
+        Assert.Contains("aria-expanded=\"false\"", expander);
+        Assert.Contains("aria-label=\"Expand Collapsed root\"", expander);
+        Assert.Contains("›", expander);
+        Assert.DoesNotContain(parent.Title, html);
+        Assert.False(board.State.IsExpanded(root.Id));
+
+        html = await board.InvokeAsync("ToggleTreeItem", root.Id, false);
+
+        expander = TreeExpander(html, root.Id);
+        Assert.Contains("aria-expanded=\"true\"", expander);
+        Assert.Contains("⌄", expander);
+        Assert.Contains(match.Title, html);
+    }
+
+    [Fact]
     public async Task Hierarchy_ExpandAllAndCollapseAllApplyOnlyToFilteredScope()
     {
         var unrelatedRoot = Item(WorkItemStatus.Ready, title: "Unrelated root");
@@ -926,6 +964,14 @@ public sealed class WorkItemsTests
         var end = html.IndexOf("</tr>", marker, StringComparison.Ordinal);
         Assert.True(start >= 0 && end >= start, $"The tree row for {itemId:D} is incomplete.");
         return html[start..(end + "</tr>".Length)];
+    }
+
+    private static string TreeExpander(string html, Guid itemId)
+    {
+        var row = TreeRow(html, itemId);
+        var match = Regex.Match(row, "<button[^>]*class=\"work-item-tree-expander\"[^>]*>.*?</button>", RegexOptions.Singleline);
+        Assert.True(match.Success, $"No tree expander found for {itemId:D}.");
+        return System.Net.WebUtility.HtmlDecode(match.Value);
     }
 
     private static string SectionId(Guid? planId, WorkItemStatus status) =>

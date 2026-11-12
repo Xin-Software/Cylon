@@ -128,6 +128,7 @@ Search and plan filters apply to loaded items in every view.
 Work-item search matches title, description, and the displayed eight-character ID prefix.
 Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
 During search, hierarchy rows expand their matching paths without changing saved per-node expansion choices.
+The chevron, keyboard, and click toggles use the effective row state; collapsing a search-forced row lasts until the search changes.
 The typed client requests every API page for work items and plans before rendering.
 When the API omits an unfiltered count, filtered requests load the unfiltered count separately.
 Only the latest status or kind filter request can update results, errors, or loading state.

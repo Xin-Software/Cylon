@@ -16,6 +16,7 @@ The Hierarchy view groups compact treegrids by plan.
 Rows show indentation, short IDs, kind, status, direct-child counts, and updated times.
 Search matches titles, descriptions, and displayed short IDs.
 Search expands matching branches without changing saved expansion choices.
+You can collapse a search-expanded branch until the search text changes.
 Use Expand all and Collapse all to change expandable rows in the current filtered scope.
 Expand all asks for confirmation when that scope exceeds 200 rows.
 Use Arrow Up and Arrow Down to move between visible rows.

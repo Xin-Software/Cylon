@@ -277,7 +277,7 @@
                                                                         tabindex="-1"
                                                                         @onclick="@(() => ToggleTreeItem(item.Id, row.IsExpanded))"
                                                                         @onclick:stopPropagation="true">
-                                                                    <span aria-hidden="true">@(ViewState.IsExpanded(item.Id) ? "⌄" : "›")</span>
+                                                                    <span aria-hidden="true">@(row.IsExpanded ? "⌄" : "›")</span>
                                                                 </button>
                                                             }
                                                             else
@@ -418,6 +418,7 @@
     private bool _createDialogShown;
     private bool _creating;
     private Guid? _focusedTreeItemId;
+    private readonly HashSet<Guid> _searchCollapsedIds = [];
     private string _newTitle = "";
     private string _newDescription = "";
     private WorkItemKind _newKind = WorkItemKind.Implementation;
@@ -565,6 +566,7 @@
     private Task ChangeSearchAsync(string searchText)
     {
         ViewState.SetSearchText(searchText);
+        _searchCollapsedIds.Clear();
         UpdateUrl();
         return Task.CompletedTask;
     }
@@ -633,6 +635,7 @@
                 ViewState.SetFilters(null, null);
                 ViewState.SetPlanFilter(null);
                 ViewState.SetSearchText("");
+                _searchCollapsedIds.Clear();
                 ApplyViewContext();
                 UpdateUrl();
                 await LoadAsync();
@@ -828,7 +831,8 @@
                             ? children.Count
                             : 0;
                         var isRowExpanded = ViewState.IsExpanded(entry.Item.Id) ||
-                                            searchExpandedIds.Contains(entry.Item.Id);
+                                            (searchExpandedIds.Contains(entry.Item.Id) &&
+                                             !_searchCollapsedIds.Contains(entry.Item.Id));
                         rows.Add(new HierarchyRow(
                             entry,
                             siblings.Length,
@@ -912,8 +916,7 @@
                 await FocusTreeItemAsync(rows[^1].Entry.Item.Id);
                 break;
             case "ArrowRight" when row.HasChildren && !row.IsExpanded:
-                ViewState.SetExpanded(itemId, true);
-                _focusedTreeItemId = itemId;
+                ToggleTreeItem(itemId, false);
                 break;
             case "ArrowRight" when row.HasChildren:
             {
@@ -922,9 +925,8 @@
                     await FocusTreeItemAsync(child.Entry.Item.Id);
                 break;
             }
-            case "ArrowLeft" when row.HasChildren && ViewState.IsExpanded(itemId):
-                ViewState.SetExpanded(itemId, false);
-                _focusedTreeItemId = itemId;
+            case "ArrowLeft" when row.HasChildren && row.IsExpanded:
+                ToggleTreeItem(itemId, true);
                 break;
             case "ArrowLeft" when row.Entry.Item.ParentId is { } parentId &&
                                   rows.Any(candidate => candidate.Entry.Item.Id == parentId):
@@ -947,6 +949,11 @@
 
     private void ToggleTreeItem(Guid itemId, bool isExpanded)
     {
+        // Search-forced expansion is temporary, so collapsing it must not change saved state.
+        if (isExpanded)
+            _searchCollapsedIds.Add(itemId);
+        else
+            _searchCollapsedIds.Remove(itemId);
         ViewState.SetExpanded(itemId, !isExpanded);
         _focusedTreeItemId = itemId;
     }
