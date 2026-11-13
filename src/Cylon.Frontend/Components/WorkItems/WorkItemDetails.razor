@@ -66,31 +66,34 @@
             </MudStack>
         }
     </section>
-    <section>
-        <MudText Typo="Typo.h6" HtmlTag="h3">CHILDREN</MudText>
-        @if (!RelatedItemsLoaded)
-        {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
-        }
-        else if (Children.Count == 0)
-        {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
-        }
-        else
-        {
-            <MudStack Spacing="1">
-                @foreach (var child in Children)
-                {
-                    <MudButton @key="child.Id"
-                               Variant="Variant.Text"
-                               Size="Size.Small"
-                               OnClick="@(() => NavigateAsync(child))">
-                        @child.Title · @child.Status
-                    </MudButton>
-                }
-            </MudStack>
-        }
-    </section>
+    @if (ShowChildren)
+    {
+        <section>
+            <MudText Typo="Typo.h6" HtmlTag="h3">CHILDREN</MudText>
+            @if (!RelatedItemsLoaded)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
+            }
+            else if (Children.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+            }
+            else
+            {
+                <MudStack Spacing="1">
+                    @foreach (var child in Children)
+                    {
+                        <MudButton @key="child.Id"
+                                   Variant="Variant.Text"
+                                   Size="Size.Small"
+                                   OnClick="@(() => NavigateAsync(child))">
+                            @child.Title · @child.Status
+                        </MudButton>
+                    }
+                </MudStack>
+            }
+        </section>
+    }
     <section>
         <MudText Typo="Typo.h6" HtmlTag="h3">REQUIRED BY</MudText>
         @if (!RelatedItemsLoaded)
@@ -161,6 +164,9 @@
 
     [Parameter]
     public bool ShowTitle { get; set; } = true;
+
+    [Parameter]
+    public bool ShowChildren { get; set; } = true;
 
     private WorkItemReadModel? Parent =>
         Item.ParentId is { } parentId

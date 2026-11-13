@@ -1155,6 +1155,89 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task DetailsPanel_ShowsSupportedFieldsAcrossDetailsChildrenAndActivityTabs()
+    {
+        var planId = Guid.NewGuid();
+        var parent = Item(WorkItemStatus.Ready, planId, "Parent item");
+        var dependency = Item(WorkItemStatus.Done, planId, "Dependency item");
+        var selected = Item(WorkItemStatus.Ready, planId, "Selected item", parent.Id) with
+        {
+            Description = "Supported item description",
+            Dependencies = [dependency.Id],
+            Version = 7,
+            AttemptCount = 2,
+            VerificationCriteria =
+            [
+                new(Guid.NewGuid(), "Verify the selected item", VerificationMethod.Automated, "Run the focused test.")
+            ]
+        };
+        var authoritativeItem = selected with
+        {
+            Title = "Current detail title",
+            Description = "Current detail description",
+            Version = 8
+        };
+        var dependent = Item(WorkItemStatus.Backlog, planId, "Dependent item") with
+        {
+            Dependencies = [selected.Id]
+        };
+        var completedChild = Item(WorkItemStatus.Done, planId, "Completed child", selected.Id);
+        var cancelledChild = Item(WorkItemStatus.Cancelled, planId, "Cancelled child", selected.Id);
+        var grandchild = Item(WorkItemStatus.Ready, planId, "Grandchild", completedChild.Id);
+        var items = new[]
+        {
+            parent, dependency, selected, dependent, completedChild, cancelledChild, grandchild
+        };
+        await using var board = new Board(
+            request => Task.FromResult(request.RequestUri!.AbsolutePath == $"/api/work-items/{selected.Id:D}"
+                ? WorkItemResponse(authoritativeItem)
+                : DetailsResponse(request, items)),
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Supported plan")])));
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("ToggleDetails", selected);
+
+        Assert.Contains("role=\"tablist\"", html);
+        Assert.Contains("aria-selected=\"true\"", TabButton(html, "work-item-tab-details"));
+        Assert.Contains(">Details</button>", html);
+        Assert.Contains(">Children</button>", html);
+        Assert.Contains(">Activity</button>", html);
+        foreach (var value in new[]
+        {
+            selected.Id.ToString(), "Current detail title", "Current detail description", "Implementation", "Ready",
+            "Supported plan", "Parent item", "Dependency item", "Dependent item", "Verify the selected item",
+            "Run the focused test.", "Version", "8", "Attempts", "2"
+        })
+            Assert.Contains(value, html);
+        Assert.Contains("role=\"tabpanel\"", html);
+
+        html = await board.SelectPanelTabAsync("children");
+
+        Assert.Contains("aria-selected=\"false\"", TabButton(html, "work-item-tab-details"));
+        Assert.Contains("aria-selected=\"true\"", TabButton(html, "work-item-tab-children"));
+        Assert.Contains("aria-label=\"Children\"", html);
+        Assert.Contains("Completed child", html);
+        Assert.Contains("Cancelled child", html);
+        Assert.Contains("Direct children: 1 of 1 done", html);
+        Assert.Contains("All descendants: 1 of 2 done", html);
+
+        html = await board.SelectPanelTabAsync("activity");
+
+        Assert.Contains("aria-selected=\"false\"", TabButton(html, "work-item-tab-children"));
+        Assert.Contains("aria-selected=\"true\"", TabButton(html, "work-item-tab-activity"));
+        Assert.Contains("aria-label=\"Activity\"", html);
+        Assert.Contains("LIFECYCLE", html);
+        Assert.Contains("EXECUTION HISTORY", html);
+        Assert.Contains("REVIEW HISTORY", html);
+
+        html = await board.SetLifecycleFieldAsync("_reason", "Retained lifecycle draft");
+        html = await board.SelectPanelTabAsync("children");
+        html = await board.SelectPanelTabAsync("activity");
+
+        Assert.Contains("Retained lifecycle draft", html);
+    }
+
+    [Fact]
     public async Task DetailsPanel_NavigatesThroughAncestorsChildrenAndDependenciesWithoutClosing()
     {
         var ancestor = Item(WorkItemStatus.Ready, title: "Ancestor");
@@ -1384,6 +1467,15 @@ public sealed class WorkItemsTests
     private static string SectionId(Guid? planId, WorkItemStatus status) =>
         $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
 
+    private static string TabButton(string html, string tabId)
+    {
+        var match = Regex.Match(html,
+            $"<button(?=[^>]*role=\"tab\")(?=[^>]*id=\"{Regex.Escape(tabId)}\")[^>]*>.*?</button>",
+            RegexOptions.Singleline);
+        Assert.True(match.Success, $"The tab button '{tabId}' was not rendered.");
+        return match.Value;
+    }
+
     private static WorkItemReadModel Item(
         WorkItemStatus status,
         Guid? planId = null,
@@ -1575,6 +1667,30 @@ public sealed class WorkItemsTests
                 var result = panel.GetType().GetMethod("NavigateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(panel, [itemId]);
                 await (Task)result!;
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
+        public Task<string> SelectPanelTabAsync(string tab) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var panel = _activator.Panel!;
+                var result = panel.GetType().GetMethod("SelectTabAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(panel, [tab]);
+                await (Task)result!;
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(panel, null);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
+        public Task<string> SetLifecycleFieldAsync(string name, object? value) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var lifecycle = _activator.Lifecycle!;
+                lifecycle.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lifecycle, value);
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(lifecycle, null);
                 await _root.QuiescenceTask;
                 return _root.ToHtmlString();
             });

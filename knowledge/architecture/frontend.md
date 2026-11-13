@@ -164,6 +164,11 @@ Selecting an item opens its complete details in a non-modal complementary panel.
 Screens 768 pixels wide or larger dock the panel beside the current view.
 Narrower screens display the panel as a full-screen modal dialog.
 The current view remains mounted, and selection-only URL changes do not reload it.
+The panel provides Details, Children, and Activity tabs.
+Details shows the description, supported record values, dependencies, and verification criteria.
+Children shows direct children and progress for direct children and all descendants.
+Progress excludes Cancelled items from its totals and does not change item status.
+Activity keeps lifecycle controls and execution and review history together.
 `WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.
 The panel provides navigation to available ancestors, parents, direct children, and dependencies.
 Selecting a related item updates the panel and preserves other URL context.

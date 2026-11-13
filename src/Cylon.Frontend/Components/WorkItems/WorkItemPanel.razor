@@ -1,4 +1,5 @@
 @using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.WorkItems
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JS
@@ -13,10 +14,10 @@
     <header class="work-item-panel-header">
         <div>
             <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">
-                @Item.Title
+                @DisplayItem.Title
             </MudText>
-            <MudText Typo="Typo.overline" Class="technical-value">@Item.Id.ToString("N")[..8]</MudText>
-            <MudText Typo="Typo.body2">@Item.Kind · @Item.Status · @PlanTitle</MudText>
+            <MudText Typo="Typo.overline" Class="technical-value">@DisplayItem.Id.ToString("N")[..8]</MudText>
+            <MudText Typo="Typo.body2">@DisplayItem.Kind · @DisplayItem.Status · @PlanTitle</MudText>
         </div>
         <MudIconButton Icon="@Icons.Material.Outlined.Close"
                        aria-label="Close work item details"
@@ -40,17 +41,123 @@
         </nav>
     }
 
-    <WorkItemLifecycle @key="Item.Id"
-                       Item="Item"
-                       ShowItemTitle="false"
-                       RelatedItems="Items"
-                       RelatedItemsLoaded="ItemsLoaded"
-                       PlanTitle="@PlanTitle"
-                       OnNavigate="NavigateRelatedAsync"
-                       OnChanged="OnChanged" />
+    <div class="work-item-panel-tabs" role="tablist" aria-label="Work item details">
+        @foreach (var tab in Tabs)
+        {
+            <button @key="tab.Id"
+                    id="@TabId(tab.Id)"
+                    type="button"
+                    role="tab"
+                    aria-selected="@(_activeTab == tab.Id ? "true" : "false")"
+                    aria-controls="@TabPanelId(tab.Id)"
+                    tabindex="0"
+                    class="work-item-panel-tab"
+                    @onclick="@(() => SelectTabAsync(tab.Id))">
+                @tab.Title
+            </button>
+        }
+    </div>
+
+    <section id="@TabPanelId("details")"
+             role="tabpanel"
+             aria-label="Details"
+             aria-labelledby="@TabId("details")"
+             tabindex="0"
+             hidden="@(_activeTab != "details")">
+        <WorkItemDetails Item="DisplayItem"
+                         ShowTitle="false"
+                         ShowChildren="false"
+                         RelatedItems="Items"
+                         RelatedItemsLoaded="ItemsLoaded"
+                         PlanTitle="@PlanTitle"
+                         OnNavigate="NavigateRelatedAsync" />
+    </section>
+
+    <section id="@TabPanelId("children")"
+             role="tabpanel"
+             aria-label="Children"
+             aria-labelledby="@TabId("children")"
+             tabindex="0"
+             hidden="@(_activeTab != "children")">
+        <MudStack Spacing="3">
+            @if (!ItemsLoaded)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
+            }
+            else
+            {
+                var progress = Progress;
+                <section aria-label="Child progress">
+                    <MudText Typo="Typo.h6" HtmlTag="h3">PROGRESS</MudText>
+                    <MudText Typo="Typo.body2">
+                        Direct children: @progress.DirectChildren.CompletedCount of @progress.DirectChildren.TotalCount done
+                    </MudText>
+                    <progress class="work-item-panel-progress"
+                              max="100"
+                              value="@progress.DirectChildren.CompletionPercentage"
+                              aria-label="Direct child progress"></progress>
+                    <MudText Typo="Typo.body2">
+                        All descendants: @progress.Descendants.CompletedCount of @progress.Descendants.TotalCount done
+                    </MudText>
+                    <progress class="work-item-panel-progress"
+                              max="100"
+                              value="@progress.Descendants.CompletionPercentage"
+                              aria-label="All descendant progress"></progress>
+                </section>
+                <section aria-label="Direct children">
+                    <MudText Typo="Typo.h6" HtmlTag="h3">DIRECT CHILDREN</MudText>
+                    @if (DirectChildren.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                    }
+                    else
+                    {
+                        <MudStack Spacing="1">
+                            @foreach (var child in DirectChildren)
+                            {
+                                <button @key="child.Id"
+                                        type="button"
+                                        class="work-item-panel-navigation"
+                                        @onclick="@(() => NavigateRelatedAsync(child))">
+                                    @child.Title · @child.Status
+                                </button>
+                            }
+                        </MudStack>
+                    }
+                </section>
+            }
+        </MudStack>
+    </section>
+
+    <section id="@TabPanelId("activity")"
+             role="tabpanel"
+             aria-label="Activity"
+             aria-labelledby="@TabId("activity")"
+             tabindex="0"
+             hidden="@(_activeTab != "activity")">
+        <WorkItemLifecycle @key="Item.Id"
+                           Item="Item"
+                           ShowItemTitle="false"
+                           ShowDetails="false"
+                           RelatedItems="Items"
+                           RelatedItemsLoaded="ItemsLoaded"
+                           PlanTitle="@PlanTitle"
+                           OnNavigate="NavigateRelatedAsync"
+                           OnItemRefreshed="UpdateDisplayItem"
+                           OnChanged="OnChanged" />
+    </section>
 </aside>
 
 @code {
+    private static readonly (string Id, string Title)[] Tabs =
+    [
+        ("details", "Details"),
+        ("children", "Children"),
+        ("activity", "Activity")
+    ];
+
+    private string _activeTab = "details";
+
     [Parameter, EditorRequired]
     public WorkItemReadModel Item { get; set; } = default!;
 
@@ -76,6 +183,14 @@
     private IJSObjectReference? _module;
     private Guid? _lastItemId;
     private bool _focusPanel;
+    private WorkItemReadModel? _refreshedItem;
+    private WorkItemReadModel DisplayItem => _refreshedItem?.Id == Item.Id ? _refreshedItem : Item;
+    private IReadOnlyList<WorkItemReadModel> DirectChildren =>
+        Items.Where(item => item.ParentId == Item.Id).ToArray();
+    private WorkItemProgressSummary Progress => WorkItemTree.Build(Items).SummarizeProgress(Item.Id);
+
+    private static string TabId(string id) => $"work-item-tab-{id}";
+    private static string TabPanelId(string id) => $"work-item-tabpanel-{id}";
 
     private IReadOnlyList<WorkItemReadModel> Ancestors
     {
@@ -101,6 +216,7 @@
             return;
 
         _lastItemId = Item.Id;
+        _refreshedItem = Item;
         _focusPanel = true;
     }
 
@@ -135,6 +251,19 @@
     }
 
     private Task NavigateRelatedAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
+
+    private Task SelectTabAsync(string tab)
+    {
+        if (Tabs.Any(candidate => candidate.Id == tab))
+            _activeTab = tab;
+        return Task.CompletedTask;
+    }
+
+    private Task UpdateDisplayItem(WorkItemReadModel item)
+    {
+        _refreshedItem = item;
+        return Task.CompletedTask;
+    }
 
     public async ValueTask DisposeAsync()
     {

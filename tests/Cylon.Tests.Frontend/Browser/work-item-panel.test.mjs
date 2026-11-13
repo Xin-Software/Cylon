@@ -4,6 +4,8 @@ import { test } from "node:test";
 
 const source = await readFile(new URL(
     "../../../src/Cylon.Frontend/wwwroot/js/workItemPanel.js", import.meta.url), "utf8");
+const styles = await readFile(new URL(
+    "../../../src/Cylon.Frontend/wwwroot/css/app.css", import.meta.url), "utf8");
 
 function fixture() {
     const media = new EventTarget();
@@ -98,4 +100,13 @@ test("closing removes isolation and listeners without clearing pre-existing iner
     assert.equal(tab(panel).defaultPrevented, false);
     media.dispatchEvent(new Event("change"));
     assert.equal(content.inert, false);
+});
+
+test("the panel uses a full-screen overlay below 768 pixels", () => {
+    const mobileStyles = styles.match(/@media \(max-width: 767px\) \{([\s\S]*)/)?.[1];
+    assert.ok(mobileStyles, "The mobile breakpoint must start below 768 pixels.");
+    assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*position:\s*fixed/);
+    assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*inset:\s*0/);
+    assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*width:\s*100vw/);
+    assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*height:\s*100dvh/);
 });
