@@ -37,6 +37,13 @@ The panel shows supported record fields and links to available parents, ancestor
 Use the Details tab for descriptions, record values, dependencies, and verification criteria.
 Use the Children tab for direct children and progress across direct children and all descendants.
 Progress totals exclude Cancelled items and do not change item status.
+Use Add child to create one Backlog child for an eligible parent.
+The child inherits the parent's plan and uses the current parent ETag.
+Terminal parents and parents with an active execution or pending review cannot accept children.
+Stale versions lock child creation until you reload current parent and child data.
+Domain rejections show the API status, code, detail, and trace ID.
+Conflicts, transport failures, server errors, and failed refreshes lock child creation until you reload.
+After an uncertain outcome, inspect the child list before another attempt.
 Use the Activity tab for lifecycle controls and execution and review history.
 Only the selected tab appears in the keyboard tab order.
 Use Left and Right arrows to select and focus adjacent tabs.

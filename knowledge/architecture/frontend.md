@@ -64,6 +64,9 @@ sources:
   - id: work-item-panel
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemPanel.razor
     title: Docked work item detail panel
+  - id: work-item-child-create
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemChildCreation.razor
+    title: Child creation form and mutation safeguards
   - id: work-item-details
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemDetails.razor
     title: Complete existing work item details
@@ -182,6 +185,14 @@ It traps mobile Tab navigation and makes background sibling branches inert.
 Resizing to desktop or releasing the panel restores prior inert states and removes mobile isolation.
 The panel shows plan names from the plan list or the plan ID when no name is available.
 The panel reloads authoritative item details, a quoted ETag, and execution and review histories.
+The Children tab creates one child through `POST /api/work-items/{id}/decomposition`.
+Each child uses its parent's current quoted ETag and human caller attribution.
+The API creates children in Backlog and inherits the parent's plan.
+Terminal parents and parents with an active execution or pending review disable child creation with an explanation.
+A stale version locks creation until explicit reload fetches authoritative parent and related-item state.
+Domain rejections show the API status, code, detail, and trace ID.
+Conflicts, transport failures, server errors, and failed post-write refreshes lock the form until explicit reload.
+Ambiguous outcomes retain the draft and require users to inspect refreshed children before retrying.
 It exposes readiness, execution start and completion, review, recovery, cancellation, and unblocking.
 Blocking requires a failed or abandoned execution followed by an Unresolved failure review.
 The UI labels this decision "Unresolved: block after this execution".
@@ -200,10 +211,10 @@ Execution and review history displays separate caller claims for starts, complet
 It marks provider/model metadata as unverified and keeps historical actor IDs as legacy claims.
 Unknown legacy roles stay unknown, and null self-review states do not imply identity or independence.
 Historical self-review values remain unverified legacy claims.
-Mutations disable controls until the item and both histories refresh.
+Lifecycle mutations disable controls until the item and both histories refresh.
 Only a successful refresh permits a success notice.
-HTTP 409 and 412 lock mutations until an explicit reload succeeds.
-Transport failures, timeouts, server errors, and failed refreshes also require an explicit reload.
+Lifecycle HTTP 409 and 412 responses lock controls until an explicit reload succeeds.
+Lifecycle transport failures, timeouts, server errors, and failed refreshes also require an explicit reload.
 Rejected actions retain drafts and report the status, problem code, and trace ID.
 Operators must reconcile retained drafts against current state before retrying.
 Successful mutations refresh the board without optimistic status changes.

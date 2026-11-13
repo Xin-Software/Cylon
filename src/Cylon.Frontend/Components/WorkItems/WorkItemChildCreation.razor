@@ -1,0 +1,196 @@
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.Api
+@using System.Net
+@inject CylonApiClient Api
+
+<section class="work-item-child-create" aria-label="Add child work item">
+    <MudText Typo="Typo.h6" HtmlTag="h3">ADD CHILD</MudText>
+    @if (DisabledReason is { } reason)
+    {
+        <p class="work-item-child-create-message" role="note">@reason</p>
+    }
+    @if (_notice is not null)
+    {
+        <p class="work-item-child-create-message" role="status">@_notice</p>
+    }
+    @if (_error is not null)
+    {
+        <p class="work-item-child-create-message" role="alert">@_error</p>
+    }
+    @if (_refreshRequired)
+    {
+        <button type="button" class="work-item-child-create-reload" disabled="@_busy" @onclick="ReloadAsync">
+            Reload current state
+        </button>
+    }
+    <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+        <fieldset disabled="@FieldsDisabled">
+            <legend class="sr-only">New child work item</legend>
+            <label for="work-item-child-title">Title</label>
+            <input id="work-item-child-title" @bind="_title" required />
+            <label for="work-item-child-description">Description</label>
+            <textarea id="work-item-child-description" @bind="_description" rows="3"></textarea>
+            <label for="work-item-child-kind">Kind</label>
+            <select id="work-item-child-kind" @bind="_kind">
+                @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                {
+                    <option value="@kind">@kind</option>
+                }
+            </select>
+            <button type="submit" class="work-item-child-create-submit" disabled="@SubmitDisabled">
+                Add child
+            </button>
+        </fieldset>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkItemReadModel Item { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnItemRefreshed { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private Guid? _lastItemId;
+    private string _title = "";
+    private string _description = "";
+    private WorkItemKind _kind = WorkItemKind.General;
+    private bool _busy;
+    private bool _refreshRequired;
+    private string? _error;
+    private string? _notice;
+
+    private string? DisabledReason => GetDisabledReason(Item);
+    private bool FieldsDisabled => _busy || _refreshRequired || DisabledReason is not null;
+    private bool SubmitDisabled => FieldsDisabled || string.IsNullOrWhiteSpace(_title);
+
+    protected override void OnParametersSet()
+    {
+        if (_lastItemId == Item.Id)
+            return;
+
+        _lastItemId = Item.Id;
+        _title = "";
+        _description = "";
+        _kind = WorkItemKind.General;
+        _refreshRequired = false;
+        _error = null;
+        _notice = null;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (SubmitDisabled)
+            return;
+
+        _busy = true;
+        _error = null;
+        _notice = null;
+        var requestStarted = false;
+        var wrote = false;
+        try
+        {
+            var current = await Api.GetWorkItemAsync(Item.Id);
+            await OnItemRefreshed.InvokeAsync(current.Value);
+            if (GetDisabledReason(current.Value) is { } reason)
+            {
+                _error = reason;
+                return;
+            }
+
+            requestStarted = true;
+            await Api.DecomposeWorkItemAsync(Item.Id, _title, _description, _kind, current.ETag);
+            wrote = true;
+            await RefreshAuthoritativeStateAsync();
+            _title = "";
+            _description = "";
+            _kind = WorkItemKind.General;
+            _notice = "Child created. Current item and children are refreshed.";
+        }
+        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            _refreshRequired = true;
+            _error = $"A stale version blocked child creation. Reload current state before another attempt. {Describe(exception)}";
+        }
+        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+        {
+            _refreshRequired = true;
+            _error = $"A domain conflict blocked child creation. Reload current state before another attempt. {Describe(exception)}";
+        }
+        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.BadRequest)
+        {
+            _error = $"The API rejected child creation. {Describe(exception)}";
+        }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        {
+            var uncertain = exception is not CylonApiException api || (int)api.StatusCode >= 500;
+            _refreshRequired = wrote || requestStarted && uncertain;
+            _error = wrote
+                ? $"The child was created, but authoritative refresh failed. Reload before another action. {Describe(exception)}"
+                : requestStarted
+                    ? uncertain
+                        ? $"The request outcome is unknown. Reload the parent and child list before another attempt. {Describe(exception)}"
+                        : $"The API rejected child creation. {Describe(exception)}"
+                    : $"The current parent could not be loaded. {Describe(exception)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        _error = null;
+        _notice = null;
+        try
+        {
+            await RefreshAuthoritativeStateAsync();
+            _refreshRequired = false;
+            _notice = "Current item and children were reloaded. Check them before another attempt.";
+        }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        {
+            _refreshRequired = true;
+            _error = $"Current state could not be loaded. Reload before another action. {Describe(exception)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RefreshAuthoritativeStateAsync()
+    {
+        var current = await Api.GetWorkItemAsync(Item.Id);
+        await OnItemRefreshed.InvokeAsync(current.Value);
+        await OnChanged.InvokeAsync();
+    }
+
+    private static string? GetDisabledReason(WorkItemReadModel item)
+    {
+        if (item.Status is WorkItemStatus.Done or WorkItemStatus.Cancelled)
+            return $"Cannot add a child to a {item.Status} work item.";
+        if (item.CurrentExecutionId.HasValue)
+            return "Children cannot be added during an active execution or pending review.";
+        return null;
+    }
+
+    private static bool IsRequestFailure(Exception exception) =>
+        exception is CylonApiException or HttpRequestException or OperationCanceledException;
+
+    private static string Describe(Exception exception) => exception switch
+    {
+        CylonApiException api =>
+            $"{(int)api.StatusCode} {api.Code}: {api.Detail ?? api.Message} (trace {api.TraceId ?? "unavailable"})",
+        OperationCanceledException => "The request timed out.",
+        _ => "The API could not be reached."
+    };
+}

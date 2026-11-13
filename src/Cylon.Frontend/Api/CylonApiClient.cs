@@ -66,6 +66,42 @@ public sealed class CylonApiClient(HttpClient httpClient)
         return result.Id;
     }
 
+    public async Task<Guid[]> DecomposeWorkItemAsync(
+        Guid parentId,
+        string title,
+        string description,
+        WorkItemKind kind,
+        string etag,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/work-items/{parentId:D}/decomposition")
+        {
+            Content = JsonContent.Create(new
+            {
+                children = new[]
+                {
+                    new
+                    {
+                        referenceId = Guid.NewGuid(),
+                        parentId,
+                        title,
+                        description,
+                        kind,
+                        dependencies = Array.Empty<Guid>(),
+                        verificationCriteria = Array.Empty<object>()
+                    }
+                },
+                attribution = HumanAttribution
+            }, options: JsonOptions)
+        };
+        request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<WorkItemIdsApiResponse>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty decompose-work-item response.");
+        return result.Ids;
+    }
+
     public Task<ApiPage<PlanReadModel>> ListPlansAsync(
         PlanStatus? status,
         int page,
@@ -308,5 +344,7 @@ public sealed class CylonApiException(
     public string? Detail { get; } = detail;
     public string? TraceId { get; } = traceId;
 }
+
+internal sealed record WorkItemIdsApiResponse(Guid[] Ids);
 
 internal sealed record ApiProblem(string? Title, string? Detail, string? Code, string? TraceId);

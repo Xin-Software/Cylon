@@ -126,6 +126,10 @@
                         </MudStack>
                     }
                 </section>
+                <WorkItemChildCreation @key="Item.Id"
+                                       Item="DisplayItem"
+                                       OnItemRefreshed="UpdateDisplayItem"
+                                       OnChanged="OnChanged" />
             }
         </MudStack>
     </section>
