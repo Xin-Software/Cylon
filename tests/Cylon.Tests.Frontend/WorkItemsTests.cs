@@ -6,7 +6,10 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Frontend.Api;
+using Cylon.Frontend.Components.WorkItems;
 using Cylon.Frontend.Pages;
 using Cylon.Frontend.WorkItems;
 using Microsoft.AspNetCore.Components;
@@ -1205,6 +1208,81 @@ public sealed class WorkItemsTests
         Assert.Equal(item.Id.ToString("D"), sessionStorage.RestoredFocusItemId);
     }
 
+    [Theory]
+    [InlineData("board")]
+    [InlineData("list")]
+    public async Task DetailsPanel_FilteredDecompositionRefreshesChildrenAndKeepsNavigationOpen(string view)
+    {
+        var executionId = Guid.NewGuid();
+        var parent = Item(WorkItemStatus.AwaitingReview, title: "Recovery parent") with
+        {
+            CurrentExecutionId = executionId
+        };
+        var child = Item(WorkItemStatus.Backlog, title: "New recovery child", parentId: parent.Id) with
+        {
+            Kind = WorkItemKind.General
+        };
+        var decomposed = false;
+        await using var board = new Board(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path.EndsWith("/review/decompose", StringComparison.Ordinal))
+            {
+                decomposed = true;
+                parent = parent with { Status = WorkItemStatus.Ready, CurrentExecutionId = null, Dependencies = [child.Id] };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { id = executionId })
+                });
+            }
+            if (path.EndsWith("/executions", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { items = new[]
+                    {
+                        new WorkExecutionReadModel(executionId, parent.Id, Guid.NewGuid(),
+                            Cylon.Application.Contracts.WorkActors.WorkActorKind.Human, 1, null, null, 1,
+                            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, WorkExecutionOutcome.Failed, "Needs recovery",
+                            new(Cylon.Application.Contracts.AttributionKind.Human, null,
+                                Cylon.Application.Contracts.AttributionSource.Caller))
+                    } }, options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                    {
+                        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+                    })
+                });
+            var items = decomposed ? new[] { parent, child } : [parent];
+            if (path == "/api/work-items")
+            {
+                var filtered = request.RequestUri.Query.Contains("status=", StringComparison.Ordinal)
+                    || request.RequestUri.Query.Contains("kind=", StringComparison.Ordinal);
+                return Task.FromResult(Response(filtered
+                    ? items.Where(item => item.Status == WorkItemStatus.AwaitingReview
+                        && item.Kind == WorkItemKind.Implementation).ToArray()
+                    : items, items.Length));
+            }
+            return Task.FromResult(DetailsResponse(request, items));
+        }, initialUri: $"http://localhost/work-items?view={view}&status=awaitingReview&kind=implementation&keep=value");
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", parent);
+
+        var html = await board.DecomposePanelAsync(child);
+
+        Assert.True(decomposed, html);
+        Assert.Contains("New recovery child", html);
+        Assert.Contains("role=\"complementary\"", html);
+        Assert.Equal(parent.Id, board.SelectedItem?.Id);
+        Assert.Contains("status=awaitingReview", board.Navigation.Uri, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+
+        html = await board.NavigatePanelAsync(child.Id);
+
+        Assert.Equal(child.Id, board.SelectedItem?.Id);
+        Assert.Equal(view, board.State.Context.View);
+        Assert.Contains("keep=value", board.Navigation.Uri);
+        Assert.Contains("role=\"complementary\"", html);
+        Assert.Contains(child.Description, html);
+    }
+
     [Fact]
     public async Task PageRemount_RestoresUrlAndExpandedSectionsThroughSessionStorageInterop()
     {
@@ -1499,6 +1577,33 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> DecomposePanelAsync(WorkItemReadModel child) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var lifecycle = _activator.Lifecycle!;
+                var fields = new Dictionary<string, object?>
+                {
+                    ["_recovery"] = WorkRecoveryDecision.Decompose,
+                    ["_cause"] = "The attempt needs smaller recovery work.",
+                    ["_recommendation"] = "Create a recovery child.",
+                    ["_reason"] = "The child isolates the fix.",
+                    ["_resolutionIsClear"] = true,
+                    ["_children"] = new WorkItemChildSpecification[]
+                    {
+                        new(child.Id, child.ParentId!.Value, child.Title, child.Description, child.Kind, [], [])
+                    }
+                };
+                foreach (var (name, value) in fields)
+                    typeof(WorkItemLifecycle).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .SetValue(lifecycle, value);
+                await (Task)typeof(WorkItemLifecycle).GetMethod(
+                    "ReviewFailureAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(lifecycle, null)!;
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(lifecycle, null);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
         public Task InvokeAfterRenderAsync() =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -1538,6 +1643,7 @@ public sealed class WorkItemsTests
     {
         public WorkItems Page { get; private set; } = null!;
         public object? Panel { get; private set; }
+        public WorkItemLifecycle? Lifecycle { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
@@ -1545,6 +1651,8 @@ public sealed class WorkItemsTests
                 Page = page;
             if (component.GetType().Name == "WorkItemPanel")
                 Panel = component;
+            if (component is WorkItemLifecycle lifecycle)
+                Lifecycle = lifecycle;
             return component;
         }
     }

@@ -394,7 +394,7 @@
                    PlanTitle="@PlanTitle(selected)"
                    OnNavigate="NavigateDetails"
                    OnClose="CloseDetails"
-                   OnChanged="LoadAsync" />
+                   OnChanged="ReloadAfterLifecycleChangeAsync" />
 }
 </div>
 
@@ -565,6 +565,13 @@
         {
             _loads.TryApply(request, () => _loading = false);
         }
+    }
+
+    private Task ReloadAfterLifecycleChangeAsync()
+    {
+        _relatedItems = [];
+        _relatedItemsLoaded = false;
+        return LoadAsync();
     }
 
     private async Task ChangeStatusAsync(WorkItemStatus? status)

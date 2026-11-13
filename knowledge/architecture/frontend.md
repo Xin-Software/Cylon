@@ -197,6 +197,7 @@ Transport failures, timeouts, server errors, and failed refreshes also require a
 Rejected actions retain drafts and report the status, problem code, and trace ID.
 Operators must reconcile retained drafts against current state before retrying.
 Successful mutations refresh the board without optimistic status changes.
+They also invalidate and reload the panel's unfiltered related items, so active filters cannot hide new recovery children.
 
 # Knowledge
 
