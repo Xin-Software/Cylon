@@ -26,6 +26,9 @@ function fixture() {
         focus() { document.activeElement = this; }
         contains(element) { return element === this || this.children.some(child => child.contains(element)); }
         querySelectorAll() { return this.children; }
+        querySelector(selector) {
+            return this.children.find(child => `#${child.getAttribute("id")}` === selector) ?? null;
+        }
         getClientRects() { return [{}]; }
         closest() { return null; }
     }
@@ -109,4 +112,33 @@ test("the panel uses a full-screen overlay below 768 pixels", () => {
     assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*inset:\s*0/);
     assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*width:\s*100vw/);
     assert.match(mobileStyles, /\.work-item-panel\s*\{[^}]*height:\s*100dvh/);
+});
+
+test("tab focus targets the selected tab and mobile wrapping omits inactive tabs", async () => {
+    const { media, panel, first, last } = fixture();
+    const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+    first.setAttribute("id", "work-item-tab-details");
+    last.setAttribute("id", "work-item-tab-children");
+    last.setAttribute("tabindex", "-1");
+    module.focusTab(panel, "work-item-tab-details");
+    assert.equal(document.activeElement, first);
+    media.matches = true;
+    module.configurePanel(panel);
+    tab(panel);
+    assert.equal(document.activeElement, first);
+    module.releasePanel(panel);
+});
+
+test("tab arrow keys prevent browser scrolling without preventing ordinary Tab", async () => {
+    const { panel, first } = fixture();
+    const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+    module.configurePanel(panel);
+    for (const key of ["ArrowLeft", "ArrowRight", "Home", "End", "Tab"]) {
+        const event = new Event("keydown", { cancelable: true });
+        first.closest = selector => selector === "[role='tab']" ? first : null;
+        Object.defineProperties(event, { key: { value: key }, target: { value: first } });
+        panel.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, key !== "Tab");
+    }
+    module.releasePanel(panel);
 });

@@ -50,8 +50,9 @@
                     role="tab"
                     aria-selected="@(_activeTab == tab.Id ? "true" : "false")"
                     aria-controls="@TabPanelId(tab.Id)"
-                    tabindex="0"
+                    tabindex="@(_activeTab == tab.Id ? 0 : -1)"
                     class="work-item-panel-tab"
+                    @onkeydown="HandleTabKeyAsync"
                     @onclick="@(() => SelectTabAsync(tab.Id))">
                 @tab.Title
             </button>
@@ -183,6 +184,7 @@
     private IJSObjectReference? _module;
     private Guid? _lastItemId;
     private bool _focusPanel;
+    private string? _focusTabId;
     private WorkItemReadModel? _refreshedItem;
     private WorkItemReadModel DisplayItem => _refreshedItem?.Id == Item.Id ? _refreshedItem : Item;
     private IReadOnlyList<WorkItemReadModel> DirectChildren =>
@@ -229,6 +231,11 @@
             await _module.InvokeVoidAsync("focusPanel", _panel);
             _focusPanel = false;
         }
+        if (_focusTabId is { } tabId)
+        {
+            await _module.InvokeVoidAsync("focusTab", _panel, tabId);
+            _focusTabId = null;
+        }
     }
 
     private Task HandleKeyAsync(KeyboardEventArgs args) =>
@@ -256,6 +263,25 @@
     {
         if (Tabs.Any(candidate => candidate.Id == tab))
             _activeTab = tab;
+        return Task.CompletedTask;
+    }
+
+    private Task HandleTabKeyAsync(KeyboardEventArgs args)
+    {
+        var index = Array.FindIndex(Tabs, tab => tab.Id == _activeTab);
+        var next = args.Key switch
+        {
+            "ArrowLeft" => (index + Tabs.Length - 1) % Tabs.Length,
+            "ArrowRight" => (index + 1) % Tabs.Length,
+            "Home" => 0,
+            "End" => Tabs.Length - 1,
+            _ => -1
+        };
+        if (next >= 0)
+        {
+            _activeTab = Tabs[next].Id;
+            _focusTabId = TabId(_activeTab);
+        }
         return Task.CompletedTask;
     }
 

@@ -13,6 +13,10 @@ export function focusPanel(panel) {
     panel.focus();
 }
 
+export function focusTab(panel, tabId) {
+    panel.querySelector(`#${tabId}`)?.focus();
+}
+
 const panels = new WeakMap();
 
 export function configurePanel(panel) {
@@ -46,10 +50,15 @@ export function configurePanel(panel) {
         }
     };
     const trapTab = event => {
+        if (event.target.closest("[role='tab']") &&
+            ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+        }
         if (!media.matches || event.key !== "Tab") return;
         const controls = Array.from(panel.querySelectorAll(
             "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])"))
-            .filter(element => element.getClientRects().length > 0 && !element.closest("[inert]"));
+            .filter(element => element.getAttribute("tabindex") !== "-1" &&
+                element.getClientRects().length > 0 && !element.closest("[inert]"));
         const first = controls[0];
         const last = controls.at(-1);
         if (!first || document.activeElement === panel ||

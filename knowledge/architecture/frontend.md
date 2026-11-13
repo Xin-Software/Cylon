@@ -165,6 +165,8 @@ Screens 768 pixels wide or larger dock the panel beside the current view.
 Narrower screens display the panel as a full-screen modal dialog.
 The current view remains mounted, and selection-only URL changes do not reload it.
 The panel provides Details, Children, and Activity tabs.
+Tabs use roving tabindex and automatic selection with Left, Right, Home, and End keys.
+The panel script focuses the selected tab after rendering and prevents arrow-key page scrolling.
 Details shows the description, supported record values, dependencies, and verification criteria.
 Children shows direct children and progress for direct children and all descendants.
 Progress excludes Cancelled items from its totals and does not change item status.

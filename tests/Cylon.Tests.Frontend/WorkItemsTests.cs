@@ -1238,6 +1238,41 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task DetailsPanel_TabKeysMoveSelectionFocusAndTheSingleTabStop()
+    {
+        var item = Item(WorkItemStatus.Ready);
+        var storage = new FakeSessionStorage();
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, item)), sessionStorage: storage);
+        await board.RenderAsync();
+        var html = await board.InvokeAsync("ToggleDetails", item);
+        await board.InvokePanelAfterRenderAsync();
+
+        Assert.Contains("tabindex=\"0\"", TabButton(html, "work-item-tab-details"));
+        Assert.Contains("tabindex=\"-1\"", TabButton(html, "work-item-tab-children"));
+        Assert.Contains("tabindex=\"-1\"", TabButton(html, "work-item-tab-activity"));
+
+        foreach (var (key, expected) in new[]
+        {
+            ("ArrowRight", "children"), ("ArrowRight", "activity"), ("ArrowRight", "details"),
+            ("ArrowLeft", "activity"), ("Home", "details"), ("End", "activity")
+        })
+        {
+            html = await board.InvokePanelTabKeyAsync(key);
+            await board.InvokePanelAfterRenderAsync();
+            Assert.Equal($"work-item-tab-{expected}", storage.FocusedTabId);
+            foreach (var tab in new[] { "details", "children", "activity" })
+            {
+                var button = TabButton(html, $"work-item-tab-{tab}");
+                Assert.Contains($"tabindex=\"{(tab == expected ? 0 : -1)}\"", button);
+                Assert.Contains($"aria-selected=\"{(tab == expected ? "true" : "false")}\"", button);
+            }
+        }
+        html = await board.InvokePanelTabKeyAsync("Tab");
+        Assert.Contains("aria-selected=\"true\"", TabButton(html, "work-item-tab-activity"));
+    }
+
+    [Fact]
     public async Task DetailsPanel_NavigatesThroughAncestorsChildrenAndDependenciesWithoutClosing()
     {
         var ancestor = Item(WorkItemStatus.Ready, title: "Ancestor");
@@ -1684,6 +1719,18 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> InvokePanelTabKeyAsync(string key) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var panel = _activator.Panel!;
+                await (Task)panel.GetType().GetMethod("HandleTabKeyAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(panel, [new KeyboardEventArgs { Key = key }])!;
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(panel, null);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
         public Task<string> SetLifecycleFieldAsync(string name, object? value) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -1790,6 +1837,7 @@ public sealed class WorkItemsTests
         public string? ExpandAllConfirmationMessage { get; private set; }
         public int PanelFocusRequests { get; private set; }
         public bool PanelConfigured { get; set; }
+        public string? FocusedTabId { get; set; }
         public bool PanelReleased { get; set; }
         public string? RestoredFocusItemId { get; private set; }
 
@@ -1856,6 +1904,7 @@ public sealed class WorkItemsTests
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
                 "focusTreeRow" => null,
                 "focusPanel" => FocusPanel(),
+                "focusTab" when args is [_, string tabId] => FocusTab(tabId),
                 "configurePanel" => ConfigurePanel(),
                 "releasePanel" => ReleasePanel(),
                 "restoreWorkItemFocus" when args is [string itemId] => RestoreFocus(itemId),
@@ -1875,6 +1924,12 @@ public sealed class WorkItemsTests
         private object? FocusPanel()
         {
             storage.FocusPanel();
+            return null;
+        }
+
+        private object? FocusTab(string tabId)
+        {
+            storage.FocusedTabId = tabId;
             return null;
         }
 

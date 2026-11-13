@@ -38,6 +38,9 @@ Use the Details tab for descriptions, record values, dependencies, and verificat
 Use the Children tab for direct children and progress across direct children and all descendants.
 Progress totals exclude Cancelled items and do not change item status.
 Use the Activity tab for lifecycle controls and execution and review history.
+Only the selected tab appears in the keyboard tab order.
+Use Left and Right arrows to select and focus adjacent tabs.
+Use Home and End to select the first and last tabs.
 Select a related item to update the panel without closing it.
 Successful lifecycle changes reload related items, so the panel shows new recovery children even with active filters.
 Accepted changes also refresh related items when the detail refresh fails.
