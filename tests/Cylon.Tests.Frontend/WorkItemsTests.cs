@@ -1237,6 +1237,66 @@ public sealed class WorkItemsTests
         Assert.Contains("Retained lifecycle draft", html);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChildCreation_KeepsDraftLockedUntilPageRefreshSucceeds(bool filtered)
+    {
+        var parent = Item(WorkItemStatus.Backlog, title: "Parent");
+        var child = Item(WorkItemStatus.Backlog, title: "New child", parentId: parent.Id);
+        var created = false;
+        var failList = false;
+        var posts = 0;
+        await using var board = new Board(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                created = true;
+                failList = true;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { ids = new[] { child.Id } })
+                });
+            }
+            if (request.RequestUri!.AbsolutePath == "/api/work-items" && failList
+                && (!filtered || !request.RequestUri.Query.Contains("status=", StringComparison.Ordinal)))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                {
+                    Content = JsonContent.Create(new { code = "list_failed", title = "List failed" })
+                });
+            return Task.FromResult(DetailsResponse(request, created ? [parent, child] : [parent]));
+        }, initialUri: filtered
+            ? "http://localhost/work-items?view=list&status=backlog"
+            : "http://localhost/work-items");
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", parent);
+        await board.SelectPanelTabAsync("children");
+
+        var html = await board.CreateChildAsync("New child");
+
+        Assert.Contains("authoritative refresh failed", html);
+        Assert.Contains("New child", html);
+        Assert.Contains("Reload current state", html);
+        Assert.DoesNotContain("Child created. Current item and children are refreshed.", html);
+        Assert.True(board.ChildRefreshRequired);
+        await board.CreateChildAsync("New child");
+        Assert.Equal(1, posts);
+        html = await board.ReloadChildAsync();
+        Assert.True(board.ChildRefreshRequired);
+        Assert.Contains("Current state could not be loaded", html);
+        Assert.Contains("New child", html);
+
+        failList = false;
+        html = await board.ReloadChildAsync();
+
+        Assert.False(board.ChildRefreshRequired);
+        Assert.Contains("New child", html);
+        Assert.Contains("Direct children: 0 of 1 done", html);
+        Assert.Contains("Check them before another attempt", html);
+        Assert.Equal(1, posts);
+    }
+
     [Fact]
     public async Task DetailsPanel_TabKeysMoveSelectionFocusAndTheSingleTabStop()
     {
@@ -1606,6 +1666,9 @@ public sealed class WorkItemsTests
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
         public object? Panel => _activator.Panel;
+        public bool ChildRefreshRequired => (bool)typeof(WorkItemChildCreation)
+            .GetField("_refreshRequired", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(_activator.ChildCreation!)!;
 
         public Board(
             Func<HttpRequestMessage, Task<HttpResponseMessage>> send,
@@ -1742,6 +1805,26 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> CreateChildAsync(string title) =>
+            InvokeChildAsync("CreateAsync", title);
+
+        public Task<string> ReloadChildAsync() => InvokeChildAsync("ReloadAsync", null);
+
+        private Task<string> InvokeChildAsync(string method, string? title) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var child = _activator.ChildCreation!;
+                if (title is not null)
+                    typeof(WorkItemChildCreation).GetField("_title", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .SetValue(child, title);
+                await (Task)typeof(WorkItemChildCreation).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(child, null)!;
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(child, null);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
         public Task<string> DecomposePanelAsync(WorkItemReadModel child) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -1809,6 +1892,7 @@ public sealed class WorkItemsTests
         public WorkItems Page { get; private set; } = null!;
         public object? Panel { get; private set; }
         public WorkItemLifecycle? Lifecycle { get; private set; }
+        public WorkItemChildCreation? ChildCreation { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
@@ -1818,6 +1902,8 @@ public sealed class WorkItemsTests
                 Panel = component;
             if (component is WorkItemLifecycle lifecycle)
                 Lifecycle = lifecycle;
+            if (component is WorkItemChildCreation childCreation)
+                ChildCreation = childCreation;
             return component;
         }
     }

@@ -126,11 +126,11 @@
                         </MudStack>
                     }
                 </section>
-                <WorkItemChildCreation @key="Item.Id"
-                                       Item="DisplayItem"
-                                       OnItemRefreshed="UpdateDisplayItem"
-                                       OnChanged="OnChanged" />
             }
+            <WorkItemChildCreation @key="Item.Id"
+                                   Item="DisplayItem"
+                                   OnItemRefreshed="UpdateDisplayItem"
+                                   OnChanged="OnChildChanged" />
         </MudStack>
     </section>
 
@@ -183,6 +183,9 @@
 
     [Parameter]
     public EventCallback OnChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnChildChanged { get; set; }
 
     private ElementReference _panel;
     private IJSObjectReference? _module;
