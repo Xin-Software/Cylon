@@ -29,7 +29,9 @@ The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.
 Root cards show descendant progress without duplicating children across statuses.
-The Flat List shows matching work items without hierarchy.
+The Flat List shows matching items in a compact table.
+Sort by title, short ID, parent path, kind, status, plan, or updated time.
+Select a parent path link to open that ancestor in the details panel.
 Use New work item to create a work item.
 Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
 The panel stays beside the current view and preserves its view, filters, search, and expansion state.

@@ -180,27 +180,113 @@
                 </div>
                 break;
             case "list":
-                <ul class="work-items-flat-list" aria-label="Flat list of work items">
-                    @foreach (var item in MatchingItems())
+                var flatListTree = WorkItemTree.Build(_items);
+                <div class="work-item-flat-list-scroll">
+                <table class="work-items-flat-list" aria-label="Flat list of work items">
+                    <thead>
+                        <tr>
+                            <th scope="col" aria-sort="@FlatListSortOrder("title")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("title"))">
+                                    Title @FlatListSortIndicator("title")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("short-id")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("short-id"))">
+                                    ID @FlatListSortIndicator("short-id")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("parent-path")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("parent-path"))">
+                                    Parent path @FlatListSortIndicator("parent-path")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("kind")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("kind"))">
+                                    Kind @FlatListSortIndicator("kind")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("status")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("status"))">
+                                    Status @FlatListSortIndicator("status")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("plan")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("plan"))">
+                                    Plan @FlatListSortIndicator("plan")
+                                </button>
+                            </th>
+                            <th scope="col" class="work-item-list-updated" aria-sort="@FlatListSortOrder("updated")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("updated"))">
+                                    Updated @FlatListSortIndicator("updated")
+                                </button>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var item in SortedMatchingItems(flatListTree))
                     {
-                        <li @key="item.Id" class="work-item-list-row">
-                            <button type="button"
-                                    data-work-item-id="@item.Id.ToString("N")"
-                                    class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
-                                    @onclick="@(() => ToggleDetails(item))"
-                                    aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
-                                    aria-controls="@(IsSelected(item) ? "work-item-detail-panel" : null)"
-                                    aria-label="@($"Show details for {item.Title}")">
-                                <span class="work-item-card-title">@item.Title</span>
-                                <span class="work-item-list-meta">
-                                    <span>@StatusLabel(item.Status)</span>
-                                    <span>@item.Kind</span>
-                                    <span>@PlanTitle(item)</span>
-                                </span>
-                            </button>
-                        </li>
+                        var parentPath = ParentPath(item, flatListTree.ItemsById);
+                        <tr @key="item.Id"
+                            class="@(IsSelected(item) ? "work-item-list-row work-item-list-row-selected" : "work-item-list-row")"
+                            data-work-item-id="@item.Id.ToString("N")">
+                            <td>
+                                <button type="button"
+                                        class="work-item-list-title"
+                                        @onclick="@(() => ToggleDetails(item))"
+                                        aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
+                                        aria-controls="@(IsSelected(item) ? "work-item-detail-panel" : null)"
+                                        aria-label="@($"Show details for {item.Title}")">
+                                    @item.Title
+                                </button>
+                            </td>
+                            <td class="technical-value">@ShortId(item.Id)</td>
+                            <td>
+                                @if (parentPath.Count == 0)
+                                {
+                                    <span class="work-item-parent-path-empty">—</span>
+                                }
+                                else
+                                {
+                                    <nav class="work-item-parent-path" aria-label="@($"Parent path for {item.Title}")">
+                                        <ol>
+                                            @foreach (var ancestor in parentPath)
+                                            {
+                                                <li @key="ancestor.Id">
+                                                    <button type="button"
+                                                            class="work-item-parent-path-link"
+                                                            data-parent-path-item-id="@ancestor.Id.ToString("N")"
+                                                            title="@ancestor.Title"
+                                                            @onclick="@(() => NavigateDetails(ancestor))">
+                                                        @ancestor.Title
+                                                    </button>
+                                                </li>
+                                            }
+                                        </ol>
+                                    </nav>
+                                }
+                            </td>
+                            <td>@item.Kind</td>
+                            <td>
+                                <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                                      aria-hidden="true"></span>
+                                @StatusLabel(item.Status)
+                            </td>
+                            <td>@PlanTitle(item)</td>
+                            <td class="work-item-list-updated">
+                                @if (item.UpdatedAt is { } updatedAt)
+                                {
+                                    <time datetime="@updatedAt.ToString("O")">@UpdatedLabel(updatedAt)</time>
+                                }
+                                else
+                                {
+                                    <span>—</span>
+                                }
+                            </td>
+                        </tr>
                     }
-                </ul>
+                    </tbody>
+                </table>
+                </div>
                 break;
             default:
                 var hierarchyGroups = HierarchyGroups();
@@ -428,6 +514,8 @@
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
+    private string _flatListSortColumn = "title";
+    private bool _flatListSortDescending;
     private IJSObjectReference? _viewStateModule;
     private IJSObjectReference? _createDialogModule;
     private ElementReference _createDialog;
@@ -501,15 +589,8 @@
         _error = null;
         try
         {
-            var requestStatus = ViewState.Context.View is "tree" or "board" ? null : _statusFilter;
-            var requestKind = ViewState.Context.View is "tree" or "board" ? null : _kindFilter;
-            var result = await Api.ListAllWorkItemsAsync(requestStatus, requestKind);
-            var related = requireRelatedRefresh && (requestStatus is not null || requestKind is not null)
-                ? await Api.ListAllWorkItemsAsync(null, null)
-                : null;
-            var totalCount = result.UnfilteredTotalCount;
-            if (totalCount is null && (requestStatus is not null || requestKind is not null))
-                totalCount = (related ?? await Api.ListAllWorkItemsAsync(null, null)).TotalCount;
+            var result = await Api.ListAllWorkItemsAsync(null, null);
+            var totalCount = result.UnfilteredTotalCount ?? result.TotalCount;
             var plans = await Api.ListAllPlansAsync();
             var planTitles = plans.Items.ToDictionary(plan => plan.Id, plan => plan.Title);
             if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
@@ -531,13 +612,10 @@
             var applied = _loads.TryApply(request, () =>
             {
                 _items = result.Items;
-                if (related is not null || requestStatus is null && requestKind is null)
-                {
-                    _relatedItems = (related ?? result).Items;
-                    _relatedItemsLoaded = true;
-                }
+                _relatedItems = result.Items;
+                _relatedItemsLoaded = true;
                 _planTitles = planTitles;
-                _totalCount = totalCount ?? result.TotalCount;
+                _totalCount = totalCount;
                 _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
                 if (selectionWasRemoved)
                 {
@@ -1130,6 +1208,88 @@
     private static string TreeRowId(Guid itemId) => $"work-item-tree-row-{itemId:N}";
 
     private static string ShortId(Guid itemId) => itemId.ToString("N")[..8];
+
+    private void ToggleListSort(string column)
+    {
+        if (_flatListSortColumn == column)
+        {
+            _flatListSortDescending = !_flatListSortDescending;
+            return;
+        }
+
+        _flatListSortColumn = column;
+        _flatListSortDescending = false;
+    }
+
+    private string FlatListSortOrder(string column) =>
+        _flatListSortColumn != column
+            ? "none"
+            : _flatListSortDescending ? "descending" : "ascending";
+
+    private string FlatListSortIndicator(string column) =>
+        _flatListSortColumn != column
+            ? ""
+            : _flatListSortDescending ? "↓" : "↑";
+
+    private IReadOnlyList<WorkItemReadModel> SortedMatchingItems(WorkItemTree tree) =>
+        MatchingItems()
+            .OrderBy(item => item, Comparer<WorkItemReadModel>.Create((left, right) =>
+            {
+                var comparison = CompareFlatListItems(left, right, tree);
+                if (comparison == 0)
+                    return left.Id.CompareTo(right.Id);
+
+                if (_flatListSortColumn == "updated" && (left.UpdatedAt is null || right.UpdatedAt is null))
+                    return comparison;
+
+                return _flatListSortDescending ? -comparison : comparison;
+            }))
+            .ToArray();
+
+    private int CompareFlatListItems(WorkItemReadModel left, WorkItemReadModel right, WorkItemTree tree) =>
+        _flatListSortColumn switch
+        {
+            "short-id" => StringComparer.OrdinalIgnoreCase.Compare(ShortId(left.Id), ShortId(right.Id)),
+            "parent-path" => StringComparer.OrdinalIgnoreCase.Compare(
+                ParentPathLabel(left, tree.ItemsById),
+                ParentPathLabel(right, tree.ItemsById)),
+            "kind" => left.Kind.CompareTo(right.Kind),
+            "status" => left.Status.CompareTo(right.Status),
+            "plan" => StringComparer.OrdinalIgnoreCase.Compare(PlanTitle(left), PlanTitle(right)),
+            "updated" => CompareUpdatedAt(left.UpdatedAt, right.UpdatedAt),
+            _ => StringComparer.OrdinalIgnoreCase.Compare(left.Title, right.Title)
+        };
+
+    private static int CompareUpdatedAt(DateTimeOffset? left, DateTimeOffset? right)
+    {
+        if (left is null)
+            return right is null ? 0 : 1;
+        if (right is null)
+            return -1;
+        return left.Value.CompareTo(right.Value);
+    }
+
+    private static string ParentPathLabel(
+        WorkItemReadModel item,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById) =>
+        string.Join("/", ParentPath(item, itemsById).Select(ancestor => ancestor.Title));
+
+    private static IReadOnlyList<WorkItemReadModel> ParentPath(
+        WorkItemReadModel item,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
+    {
+        var ancestors = new List<WorkItemReadModel>();
+        var visited = new HashSet<Guid> { item.Id };
+        var parentId = item.ParentId;
+        while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+        {
+            ancestors.Add(parent);
+            parentId = parent.ParentId;
+        }
+
+        ancestors.Reverse();
+        return ancestors;
+    }
 
     private static string UpdatedLabel(DateTimeOffset updatedAt) =>
         updatedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'");

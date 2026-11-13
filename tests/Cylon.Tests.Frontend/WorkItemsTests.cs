@@ -927,6 +927,94 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain("work-item-section-toggle", html);
     }
 
+    [Theory]
+    [InlineData("title", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222222")]
+    [InlineData("short-id", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111")]
+    [InlineData("parent-path", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222222")]
+    [InlineData("kind", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111")]
+    [InlineData("status", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111")]
+    [InlineData("plan", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222222")]
+    [InlineData("updated", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222222")]
+    public async Task FlatList_SortsSupportedColumnsAscending(
+        string column,
+        string firstId,
+        string secondId,
+        string expectedFirstId)
+    {
+        var first = Item(
+            WorkItemStatus.Backlog,
+            Guid.Parse("22222222-2222-4222-8222-222222222222"),
+            title: "Zulu child",
+            parentId: Guid.Parse("44444444-4444-4444-8444-444444444444")) with
+        {
+            Id = Guid.Parse(firstId),
+            Kind = WorkItemKind.General,
+            UpdatedAt = DateTimeOffset.Parse("2025-01-02T00:00:00Z")
+        };
+        var second = Item(
+            WorkItemStatus.Ready,
+            Guid.Parse("11111111-1111-4111-8111-111111111111"),
+            title: "Alpha child",
+            parentId: Guid.Parse("33333333-3333-4333-8333-333333333333")) with
+        {
+            Id = Guid.Parse(secondId),
+            Kind = WorkItemKind.Implementation,
+            UpdatedAt = DateTimeOffset.Parse("2025-01-01T00:00:00Z")
+        };
+        var alphaParent = Item(WorkItemStatus.Ready, title: "Alpha parent") with
+        {
+            Id = Guid.Parse("33333333-3333-4333-8333-333333333333")
+        };
+        var zuluParent = Item(WorkItemStatus.Ready, title: "Zulu parent") with
+        {
+            Id = Guid.Parse("44444444-4444-4444-8444-444444444444")
+        };
+        var alphaPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var zuluPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        WorkItemReadModel[] items = [first, second, alphaParent, zuluParent];
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            _ => Task.FromResult(PlansResponse([Plan(alphaPlan, "Alpha plan"), Plan(zuluPlan, "Zulu plan")])),
+            initialUri: "http://localhost/work-items?view=list");
+        var html = await board.RenderAsync();
+
+        if (column == "title")
+            await board.InvokeAsync("ToggleListSort", column);
+        html = await board.InvokeAsync("ToggleListSort", column);
+
+        var otherId = expectedFirstId == firstId ? secondId : firstId;
+        Assert.True(html.IndexOf($"data-work-item-id=\"{expectedFirstId.Replace("-", "")}\"", StringComparison.Ordinal) <
+                    html.IndexOf($"data-work-item-id=\"{otherId.Replace("-", "")}\"", StringComparison.Ordinal),
+            $"Expected {column} to sort {expectedFirstId} before {otherId}.");
+
+        html = await board.InvokeAsync("ToggleListSort", column);
+        Assert.True(html.IndexOf($"data-work-item-id=\"{otherId.Replace("-", "")}\"", StringComparison.Ordinal) <
+                    html.IndexOf($"data-work-item-id=\"{expectedFirstId.Replace("-", "")}\"", StringComparison.Ordinal),
+            $"Expected descending {column} to sort {otherId} before {expectedFirstId}.");
+    }
+
+    [Fact]
+    public async Task FlatList_ParentPathNavigatesToTheSelectedAncestor()
+    {
+        var grandparent = Item(WorkItemStatus.Ready, title: "Grandparent");
+        var parent = Item(WorkItemStatus.Ready, title: "Parent", parentId: grandparent.Id);
+        var child = Item(WorkItemStatus.Ready, title: "Child", parentId: parent.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([grandparent, parent, child])),
+            initialUri: "http://localhost/work-items?view=list");
+        var html = await board.RenderAsync();
+
+        Assert.Contains("work-item-parent-path", html);
+        Assert.Contains($"data-parent-path-item-id=\"{parent.Id:N}\"", html);
+        Assert.Contains($"data-parent-path-item-id=\"{grandparent.Id:N}\"", html);
+
+        html = await board.InvokeAsync("NavigateDetails", grandparent);
+
+        Assert.Equal(grandparent.Id, board.SelectedItem!.Id);
+        Assert.Contains($"item={grandparent.Id:D}", board.Navigation.Uri);
+        Assert.Contains("work-item-detail-panel", html);
+    }
+
     [Fact]
     public async Task Toolbar_FilteredTotalsUseUnfilteredApiCountWhenResponseOmitsIt()
     {
