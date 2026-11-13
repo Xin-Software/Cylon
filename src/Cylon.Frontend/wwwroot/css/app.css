@@ -363,6 +363,118 @@
     overflow-wrap: anywhere;
 }
 
+.work-item-board-entry {
+    min-width: 0;
+    padding: 0.65rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: var(--mud-default-borderradius);
+    background: var(--mud-palette-surface);
+}
+
+.work-item-board-child {
+    margin-block-start: 0.2rem;
+    padding: 0.35rem 0 0.35rem 0.5rem;
+    border-inline-start: 1px solid var(--mud-palette-divider);
+}
+
+.work-item-board-entry-row {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.work-item-board-expander,
+.work-item-board-expander-placeholder {
+    width: 1.75rem;
+    min-height: 2rem;
+}
+
+.work-item-board-expander {
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.work-item-board-select {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    min-width: 0;
+    padding: 0.2rem 0.35rem;
+    border: 1px solid transparent;
+    border-radius: var(--mud-default-borderradius);
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.work-item-board-select:hover {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.work-item-board-expander:focus-visible,
+.work-item-board-select:focus-visible {
+    outline: 0.15rem solid var(--mud-palette-primary);
+    outline-offset: 0.15rem;
+}
+
+.work-item-board-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.work-item-board-status,
+.work-item-board-short-id,
+.work-item-board-child-count,
+.work-item-board-progress {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.75rem;
+}
+
+.work-item-board-short-id {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.work-item-board-child-count {
+    align-self: center;
+    white-space: nowrap;
+}
+
+.work-item-board-progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.35rem 0 0 2.1rem;
+}
+
+.work-item-board-progress progress {
+    width: 100%;
+    height: 0.35rem;
+    accent-color: var(--mud-palette-primary);
+}
+
+.work-item-board-children {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    margin: 0.35rem 0 0 1.2rem;
+    padding-inline-start: 0.35rem;
+    border-inline-start: 1px solid var(--mud-palette-divider);
+}
+
 .work-items-hierarchy,
 .work-items-flat-list {
     display: flex;

@@ -143,8 +143,10 @@
         @switch (ViewState.Context.View)
         {
             case "board":
+                var boardTree = WorkItemTree.Build(_items);
+                var boardGroups = PlanGroups(boardTree);
                 <div class="work-item-board" aria-label="Work items grouped by plan">
-                    @foreach (var group in PlanGroups())
+                    @foreach (var group in boardGroups)
                     {
                         <section @key="group.PlanId"
                                  class="work-item-board-column"
@@ -163,8 +165,11 @@
                                                                PlanTitle="@group.Title"
                                                                Status="status"
                                                                Items="statusItems"
+                                                               Tree="boardTree"
+                                                               ExpandedItemIds="ViewState.ExpandedNodeIds"
                                                                Expanded="@IsSectionExpanded(group.PlanId, status)"
                                                                OnToggle="@(() => ToggleSection(group.PlanId, status))"
+                                                               OnItemToggled="ToggleBoardItem"
                                                                SelectedItemId="@_selectedItemId"
                                                                OnItemSelected="ToggleDetails" />
                                     }
@@ -496,8 +501,8 @@
         _error = null;
         try
         {
-            var requestStatus = ViewState.Context.View == "tree" ? null : _statusFilter;
-            var requestKind = ViewState.Context.View == "tree" ? null : _kindFilter;
+            var requestStatus = ViewState.Context.View is "tree" or "board" ? null : _statusFilter;
+            var requestKind = ViewState.Context.View is "tree" or "board" ? null : _kindFilter;
             var result = await Api.ListAllWorkItemsAsync(requestStatus, requestKind);
             var related = requireRelatedRefresh && (requestStatus is not null || requestKind is not null)
                 ? await Api.ListAllWorkItemsAsync(null, null)
@@ -625,7 +630,9 @@
 
     private async Task ChangeView(string view)
     {
-        var reload = (ViewState.Context.View == "tree") != (view == "tree");
+        var currentView = ViewState.Context.View;
+        var reload = (currentView == "tree") != (view == "tree") ||
+                     view == "board" && currentView != "board";
         ViewState.SetView(view);
         UpdateUrl();
         if (reload)
@@ -1052,6 +1059,12 @@
         _focusedTreeItemId = itemId;
     }
 
+    private void ToggleBoardItem(Guid itemId)
+    {
+        ViewState.SetExpanded(itemId, !ViewState.IsExpanded(itemId));
+        _focusedTreeItemId = itemId;
+    }
+
     private async Task ExpandAllHierarchyAsync()
     {
         var entries = HierarchyScopeEntries();
@@ -1140,8 +1153,14 @@
     WorkItemStatus status) =>
     items.Where(item => item.Status == status).ToArray();
 
-    private IReadOnlyList<PlanGroup> PlanGroups() =>
-    ViewState.FilterItems(_items).GroupBy(item => item.PlanId)
+    private IReadOnlyList<PlanGroup> PlanGroups(WorkItemTree tree)
+    {
+        var matchingItems = ViewState.FilterItems(_items);
+        var matchingIds = matchingItems.Select(item => item.Id).ToHashSet();
+        var roots = matchingItems
+            .Where(item => !HasMatchingAncestor(item, matchingIds, tree.ItemsById));
+
+        return roots.GroupBy(item => item.PlanId)
             .Select(group => new PlanGroup(
                 group.Key,
                 group.Key is { } planId ? _planTitles[planId] : "No plan",
@@ -1150,6 +1169,26 @@
             .ThenBy(group => group.Title, StringComparer.OrdinalIgnoreCase)
             .ThenBy(group => group.PlanId)
             .ToArray();
+    }
+
+    private static bool HasMatchingAncestor(
+        WorkItemReadModel item,
+        IReadOnlySet<Guid> matchingIds,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
+    {
+        var visited = new HashSet<Guid> { item.Id };
+        var parentId = item.ParentId;
+        while (parentId is { } id &&
+               visited.Add(id) &&
+               itemsById.TryGetValue(id, out var parent))
+        {
+            if (matchingIds.Contains(id))
+                return true;
+            parentId = parent.ParentId;
+        }
+
+        return false;
+    }
 
     private static string SectionId(Guid? planId, WorkItemStatus status) =>
         $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";

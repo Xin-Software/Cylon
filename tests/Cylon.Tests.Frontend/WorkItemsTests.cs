@@ -43,6 +43,87 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Board_ShowsScopeRootsOnceAndExpandsChildrenWithTheirStatusesAndProgress()
+    {
+        var root = Item(WorkItemStatus.Backlog, title: "Board root");
+        var child = Item(WorkItemStatus.Ready, title: "Board child", parentId: root.Id);
+        var descendant = Item(WorkItemStatus.Done, title: "Board descendant", parentId: child.Id);
+        var cancelled = Item(WorkItemStatus.Cancelled, title: "Cancelled board child", parentId: root.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, child, descendant, cancelled])),
+            initialUri: "http://localhost/work-items?view=board");
+
+        var html = await board.RenderAsync();
+
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{root.Id:N}\"").Cast<Match>());
+        Assert.DoesNotContain($"data-work-item-id=\"{child.Id:N}\"", html);
+
+        html = await board.InvokeAsync("ToggleBoardItem", root.Id);
+
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{child.Id:N}\"").Cast<Match>());
+        Assert.DoesNotContain($"data-work-item-id=\"{descendant.Id:N}\"", html);
+
+        html = await board.InvokeAsync("ToggleBoardItem", child.Id);
+
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{descendant.Id:N}\"").Cast<Match>());
+        Assert.Contains("data-work-item-status=\"ready\"", html);
+        Assert.Contains("data-work-item-status=\"done\"", html);
+        Assert.Contains("data-work-item-status=\"cancelled\"", html);
+        Assert.Contains("Descendant progress: 1 of 2 complete", html);
+        Assert.DoesNotContain($"aria-controls=\"{SectionId(null, WorkItemStatus.Ready)}\"", html);
+        Assert.DoesNotContain($"aria-controls=\"{SectionId(null, WorkItemStatus.Done)}\"", html);
+    }
+
+    [Fact]
+    public async Task Board_PromotesMatchingChildToScopeRootWhenItsParentDoesNotMatch()
+    {
+        var parent = Item(WorkItemStatus.Backlog, title: "Filtered parent");
+        var child = Item(WorkItemStatus.Ready, title: "Matching child", parentId: parent.Id);
+        var descendant = Item(WorkItemStatus.Done, title: "Nested descendant", parentId: child.Id);
+        await using var board = new Board(
+            request =>
+            {
+                var matching = request.RequestUri!.Query.Contains("status=ready", StringComparison.OrdinalIgnoreCase)
+                    ? new[] { child }
+                    : new[] { parent, child, descendant };
+                return Task.FromResult(Response(matching));
+            },
+            initialUri: "http://localhost/work-items?view=board&status=ready");
+
+        var html = await board.RenderAsync();
+
+        Assert.DoesNotContain("Filtered parent", html);
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{child.Id:N}\"").Cast<Match>());
+        Assert.DoesNotContain($"data-work-item-id=\"{descendant.Id:N}\"", html);
+
+        html = await board.InvokeAsync("ToggleBoardItem", child.Id);
+
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{child.Id:N}\"").Cast<Match>());
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{descendant.Id:N}\"").Cast<Match>());
+        Assert.Contains("data-work-item-status=\"done\"", html);
+        Assert.Contains("1 MATCHING", html);
+    }
+
+    [Fact]
+    public async Task Board_DoesNotRepeatMatchedDescendantBelowAnUnmatchedParent()
+    {
+        var root = Item(WorkItemStatus.Backlog, title: "Needle root");
+        var bridge = Item(WorkItemStatus.Ready, title: "Unmatched bridge", parentId: root.Id);
+        var descendant = Item(WorkItemStatus.Done, title: "Needle descendant", parentId: bridge.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, bridge, descendant])),
+            initialUri: "http://localhost/work-items?view=board&search=needle");
+
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleBoardItem", root.Id);
+        var html = await board.InvokeAsync("ToggleBoardItem", bridge.Id);
+
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{root.Id:N}\"").Cast<Match>());
+        Assert.Single(Regex.Matches(html, $"data-work-item-id=\"{descendant.Id:N}\"").Cast<Match>());
+        Assert.DoesNotContain($"aria-controls=\"{SectionId(null, WorkItemStatus.Done)}\"", html);
+    }
+
+    [Fact]
     public async Task Board_GroupsByPlanAndShowsPlanSubtitlesIncludingNoPlan()
     {
         var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
@@ -826,8 +907,14 @@ public sealed class WorkItemsTests
         html = await board.RenderAsync();
         Assert.Contains("class=\"work-item-board\"", html);
         Assert.Contains("work-item-board-column", html);
-        Assert.Contains(">Backlog<", html);
-        Assert.Contains(">Ready<", html);
+        Assert.Contains("work-item-board-status\">Backlog</span>", html);
+        Assert.DoesNotContain("work-item-board-status\">Ready</span>", html);
+        Assert.DoesNotContain($"data-work-item-id=\"{child.Id:N}\"", html);
+
+        html = await board.InvokeAsync("ToggleBoardItem", parent.Id);
+
+        Assert.Contains("work-item-board-status\">Ready</span>", html);
+        Assert.DoesNotContain($"aria-controls=\"{SectionId(null, WorkItemStatus.Ready)}\"", html);
         Assert.DoesNotContain("data-depth=", html);
 
         await using var list = new Board(

@@ -126,7 +126,8 @@ Items without a parent or with a missing parent are roots.
 Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
 The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
 The toolbar stores view, status, kind, plan, search, and selected-item state in the URL.
-Board and Flat List filter status and kind through `/api/work-items`.
+Board loads the complete tree and applies status and kind filters to branch roots.
+Flat List filters status and kind through `/api/work-items`.
 Search and plan filters apply to loaded items in every view.
 Work-item search matches title, description, and the displayed eight-character ID prefix.
 Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
@@ -144,7 +145,9 @@ Plan groups and tree branches expand independently. The page renders only rows i
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
 Collapse All suppresses search-forced expansion in that scope until search text changes or the user expands those nodes.
 Expand All asks for confirmation when the scope contains more than 200 rows.
-Board groups plan columns into lifecycle sections.
+Board groups matching branch roots by plan and lifecycle status.
+Expanded board rows include all descendants with their own statuses.
+Each root card shows descendant progress from the shared tree summary.
 Flat List renders all matching items as independent rows.
 All view selections persist in the URL.
 Totals show filtered matches and the full unfiltered item count.

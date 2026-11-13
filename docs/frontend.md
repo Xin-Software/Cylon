@@ -25,7 +25,10 @@ Use Arrow Right to expand a branch or move to its first child.
 Use Arrow Left to collapse a branch or move to its parent.
 Use Home and End to move to the first or last visible row.
 Press Enter or select a row to open its details.
-The Board groups work items by plan and lifecycle status.
+The Board groups branch roots by plan and lifecycle status.
+Active filters select board roots; expanded children keep their own statuses.
+Expand a root to inspect its children and their own lifecycle statuses.
+Root cards show descendant progress without duplicating children across statuses.
 The Flat List shows matching work items without hierarchy.
 Use New work item to create a work item.
 Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
