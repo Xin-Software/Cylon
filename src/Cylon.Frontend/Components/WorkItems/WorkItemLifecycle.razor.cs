@@ -90,9 +90,19 @@ public partial class WorkItemLifecycle
 
     private async Task RefreshAsync()
     {
-        var current = await Api.GetWorkItemAsync(Item.Id);
-        var executions = await Api.GetWorkExecutionsAsync(Item.Id);
-        var reviews = await Api.GetWorkReviewsAsync(Item.Id);
+        Versioned<WorkItemReadModel> current;
+        ApiHistory<WorkExecutionReadModel> executions;
+        ApiHistory<WorkReviewReadModel> reviews;
+        try
+        {
+            current = await Api.GetWorkItemAsync(Item.Id);
+            executions = await Api.GetWorkExecutionsAsync(Item.Id);
+            reviews = await Api.GetWorkReviewsAsync(Item.Id);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            throw new InvalidRefreshResponseException(exception);
+        }
         _current = current;
         _executions = executions.Items;
         _reviews = reviews.Items;
@@ -167,12 +177,15 @@ public partial class WorkItemLifecycle
         _criterionResults[id] = bool.TryParse(args.Value?.ToString(), out var passed) ? passed : null;
     private static bool IsRequestFailure(Exception exception) =>
         exception is CylonApiException or HttpRequestException or OperationCanceledException
-            or JsonException or InvalidOperationException;
+            or InvalidRefreshResponseException;
     private static string Describe(Exception exception) => exception switch
     {
         CylonApiException api => $"{(int)api.StatusCode} {api.Code}: {api.Detail ?? api.Message} (trace {api.TraceId ?? "unavailable"})",
         OperationCanceledException => "The request timed out.",
-        JsonException or InvalidOperationException => "The API returned an invalid response.",
+        InvalidRefreshResponseException => "The API returned an invalid response.",
         _ => "The API could not be reached."
     };
+
+    private sealed class InvalidRefreshResponseException(Exception innerException)
+        : Exception("The API returned an invalid response.", innerException);
 }

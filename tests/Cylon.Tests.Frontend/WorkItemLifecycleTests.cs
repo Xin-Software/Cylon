@@ -334,6 +334,44 @@ public sealed class WorkItemLifecycleTests
         Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
     }
 
+    [Theory]
+    [InlineData("ReloadAsync", "OnItemRefreshed")]
+    [InlineData("ReloadAsync", "OnChanged")]
+    [InlineData("MarkReadyAsync", "OnItemRefreshed")]
+    [InlineData("MarkReadyAsync", "OnChanged")]
+    public async Task SuccessfulRefresh_WithThrowingCallback_DoesNotReportResponseErrorOrRequireReload(
+        string action, string callback)
+    {
+        using var http = Http(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(Json(new { id = Item().Id }));
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions")
+                || request.RequestUri.AbsolutePath.EndsWith("/reviews"))
+                return Task.FromResult(Json(new { items = Array.Empty<object>() }));
+            var response = Json(Item() with { Version = 2, Status = WorkItemStatus.Ready });
+            response.Headers.ETag = new("\"2\"");
+            return Task.FromResult(response);
+        });
+        var component = Component(http);
+        Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
+        var failure = new InvalidOperationException("Callback failed.");
+        if (callback == "OnItemRefreshed")
+            typeof(WorkItemLifecycle).GetProperty(callback)!.SetValue(component,
+                EventCallback.Factory.Create<WorkItemReadModel>(new object(), _ => throw failure));
+        else
+            typeof(WorkItemLifecycle).GetProperty(callback)!.SetValue(component,
+                EventCallback.Factory.Create(new object(), () => throw failure));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => Invoke(component, action));
+
+        Assert.Same(failure, exception);
+        Assert.Null(Field<string?>(component, "_error"));
+        Assert.False(Field<bool>(component, "_refreshRequired"));
+        Assert.False(Field<bool>(component, "_busy"));
+        Assert.Equal("\"2\"", Field<Versioned<WorkItemReadModel>>(component, "_current").ETag);
+    }
+
     private static WorkItemLifecycle Component(HttpClient http)
     {
         var component = new WorkItemLifecycle();

@@ -216,6 +216,8 @@ Only a successful refresh permits a success notice.
 Lifecycle HTTP 409 and 412 responses lock controls until an explicit reload succeeds.
 Lifecycle transport failures, timeouts, server errors, and failed refreshes also require an explicit reload.
 Invalid JSON and missing ETags show an invalid-response error and require an explicit reload.
+The lifecycle classifies invalid responses only around API refresh reads.
+JSON and invalid-operation exceptions from callbacks do not become invalid-response errors or reload locks.
 Rejected actions retain drafts and report the status, problem code, and trace ID.
 Operators must reconcile retained drafts against current state before retrying.
 Successful mutations refresh the board without optimistic status changes.
