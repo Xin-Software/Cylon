@@ -34,6 +34,8 @@ On narrower screens, the panel covers the full screen.
 The panel shows supported record fields and links to available parents, ancestors, children, and dependencies.
 Select a related item to update the panel without closing it.
 Successful lifecycle changes reload related items, so the panel shows new recovery children even with active filters.
+Accepted changes also refresh related items when the detail refresh fails.
+Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
 The browser returns keyboard focus to the selected row when the panel closes.

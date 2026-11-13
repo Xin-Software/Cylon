@@ -57,9 +57,11 @@ public partial class WorkItemLifecycle
         _ => "Reload the item to inspect its current status."
     };
 
-    protected override Task OnInitializedAsync() => ReloadAsync();
+    protected override Task OnInitializedAsync() => LoadCurrentAsync(false);
 
-    private async Task ReloadAsync()
+    private Task ReloadAsync() => LoadCurrentAsync(true);
+
+    private async Task LoadCurrentAsync(bool notifyParent)
     {
         if (_busy)
             return;
@@ -69,6 +71,8 @@ public partial class WorkItemLifecycle
         try
         {
             await RefreshAsync();
+            if (notifyParent)
+                await OnChanged.InvokeAsync();
         }
         catch (Exception exception) when (IsRequestFailure(exception))
         {
@@ -113,7 +117,6 @@ public partial class WorkItemLifecycle
             _outcome = WorkExecutionOutcome.Succeeded;
             _summary = _cause = _recommendation = _reason = "";
             _notice = "The action succeeded. Current state and history are loaded.";
-            await OnChanged.InvokeAsync();
         }
         catch (Exception exception) when (IsRequestFailure(exception))
         {
@@ -128,7 +131,15 @@ public partial class WorkItemLifecycle
         }
         finally
         {
-            _busy = false;
+            try
+            {
+                if (wrote)
+                    await OnChanged.InvokeAsync();
+            }
+            finally
+            {
+                _busy = false;
+            }
         }
     }
 

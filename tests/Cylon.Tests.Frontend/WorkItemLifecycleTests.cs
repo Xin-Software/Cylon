@@ -108,6 +108,7 @@ public sealed class WorkItemLifecycleTests
     public async Task RejectedMutation_PreservesDraftAndRequiresReloadForConflictsOrUnknownOutcomes(int status, bool locks)
     {
         var writes = 0;
+        var notifications = 0;
         using var http = Http(request =>
         {
             writes++;
@@ -118,12 +119,15 @@ public sealed class WorkItemLifecycleTests
             });
         });
         var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create(new object(), () => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
         Set(component, "_reason", "Keep this reason");
 
         await Invoke(component, "CancelAsync");
 
         Assert.Equal(1, writes);
+        Assert.Equal(0, notifications);
         Assert.Equal("Keep this reason", Field<string>(component, "_reason"));
         Assert.Equal(locks, Field<bool>(component, "_refreshRequired"));
         Assert.False(Field<bool>(component, "_busy"));
@@ -157,6 +161,7 @@ public sealed class WorkItemLifecycleTests
     public async Task SuccessfulMutation_RefreshesItemAndHistoriesBeforeReportingSuccess()
     {
         var paths = new List<string>();
+        var notifications = 0;
         using var http = Http(request =>
         {
             paths.Add(request.RequestUri!.AbsolutePath);
@@ -172,11 +177,14 @@ public sealed class WorkItemLifecycleTests
             return Task.FromResult(response);
         });
         var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create(new object(), () => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
 
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(4, paths.Count);
+        Assert.Equal(1, notifications);
         Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
         Assert.Equal("\"2\"", Field<Versioned<WorkItemReadModel>>(component, "_current").ETag);
         Assert.False(Field<bool>(component, "_refreshRequired"));
@@ -187,6 +195,7 @@ public sealed class WorkItemLifecycleTests
     public async Task SuccessfulWriteWithFailedRefresh_DoesNotReportSuccessOrPermitAnotherWrite()
     {
         var writes = 0;
+        var notifications = 0;
         using var http = Http(request =>
         {
             if (request.Method == HttpMethod.Post)
@@ -197,13 +206,57 @@ public sealed class WorkItemLifecycleTests
             return Task.FromException<HttpResponseMessage>(new HttpRequestException());
         });
         var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create(new object(), () => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
         await Invoke(component, "MarkReadyAsync");
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(1, writes);
+        Assert.Equal(1, notifications);
         Assert.Null(Field<string?>(component, "_notice"));
         Assert.True(Field<bool>(component, "_refreshRequired"));
+    }
+
+    [Fact]
+    public async Task ManualReload_AfterAcceptedWriteAndFailedRefresh_NotifiesParentOnlyAfterRecovery()
+    {
+        var notifications = 0;
+        var failReads = true;
+        using var http = Http(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(Json(new { id = Item().Id }));
+            if (failReads)
+                return Task.FromException<HttpResponseMessage>(new HttpRequestException());
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions")
+                || request.RequestUri.AbsolutePath.EndsWith("/reviews"))
+                return Task.FromResult(Json(new { items = Array.Empty<object>() }));
+            var response = Json(Item() with { Version = 2, Status = WorkItemStatus.Ready });
+            response.Headers.ETag = new("\"2\"");
+            return Task.FromResult(response);
+        });
+        var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create(new object(), () => notifications++));
+        Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
+
+        await Invoke(component, "MarkReadyAsync");
+        var notificationsAfterWrite = notifications;
+        await Invoke(component, "ReloadAsync");
+
+        Assert.Equal(notificationsAfterWrite, notifications);
+        Assert.True(Field<bool>(component, "_refreshRequired"));
+        Assert.Null(Field<string?>(component, "_notice"));
+
+        failReads = false;
+        await Invoke(component, "ReloadAsync");
+
+        Assert.Equal(notificationsAfterWrite + 1, notifications);
+        Assert.False(Field<bool>(component, "_refreshRequired"));
+        Assert.Null(Field<string?>(component, "_notice"));
+        Assert.Null(Field<string?>(component, "_error"));
+        Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
     }
 
     private static WorkItemLifecycle Component(HttpClient http)
