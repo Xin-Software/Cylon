@@ -29,11 +29,11 @@ The Board groups work items by plan and lifecycle status.
 The Flat List shows matching work items without hierarchy.
 Use New work item to create a work item.
 Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
-The panel stays beside the current view without closing the view or changing its filters.
+The panel stays beside the current view and preserves its view, filters, search, and expansion state.
 On narrower screens, the panel becomes a modal dialog and covers the full screen.
 The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
 Resizing to desktop restores the non-modal panel and background interaction.
-The panel shows supported record fields and links to available parents, ancestors, children, and dependencies.
+The panel links to available parents, ancestors, children, dependencies, and items that depend on the selected item.
 Use the Details tab for descriptions, record values, dependencies, and verification criteria.
 Use the Children tab for direct children and progress across direct children and all descendants.
 Progress totals exclude Cancelled items and do not change item status.
@@ -48,7 +48,7 @@ Use the Activity tab for lifecycle controls and execution and review history.
 Only the selected tab appears in the keyboard tab order.
 Use Left and Right arrows to select and focus adjacent tabs.
 Use Home and End to select the first and last tabs.
-Select a related item to update the panel without closing it.
+Select a relationship to update the panel without closing it or losing the current view context.
 Successful lifecycle changes reload related items, so the panel shows new recovery children even with active filters.
 Accepted changes also refresh related items when the detail refresh fails.
 Successful manual reloads refresh related items again.

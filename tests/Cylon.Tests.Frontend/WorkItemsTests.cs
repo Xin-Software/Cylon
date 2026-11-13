@@ -1333,37 +1333,87 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task DetailsPanel_NavigatesThroughAncestorsChildrenAndDependenciesWithoutClosing()
+    public async Task DetailsPanel_NavigatesEveryRelationshipAndPreservesViewFiltersAndExpansion()
     {
-        var ancestor = Item(WorkItemStatus.Ready, title: "Ancestor");
-        var parent = Item(WorkItemStatus.Ready, title: "Parent", parentId: ancestor.Id);
-        var dependency = Item(WorkItemStatus.Ready, title: "Dependency");
-        var selected = Item(WorkItemStatus.Backlog, title: "Selected", parentId: parent.Id) with
+        var planId = Guid.NewGuid();
+        var ancestor = Item(WorkItemStatus.Ready, planId, "Ancestor") with { Description = "preserve navigation context" };
+        var parent = Item(WorkItemStatus.Ready, planId, "Parent", ancestor.Id) with { Description = "preserve navigation context" };
+        var dependency = Item(WorkItemStatus.Ready, planId, "Dependency") with { Description = "preserve navigation context" };
+        var selected = Item(WorkItemStatus.Ready, planId, "Selected", parent.Id) with
         {
-            Dependencies = [dependency.Id]
+            Dependencies = [dependency.Id],
+            Description = "preserve navigation context"
         };
-        var child = Item(WorkItemStatus.Backlog, title: "Child", parentId: selected.Id);
-        var items = new[] { ancestor, parent, dependency, selected, child };
+        var child = Item(WorkItemStatus.Ready, planId, "Child", selected.Id) with { Description = "preserve navigation context" };
+        var reverseDependent = Item(WorkItemStatus.Ready, planId, "Reverse dependent") with
+        {
+            Dependencies = [selected.Id],
+            Description = "preserve navigation context"
+        };
+        var expandedItem = Item(WorkItemStatus.Ready, planId, "Previously expanded") with
+        {
+            Description = "preserve navigation context"
+        };
+        var items = new[] { ancestor, parent, dependency, selected, child, reverseDependent, expandedItem };
         await using var board = new Board(
             request => Task.FromResult(DetailsResponse(request, items)),
-            initialUri: "http://localhost/work-items?view=tree&search=preserve&keep=value");
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Navigation plan")])),
+            initialUri: $"http://localhost/work-items?view=list&status=ready&kind=implementation&plan={planId:D}&search=preserve&keep=value");
+        board.State.SetExpanded(expandedItem.Id, true);
         await board.RenderAsync();
-        await board.InvokeAsync("ToggleDetails", selected);
+        var html = await board.InvokeAsync("ToggleDetails", selected);
 
-        foreach (var target in new[] { parent, ancestor, child, dependency })
+        Assert.Contains("aria-label=\"Work item ancestors\"", html);
+        Assert.Contains(ancestor.Title, html);
+        Assert.Contains(parent.Title, html);
+        Assert.Contains("REQUIRED BY", html);
+        Assert.Contains(reverseDependent.Title, html);
+
+        var activeTab = "details";
+        foreach (var (target, tab, navigate) in new (WorkItemReadModel, string, Func<Task<string>>)[]
         {
-            var html = await board.NavigatePanelAsync(target.Id);
+            (parent, "details", () => board.NavigateDetailsLinkAsync(parent)),
+            (ancestor, "details", () => board.NavigatePanelAsync(ancestor.Id)),
+            (child, "children", () => board.NavigatePanelLinkAsync(child)),
+            (dependency, "details", () => board.NavigateDetailsLinkAsync(dependency)),
+            (reverseDependent, "details", () => board.NavigateDetailsLinkAsync(reverseDependent))
+        })
+        {
+            if (activeTab != tab)
+            {
+                html = await board.SelectPanelTabAsync(tab);
+                activeTab = tab;
+                if (tab == "children")
+                {
+                    Assert.Contains("DIRECT CHILDREN", html);
+                    Assert.Contains(child.Title, html);
+                }
+            }
+
+            html = await navigate();
 
             Assert.Equal(target.Id, board.State.Context.SelectedItemId);
             Assert.Equal(target.Id, board.SelectedItem?.Id);
-            Assert.Equal("tree", board.State.Context.View);
+            Assert.Equal("list", board.State.Context.View);
+            Assert.Equal(WorkItemStatus.Ready, board.State.Context.StatusFilter);
+            Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+            Assert.Equal(planId, board.State.Context.PlanFilter);
             Assert.Equal("preserve", board.State.Context.SearchText);
             Assert.Contains("role=\"complementary\"", html);
             Assert.Contains(target.Title, html);
-            Assert.DoesNotContain("view=", board.Navigation.Uri);
+            Assert.Contains("view=list", board.Navigation.Uri);
+            Assert.Contains("status=ready", board.Navigation.Uri);
+            Assert.Contains("kind=implementation", board.Navigation.Uri);
+            Assert.Contains($"plan={planId:D}", board.Navigation.Uri);
             Assert.Contains("search=preserve", board.Navigation.Uri);
             Assert.Contains("keep=value", board.Navigation.Uri);
+            Assert.Contains(expandedItem.Id, board.State.ExpandedNodeIds);
+            Assert.Contains("aria-selected=\"true\"", TabButton(html, $"work-item-tab-{activeTab}"));
         }
+
+        Assert.Contains(ancestor.Id, board.State.ExpandedNodeIds);
+        Assert.Contains(parent.Id, board.State.ExpandedNodeIds);
+        Assert.Contains(selected.Id, board.State.ExpandedNodeIds);
     }
 
     [Fact]
@@ -1769,6 +1819,22 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> NavigatePanelLinkAsync(WorkItemReadModel item) =>
+            InvokeNavigationAsync(_activator.Panel!, "NavigateRelatedAsync", item);
+
+        public Task<string> NavigateDetailsLinkAsync(WorkItemReadModel item) =>
+            InvokeNavigationAsync(_activator.Details!, "NavigateAsync", item);
+
+        private Task<string> InvokeNavigationAsync(object component, string methodName, WorkItemReadModel item) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var result = component.GetType().GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(component, [item]);
+                await (Task)result!;
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
         public Task<string> SelectPanelTabAsync(string tab) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -1891,6 +1957,7 @@ public sealed class WorkItemsTests
     {
         public WorkItems Page { get; private set; } = null!;
         public object? Panel { get; private set; }
+        public WorkItemDetails? Details { get; private set; }
         public WorkItemLifecycle? Lifecycle { get; private set; }
         public WorkItemChildCreation? ChildCreation { get; private set; }
         public IComponent CreateInstance(Type componentType)
@@ -1900,6 +1967,8 @@ public sealed class WorkItemsTests
                 Page = page;
             if (component.GetType().Name == "WorkItemPanel")
                 Panel = component;
+            if (component is WorkItemDetails details)
+                Details = details;
             if (component is WorkItemLifecycle lifecycle)
                 Lifecycle = lifecycle;
             if (component is WorkItemChildCreation childCreation)
