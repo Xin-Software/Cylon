@@ -92,6 +92,106 @@ public sealed class WorkItemChildCreationTests
         Assert.Equal(3, requests.Count);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("{broken")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"ids":[]}""")]
+    [InlineData("""{"ids":["00000000-0000-0000-0000-000000000000"]}""")]
+    public async Task ChildCreation_LocksWhenAcceptedResponseCannotBeRead(string responseBody)
+    {
+        var posts = 0;
+        using var http = CreateHttpClient(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                return JsonResponse(responseBody);
+            }
+            return WorkItemResponse(12);
+        });
+        var component = CreateComponent(http);
+        SetField(component, "_title", "New child");
+        SetField(component, "_description", "Retained draft");
+
+        await InvokeAsync(component, "CreateAsync");
+
+        Assert.True(GetField<bool>(component, "_refreshRequired"));
+        Assert.Contains("reload", GetField<string?>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("New child", GetField<string>(component, "_title"));
+        Assert.Equal("Retained draft", GetField<string>(component, "_description"));
+        await InvokeAsync(component, "CreateAsync");
+        Assert.Equal(1, posts);
+
+        await InvokeAsync(component, "ReloadAsync");
+
+        Assert.False(GetField<bool>(component, "_refreshRequired"));
+        Assert.Contains("Check them before another attempt", GetField<string?>(component, "_notice"));
+        Assert.Equal("New child", GetField<string>(component, "_title"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.PreconditionFailed)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task ChildCreation_LocksWhenRefreshFailsAfterSuccessfulPost(HttpStatusCode refreshStatus)
+    {
+        var reads = 0;
+        var posts = 0;
+        using var http = CreateHttpClient(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                return JsonResponse("""{"ids":["33333333-3333-4333-8333-333333333333"]}""");
+            }
+            return ++reads == 2
+                ? Problem(refreshStatus, "refresh_failed", "Refresh failed.", "trace-refresh")
+                : WorkItemResponse(12);
+        });
+        var component = CreateComponent(http);
+        SetField(component, "_title", "New child");
+
+        await InvokeAsync(component, "CreateAsync");
+
+        Assert.True(GetField<bool>(component, "_refreshRequired"));
+        Assert.Contains("child was created", GetField<string?>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("refresh_failed", GetField<string?>(component, "_error"));
+        Assert.Equal("New child", GetField<string>(component, "_title"));
+        await InvokeAsync(component, "CreateAsync");
+        Assert.Equal(1, posts);
+        await InvokeAsync(component, "ReloadAsync");
+        Assert.False(GetField<bool>(component, "_refreshRequired"));
+    }
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("null")]
+    public async Task ChildCreation_LocksWhenRefreshResponseIsInvalidAfterSuccessfulPost(string responseBody)
+    {
+        var reads = 0;
+        using var http = CreateHttpClient(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return JsonResponse("""{"ids":["33333333-3333-4333-8333-333333333333"]}""");
+            if (++reads != 2)
+                return WorkItemResponse(12);
+            var response = JsonResponse(responseBody);
+            response.Headers.ETag = System.Net.Http.Headers.EntityTagHeaderValue.Parse("\"13\"");
+            return response;
+        });
+        var component = CreateComponent(http);
+        SetField(component, "_title", "New child");
+
+        await InvokeAsync(component, "CreateAsync");
+
+        Assert.True(GetField<bool>(component, "_refreshRequired"));
+        Assert.Contains("child was created", GetField<string?>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("invalid", GetField<string?>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task ChildCreation_ReportsStaleVersionAndReloadsAuthoritativeParent()
     {

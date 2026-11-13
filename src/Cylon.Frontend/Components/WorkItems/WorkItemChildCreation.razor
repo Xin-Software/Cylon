@@ -1,6 +1,7 @@
 @using Cylon.Application.Contracts.WorkItems
 @using Cylon.Frontend.Api
 @using System.Net
+@using System.Text.Json
 @inject CylonApiClient Api
 
 <section class="work-item-child-create" aria-label="Add child work item">
@@ -110,17 +111,22 @@
             _kind = WorkItemKind.General;
             _notice = "Child created. Current item and children are refreshed.";
         }
-        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.PreconditionFailed)
+        catch (WorkItemDecompositionResponseException)
+        {
+            _refreshRequired = true;
+            _error = "The API accepted child creation, but its response could not be read. Reload the parent and child list before another attempt.";
+        }
+        catch (CylonApiException exception) when (!wrote && exception.StatusCode == HttpStatusCode.PreconditionFailed)
         {
             _refreshRequired = true;
             _error = $"A stale version blocked child creation. Reload current state before another attempt. {Describe(exception)}";
         }
-        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+        catch (CylonApiException exception) when (!wrote && exception.StatusCode == HttpStatusCode.Conflict)
         {
             _refreshRequired = true;
             _error = $"A domain conflict blocked child creation. Reload current state before another attempt. {Describe(exception)}";
         }
-        catch (CylonApiException exception) when (exception.StatusCode == HttpStatusCode.BadRequest)
+        catch (CylonApiException exception) when (!wrote && exception.StatusCode == HttpStatusCode.BadRequest)
         {
             _error = $"The API rejected child creation. {Describe(exception)}";
         }
@@ -184,13 +190,15 @@
     }
 
     private static bool IsRequestFailure(Exception exception) =>
-        exception is CylonApiException or HttpRequestException or OperationCanceledException;
+        exception is CylonApiException or HttpRequestException or OperationCanceledException
+            or JsonException or InvalidOperationException;
 
     private static string Describe(Exception exception) => exception switch
     {
         CylonApiException api =>
             $"{(int)api.StatusCode} {api.Code}: {api.Detail ?? api.Message} (trace {api.TraceId ?? "unavailable"})",
         OperationCanceledException => "The request timed out.",
+        JsonException or InvalidOperationException => "The API response was invalid.",
         _ => "The API could not be reached."
     };
 }

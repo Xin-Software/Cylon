@@ -97,9 +97,17 @@ public sealed class CylonApiClient(HttpClient httpClient)
         request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
-        var result = await response.Content.ReadFromJsonAsync<WorkItemIdsApiResponse>(JsonOptions, cancellationToken)
-            ?? throw new InvalidOperationException("The API returned an empty decompose-work-item response.");
-        return result.Ids;
+        try
+        {
+            var result = await response.Content.ReadFromJsonAsync<WorkItemIdsApiResponse>(JsonOptions, cancellationToken);
+            if (result?.Ids is not { Length: 1 } || result.Ids[0] == Guid.Empty)
+                throw new JsonException("The decomposition response did not contain one child ID.");
+            return result.Ids;
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException or IOException)
+        {
+            throw new WorkItemDecompositionResponseException(exception);
+        }
     }
 
     public Task<ApiPage<PlanReadModel>> ListPlansAsync(
@@ -344,6 +352,9 @@ public sealed class CylonApiException(
     public string? Detail { get; } = detail;
     public string? TraceId { get; } = traceId;
 }
+
+public sealed class WorkItemDecompositionResponseException(Exception innerException)
+    : Exception("The API accepted child creation, but its response could not be read.", innerException);
 
 internal sealed record WorkItemIdsApiResponse(Guid[] Ids);
 
