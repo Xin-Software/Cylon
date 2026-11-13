@@ -14,9 +14,11 @@
 
 <PageTitle>Work Items | Cylon</PageTitle>
 
-<MudStack Spacing="3">
+<div class="@($"work-items-layout{(_selectedWorkItem is not null ? " work-items-layout-with-panel" : "")}")">
+    <main class="work-items-content">
+        <MudStack Spacing="3">
     <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="work-items-heading">
-        <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">WORK ITEMS</MudText>
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">WORK ITEMS</MudText>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             @if (!_loading && _error is null)
             {
@@ -178,10 +180,11 @@
                     {
                         <li @key="item.Id" class="work-item-list-row">
                             <button type="button"
+                                    data-work-item-id="@item.Id.ToString("N")"
                                     class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
                                     @onclick="@(() => ToggleDetails(item))"
                                     aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
-                                    aria-haspopup="dialog"
+                                    aria-controls="@(IsSelected(item) ? "work-item-detail-panel" : null)"
                                     aria-label="@($"Show details for {item.Title}")">
                                 <span class="work-item-card-title">@item.Title</span>
                                 <span class="work-item-list-meta">
@@ -245,13 +248,13 @@
                                                     var item = row.Entry.Item;
                                                     <tr @key="item.Id"
                                                         id="@TreeRowId(item.Id)"
+                                                        data-work-item-id="@item.Id.ToString("N")"
                                                         role="row"
                                                         aria-level="@(row.Entry.Depth + 1)"
                                                         aria-setsize="@row.SetSize"
                                                         aria-posinset="@row.Position"
                                                         aria-expanded="@TreeRowExpanded(row)"
                                                         aria-selected="@IsSelected(item).ToString().ToLowerInvariant()"
-                                                        aria-haspopup="dialog"
                                                         tabindex="@(focusedTreeItemId == item.Id ? "0" : "-1")"
                                                         class="@($"work-item-tree-row{(IsSelected(item) ? " work-item-tree-row-selected" : "")}")"
                                                         data-depth="@row.Entry.Depth"
@@ -321,6 +324,7 @@
         }
     }
 </MudStack>
+    </main>
 
 @if (_createDialogOpen)
 {
@@ -384,8 +388,15 @@
 
 @if (_selectedWorkItem is { } selected)
 {
-    <WorkItemPanel @key="selected.Id" Item="selected" OnClose="CloseDetails" OnChanged="LoadAsync" />
+    <WorkItemPanel Item="selected"
+                   Items="_relatedItems"
+                   ItemsLoaded="_relatedItemsLoaded"
+                   PlanTitle="@PlanTitle(selected)"
+                   OnNavigate="NavigateDetails"
+                   OnClose="CloseDetails"
+                   OnChanged="LoadAsync" />
 }
+</div>
 
 @code {
     private const int ExpandAllConfirmationThreshold = 200;
@@ -404,6 +415,8 @@
 
     private readonly LatestRequest _loads = new();
     private IReadOnlyList<WorkItemReadModel> _items = [];
+    private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
+    private bool _relatedItemsLoaded;
     private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
     private WorkItemReadModel? _selectedWorkItem;
     private WorkItemStatus? _statusFilter;
@@ -506,6 +519,11 @@
             var applied = _loads.TryApply(request, () =>
             {
                 _items = result.Items;
+                if (requestStatus is null && requestKind is null)
+                {
+                    _relatedItems = result.Items;
+                    _relatedItemsLoaded = true;
+                }
                 _planTitles = planTitles;
                 _totalCount = totalCount ?? result.TotalCount;
                 _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
@@ -517,6 +535,8 @@
             });
             if (applied && selectionWasRemoved)
                 UpdateUrl();
+            if (applied && selectedItem is not null)
+                await EnsureRelatedItemsAsync();
         }
         catch (CylonApiException exception)
         {
@@ -667,22 +687,65 @@
         }
     }
 
-    private void ToggleDetails(WorkItemReadModel item)
+    private async Task ToggleDetails(WorkItemReadModel item)
     {
-        _selectedWorkItem = _selectedItemId == item.Id ? null : item;
-        _selectedItemId = _selectedWorkItem?.Id;
-        _focusedTreeItemId = item.Id;
-        ViewState.SetSelectedItem(_selectedItemId);
-        UpdateUrl();
+        if (_selectedItemId == item.Id)
+        {
+            await CloseDetails();
+            return;
+        }
+
+        SetSelectedDetails(item);
+        StateHasChanged();
+        await EnsureRelatedItemsAsync();
     }
 
-    private void OpenDetails(WorkItemReadModel item)
+    private Task NavigateDetails(WorkItemReadModel item)
+    {
+        SetSelectedDetails(item);
+        return Task.CompletedTask;
+    }
+
+    private void SetSelectedDetails(WorkItemReadModel item)
     {
         _selectedWorkItem = item;
         _selectedItemId = item.Id;
         _focusedTreeItemId = item.Id;
         ViewState.SetSelectedItem(item.Id);
+        ExpandSelectedPath(item);
         UpdateUrl();
+    }
+
+    private void ExpandSelectedPath(WorkItemReadModel item)
+    {
+        ViewState.SetSectionExpanded(HierarchySectionId(item.PlanId), true);
+        var itemsById = (_relatedItemsLoaded ? _relatedItems : _items)
+            .ToDictionary(candidate => candidate.Id);
+        var visited = new HashSet<Guid> { item.Id };
+        var parentId = item.ParentId;
+        while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+        {
+            ViewState.SetExpanded(parent.Id, true);
+            parentId = parent.ParentId;
+        }
+    }
+
+    private async Task EnsureRelatedItemsAsync()
+    {
+        if (_relatedItemsLoaded || _selectedWorkItem is null)
+            return;
+
+        try
+        {
+            _relatedItems = (await Api.ListAllWorkItemsAsync(null, null)).Items;
+            _relatedItemsLoaded = true;
+            ExpandSelectedPath(_selectedWorkItem);
+        }
+        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+            or InvalidOperationException or JsonException or OperationCanceledException)
+        {
+            _notice = "Related work items could not be loaded. Parent, child, and dependency navigation may be incomplete.";
+        }
     }
 
     private Task CloseDetails()
@@ -765,11 +828,15 @@
         if (previous.SearchText != ViewState.Context.SearchText)
             _searchCollapsedIds.Clear();
         ApplyViewContext();
-        if (previous.View != ViewState.Context.View ||
+        var viewContextChanged = previous.View != ViewState.Context.View ||
             previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||
-            previous.SelectedItemId != _selectedItemId)
+            previous.PlanFilter != ViewState.Context.PlanFilter ||
+            previous.SearchText != ViewState.Context.SearchText;
+        if (previous.SelectedItemId != _selectedItemId)
+            _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
+                ?? _relatedItems.FirstOrDefault(item => item.Id == _selectedItemId);
+        if (viewContextChanged)
         {
-            _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId);
             _ = InvokeAsync(async () =>
             {
                 await LoadAsync();
@@ -935,7 +1002,7 @@
                 await FocusTreeItemAsync(parentId);
                 break;
             case "Enter":
-                OpenDetails(row.Entry.Item);
+                await ToggleDetails(row.Entry.Item);
                 break;
         }
     }
@@ -1030,9 +1097,9 @@
         updatedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'");
 
     private string PlanTitle(WorkItemReadModel item) =>
-    item.PlanId is { } planId && _planTitles.TryGetValue(planId, out var title)
-        ? title
-        : "No plan";
+        item.PlanId is not { } planId
+            ? "No plan"
+            : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
 
     private string PlanHeadingId(Guid? planId) =>
     $"work-item-plan-{planId?.ToString("N") ?? "unplanned"}";

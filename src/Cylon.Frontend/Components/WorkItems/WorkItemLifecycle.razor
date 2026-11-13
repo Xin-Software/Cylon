@@ -3,7 +3,12 @@
 @using Cylon.Application.Contracts.WorkReviews
 
 <MudStack Spacing="3" aria-busy="@_busy">
-    <WorkItemDetails Item="@(_current?.Value ?? Item)" />
+    <WorkItemDetails Item="@(_current?.Value ?? Item)"
+                     ShowTitle="@ShowItemTitle"
+                     RelatedItems="@RelatedItems"
+                     RelatedItemsLoaded="@RelatedItemsLoaded"
+                     PlanTitle="@PlanTitle"
+                     OnNavigate="@OnNavigate" />
     @if (_busy)
     {
         <MudText role="status">Loading current lifecycle state.</MudText>

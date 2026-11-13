@@ -63,7 +63,7 @@ sources:
     title: Root route navigation alias
   - id: work-item-panel
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemPanel.razor
-    title: Work item dialog panel
+    title: Docked work item detail panel
   - id: work-item-details
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemDetails.razor
     title: Complete existing work item details
@@ -81,7 +81,7 @@ sources:
     title: Direct recovery child specifications
   - id: panel-script
     resource: ../../src/Cylon.Frontend/wwwroot/js/workItemPanel.js
-    title: Native dialog focus lifecycle
+    title: Work item panel focus lifecycle
   - id: knowledge-page
     resource: ../../src/Cylon.Frontend/Pages/Knowledge.razor
     title: Read-only Knowledge page
@@ -160,12 +160,17 @@ Choices remain when a section disappears and returns during the current page ses
 Navigation away or browser reload resets these choices.
 Cards use native buttons with wrapping titles, plan-title subtitles, secondary kind labels, and theme-based hover, selection, and focus states.
 Cards omit full identifiers; details retain them.
-Selecting an item opens its complete existing details in a large right-side native dialog.
+Selecting an item opens its complete details in a non-modal complementary panel.
+Screens 768 pixels wide or larger dock the panel beside the current view.
+Narrower screens display the panel as a full-screen overlay.
+The current view remains mounted, and selection-only URL changes do not reload it.
 `WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.
-The board remains mounted behind the panel.
-The native dialog traps keyboard focus and restores the trigger's focus on close.
-The close button and Escape close the panel.
-The panel fills screens narrower than 768 pixels.
+The panel provides navigation to available ancestors, parents, direct children, and dependencies.
+Selecting a related item updates the panel and preserves other URL context.
+The panel focuses itself when it opens or changes the selected item.
+The close button and Escape close the panel and restore focus to the selected row.
+The panel does not trap keyboard focus.
+The panel shows plan names from the plan list or the plan ID when no name is available.
 The panel reloads authoritative item details, a quoted ETag, and execution and review histories.
 It exposes readiness, execution start and completion, review, recovery, cancellation, and unblocking.
 Blocking requires a failed or abandoned execution followed by an Unresolved failure review.
@@ -176,7 +181,7 @@ Successful review closes an item as Done; no direct close action bypasses review
 Terminal items expose inspection only.
 Every mutation sends human caller attribution and the current item's ETag.
 Criterion reviews require an explicit result for every criterion.
-Lifecycle forms use native selects because global popup layers cannot receive input outside a modal native dialog.
+Lifecycle forms use native selects to preserve the existing keyboard and input behavior.
 Recovery decomposition requires a clear resolution and direct child specifications.
 The UI creates recovery children without additional criteria or dependencies.
 The API accepts complete child specifications.

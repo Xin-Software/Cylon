@@ -12,6 +12,11 @@ public partial class WorkItemLifecycle
     [Inject] private CylonApiClient Api { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemReadModel Item { get; set; } = default!;
     [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public IReadOnlyList<WorkItemReadModel> RelatedItems { get; set; } = [];
+    [Parameter] public bool RelatedItemsLoaded { get; set; }
+    [Parameter] public string PlanTitle { get; set; } = "No plan";
+    [Parameter] public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
+    [Parameter] public bool ShowItemTitle { get; set; } = true;
 
     private Versioned<WorkItemReadModel>? _current;
     private IReadOnlyList<WorkExecutionReadModel> _executions = [];

@@ -1080,6 +1080,14 @@ public sealed class WorkItemsTests
         {
             if (request.RequestUri!.AbsolutePath == $"/api/work-items/{selected.Id:D}")
                 return Task.FromResult(WorkItemResponse(selected));
+            if (request.RequestUri.AbsolutePath == $"/api/work-items/{replacement.Id:D}")
+                return Task.FromResult(WorkItemResponse(replacement));
+            if (request.RequestUri.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal) ||
+                request.RequestUri.AbsolutePath.EndsWith("/reviews", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { items = Array.Empty<object>() })
+                });
 
             var status = request.RequestUri.Query;
             return Task.FromResult(Response(
@@ -1115,6 +1123,86 @@ public sealed class WorkItemsTests
         await board.InvokeActionAsync("CloseDetails");
         Assert.Null(board.State.Context.SelectedItemId);
         Assert.DoesNotContain("item=", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task DetailsPanel_OpensWithoutChangingViewFiltersOrSearch()
+    {
+        var item = Item(WorkItemStatus.Backlog, title: "Selected work");
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, item)),
+            initialUri: "http://localhost/work-items?view=list&status=backlog&kind=implementation&search=keep&keep=value");
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("ToggleDetails", item);
+
+        Assert.Contains("role=\"complementary\"", html);
+        Assert.DoesNotContain("aria-modal=\"true\"", html);
+        Assert.Equal("list", board.State.Context.View);
+        Assert.Equal(WorkItemStatus.Backlog, board.State.Context.StatusFilter);
+        Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+        Assert.Equal("keep", board.State.Context.SearchText);
+        Assert.Equal(item.Id, board.State.Context.SelectedItemId);
+        Assert.Contains("view=list", board.Navigation.Uri);
+        Assert.Contains("status=backlog", board.Navigation.Uri);
+        Assert.Contains("kind=implementation", board.Navigation.Uri);
+        Assert.Contains("search=keep", board.Navigation.Uri);
+        Assert.Contains("keep=value", board.Navigation.Uri);
+        Assert.Contains("Mark ready", html);
+    }
+
+    [Fact]
+    public async Task DetailsPanel_NavigatesThroughAncestorsChildrenAndDependenciesWithoutClosing()
+    {
+        var ancestor = Item(WorkItemStatus.Ready, title: "Ancestor");
+        var parent = Item(WorkItemStatus.Ready, title: "Parent", parentId: ancestor.Id);
+        var dependency = Item(WorkItemStatus.Ready, title: "Dependency");
+        var selected = Item(WorkItemStatus.Backlog, title: "Selected", parentId: parent.Id) with
+        {
+            Dependencies = [dependency.Id]
+        };
+        var child = Item(WorkItemStatus.Backlog, title: "Child", parentId: selected.Id);
+        var items = new[] { ancestor, parent, dependency, selected, child };
+        await using var board = new Board(
+            request => Task.FromResult(DetailsResponse(request, items)),
+            initialUri: "http://localhost/work-items?view=tree&search=preserve&keep=value");
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", selected);
+
+        foreach (var target in new[] { parent, ancestor, child, dependency })
+        {
+            var html = await board.NavigatePanelAsync(target.Id);
+
+            Assert.Equal(target.Id, board.State.Context.SelectedItemId);
+            Assert.Equal(target.Id, board.SelectedItem?.Id);
+            Assert.Equal("tree", board.State.Context.View);
+            Assert.Equal("preserve", board.State.Context.SearchText);
+            Assert.Contains("role=\"complementary\"", html);
+            Assert.Contains(target.Title, html);
+            Assert.DoesNotContain("view=", board.Navigation.Uri);
+            Assert.Contains("search=preserve", board.Navigation.Uri);
+            Assert.Contains("keep=value", board.Navigation.Uri);
+        }
+    }
+
+    [Fact]
+    public async Task DetailsPanel_EscapeClosesAndRestoresFocusToTheSelectedItem()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Focus target");
+        var sessionStorage = new FakeSessionStorage();
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, item)),
+            sessionStorage: sessionStorage);
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", item);
+        await board.InvokePanelAfterRenderAsync();
+
+        var html = await board.InvokePanelKeyAsync("Escape");
+
+        Assert.DoesNotContain("role=\"complementary\"", html);
+        Assert.Null(board.State.Context.SelectedItemId);
+        Assert.Equal(1, sessionStorage.PanelFocusRequests);
+        Assert.Equal(item.Id.ToString("D"), sessionStorage.RestoredFocusItemId);
     }
 
     [Fact]
@@ -1275,6 +1363,24 @@ public sealed class WorkItemsTests
         return Response([item]);
     }
 
+    private static HttpResponseMessage DetailsResponse(
+        HttpRequestMessage request,
+        WorkItemReadModel[] items)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path.StartsWith("/api/work-items/", StringComparison.Ordinal) &&
+            Guid.TryParse(path["/api/work-items/".Length..], out var itemId) &&
+            items.FirstOrDefault(item => item.Id == itemId) is { } item)
+            return WorkItemResponse(item);
+        if (path.EndsWith("/executions", StringComparison.Ordinal) ||
+            path.EndsWith("/reviews", StringComparison.Ordinal))
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { items = Array.Empty<object>() })
+            };
+        return Response(items, items.Length);
+    }
+
     private sealed class Board : IAsyncDisposable
     {
         private readonly ServiceProvider _provider;
@@ -1292,6 +1398,7 @@ public sealed class WorkItemsTests
                 "_focusedTreeItemId", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(_activator.Page);
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
+        public object? Panel => _activator.Panel;
 
         public Board(
             Func<HttpRequestMessage, Task<HttpResponseMessage>> send,
@@ -1326,6 +1433,27 @@ public sealed class WorkItemsTests
             return _root.ToHtmlString();
         });
 
+        public Task<string> InvokePanelKeyAsync(string key) =>
+        _renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var panel = _activator.Panel!;
+            var result = panel.GetType().GetMethod("HandleKeyAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(panel, [new KeyboardEventArgs { Key = key }]);
+            await (Task)result!;
+            await _root.QuiescenceTask;
+            return _root.ToHtmlString();
+        });
+
+        public Task InvokePanelAfterRenderAsync() =>
+        _renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var panel = _activator.Panel!;
+            var result = panel.GetType().GetMethod(
+                "OnAfterRenderAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(panel, [true]);
+            await (Task)result!;
+        });
+
         public Task<string> CompleteAsync() => _renderer.Dispatcher.InvokeAsync(async () =>
         {
             await _root.QuiescenceTask;
@@ -1358,6 +1486,17 @@ public sealed class WorkItemsTests
                     .Invoke(_activator.Page, args);
                 if (result is Task task)
                     await task;
+            });
+
+        public Task<string> NavigatePanelAsync(Guid itemId) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var panel = _activator.Panel!;
+                var result = panel.GetType().GetMethod("NavigateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(panel, [itemId]);
+                await (Task)result!;
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
             });
 
         public Task InvokeAfterRenderAsync() =>
@@ -1398,11 +1537,14 @@ public sealed class WorkItemsTests
     private sealed class Activator : IComponentActivator
     {
         public WorkItems Page { get; private set; } = null!;
+        public object? Panel { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
             if (component is WorkItems page)
                 Page = page;
+            if (component.GetType().Name == "WorkItemPanel")
+                Panel = component;
             return component;
         }
     }
@@ -1420,6 +1562,8 @@ public sealed class WorkItemsTests
         public bool ConfirmExpandAll { get; set; } = true;
         public int ExpandAllConfirmationRequests { get; private set; }
         public string? ExpandAllConfirmationMessage { get; private set; }
+        public int PanelFocusRequests { get; private set; }
+        public string? RestoredFocusItemId { get; private set; }
 
         public string? Load()
         {
@@ -1441,6 +1585,10 @@ public sealed class WorkItemsTests
             ExpandAllConfirmationMessage = message;
             return ConfirmExpandAll;
         }
+
+        public void FocusPanel() => PanelFocusRequests++;
+
+        public void RestoreFocus(string itemId) => RestoredFocusItemId = itemId;
     }
 
     private sealed class FakeJavaScript(FakeSessionStorage storage) : IJSRuntime
@@ -1479,6 +1627,8 @@ public sealed class WorkItemsTests
                 "loadExpandedState" => storage.Load(),
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
                 "focusTreeRow" => null,
+                "focusPanel" => FocusPanel(),
+                "restoreWorkItemFocus" when args is [string itemId] => RestoreFocus(itemId),
                 "open" or "close" => null,
                 _ => throw new JSException($"Unexpected module call: {identifier}")
             };
@@ -1489,6 +1639,18 @@ public sealed class WorkItemsTests
         private object? Save(string value)
         {
             storage.Save(value);
+            return null;
+        }
+
+        private object? FocusPanel()
+        {
+            storage.FocusPanel();
+            return null;
+        }
+
+        private object? RestoreFocus(string itemId)
+        {
+            storage.RestoreFocus(itemId);
             return null;
         }
 

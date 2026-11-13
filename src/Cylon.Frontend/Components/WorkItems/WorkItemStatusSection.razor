@@ -26,10 +26,11 @@
                     {
                         <button @key="item.Id"
                                 type="button"
+                                data-work-item-id="@item.Id.ToString("N")"
                                 class="@($"work-item-card{(IsSelected(item) ? " work-item-card-selected" : "")}")"
                                 @onclick="@(() => SelectAsync(item))"
                                 aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
-                                aria-haspopup="dialog"
+                                aria-controls="@(IsSelected(item) ? "work-item-detail-panel" : null)"
                                 aria-label="@($"Show details for {item.Title}")">
                             <span class="work-item-card-title">@item.Title</span>
                                 <span class="work-item-card-plan">@PlanTitle</span>

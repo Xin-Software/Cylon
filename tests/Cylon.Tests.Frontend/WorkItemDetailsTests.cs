@@ -43,7 +43,8 @@ public sealed class WorkItemDetailsTests
         Assert.Contains("work-item-card-title", html);
         Assert.Contains("work-item-card-selected", html);
         Assert.Contains("Implementation", html);
-        Assert.Contains("aria-haspopup=\"dialog\"", html);
+        Assert.Contains("aria-controls=\"work-item-detail-panel\"", html);
+        Assert.DoesNotContain("aria-haspopup=\"dialog\"", html);
     }
 
     [Fact]

@@ -28,10 +28,14 @@ Press Enter or select a row to open its details.
 The Board groups work items by plan and lifecycle status.
 The Flat List shows matching work items without hierarchy.
 Use New work item to create a work item.
-The right-side panel preserves the current view and shows the existing record values.
-The panel fills narrow screens.
+Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
+The panel stays beside the current view without closing the view or changing its filters.
+On narrower screens, the panel covers the full screen.
+The panel shows supported record fields and links to available parents, ancestors, children, and dependencies.
+Select a related item to update the panel without closing it.
 Use the close button or Escape to close the panel.
-The browser returns keyboard focus to the selected work item.
+The panel moves focus to itself when it opens or changes selection.
+The browser returns keyboard focus to the selected row when the panel closes.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.

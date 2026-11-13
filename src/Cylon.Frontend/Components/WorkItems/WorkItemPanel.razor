@@ -3,16 +3,68 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<dialog @ref="_dialog" class="work-item-panel" aria-labelledby="work-item-heading" @onkeydown="HandleKeyAsync">
-    <div class="panel-close">
-        <MudIconButton Icon="@Icons.Material.Outlined.Close" aria-label="Close work item details" OnClick="CloseAsync" />
-    </div>
-    <WorkItemLifecycle Item="@Item" OnChanged="@OnChanged" />
-</dialog>
+<aside @ref="_panel"
+       id="work-item-detail-panel"
+       class="work-item-panel"
+       role="complementary"
+       aria-label="Work item details"
+       tabindex="-1"
+       @onkeydown="HandleKeyAsync">
+    <header class="work-item-panel-header">
+        <div>
+            <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">
+                @Item.Title
+            </MudText>
+            <MudText Typo="Typo.overline" Class="technical-value">@Item.Id.ToString("N")[..8]</MudText>
+            <MudText Typo="Typo.body2">@Item.Kind · @Item.Status · @PlanTitle</MudText>
+        </div>
+        <MudIconButton Icon="@Icons.Material.Outlined.Close"
+                       aria-label="Close work item details"
+                       OnClick="CloseAsync" />
+    </header>
+
+    @if (Ancestors.Count > 0)
+    {
+        <nav class="work-item-panel-ancestors" aria-label="Work item ancestors">
+            @foreach (var ancestor in Ancestors)
+            {
+                <button @key="ancestor.Id"
+                        type="button"
+                        class="work-item-panel-navigation"
+                        @onclick="@(() => NavigateAsync(ancestor.Id))">
+                    @ancestor.Title
+                </button>
+                <span aria-hidden="true">›</span>
+            }
+            <span aria-current="page">@Item.Title</span>
+        </nav>
+    }
+
+    <WorkItemLifecycle @key="Item.Id"
+                       Item="Item"
+                       ShowItemTitle="false"
+                       RelatedItems="Items"
+                       RelatedItemsLoaded="ItemsLoaded"
+                       PlanTitle="@PlanTitle"
+                       OnNavigate="NavigateRelatedAsync"
+                       OnChanged="OnChanged" />
+</aside>
 
 @code {
     [Parameter, EditorRequired]
     public WorkItemReadModel Item { get; set; } = default!;
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
+
+    [Parameter]
+    public bool ItemsLoaded { get; set; }
+
+    [Parameter]
+    public string PlanTitle { get; set; } = "No plan";
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
     public EventCallback OnClose { get; set; }
@@ -20,16 +72,46 @@
     [Parameter]
     public EventCallback OnChanged { get; set; }
 
-    private ElementReference _dialog;
+    private ElementReference _panel;
     private IJSObjectReference? _module;
+    private Guid? _lastItemId;
+    private bool _focusPanel;
+
+    private IReadOnlyList<WorkItemReadModel> Ancestors
+    {
+        get
+        {
+            var itemsById = Items.ToDictionary(item => item.Id);
+            var ancestors = new List<WorkItemReadModel>();
+            var visited = new HashSet<Guid> { Item.Id };
+            var parentId = Item.ParentId;
+            while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+            {
+                ancestors.Add(parent);
+                parentId = parent.ParentId;
+            }
+            ancestors.Reverse();
+            return ancestors;
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_lastItemId == Item.Id)
+            return;
+
+        _lastItemId = Item.Id;
+        _focusPanel = true;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
-            return;
-
-        _module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
-        await _module.InvokeVoidAsync("open", _dialog);
+        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+        if (_focusPanel)
+        {
+            await _module.InvokeVoidAsync("focusPanel", _panel);
+            _focusPanel = false;
+        }
     }
 
     private Task HandleKeyAsync(KeyboardEventArgs args) =>
@@ -38,16 +120,21 @@
     private async Task CloseAsync()
     {
         if (_module is not null)
-            await _module.InvokeVoidAsync("close", _dialog);
+            await _module.InvokeVoidAsync("restoreWorkItemFocus", Item.Id.ToString("D"));
         await OnClose.InvokeAsync();
     }
+
+    private Task NavigateAsync(Guid itemId)
+    {
+        var item = Items.FirstOrDefault(candidate => candidate.Id == itemId);
+        return item is null ? Task.CompletedTask : NavigateRelatedAsync(item);
+    }
+
+    private Task NavigateRelatedAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
 
     public async ValueTask DisposeAsync()
     {
         if (_module is not null)
-        {
-            await _module.InvokeVoidAsync("close", _dialog);
             await _module.DisposeAsync();
-        }
     }
 }
