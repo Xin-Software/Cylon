@@ -219,6 +219,81 @@ public sealed class WorkItemLifecycleTests
     }
 
     [Fact]
+    public async Task InvalidResponseAfterAcceptedMutation_ReportsErrorAndLaterReloadRecovers()
+    {
+        var itemReads = 0;
+        var writes = 0;
+        var notifications = 0;
+        using var http = Http(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                writes++;
+                return Task.FromResult(Json(new { id = Item().Id }));
+            }
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions")
+                || request.RequestUri.AbsolutePath.EndsWith("/reviews"))
+                return Task.FromResult(Json(new { items = Array.Empty<object>() }));
+            if (++itemReads == 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{", Encoding.UTF8, "application/json")
+                });
+            var response = Json(Item() with { Version = 2, Status = WorkItemStatus.Ready });
+            response.Headers.ETag = new("\"2\"");
+            return Task.FromResult(response);
+        });
+        var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create(new object(), () => notifications++));
+        Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
+
+        await Invoke(component, "MarkReadyAsync");
+
+        Assert.Equal(1, writes);
+        Assert.Equal(1, notifications);
+        Assert.True(Field<bool>(component, "_refreshRequired"));
+        Assert.False(Field<bool>(component, "_busy"));
+        Assert.Null(Field<string?>(component, "_notice"));
+        Assert.Contains("invalid response", Field<string>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+
+        await Invoke(component, "ReloadAsync");
+
+        Assert.Equal(2, notifications);
+        Assert.False(Field<bool>(component, "_refreshRequired"));
+        Assert.Null(Field<string?>(component, "_error"));
+        Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
+    }
+
+    [Fact]
+    public async Task InvalidResponseDuringReload_ReportsErrorAndAllowsLaterRecovery()
+    {
+        var itemReads = 0;
+        using var http = Http(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions")
+                || request.RequestUri.AbsolutePath.EndsWith("/reviews"))
+                return Task.FromResult(Json(new { items = Array.Empty<object>() }));
+            var response = Json(Item());
+            if (++itemReads > 1)
+                response.Headers.ETag = new("\"1\"");
+            return Task.FromResult(response);
+        });
+        var component = Component(http);
+
+        await Invoke(component, "ReloadAsync");
+
+        Assert.True(Field<bool>(component, "_refreshRequired"));
+        Assert.False(Field<bool>(component, "_busy"));
+        Assert.Contains("invalid response", Field<string>(component, "_error"), StringComparison.OrdinalIgnoreCase);
+
+        await Invoke(component, "ReloadAsync");
+
+        Assert.False(Field<bool>(component, "_refreshRequired"));
+        Assert.Null(Field<string?>(component, "_error"));
+    }
+
+    [Fact]
     public async Task ManualReload_AfterAcceptedWriteAndFailedRefresh_NotifiesParentOnlyAfterRecovery()
     {
         var notifications = 0;

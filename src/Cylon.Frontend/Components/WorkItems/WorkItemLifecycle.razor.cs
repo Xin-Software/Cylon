@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkReviews;
@@ -165,11 +166,13 @@ public partial class WorkItemLifecycle
     private void SetCriterionResult(Guid id, ChangeEventArgs args) =>
         _criterionResults[id] = bool.TryParse(args.Value?.ToString(), out var passed) ? passed : null;
     private static bool IsRequestFailure(Exception exception) =>
-        exception is CylonApiException or HttpRequestException or OperationCanceledException;
+        exception is CylonApiException or HttpRequestException or OperationCanceledException
+            or JsonException or InvalidOperationException;
     private static string Describe(Exception exception) => exception switch
     {
         CylonApiException api => $"{(int)api.StatusCode} {api.Code}: {api.Detail ?? api.Message} (trace {api.TraceId ?? "unavailable"})",
         OperationCanceledException => "The request timed out.",
+        JsonException or InvalidOperationException => "The API returned an invalid response.",
         _ => "The API could not be reached."
     };
 }
