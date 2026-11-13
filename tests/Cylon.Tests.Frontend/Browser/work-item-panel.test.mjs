@@ -1,0 +1,101 @@
+import { readFile } from "node:fs/promises";
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+const source = await readFile(new URL(
+    "../../../src/Cylon.Frontend/wwwroot/js/workItemPanel.js", import.meta.url), "utf8");
+
+function fixture() {
+    const media = new EventTarget();
+    media.matches = false;
+    globalThis.matchMedia = () => media;
+    class Element extends EventTarget {
+        constructor(parent = null) {
+            super();
+            this.parentElement = parent;
+            this.children = [];
+            this.attributes = new Map();
+            this.inert = false;
+            parent?.children.push(this);
+        }
+        setAttribute(name, value) { this.attributes.set(name, value); }
+        getAttribute(name) { return this.attributes.get(name) ?? null; }
+        removeAttribute(name) { this.attributes.delete(name); }
+        focus() { document.activeElement = this; }
+        contains(element) { return element === this || this.children.some(child => child.contains(element)); }
+        querySelectorAll() { return this.children; }
+        getClientRects() { return [{}]; }
+        closest() { return null; }
+    }
+    const body = new Element();
+    const header = new Element(body);
+    const layout = new Element(body);
+    const content = new Element(layout);
+    const panel = new Element(layout);
+    panel.setAttribute("role", "complementary");
+    const first = new Element(panel);
+    const last = new Element(panel);
+    globalThis.document = { body, activeElement: panel };
+    return { media, header, content, panel, first, last };
+}
+
+function tab(panel, shiftKey = false) {
+    const event = new Event("keydown", { cancelable: true });
+    Object.defineProperties(event, { key: { value: "Tab" }, shiftKey: { value: shiftKey } });
+    panel.dispatchEvent(event);
+    return event;
+}
+
+test("mobile contains Tab and isolates the obscured page; desktop remains non-modal", async () => {
+    const { media, header, content, panel, first, last } = fixture();
+    const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+    module.configurePanel(panel);
+    assert.equal(panel.getAttribute("role"), "complementary");
+    assert.equal(panel.getAttribute("aria-modal"), null);
+    assert.equal(header.inert, false);
+    last.focus();
+    assert.equal(tab(panel).defaultPrevented, false);
+
+    media.matches = true;
+    media.dispatchEvent(new Event("change"));
+    assert.equal(panel.getAttribute("role"), "dialog");
+    assert.equal(panel.getAttribute("aria-modal"), "true");
+    assert.equal(header.inert, true);
+    assert.equal(content.inert, true);
+    assert.equal(panel.inert, false);
+    last.focus();
+    assert.equal(tab(panel).defaultPrevented, true);
+    assert.equal(document.activeElement, first);
+    assert.equal(tab(panel, true).defaultPrevented, true);
+    assert.equal(document.activeElement, last);
+    panel.focus();
+    tab(panel);
+    assert.equal(document.activeElement, first);
+
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+    assert.equal(panel.getAttribute("role"), "complementary");
+    assert.equal(panel.getAttribute("aria-modal"), null);
+    assert.equal(header.inert, false);
+    assert.equal(content.inert, false);
+    last.focus();
+    assert.equal(tab(panel).defaultPrevented, false);
+    module.releasePanel(panel);
+});
+
+test("closing removes isolation and listeners without clearing pre-existing inert state", async () => {
+    const { media, header, content, panel, last } = fixture();
+    const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+    header.inert = true;
+    media.matches = true;
+    module.configurePanel(panel);
+    module.configurePanel(panel);
+    assert.equal(content.inert, true);
+    module.releasePanel(panel);
+    assert.equal(content.inert, false);
+    assert.equal(header.inert, true);
+    last.focus();
+    assert.equal(tab(panel).defaultPrevented, false);
+    media.dispatchEvent(new Event("change"));
+    assert.equal(content.inert, false);
+});

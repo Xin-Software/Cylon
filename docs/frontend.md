@@ -30,7 +30,9 @@ The Flat List shows matching work items without hierarchy.
 Use New work item to create a work item.
 Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
 The panel stays beside the current view without closing the view or changing its filters.
-On narrower screens, the panel covers the full screen.
+On narrower screens, the panel becomes a modal dialog and covers the full screen.
+The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
+Resizing to desktop restores the non-modal panel and background interaction.
 The panel shows supported record fields and links to available parents, ancestors, children, and dependencies.
 Select a related item to update the panel without closing it.
 Successful lifecycle changes reload related items, so the panel shows new recovery children even with active filters.
@@ -39,6 +41,10 @@ Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
 The browser returns keyboard focus to the selected row when the panel closes.
+
+Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Browser/work-item-panel.test.mjs`.
+Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` through Playwright against the worktree's loopback application.
+This browser test intercepts API reads and does not mutate repository records.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.

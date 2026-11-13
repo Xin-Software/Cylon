@@ -13,6 +13,71 @@ export function focusPanel(panel) {
     panel.focus();
 }
 
+const panels = new WeakMap();
+
+export function configurePanel(panel) {
+    if (panels.has(panel)) {
+        panels.get(panel).update();
+        return;
+    }
+    const media = matchMedia("(max-width: 767px)");
+    const isolated = new Map();
+    const restore = () => {
+        for (const [element, inert] of isolated) element.inert = inert;
+        isolated.clear();
+    };
+    const update = () => {
+        restore();
+        panel.setAttribute("role", media.matches ? "dialog" : "complementary");
+        if (media.matches) {
+            panel.setAttribute("aria-modal", "true");
+            for (let branch = panel; branch.parentElement; branch = branch.parentElement) {
+                for (const sibling of branch.parentElement.children) {
+                    if (sibling !== branch) {
+                        isolated.set(sibling, sibling.inert);
+                        sibling.inert = true;
+                    }
+                }
+                if (branch.parentElement === document.body) break;
+            }
+            if (!panel.contains(document.activeElement)) panel.focus();
+        } else {
+            panel.removeAttribute("aria-modal");
+        }
+    };
+    const trapTab = event => {
+        if (!media.matches || event.key !== "Tab") return;
+        const controls = Array.from(panel.querySelectorAll(
+            "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])"))
+            .filter(element => element.getClientRects().length > 0 && !element.closest("[inert]"));
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!first || document.activeElement === panel ||
+            (!event.shiftKey && document.activeElement === last) ||
+            (event.shiftKey && document.activeElement === first)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+            if (!first) panel.focus();
+        }
+    };
+    media.addEventListener("change", update);
+    panel.addEventListener("keydown", trapTab);
+    panels.set(panel, {
+        update,
+        release() {
+            restore();
+            media.removeEventListener("change", update);
+            panel.removeEventListener("keydown", trapTab);
+        }
+    });
+    update();
+}
+
+export function releasePanel(panel) {
+    panels.get(panel)?.release();
+    panels.delete(panel);
+}
+
 export function restoreWorkItemFocus(itemId) {
     requestAnimationFrame(() => {
         const normalizedItemId = itemId.replaceAll("-", "");

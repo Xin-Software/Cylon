@@ -162,14 +162,17 @@ Cards use native buttons with wrapping titles, plan-title subtitles, secondary k
 Cards omit full identifiers; details retain them.
 Selecting an item opens its complete details in a non-modal complementary panel.
 Screens 768 pixels wide or larger dock the panel beside the current view.
-Narrower screens display the panel as a full-screen overlay.
+Narrower screens display the panel as a full-screen modal dialog.
 The current view remains mounted, and selection-only URL changes do not reload it.
 `WorkItemDetails` preserves descriptions, dependencies, verification criteria, and record values.
 The panel provides navigation to available ancestors, parents, direct children, and dependencies.
 Selecting a related item updates the panel and preserves other URL context.
 The panel focuses itself when it opens or changes the selected item.
 The close button and Escape close the panel and restore focus to the selected row.
-The panel does not trap keyboard focus.
+The desktop panel does not trap keyboard focus.
+The panel script switches mobile semantics to `dialog` with `aria-modal`.
+It traps mobile Tab navigation and makes background sibling branches inert.
+Resizing to desktop or releasing the panel restores prior inert states and removes mobile isolation.
 The panel shows plan names from the plan list or the plan ID when no name is available.
 The panel reloads authoritative item details, a quoted ETag, and execution and review histories.
 It exposes readiness, execution start and completion, review, recovery, cancellation, and unblocking.

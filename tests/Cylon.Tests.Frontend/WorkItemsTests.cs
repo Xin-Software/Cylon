@@ -1205,6 +1205,8 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain("role=\"complementary\"", html);
         Assert.Null(board.State.Context.SelectedItemId);
         Assert.Equal(1, sessionStorage.PanelFocusRequests);
+        Assert.True(sessionStorage.PanelConfigured);
+        Assert.True(sessionStorage.PanelReleased);
         Assert.Equal(item.Id.ToString("D"), sessionStorage.RestoredFocusItemId);
     }
 
@@ -1671,6 +1673,8 @@ public sealed class WorkItemsTests
         public int ExpandAllConfirmationRequests { get; private set; }
         public string? ExpandAllConfirmationMessage { get; private set; }
         public int PanelFocusRequests { get; private set; }
+        public bool PanelConfigured { get; set; }
+        public bool PanelReleased { get; set; }
         public string? RestoredFocusItemId { get; private set; }
 
         public string? Load()
@@ -1736,6 +1740,8 @@ public sealed class WorkItemsTests
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
                 "focusTreeRow" => null,
                 "focusPanel" => FocusPanel(),
+                "configurePanel" => ConfigurePanel(),
+                "releasePanel" => ReleasePanel(),
                 "restoreWorkItemFocus" when args is [string itemId] => RestoreFocus(itemId),
                 "open" or "close" => null,
                 _ => throw new JSException($"Unexpected module call: {identifier}")
@@ -1753,6 +1759,18 @@ public sealed class WorkItemsTests
         private object? FocusPanel()
         {
             storage.FocusPanel();
+            return null;
+        }
+
+        private object? ConfigurePanel()
+        {
+            storage.PanelConfigured = true;
+            return null;
+        }
+
+        private object? ReleasePanel()
+        {
+            storage.PanelReleased = true;
             return null;
         }
 

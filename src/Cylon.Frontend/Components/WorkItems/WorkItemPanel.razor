@@ -107,6 +107,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+        await _module.InvokeVoidAsync("configurePanel", _panel);
         if (_focusPanel)
         {
             await _module.InvokeVoidAsync("focusPanel", _panel);
@@ -120,7 +121,10 @@
     private async Task CloseAsync()
     {
         if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("releasePanel", _panel);
             await _module.InvokeVoidAsync("restoreWorkItemFocus", Item.Id.ToString("D"));
+        }
         await OnClose.InvokeAsync();
     }
 
@@ -135,6 +139,9 @@
     public async ValueTask DisposeAsync()
     {
         if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("releasePanel", _panel);
             await _module.DisposeAsync();
+        }
     }
 }
