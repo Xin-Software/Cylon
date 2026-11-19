@@ -852,6 +852,79 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task IndexingClaims_AreExclusiveAcrossScopesAndRejectStalePublication()
+    {
+        using var database = new SqliteTestDatabase();
+        var corpusPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-claim-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(corpusPath);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(corpusPath, "claim.md"), "# Claim probe\n\nzirconium claim");
+            using var provider = CreateProvider(database.Path, knowledgePath: corpusPath);
+            using var firstScope = provider.CreateScope();
+            using var secondScope = provider.CreateScope();
+            var commands = firstScope.ServiceProvider.GetRequiredService<ICommandBus>();
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+            var firstJobs = firstScope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+            var secondJobs = secondScope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+            var competingClaims = await Task.WhenAll(
+                Task.Run(() => firstJobs.ClaimNextAsync()),
+                Task.Run(() => secondJobs.ClaimNextAsync()));
+
+            Assert.All(competingClaims, claim => Assert.True(claim.IsSuccess));
+            var original = Assert.Single(competingClaims, claim => claim.Value is not null).Value!;
+            Assert.Single(competingClaims, claim => claim.Value is null);
+            Assert.Equal(1, original.Attempt);
+
+            using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    UPDATE knowledge_indexing_jobs
+                    SET started_at = '2000-01-01T00:00:00.0000000+00:00'
+                    WHERE id = $id
+                    """;
+                command.Parameters.AddWithValue("$id", original.Id.ToString("D"));
+                Assert.Equal(1, command.ExecuteNonQuery());
+            }
+
+            var retry = (await secondJobs.ClaimNextAsync()).Value!;
+            Assert.Equal(original.Id, retry.Id);
+            Assert.Equal(2, retry.Attempt);
+
+            var stalePublish = await firstJobs.PublishAsync(original, "test-model", [0.25f, 0.75f]);
+            Assert.True(stalePublish.IsFailure);
+            var published = await secondJobs.PublishAsync(retry, "test-model", [0.25f, 0.75f]);
+            Assert.True(published.IsSuccess);
+
+            using var verification = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+            verification.Open();
+            using var check = verification.CreateCommand();
+            check.CommandText = """
+                SELECT d.embedding_state, j.state, COUNT(e.document_id)
+                FROM knowledge_documents d
+                JOIN knowledge_indexing_jobs j ON j.document_id = d.id
+                LEFT JOIN knowledge_embeddings e ON e.document_id = d.id AND e.revision = d.revision
+                WHERE j.id = $id
+                GROUP BY d.embedding_state, j.state
+                """;
+            check.Parameters.AddWithValue("$id", retry.Id.ToString("D"));
+            using var reader = check.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal("ready", reader.GetString(0));
+            Assert.Equal("completed", reader.GetString(1));
+            Assert.Equal(1, reader.GetInt32(2));
+        }
+        finally
+        {
+            Directory.Delete(corpusPath, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task FailedIndexing_RetriesTwiceThenMarksTheDocumentUnavailableToSemanticSearch()
     {
         using var database = new SqliteTestDatabase();
