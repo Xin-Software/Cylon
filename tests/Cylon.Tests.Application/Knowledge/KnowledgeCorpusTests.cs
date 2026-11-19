@@ -1405,6 +1405,24 @@ public sealed class KnowledgeCorpusTests
                 CallerContext(AttributionKind.Agent, "test", now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
 
+        string originalJobId;
+        int originalJobRevision;
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var readJob = connection.CreateCommand();
+            readJob.CommandText = """
+                SELECT id, revision, state FROM knowledge_indexing_jobs WHERE document_id = $id
+                """;
+            readJob.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+            using var originalJobReader = readJob.ExecuteReader();
+            Assert.True(originalJobReader.Read());
+            originalJobId = originalJobReader.GetString(0);
+            originalJobRevision = originalJobReader.GetInt32(1);
+            Assert.Equal("pending", originalJobReader.GetString(2));
+            Assert.False(originalJobReader.Read());
+        }
+
         using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
         {
             connection.Open();
@@ -1452,6 +1470,8 @@ public sealed class KnowledgeCorpusTests
                 (SELECT COUNT(*) FROM knowledge_changes WHERE reference IN
                     ('concept:custom/audit-rollback', 'concept:custom/audit-rollback-moved')),
                 (SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_indexing_jobs
+                    WHERE document_id = $id AND id = $job_id AND revision = $job_revision AND state = 'pending'),
                 (SELECT COUNT(*) FROM knowledge_documents_fts WHERE document_id = $id),
                 (SELECT COUNT(*) FROM knowledge_documents_fts
                     WHERE document_id = $id AND reference = 'concept:custom/audit-rollback'),
@@ -1461,6 +1481,8 @@ public sealed class KnowledgeCorpusTests
                     AND aggregate_id = $id)
             """;
         command.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+        command.Parameters.AddWithValue("$job_id", originalJobId);
+        command.Parameters.AddWithValue("$job_revision", originalJobRevision);
         using var reader = command.ExecuteReader();
         Assert.True(reader.Read());
         Assert.Equal(1, reader.GetInt32(0));
@@ -1471,8 +1493,9 @@ public sealed class KnowledgeCorpusTests
         Assert.Equal(1, reader.GetInt32(5));
         Assert.Equal(1, reader.GetInt32(6));
         Assert.Equal(1, reader.GetInt32(7));
-        Assert.Equal(0, reader.GetInt32(8));
-        Assert.Equal(1, reader.GetInt32(9));
+        Assert.Equal(1, reader.GetInt32(8));
+        Assert.Equal(0, reader.GetInt32(9));
+        Assert.Equal(1, reader.GetInt32(10));
     }
 
     [Fact]
