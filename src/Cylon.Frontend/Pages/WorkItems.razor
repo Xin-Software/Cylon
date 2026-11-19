@@ -328,6 +328,8 @@
                                   OnCollapseAll="CollapseAllHierarchy" />
                 <WorkItemBranchPane Branch="@SelectedBranch(workspaceTree)"
                                     Tree="workspaceTree"
+                                    Matches="ViewState.Matches"
+                                    FiltersActive="@HasActiveFilters"
                                     InspectedItemId="@_selectedItemId"
                                     OnInspect="InspectItem" />
             }
@@ -958,6 +960,10 @@
 
     private WorkItemReadModel? SelectedBranch(WorkItemTree tree) =>
         ViewState.Context.BranchId is { } branchId ? tree.ItemsById.GetValueOrDefault(branchId) : null;
+
+    private bool HasActiveFilters =>
+        ViewState.Context is { StatusFilter: not null } or { KindFilter: not null } or { PlanFilter: not null } ||
+        !string.IsNullOrWhiteSpace(ViewState.Context.SearchText);
 
     private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
 

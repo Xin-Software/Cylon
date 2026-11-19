@@ -49,6 +49,9 @@ sources:
   - id: work-item-explorer
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemExplorer.razor
     title: Hierarchy workspace explorer pane
+  - id: work-item-branch-pane
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemBranchPane.razor
+    title: Branch table with Children and All Descendants tabs
   - id: frontend-styles
     resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
     title: Card hierarchy and interaction styles
@@ -159,7 +162,15 @@ Arrow Up and Down move between visible rows. Arrow Right expands a branch or ent
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
 Enter or a row click selects the row as the branch and the inspected item.
 The `branch` and `item` URL parameters keep these selections.
-A branch pane item changes only the inspected item.
+The branch pane shows the selected branch title and its child and descendant counts.
+Its Children and All Descendants tabs list direct children or all descendants in tree order.
+Active status, kind, plan, and search filters apply to branch rows; tab and subtitle counts include only matching rows.
+Explorer badges keep unfiltered descendant counts.
+The table shows Title, Kind, Status, and Updated columns.
+Title and Updated sort in both directions with `aria-sort`; items without an update time stay last.
+Tab and sort choices stay in component memory and do not enter the URL.
+A branch row click or Enter changes only the inspected item and marks that row.
+The table has no bulk-selection checkboxes, row menus, or Related tab.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
 Collapse All suppresses search-forced expansion in that scope until search text changes or the user expands those nodes.

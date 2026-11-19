@@ -33,6 +33,11 @@ Use Arrow Right to expand a branch or move to its first child.
 Use Arrow Left to collapse a branch or move to its parent.
 Use Home and End to move to the first or last visible row.
 Press Enter or select a row to open its details.
+The centre branch pane shows the selected explorer row as a branch.
+Its Children and All Descendants tabs list direct children or all descendants with their counts.
+Active filters also apply to these rows and counts.
+Sort the branch table by title or updated time in either direction.
+Select a branch row to inspect it without changing the selected branch.
 The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.

@@ -365,6 +365,116 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task BranchPane_TabsShowAccurateCountsAndRowsForSelectedBranch()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Branch root");
+        var first = Item(WorkItemStatus.Ready, title: "First child", parentId: root.Id);
+        var second = Item(WorkItemStatus.Done, title: "Second child", parentId: root.Id);
+        var grandchild = Item(WorkItemStatus.Backlog, title: "Grandchild", parentId: first.Id);
+        var other = Item(WorkItemStatus.Ready, title: "Other root");
+        var otherChild = Item(WorkItemStatus.Ready, title: "Other child", parentId: other.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, first, second, grandchild, other, otherChild])));
+        await board.RenderAsync();
+
+        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
+
+        Assert.Contains("2 children · 3 descendants", pane);
+        Assert.Contains("Children (2)", pane);
+        Assert.Contains("All Descendants (3)", pane);
+        Assert.Contains("aria-selected=\"true\"", BranchTab(pane, "children"));
+        Assert.Equal([first.Id, second.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeBranchPaneAsync("SelectTab", "Descendants"));
+
+        Assert.Contains("aria-selected=\"true\"", BranchTab(pane, "descendants"));
+        Assert.Contains("aria-selected=\"false\"", BranchTab(pane, "children"));
+        Assert.Equal([first.Id, grandchild.Id, second.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeAsync("ChangeStatusAsync", (WorkItemStatus?)WorkItemStatus.Ready));
+
+        Assert.Contains("1 matching child · 1 matching descendant", pane);
+        Assert.Contains("Children (1)", pane);
+        Assert.Contains("All Descendants (1)", pane);
+        Assert.Equal([first.Id], BranchRowIds(pane));
+    }
+
+    [Fact]
+    public async Task BranchPane_RowSelectionUpdatesOnlyTheInspector()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Branch root");
+        var child = Item(WorkItemStatus.Ready, title: "Inspected child", parentId: root.Id);
+        var sibling = Item(WorkItemStatus.Ready, title: "Sibling child", parentId: root.Id);
+        await using var board = new Board(_ => Task.FromResult(Response([root, child, sibling])));
+        await board.RenderAsync();
+        await board.InvokeAsync("SelectExplorerItem", root);
+
+        var html = await board.InvokeBranchPaneCallbackAsync("OnInspect", child);
+
+        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
+        Assert.Equal(child.Id, board.SelectedItem?.Id);
+        Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
+        Assert.DoesNotContain("aria-selected=\"true\"", TreeRow(html, child.Id));
+        var pane = BranchPane(html);
+        Assert.Contains("Branch root", pane);
+        Assert.Equal([child.Id, sibling.Id], BranchRowIds(pane));
+        Assert.Contains("work-item-branch-row-selected", BranchRow(pane, child.Id));
+        Assert.Contains("aria-current=\"true\"", BranchRow(pane, child.Id));
+        Assert.DoesNotContain("work-item-branch-row-selected", BranchRow(pane, sibling.Id));
+    }
+
+    [Fact]
+    public async Task BranchPane_TitleAndUpdatedColumnsSortInBothDirections()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Branch root");
+        var now = DateTimeOffset.UtcNow;
+        var alpha = Item(WorkItemStatus.Ready, title: "Alpha", parentId: root.Id) with { UpdatedAt = now.AddHours(-1) };
+        var charlie = Item(WorkItemStatus.Ready, title: "charlie", parentId: root.Id) with { UpdatedAt = now.AddHours(-3) };
+        var bravo = Item(WorkItemStatus.Ready, title: "Bravo", parentId: root.Id) with { UpdatedAt = now.AddHours(-2) };
+        var never = Item(WorkItemStatus.Ready, title: "Delta", parentId: root.Id);
+        await using var board = new Board(_ => Task.FromResult(Response([root, never, alpha, charlie, bravo])));
+        await board.RenderAsync();
+
+        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
+        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "title"));
+        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "updated"));
+        Assert.Equal([never.Id, alpha.Id, charlie.Id, bravo.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Title"));
+        Assert.Contains("aria-sort=\"ascending\"", BranchSortHeader(pane, "title"));
+        Assert.Equal([alpha.Id, bravo.Id, charlie.Id, never.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Title"));
+        Assert.Contains("aria-sort=\"descending\"", BranchSortHeader(pane, "title"));
+        Assert.Equal([never.Id, charlie.Id, bravo.Id, alpha.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Updated"));
+        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "title"));
+        Assert.Contains("aria-sort=\"ascending\"", BranchSortHeader(pane, "updated"));
+        Assert.Equal([charlie.Id, bravo.Id, alpha.Id, never.Id], BranchRowIds(pane));
+
+        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Updated"));
+        Assert.Contains("aria-sort=\"descending\"", BranchSortHeader(pane, "updated"));
+        Assert.Equal([alpha.Id, bravo.Id, charlie.Id, never.Id], BranchRowIds(pane));
+    }
+
+    [Fact]
+    public async Task BranchPane_HasNoBulkCheckboxesOrRelatedTab()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Branch root");
+        var child = Item(WorkItemStatus.Ready, title: "Child", parentId: root.Id);
+        await using var board = new Board(_ => Task.FromResult(Response([root, child])));
+        await board.RenderAsync();
+
+        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
+
+        Assert.Equal(2, Regex.Matches(pane, "role=\"tab\"").Count);
+        Assert.DoesNotContain("checkbox", pane, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Related", pane, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Hierarchy_RendersSixLevelTreeWithMatchingIndentationAndAriaLevel()
     {
         var items = new List<WorkItemReadModel>();
@@ -1916,6 +2026,42 @@ public sealed class WorkItemsTests
         return html[start..(end + "</tr>".Length)];
     }
 
+    private static string BranchPane(string html)
+    {
+        var start = html.IndexOf("work-items-pane work-item-branch-pane", StringComparison.Ordinal);
+        var end = html.IndexOf("work-items-pane work-item-inspector-pane", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "The branch pane is missing.");
+        return System.Net.WebUtility.HtmlDecode(html[start..end]);
+    }
+
+    private static Guid[] BranchRowIds(string pane) =>
+        Regex.Matches(pane, "data-branch-item-id=\"([0-9a-f]{32})\"")
+            .Select(match => Guid.ParseExact(match.Groups[1].Value, "N"))
+            .ToArray();
+
+    private static string BranchRow(string pane, Guid itemId)
+    {
+        var marker = pane.IndexOf($"data-branch-item-id=\"{itemId:N}\"", StringComparison.Ordinal);
+        Assert.True(marker >= 0, $"No branch row found for {itemId:D}.");
+        var start = pane.LastIndexOf("<tr", marker, StringComparison.Ordinal);
+        var end = pane.IndexOf("</tr>", marker, StringComparison.Ordinal);
+        return pane[start..(end + "</tr>".Length)];
+    }
+
+    private static string BranchTab(string pane, string tab)
+    {
+        var match = Regex.Match(pane, $"<button[^>]*data-branch-tab=\"{tab}\"[^>]*>");
+        Assert.True(match.Success, $"No branch tab found for {tab}.");
+        return match.Value;
+    }
+
+    private static string BranchSortHeader(string pane, string column)
+    {
+        var match = Regex.Match(pane, $"<th[^>]*>\\s*<button[^>]*data-branch-sort=\"{column}\"");
+        Assert.True(match.Success, $"No sortable branch header found for {column}.");
+        return match.Value;
+    }
+
     private static string TreeExpander(string html, Guid itemId)
     {
         var row = TreeRow(html, itemId);
@@ -2114,6 +2260,30 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> InvokeBranchPaneAsync(string method, string enumValue) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var pane = _activator.BranchPane!;
+                var methodInfo = typeof(WorkItemBranchPane).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var argument = Enum.Parse(methodInfo.GetParameters()[0].ParameterType, enumValue);
+                methodInfo.Invoke(pane, [argument]);
+                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(pane, null);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
+        public Task<string> InvokeBranchPaneCallbackAsync(string callback, WorkItemReadModel item) =>
+            _renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var pane = _activator.BranchPane!;
+                var eventCallback = (EventCallback<WorkItemReadModel>)typeof(WorkItemBranchPane)
+                    .GetProperty(callback)!.GetValue(pane)!;
+                await eventCallback.InvokeAsync(item);
+                await _root.QuiescenceTask;
+                return _root.ToHtmlString();
+            });
+
         public Task InvokeActionAsync(string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -2275,6 +2445,7 @@ public sealed class WorkItemsTests
         public WorkItemDetails? Details { get; private set; }
         public WorkItemLifecycle? Lifecycle { get; private set; }
         public WorkItemChildCreation? ChildCreation { get; private set; }
+        public WorkItemBranchPane? BranchPane { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
@@ -2288,6 +2459,8 @@ public sealed class WorkItemsTests
                 Lifecycle = lifecycle;
             if (component is WorkItemChildCreation childCreation)
                 ChildCreation = childCreation;
+            if (component is WorkItemBranchPane branchPane)
+                BranchPane = branchPane;
             return component;
         }
     }
