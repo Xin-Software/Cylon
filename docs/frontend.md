@@ -63,7 +63,9 @@ The browser returns keyboard focus to the selected row when the panel closes.
 
 Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Browser/work-item-panel.test.mjs`.
 Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` through Playwright against the worktree's loopback application.
-This browser test intercepts API reads and does not mutate repository records.
+The panel browser test intercepts API reads and does not mutate repository records.
+Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
+This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, panel navigation, Board, and Flat List views.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.
