@@ -73,6 +73,9 @@ public sealed class WorkItemViewState
     public void SetSelectedItem(Guid? itemId) =>
         Context = Context with { SelectedItemId = itemId };
 
+    public void SetBranch(Guid? itemId) =>
+        Context = Context with { BranchId = itemId };
+
     public bool Matches(WorkItemReadModel item)
     {
         var search = Context.SearchText.Trim();
@@ -97,6 +100,7 @@ public sealed class WorkItemViewState
         var kind = GetSingle(query, "kind");
         var plan = GetSingle(query, "plan");
         var item = GetSingle(query, "item");
+        var branch = GetSingle(query, "branch");
 
         Context = new WorkItemViewContext(
             SupportedViews.Contains(view, StringComparer.OrdinalIgnoreCase) ? view!.ToLowerInvariant() : "tree",
@@ -106,14 +110,15 @@ public sealed class WorkItemViewState
             GetSingle(query, "search") ?? "",
             Guid.TryParse(item, out var selectedItemId) && selectedItemId != Guid.Empty
                 ? selectedItemId
-                : null);
+                : null,
+            Guid.TryParse(branch, out var branchId) && branchId != Guid.Empty ? branchId : null);
     }
 
     public string WriteUrl(string url)
     {
         var uri = new Uri(url, UriKind.Absolute);
         var query = ParseQuery(uri.Query);
-        foreach (var key in new[] { "view", "status", "kind", "plan", "search", "item" })
+        foreach (var key in new[] { "view", "status", "kind", "plan", "search", "item", "branch" })
             query.Remove(key);
 
         Add(query, "view", Context.View == "tree" ? null : Context.View);
@@ -126,6 +131,7 @@ public sealed class WorkItemViewState
         Add(query, "plan", Context.PlanFilter?.ToString("D"));
         Add(query, "search", string.IsNullOrEmpty(Context.SearchText) ? null : Context.SearchText);
         Add(query, "item", Context.SelectedItemId?.ToString("D"));
+        Add(query, "branch", Context.BranchId?.ToString("D"));
 
         var queryString = string.Join("&", query.SelectMany(pair =>
             pair.Value.Select(value => $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(value)}")));
@@ -234,7 +240,8 @@ public sealed record WorkItemViewContext(
     WorkItemKind? KindFilter,
     Guid? PlanFilter,
     string SearchText,
-    Guid? SelectedItemId)
+    Guid? SelectedItemId,
+    Guid? BranchId = null)
 {
     public static WorkItemViewContext Default { get; } = new("tree", null, null, null, "", null);
 }

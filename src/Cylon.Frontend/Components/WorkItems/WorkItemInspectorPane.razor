@@ -1,0 +1,51 @@
+@using Cylon.Application.Contracts.WorkItems
+
+<section class="work-items-pane work-item-inspector-pane" aria-label="Work item inspector">
+    @if (Item is null)
+    {
+        <div class="work-items-pane-body work-item-inspector-empty">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Select a work item to inspect it.</MudText>
+        </div>
+    }
+    else
+    {
+        <WorkItemPanel Item="Item"
+                       Items="Items"
+                       ItemsLoaded="ItemsLoaded"
+                       NotificationVersion="NotificationVersion"
+                       PlanTitle="@PlanTitle"
+                       OnNavigate="OnNavigate"
+                       OnClose="OnClose"
+                       OnChanged="OnChanged"
+                       OnChildChanged="OnChildChanged" />
+    }
+</section>
+
+@code {
+    [Parameter]
+    public WorkItemReadModel? Item { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
+
+    [Parameter]
+    public bool ItemsLoaded { get; set; }
+
+    [Parameter]
+    public long NotificationVersion { get; set; }
+
+    [Parameter]
+    public string PlanTitle { get; set; } = "No plan";
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnChildChanged { get; set; }
+}

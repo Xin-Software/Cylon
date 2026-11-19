@@ -227,34 +227,141 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task Hierarchy_RendersTreegridAriaAndCompactMetadata()
+    public async Task Hierarchy_RendersTreegridAriaAndExplorerMetadata()
     {
-        var updatedAt = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var root = Item(WorkItemStatus.Ready, title: "Hierarchy root") with { UpdatedAt = updatedAt };
-        var child = Item(WorkItemStatus.Backlog, title: "Hierarchy child", parentId: root.Id);
+        var root = Item(WorkItemStatus.InProgress, title: "Hierarchy root");
+        var child = Item(WorkItemStatus.Blocked, title: "Hierarchy child", parentId: root.Id);
+        var grandchild = Item(WorkItemStatus.Done, title: "Hierarchy grandchild", parentId: child.Id);
         var sibling = Item(WorkItemStatus.Done, title: "Second root");
         await using var board = new Board(
-            _ => Task.FromResult(Response([root, child, sibling])));
+            _ => Task.FromResult(Response([root, child, grandchild, sibling])));
 
         var html = await board.RenderAsync();
         var row = TreeRow(html, root.Id);
 
         Assert.Contains("role=\"treegrid\"", html);
         Assert.Contains(">Work item<", html);
-        Assert.Contains(">ID<", html);
-        Assert.Contains(">Kind<", html);
-        Assert.Contains(">Status<", html);
-        Assert.Contains(">Children<", html);
-        Assert.Contains(">Updated<", html);
-        Assert.Contains($"aria-level=\"1\"", row);
+        Assert.Contains("aria-level=\"1\"", row);
         Assert.Contains("aria-posinset=\"1\"", row);
         Assert.Contains("aria-setsize=\"2\"", row);
         Assert.Contains("aria-expanded=\"false\"", row);
         Assert.Contains("aria-selected=\"false\"", row);
+        Assert.Contains("data-status=\"inprogress\"", row);
+        Assert.Contains("data-node-kind=\"branch\"", row);
+        Assert.Contains("data-descendant-count=\"2\"", row);
         Assert.Contains(root.Id.ToString("N")[..8], row);
-        Assert.Contains(">1<", row);
-        Assert.Contains("2026-11-12", row);
         Assert.DoesNotContain("Hierarchy child", html);
+
+        html = await board.InvokeAsync("ExpandAllHierarchyAsync");
+        var childRow = TreeRow(html, child.Id);
+        var leafRow = TreeRow(html, grandchild.Id);
+        var siblingRow = TreeRow(html, sibling.Id);
+        Assert.Contains("data-status=\"blocked\"", childRow);
+        Assert.Contains("data-descendant-count=\"1\"", childRow);
+        Assert.Contains("data-status=\"done\"", leafRow);
+        Assert.Contains("data-node-kind=\"leaf\"", leafRow);
+        Assert.DoesNotContain("data-descendant-count", leafRow);
+        Assert.Contains("data-node-kind=\"leaf\"", siblingRow);
+    }
+
+    [Fact]
+    public async Task Workspace_RendersExplorerBranchAndInspectorPanesInHierarchyOnly()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Workspace item");
+        await using var board = new Board(_ => Task.FromResult(Response([item])));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("class=\"work-items-workspace\"", html);
+        Assert.Contains("work-items-pane work-item-explorer", html);
+        Assert.Contains("work-items-pane work-item-branch-pane", html);
+        Assert.Contains("work-items-pane work-item-inspector-pane", html);
+        Assert.True(
+            html.IndexOf("work-item-explorer", StringComparison.Ordinal)
+            < html.IndexOf("work-item-branch-pane", StringComparison.Ordinal));
+        Assert.True(
+            html.IndexOf("work-item-branch-pane", StringComparison.Ordinal)
+            < html.IndexOf("work-item-inspector-pane", StringComparison.Ordinal));
+
+        html = await board.InvokeAsync("ChangeView", "board");
+
+        Assert.DoesNotContain("work-items-workspace", html);
+    }
+
+    [Fact]
+    public async Task Header_ShowsTaglineAndStatusCountsForAllItems()
+    {
+        await using var board = new Board(
+            _ => Task.FromResult(Response(
+            [
+                Item(WorkItemStatus.Ready),
+                Item(WorkItemStatus.Ready),
+                Item(WorkItemStatus.InProgress),
+                Item(WorkItemStatus.Blocked),
+                Item(WorkItemStatus.Cancelled),
+                Item(WorkItemStatus.Done)
+            ])),
+            initialUri: "http://localhost/work-items?status=done");
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("Explore · Decompose · Execute", html);
+        Assert.Contains("1 MATCHING", html);
+        Assert.Contains("6 TOTAL", html);
+        Assert.Contains("2 READY", html);
+        Assert.Contains("1 IN PROGRESS", html);
+        Assert.Contains("1 BLOCKED", html);
+        Assert.Contains("1 CANCELLED", html);
+    }
+
+    [Fact]
+    public async Task Explorer_SelectionSetsBranchAndInspectorAndPersistsInUrl()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Branch root");
+        var child = Item(WorkItemStatus.Backlog, title: "Branch child", parentId: root.Id);
+        var other = Item(WorkItemStatus.Ready, title: "Other root");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, child, other])));
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("SelectExplorerItem", root);
+
+        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains($"item={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
+        Assert.Contains($"data-branch-item-id=\"{child.Id:N}\"", html);
+        Assert.DoesNotContain($"data-branch-item-id=\"{other.Id:N}\"", html);
+        Assert.Contains("role=\"complementary\"", html);
+
+        html = await board.InvokeAsync("InspectItem", child);
+
+        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
+        Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
+
+        await using var restored = new Board(
+            _ => Task.FromResult(Response([root, child, other])),
+            initialUri: $"http://localhost/work-items?branch={root.Id:D}&item={child.Id:D}");
+        html = await restored.RenderAsync();
+
+        Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
+        Assert.Contains($"data-branch-item-id=\"{child.Id:N}\"", html);
+        Assert.Contains("role=\"complementary\"", html);
+    }
+
+    [Fact]
+    public async Task Explorer_EnterSelectsBranchWithoutClosingTheInspector()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Enter root");
+        await using var board = new Board(_ => Task.FromResult(Response([root])));
+        await board.RenderAsync();
+
+        await board.InvokeAsync("HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "Enter" });
+        var html = await board.InvokeAsync("HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "Enter" });
+
+        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains($"item={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains("role=\"complementary\"", html);
     }
 
     [Fact]
@@ -921,7 +1028,7 @@ public sealed class WorkItemsTests
             _ => Task.FromResult(Response(items)),
             initialUri: "http://localhost/work-items?status=ready");
         var html = await hierarchy.RenderAsync();
-        Assert.Contains("class=\"work-items-hierarchy\"", html);
+        Assert.Contains("class=\"work-items-hierarchy work-items-pane-body\"", html);
         Assert.Contains("role=\"treegrid\"", html);
         Assert.Contains("aria-label=\"Work item hierarchy\"", html);
         Assert.Contains("data-depth=\"0\"", html);
@@ -1218,7 +1325,7 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain("No work items match", failed);
         board.Send = _ => Task.FromResult(Response([Item(WorkItemStatus.Ready)]));
         var restored = await board.InvokeAsync("LoadAsync");
-        Assert.Contains(">Ready<", restored);
+        Assert.Contains("data-status=\"ready\"", restored);
         Assert.DoesNotContain("Read failed", restored);
     }
 

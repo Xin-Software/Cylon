@@ -20,6 +20,28 @@ public sealed class WorkItemTree
 
     public IReadOnlyList<WorkItemReadModel> Roots { get; }
 
+    private Dictionary<Guid, int>? _descendantCounts;
+
+    public int CountDescendants(Guid itemId)
+    {
+        if (_descendantCounts is null)
+        {
+            var counts = new Dictionary<Guid, int>();
+            var entries = Traverse();
+            // Pre-order traversal reaches each child through its parent, so reverse order counts children first.
+            for (var index = entries.Count - 1; index >= 0; index--)
+            {
+                var entry = entries[index];
+                if (entry.Depth == 0 || entry.Item.ParentId is not { } parentId)
+                    continue;
+                counts[parentId] = counts.GetValueOrDefault(parentId) + counts.GetValueOrDefault(entry.Item.Id) + 1;
+            }
+            _descendantCounts = counts;
+        }
+
+        return _descendantCounts.GetValueOrDefault(itemId);
+    }
+
     public static WorkItemTree Build(IEnumerable<WorkItemReadModel> items)
     {
         var itemList = items.ToArray();

@@ -46,6 +46,9 @@ sources:
   - id: work-item-status-section
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemStatusSection.razor
     title: Collapsible lifecycle sections and cards
+  - id: work-item-explorer
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemExplorer.razor
+    title: Hierarchy workspace explorer pane
   - id: frontend-styles
     resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
     title: Card hierarchy and interaction styles
@@ -149,11 +152,14 @@ Reconnect and reset events always refresh the list.
 They refresh the selected item only when no draft exists.
 An open item refreshes its detail and histories only when its panel has no draft.
 Changes to an open item show a changed-elsewhere notice and preserve active drafts.
-Hierarchy groups rows by plan and renders compact ARIA treegrids with connector lines, short IDs, kind, status, direct-child counts, and updated times.
+Hierarchy renders a three-pane workspace with an explorer, a branch pane, and an inspector pane.
+The explorer groups rows by plan and renders compact ARIA treegrids with connector lines, node icons, status dots, and descendant counts.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
 Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
-Enter opens the selected row in the existing details panel.
+Enter or a row click selects the row as the branch and the inspected item.
+The `branch` and `item` URL parameters keep these selections.
+A branch pane item changes only the inspected item.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
 Collapse All suppresses search-forced expansion in that scope until search text changes or the user expands those nodes.

@@ -34,6 +34,19 @@ public sealed class WorkItemTreeTests
     }
 
     [Fact]
+    public void CountDescendants_WithNestedBranches_CountsAllLevels()
+    {
+        var tree = WorkItemTree.Build(
+            [Item(1, null), Item(2, 1), Item(3, 2), Item(4, 2), Item(5, 1), Item(6, null)]);
+
+        Assert.Equal(4, tree.CountDescendants(Id(1)));
+        Assert.Equal(2, tree.CountDescendants(Id(2)));
+        Assert.Equal(0, tree.CountDescendants(Id(3)));
+        Assert.Equal(0, tree.CountDescendants(Id(6)));
+        Assert.Equal(0, tree.CountDescendants(Id(99)));
+    }
+
+    [Fact]
     public void TraverseFrom_Cycle_VisitsEachItemOnce()
     {
         var tree = WorkItemTree.Build([Item(10, 11), Item(11, 10)]);

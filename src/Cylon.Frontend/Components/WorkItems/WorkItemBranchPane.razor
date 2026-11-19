@@ -1,0 +1,65 @@
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.WorkItems
+
+<section class="work-items-pane work-item-branch-pane" aria-labelledby="work-item-branch-heading">
+    <header class="work-items-pane-header">
+        <MudIcon Icon="@Icons.Material.Outlined.Folder"
+                 Class="work-item-explorer-icon"
+                 aria-hidden="true" />
+        <div class="work-items-pane-heading">
+            <h2 id="work-item-branch-heading" class="work-items-pane-title page-heading">
+                @(Branch?.Title ?? "No branch selected")
+            </h2>
+            @if (Branch is not null)
+            {
+                <span class="work-items-pane-subtitle">@Children.Count direct work items</span>
+            }
+        </div>
+    </header>
+    <div class="work-items-pane-body">
+        @if (Branch is null)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="work-item-branch-empty">Select a work item in the explorer to open its branch.</MudText>
+        }
+        else if (Children.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="work-item-branch-empty">This branch has no child work items.</MudText>
+        }
+        else
+        {
+            <ul class="work-item-branch-items" aria-label="Branch work items">
+                @foreach (var item in Children)
+                {
+                    <li @key="item.Id">
+                        <button type="button"
+                                class="@($"work-item-branch-item{(InspectedItemId == item.Id ? " work-item-branch-item-selected" : "")}")"
+                                data-branch-item-id="@item.Id.ToString("N")"
+                                aria-pressed="@((InspectedItemId == item.Id).ToString().ToLowerInvariant())"
+                                @onclick="@(() => OnInspect.InvokeAsync(item))">
+                            <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                                  aria-hidden="true"></span>
+                            <span>@item.Title</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter]
+    public WorkItemReadModel? Branch { get; set; }
+
+    [Parameter, EditorRequired]
+    public WorkItemTree Tree { get; set; } = default!;
+
+    [Parameter]
+    public Guid? InspectedItemId { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnInspect { get; set; }
+
+    private IReadOnlyList<WorkItemReadModel> Children =>
+        Branch is null ? [] : Tree.ChildrenByParentId.GetValueOrDefault(Branch.Id) ?? [];
+}

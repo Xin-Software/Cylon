@@ -257,6 +257,23 @@ public sealed class WorkItemViewStateTests
         Assert.Null(state.Context.SelectedItemId);
     }
 
+    [Fact]
+    public void SetBranch_RoundTripsThroughUrlAndInvalidBranchIsIgnored()
+    {
+        var state = new WorkItemViewState();
+        state.SetBranch(Id(30));
+
+        var url = state.WriteUrl("https://localhost/work-items?branch=stale");
+        var reloaded = new WorkItemViewState();
+        reloaded.ReadUrl(url);
+
+        Assert.Equal(Id(30), reloaded.Context.BranchId);
+        Assert.Single(new Uri(url).Query.Split('&'), pair => pair.TrimStart('?').StartsWith("branch="));
+
+        reloaded.ReadUrl("https://localhost/work-items?branch=invalid");
+        Assert.Null(reloaded.Context.BranchId);
+    }
+
     private static Guid Id(int value) => Guid.Parse($"00000000-0000-0000-0000-{value:D12}");
 
     private static WorkItemReadModel Item(
