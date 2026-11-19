@@ -68,30 +68,28 @@ public sealed class WorkItemViewStateTests
         var state = new WorkItemViewState();
         var selectedItemId = Id(10);
         var expandedNodeId = Id(12);
-        var planId = Id(20);
 
-        state.SetFilters(WorkItemStatus.InProgress, WorkItemKind.Design);
-        state.SetPlanFilter(planId);
+        state.SetStatusFilters([WorkItemStatus.InProgress]);
+        state.SetKindFilters([WorkItemKind.Design]);
         state.SetSearchText("migration");
         state.SetSelectedItem(selectedItemId);
         state.SetExpanded(expandedNodeId, true);
         state.SetView("list");
 
         Assert.Equal("list", state.Context.View);
-        Assert.Equal(WorkItemStatus.InProgress, state.Context.StatusFilter);
-        Assert.Equal(WorkItemKind.Design, state.Context.KindFilter);
-        Assert.Equal(planId, state.Context.PlanFilter);
+        Assert.True(state.Context.StatusFilters.SetEquals([WorkItemStatus.InProgress]));
+        Assert.True(state.Context.KindFilters.SetEquals([WorkItemKind.Design]));
         Assert.Equal("migration", state.Context.SearchText);
         Assert.Equal(selectedItemId, state.Context.SelectedItemId);
         Assert.True(state.IsExpanded(expandedNodeId));
 
-        state.SetFilters(WorkItemStatus.Ready, null);
+        state.SetStatusFilters([WorkItemStatus.Ready]);
+        state.SetKindFilters(WorkItemViewContext.CreateDefaultKindFilters());
         state.SetSearchText("navigation");
 
         Assert.Equal("list", state.Context.View);
-        Assert.Equal(WorkItemStatus.Ready, state.Context.StatusFilter);
-        Assert.Null(state.Context.KindFilter);
-        Assert.Equal(planId, state.Context.PlanFilter);
+        Assert.True(state.Context.StatusFilters.SetEquals([WorkItemStatus.Ready]));
+        Assert.True(state.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters));
         Assert.Equal("navigation", state.Context.SearchText);
         Assert.Equal(selectedItemId, state.Context.SelectedItemId);
         Assert.True(state.IsExpanded(expandedNodeId));
@@ -99,16 +97,15 @@ public sealed class WorkItemViewStateTests
         state.SetSelectedItem(Id(11));
 
         Assert.Equal("list", state.Context.View);
-        Assert.Equal(WorkItemStatus.Ready, state.Context.StatusFilter);
-        Assert.Null(state.Context.KindFilter);
-        Assert.Equal(planId, state.Context.PlanFilter);
+        Assert.True(state.Context.StatusFilters.SetEquals([WorkItemStatus.Ready]));
+        Assert.True(state.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters));
         Assert.Equal("navigation", state.Context.SearchText);
         Assert.Equal(Id(11), state.Context.SelectedItemId);
         Assert.True(state.IsExpanded(expandedNodeId));
     }
 
     [Fact]
-    public void FilterItems_AppliesSearchStatusKindAndPlanFilters()
+    public void FilterItems_AppliesSearchAndMultiSelectFilters()
     {
         var planId = Id(20);
         var items = new[]
@@ -120,8 +117,8 @@ public sealed class WorkItemViewStateTests
             Item(5, "Unrelated work", "", WorkItemStatus.Ready, WorkItemKind.Design, planId)
         };
         var state = new WorkItemViewState();
-        state.SetFilters(WorkItemStatus.Ready, WorkItemKind.Design);
-        state.SetPlanFilter(planId);
+        state.SetStatusFilters([WorkItemStatus.Ready]);
+        state.SetKindFilters([WorkItemKind.Design]);
         state.SetSearchText("EXISTING");
 
         var matching = state.FilterItems(items);
@@ -136,8 +133,8 @@ public sealed class WorkItemViewStateTests
         var selectedItemId = Id(10);
         var expandedNodeId = Id(12);
         savedState.SetView("list");
-        savedState.SetFilters(WorkItemStatus.Blocked, WorkItemKind.Implementation);
-        savedState.SetPlanFilter(Id(20));
+        savedState.SetStatusFilters([WorkItemStatus.Blocked]);
+        savedState.SetKindFilters([WorkItemKind.Implementation]);
         savedState.SetSearchText("refresh");
         savedState.SetSelectedItem(selectedItemId);
         savedState.SetExpanded(expandedNodeId, true);
@@ -150,9 +147,8 @@ public sealed class WorkItemViewStateTests
         reloadedState.RestoreExpandedState(serializedExpansion);
 
         Assert.Equal("list", reloadedState.Context.View);
-        Assert.Equal(WorkItemStatus.Blocked, reloadedState.Context.StatusFilter);
-        Assert.Equal(WorkItemKind.Implementation, reloadedState.Context.KindFilter);
-        Assert.Equal(Id(20), reloadedState.Context.PlanFilter);
+        Assert.True(reloadedState.Context.StatusFilters.SetEquals([WorkItemStatus.Blocked]));
+        Assert.True(reloadedState.Context.KindFilters.SetEquals([WorkItemKind.Implementation]));
         Assert.Equal("refresh", reloadedState.Context.SearchText);
         Assert.Equal(selectedItemId, reloadedState.Context.SelectedItemId);
         Assert.True(reloadedState.IsExpanded(expandedNodeId));
@@ -166,9 +162,8 @@ public sealed class WorkItemViewStateTests
         state.ReadUrl("https://localhost/work-items?keep=one&keep=two&view=list&status=inProgress&kind=design&plan=00000000-0000-0000-0000-000000000020&search=two%20words&item=00000000-0000-0000-0000-000000000010#panel");
 
         Assert.Equal("list", state.Context.View);
-        Assert.Equal(WorkItemStatus.InProgress, state.Context.StatusFilter);
-        Assert.Equal(WorkItemKind.Design, state.Context.KindFilter);
-        Assert.Equal(Id(20), state.Context.PlanFilter);
+        Assert.True(state.Context.StatusFilters.SetEquals([WorkItemStatus.InProgress]));
+        Assert.True(state.Context.KindFilters.SetEquals([WorkItemKind.Design]));
         Assert.Equal("two words", state.Context.SearchText);
         Assert.Equal(Id(10), state.Context.SelectedItemId);
 
@@ -185,7 +180,7 @@ public sealed class WorkItemViewStateTests
         Assert.Equal("list", query["view"][0]);
         Assert.Equal("inProgress", query["status"][0]);
         Assert.Equal("design", query["kind"][0]);
-        Assert.Equal(Id(20).ToString("D"), query["plan"][0]);
+        Assert.DoesNotContain("plan", query.Keys);
         Assert.Equal("two words", query["search"][0]);
         Assert.Equal(Id(10).ToString("D"), query["item"][0]);
         Assert.EndsWith("#panel", result);
@@ -199,9 +194,8 @@ public sealed class WorkItemViewStateTests
         state.ReadUrl("https://localhost/work-items?view=unknown&status=10&kind=0&plan=invalid&item=bad&search=next");
 
         Assert.Equal(WorkItemViewContext.Default.View, state.Context.View);
-        Assert.Null(state.Context.StatusFilter);
-        Assert.Null(state.Context.KindFilter);
-        Assert.Null(state.Context.PlanFilter);
+        Assert.True(state.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters));
+        Assert.True(state.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters));
         Assert.Null(state.Context.SelectedItemId);
         Assert.Equal("next", state.Context.SearchText);
     }
@@ -274,7 +268,87 @@ public sealed class WorkItemViewStateTests
         Assert.Null(reloaded.Context.BranchId);
     }
 
+    [Fact]
+    public void DefaultFilters_ExcludeOnlyDoneAndCancelledAndIncludeEveryKind()
+    {
+        var items = Enum.GetValues<WorkItemStatus>()
+            .SelectMany((status, statusIndex) => Enum.GetValues<WorkItemKind>()
+                .Select((kind, kindIndex) => Item(
+                    statusIndex * Enum.GetValues<WorkItemKind>().Length + kindIndex + 1,
+                    $"Item {status} {kind}",
+                    "",
+                    status,
+                    kind,
+                    null)))
+            .ToArray();
+        var state = new WorkItemViewState();
+
+        var matching = state.FilterItems(items);
+
+        Assert.Equal(items.Where(item => item.Status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled)), matching);
+        Assert.Equal(Enum.GetValues<WorkItemStatus>().Length - 2, matching.Select(item => item.Status).Distinct().Count());
+        Assert.Equal(Enum.GetValues<WorkItemKind>().Length, matching.Select(item => item.Kind).Distinct().Count());
+    }
+
+    [Fact]
+    public void ReadUrl_RestoresRepeatedSelectionsAndIgnoresRetiredPlanFilter()
+    {
+        var state = new WorkItemViewState();
+        var items = new[]
+        {
+            Item(1, "Ready design", "", WorkItemStatus.Ready, WorkItemKind.Design, Id(21)),
+            Item(2, "Ready implementation", "", WorkItemStatus.Ready, WorkItemKind.Implementation, Id(22)),
+            Item(3, "Done design", "", WorkItemStatus.Done, WorkItemKind.Design, Id(23)),
+            Item(4, "Done implementation", "", WorkItemStatus.Done, WorkItemKind.Implementation, Id(24)),
+            Item(5, "Blocked design", "", WorkItemStatus.Blocked, WorkItemKind.Design, Id(25))
+        };
+        state.ReadUrl(
+            $"https://localhost/work-items?status=ready&status=done&kind=design&kind=implementation&plan={Id(20):D}");
+
+        var matching = state.FilterItems(items);
+        var url = state.WriteUrl("https://localhost/work-items?keep=value");
+
+        Assert.Equal(items[..4], matching);
+        Assert.DoesNotContain("plan=", url);
+        Assert.Equal(
+            new[] { "ready", "done" },
+            QueryValues(url, "status"));
+        Assert.Equal(
+            new[] { "design", "implementation" },
+            QueryValues(url, "kind"));
+    }
+
+    [Fact]
+    public void ReadUrl_UsesLegacySingleSelectionsAndPreservesExplicitEmptySelections()
+    {
+        var state = new WorkItemViewState();
+        var items = new[]
+        {
+            Item(1, "Ready design", "", WorkItemStatus.Ready, WorkItemKind.Design, Id(21)),
+            Item(2, "Ready implementation", "", WorkItemStatus.Ready, WorkItemKind.Implementation, Id(22)),
+            Item(3, "Done design", "", WorkItemStatus.Done, WorkItemKind.Design, Id(23))
+        };
+
+        state.ReadUrl($"https://localhost/work-items?status=ready&kind=design&plan={Id(20):D}");
+
+        Assert.Equal([items[0]], state.FilterItems(items));
+        Assert.DoesNotContain("plan=", state.WriteUrl("https://localhost/work-items"));
+
+        state.ReadUrl("https://localhost/work-items?status=&kind=");
+
+        Assert.Empty(state.FilterItems(items));
+        Assert.Equal([""], QueryValues(state.WriteUrl("https://localhost/work-items"), "status"));
+        Assert.Equal([""], QueryValues(state.WriteUrl("https://localhost/work-items"), "kind"));
+    }
+
     private static Guid Id(int value) => Guid.Parse($"00000000-0000-0000-0000-{value:D12}");
+
+    private static string[] QueryValues(string url, string key) =>
+        new Uri(url).Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .Where(pair => Uri.UnescapeDataString(pair[0]) == key)
+            .Select(pair => pair.Length == 1 ? "" : Uri.UnescapeDataString(pair[1]))
+            .ToArray();
 
     private static WorkItemReadModel Item(
         int id,

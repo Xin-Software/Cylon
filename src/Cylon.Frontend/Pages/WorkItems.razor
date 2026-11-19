@@ -57,47 +57,32 @@
                           ValueChanged="ChangeSearchAsync" />
         </div>
         <div class="work-items-toolbar-filter">
-            <MudSelect T="WorkItemStatus?"
+            <MudSelect T="WorkItemStatus"
                        Label="Status filter"
                        Variant="Variant.Outlined"
                        Margin="Margin.Dense"
                        Dense="true"
-                       Value="@_statusFilter"
-                       ValueChanged="ChangeStatusAsync">
-                <MudSelectItem T="WorkItemStatus?" Value="@((WorkItemStatus?)null)">All statuses</MudSelectItem>
+                       MultiSelection="true"
+                       SelectedValues="@ViewState.Context.StatusFilters"
+                       SelectedValuesChanged="ChangeStatusFiltersAsync">
                 @foreach (var status in Statuses)
                 {
-                    <MudSelectItem T="WorkItemStatus?" Value="@((WorkItemStatus?)status)">@StatusLabel(status)</MudSelectItem>
+                    <MudSelectItem T="WorkItemStatus" Value="@status">@StatusLabel(status)</MudSelectItem>
                 }
             </MudSelect>
         </div>
         <div class="work-items-toolbar-filter">
-            <MudSelect T="WorkItemKind?"
+            <MudSelect T="WorkItemKind"
                        Label="Kind filter"
                        Variant="Variant.Outlined"
                        Margin="Margin.Dense"
                        Dense="true"
-                       Value="@_kindFilter"
-                       ValueChanged="ChangeKindAsync">
-                <MudSelectItem T="WorkItemKind?" Value="@((WorkItemKind?)null)">All kinds</MudSelectItem>
+                       MultiSelection="true"
+                       SelectedValues="@ViewState.Context.KindFilters"
+                       SelectedValuesChanged="ChangeKindFiltersAsync">
                 @foreach (var kind in Enum.GetValues<WorkItemKind>())
                 {
-                    <MudSelectItem T="WorkItemKind?" Value="@((WorkItemKind?)kind)">@kind</MudSelectItem>
-                }
-            </MudSelect>
-        </div>
-        <div class="work-items-toolbar-filter">
-            <MudSelect T="Guid?"
-                       Label="Plan filter"
-                       Variant="Variant.Outlined"
-                       Margin="Margin.Dense"
-                       Dense="true"
-                       Value="@ViewState.Context.PlanFilter"
-                       ValueChanged="ChangePlanAsync">
-                <MudSelectItem T="Guid?" Value="@((Guid?)null)">All plans</MudSelectItem>
-                @foreach (var plan in _planTitles.OrderBy(pair => pair.Value, StringComparer.OrdinalIgnoreCase))
-                {
-                    <MudSelectItem T="Guid?" Value="@((Guid?)plan.Key)">@plan.Value</MudSelectItem>
+                    <MudSelectItem T="WorkItemKind" Value="@kind">@kind</MudSelectItem>
                 }
             </MudSelect>
         </div>
@@ -450,8 +435,6 @@
     private DotNetObjectReference<WorkItems>? _changesReference;
     private int? _changesSubscriptionId;
     private long _openItemRefreshVersion;
-    private WorkItemStatus? _statusFilter;
-    private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
     private string _flatListSortColumn = "title";
     private bool _flatListSortDescending;
@@ -480,6 +463,7 @@
         ViewState.ExpandedStateChanged += PersistExpandedState;
         ViewState.ReadUrl(Navigation.Uri);
         ApplyViewContext();
+        UpdateUrl();
         _hierarchyStage = ViewState.Context.SelectedItemId is not null
             ? HierarchyStage.Inspector
             : HierarchyStage.Explorer;
@@ -660,18 +644,16 @@
         await LoadAsyncCore(true);
     }
 
-    private async Task ChangeStatusAsync(WorkItemStatus? status)
+    private async Task ChangeStatusFiltersAsync(IEnumerable<WorkItemStatus> statuses)
     {
-        _statusFilter = status;
-        ViewState.SetFilters(_statusFilter, _kindFilter);
+        ViewState.SetStatusFilters(statuses);
         UpdateUrl();
         await LoadAsync();
     }
 
-    private async Task ChangeKindAsync(WorkItemKind? kind)
+    private async Task ChangeKindFiltersAsync(IEnumerable<WorkItemKind> kinds)
     {
-        _kindFilter = kind;
-        ViewState.SetFilters(_statusFilter, _kindFilter);
+        ViewState.SetKindFilters(kinds);
         UpdateUrl();
         await LoadAsync();
     }
@@ -680,13 +662,6 @@
     {
         ViewState.SetSearchText(searchText);
         _searchCollapsedIds.Clear();
-        UpdateUrl();
-        return Task.CompletedTask;
-    }
-
-    private Task ChangePlanAsync(Guid? planId)
-    {
-        ViewState.SetPlanFilter(planId);
         UpdateUrl();
         return Task.CompletedTask;
     }
@@ -747,8 +722,7 @@
             var createdItem = _items.FirstOrDefault(item => item.Id == createdId);
             if (_error is null && (createdItem is null || !ViewState.Matches(createdItem)))
             {
-                ViewState.SetFilters(null, null);
-                ViewState.SetPlanFilter(null);
+                ViewState.ResetFilters();
                 ViewState.SetSearchText("");
                 _searchCollapsedIds.Clear();
                 ApplyViewContext();
@@ -929,8 +903,6 @@
 
     private void ApplyViewContext()
     {
-        _statusFilter = ViewState.Context.StatusFilter;
-        _kindFilter = ViewState.Context.KindFilter;
         _selectedItemId = ViewState.Context.SelectedItemId;
     }
 
@@ -942,8 +914,8 @@
             _searchCollapsedIds.Clear();
         ApplyViewContext();
         var viewContextChanged = previous.View != ViewState.Context.View ||
-            previous.StatusFilter != _statusFilter || previous.KindFilter != _kindFilter ||
-            previous.PlanFilter != ViewState.Context.PlanFilter ||
+            !previous.StatusFilters.SetEquals(ViewState.Context.StatusFilters) ||
+            !previous.KindFilters.SetEquals(ViewState.Context.KindFilters) ||
             previous.SearchText != ViewState.Context.SearchText;
         if (previous.SelectedItemId != _selectedItemId)
             _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
@@ -987,7 +959,8 @@
     private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View != "tree";
 
     private bool HasActiveFilters =>
-        ViewState.Context is { StatusFilter: not null } or { KindFilter: not null } or { PlanFilter: not null } ||
+        !ViewState.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters) ||
+        !ViewState.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters) ||
         !string.IsNullOrWhiteSpace(ViewState.Context.SearchText);
 
     private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);

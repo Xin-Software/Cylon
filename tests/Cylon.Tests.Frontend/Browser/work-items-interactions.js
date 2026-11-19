@@ -82,7 +82,7 @@ async (page) => {
     await page.route("**/api/work-items**", handler);
     await page.route("**/api/plans**", planHandler);
     try {
-        await page.goto(`${origin.origin}/work-items?view=board`);
+        await page.goto(`${origin.origin}/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled&kind=implementation`);
         await section("Done", true).waitFor();
         await section("Cancelled", false).waitFor();
         await expanded("Ready", true, true);

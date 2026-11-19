@@ -57,15 +57,24 @@ public sealed class WorkItemViewState
     public void SetView(string view) =>
         Context = Context with { View = view };
 
-    public void SetFilters(WorkItemStatus? status, WorkItemKind? kind) =>
+    public void SetStatusFilters(IEnumerable<WorkItemStatus> statuses) =>
         Context = Context with
         {
-            StatusFilter = status,
-            KindFilter = kind
+            StatusFilters = statuses.ToHashSet()
         };
 
-    public void SetPlanFilter(Guid? planId) =>
-        Context = Context with { PlanFilter = planId };
+    public void SetKindFilters(IEnumerable<WorkItemKind> kinds) =>
+        Context = Context with
+        {
+            KindFilters = kinds.ToHashSet()
+        };
+
+    public void ResetFilters() =>
+        Context = Context with
+        {
+            StatusFilters = WorkItemViewContext.CreateDefaultStatusFilters(),
+            KindFilters = WorkItemViewContext.CreateDefaultKindFilters()
+        };
 
     public void SetSearchText(string searchText) =>
         Context = Context with { SearchText = searchText };
@@ -79,9 +88,8 @@ public sealed class WorkItemViewState
     public bool Matches(WorkItemReadModel item)
     {
         var search = Context.SearchText.Trim();
-        return (Context.StatusFilter is null || item.Status == Context.StatusFilter) &&
-               (Context.KindFilter is null || item.Kind == Context.KindFilter) &&
-               (Context.PlanFilter is null || item.PlanId == Context.PlanFilter) &&
+        return Context.StatusFilters.Contains(item.Status) &&
+               Context.KindFilters.Contains(item.Kind) &&
                (search.Length == 0 ||
                 item.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
                 item.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -96,17 +104,13 @@ public sealed class WorkItemViewState
         var uri = new Uri(url, UriKind.Absolute);
         var query = ParseQuery(uri.Query);
         var view = GetSingle(query, "view");
-        var status = GetSingle(query, "status");
-        var kind = GetSingle(query, "kind");
-        var plan = GetSingle(query, "plan");
         var item = GetSingle(query, "item");
         var branch = GetSingle(query, "branch");
 
         Context = new WorkItemViewContext(
             SupportedViews.Contains(view, StringComparer.OrdinalIgnoreCase) ? view!.ToLowerInvariant() : "tree",
-            ParseEnum<WorkItemStatus>(status),
-            ParseEnum<WorkItemKind>(kind),
-            Guid.TryParse(plan, out var planId) && planId != Guid.Empty ? planId : null,
+            ReadFilterValues<WorkItemStatus>(query, "status", WorkItemViewContext.CreateDefaultStatusFilters()),
+            ReadFilterValues<WorkItemKind>(query, "kind", WorkItemViewContext.CreateDefaultKindFilters()),
             GetSingle(query, "search") ?? "",
             Guid.TryParse(item, out var selectedItemId) && selectedItemId != Guid.Empty
                 ? selectedItemId
@@ -122,13 +126,10 @@ public sealed class WorkItemViewState
             query.Remove(key);
 
         Add(query, "view", Context.View == "tree" ? null : Context.View);
-        Add(query, "status", Context.StatusFilter is { } status
-            ? JsonNamingPolicy.CamelCase.ConvertName(status.ToString())
-            : null);
-        Add(query, "kind", Context.KindFilter is { } kind
-            ? JsonNamingPolicy.CamelCase.ConvertName(kind.ToString())
-            : null);
-        Add(query, "plan", Context.PlanFilter?.ToString("D"));
+        WriteFilterValues(query, "status", Context.StatusFilters,
+            WorkItemViewContext.Default.StatusFilters);
+        WriteFilterValues(query, "kind", Context.KindFilters,
+            WorkItemViewContext.Default.KindFilters);
         Add(query, "search", string.IsNullOrEmpty(Context.SearchText) ? null : Context.SearchText);
         Add(query, "item", Context.SelectedItemId?.ToString("D"));
         Add(query, "branch", Context.BranchId?.ToString("D"));
@@ -212,6 +213,26 @@ public sealed class WorkItemViewState
     private static string? GetSingle(Dictionary<string, List<string>> query, string key) =>
         query.TryGetValue(key, out var values) && values.Count == 1 ? values[0] : null;
 
+    private static IReadOnlySet<TEnum> ReadFilterValues<TEnum>(
+        Dictionary<string, List<string>> query,
+        string key,
+        IReadOnlySet<TEnum> defaults)
+        where TEnum : struct, Enum
+    {
+        if (!query.TryGetValue(key, out var values))
+            return defaults;
+
+        if (values.All(string.IsNullOrEmpty))
+            return new HashSet<TEnum>();
+
+        var parsed = values
+            .Select(ParseEnum<TEnum>)
+            .Where(value => value.HasValue)
+            .Select(value => value!.Value)
+            .ToHashSet();
+        return parsed.Count == 0 ? defaults : parsed;
+    }
+
     private static TEnum? ParseEnum<TEnum>(string? value) where TEnum : struct, Enum =>
         Enum.TryParse<TEnum>(value, true, out var parsed) &&
         Enum.IsDefined(parsed) &&
@@ -225,6 +246,23 @@ public sealed class WorkItemViewState
             query.Add(key, [value]);
     }
 
+    private static void WriteFilterValues<TEnum>(
+        Dictionary<string, List<string>> query,
+        string key,
+        IReadOnlySet<TEnum> values,
+        IReadOnlySet<TEnum> defaults)
+        where TEnum : struct, Enum
+    {
+        if (values.SetEquals(defaults))
+            return;
+
+        var selected = Enum.GetValues<TEnum>()
+            .Where(values.Contains)
+            .Select(value => JsonNamingPolicy.CamelCase.ConvertName(value.ToString()))
+            .ToList();
+        query.Add(key, selected.Count == 0 ? [""] : selected);
+    }
+
     private static string Decode(string value) =>
         Uri.UnescapeDataString(value.Replace('+', ' '));
 
@@ -236,12 +274,20 @@ public sealed class WorkItemViewState
 
 public sealed record WorkItemViewContext(
     string View,
-    WorkItemStatus? StatusFilter,
-    WorkItemKind? KindFilter,
-    Guid? PlanFilter,
+    IReadOnlySet<WorkItemStatus> StatusFilters,
+    IReadOnlySet<WorkItemKind> KindFilters,
     string SearchText,
     Guid? SelectedItemId,
     Guid? BranchId = null)
 {
-    public static WorkItemViewContext Default { get; } = new("tree", null, null, null, "", null);
+    public static WorkItemViewContext Default { get; } =
+        new("tree", CreateDefaultStatusFilters(), CreateDefaultKindFilters(), "", null);
+
+    public static IReadOnlySet<WorkItemStatus> CreateDefaultStatusFilters() =>
+        Enum.GetValues<WorkItemStatus>()
+            .Where(status => status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled))
+            .ToHashSet();
+
+    public static IReadOnlySet<WorkItemKind> CreateDefaultKindFilters() =>
+        Enum.GetValues<WorkItemKind>().ToHashSet();
 }

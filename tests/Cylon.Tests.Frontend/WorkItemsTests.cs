@@ -30,7 +30,7 @@ public sealed class WorkItemsTests
     {
         await using var board = new Board(_ => Task.FromResult(Response(
             [Item(WorkItemStatus.Done), Item(WorkItemStatus.Backlog), Item(WorkItemStatus.Blocked)])),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=blocked&status=done");
         var html = await board.RenderAsync();
 
         Assert.DoesNotContain("No work items in this status.", html);
@@ -51,7 +51,7 @@ public sealed class WorkItemsTests
         var cancelled = Item(WorkItemStatus.Cancelled, title: "Cancelled board child", parentId: root.Id);
         await using var board = new Board(
             _ => Task.FromResult(Response([root, child, descendant, cancelled])),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=done");
 
         var html = await board.RenderAsync();
 
@@ -112,7 +112,7 @@ public sealed class WorkItemsTests
         var descendant = Item(WorkItemStatus.Done, title: "Needle descendant", parentId: bridge.Id);
         await using var board = new Board(
             _ => Task.FromResult(Response([root, bridge, descendant])),
-            initialUri: "http://localhost/work-items?view=board&search=needle");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=done&search=needle");
 
         await board.RenderAsync();
         await board.InvokeAsync("ToggleBoardItem", root.Id);
@@ -135,7 +135,7 @@ public sealed class WorkItemsTests
                 Item(WorkItemStatus.Done, planId, "Planned done")
             ])),
             _ => Task.FromResult(PlansResponse([Plan(planId, "Alpha plan")])),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=done");
 
         var html = await board.RenderAsync();
 
@@ -166,7 +166,7 @@ public sealed class WorkItemsTests
                 Item(WorkItemStatus.Done, secondPlan, "Second done")
             ])),
             _ => Task.FromResult(PlansResponse([Plan(firstPlan, "First"), Plan(secondPlan, "Second")])),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=done");
         var html = await board.RenderAsync();
 
         AssertSectionExpanded(html, SectionId(firstPlan, WorkItemStatus.Done), false);
@@ -234,7 +234,8 @@ public sealed class WorkItemsTests
         var grandchild = Item(WorkItemStatus.Done, title: "Hierarchy grandchild", parentId: child.Id);
         var sibling = Item(WorkItemStatus.Done, title: "Second root");
         await using var board = new Board(
-            _ => Task.FromResult(Response([root, child, grandchild, sibling])));
+            _ => Task.FromResult(Response([root, child, grandchild, sibling])),
+            initialUri: "http://localhost/work-items?status=inProgress&status=blocked&status=done");
 
         var html = await board.RenderAsync();
         var row = TreeRow(html, root.Id);
@@ -993,6 +994,45 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_FiltersRetainMatchingPlanGroupsAndNoPlanGroup()
+    {
+        var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var retiredPlan = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        var items = new[]
+        {
+            Item(WorkItemStatus.Ready, firstPlan, "First matching item"),
+            Item(WorkItemStatus.Ready, secondPlan, "Second matching item"),
+            Item(WorkItemStatus.Ready, null, "Unplanned matching item"),
+            Item(WorkItemStatus.Done, retiredPlan, "Done retired-plan item")
+        };
+        await using var board = new Board(
+            _ => Task.FromResult(Response(items)),
+            _ => Task.FromResult(PlansResponse([
+                Plan(firstPlan, "First plan"),
+                Plan(secondPlan, "Second plan"),
+                Plan(retiredPlan, "Retired plan")
+            ])),
+            initialUri: $"http://localhost/work-items?plan={retiredPlan:D}");
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("First plan", html);
+        Assert.Contains("Second plan", html);
+        Assert.Contains("No plan", html);
+        Assert.DoesNotContain("Retired plan", html);
+        Assert.DoesNotContain("Plan filter", html);
+        Assert.DoesNotContain("plan=", board.Navigation.Uri);
+
+        html = await board.InvokeAsync("ChangeSearchAsync", "matching");
+
+        Assert.Contains("First plan", html);
+        Assert.Contains("Second plan", html);
+        Assert.Contains("No plan", html);
+        Assert.DoesNotContain("plan=", board.Navigation.Uri);
+    }
+
+    [Fact]
     public async Task Hierarchy_PlanGroupsExpandIndependentlyAndHideTheirRows()
     {
         var firstPlan = Guid.Parse("11111111-1111-4111-8111-111111111111");
@@ -1196,47 +1236,49 @@ public sealed class WorkItemsTests
         var secondPlan = Guid.Parse("22222222-2222-4222-8222-222222222222");
         var items = new[]
         {
-            Item(WorkItemStatus.Ready, firstPlan, "Needle design ready"),
-            Item(WorkItemStatus.Backlog, firstPlan, "Needle design backlog"),
-            Item(WorkItemStatus.Ready, secondPlan, "Needle design elsewhere"),
-            Item(WorkItemStatus.Ready, firstPlan, "Unrelated design work")
+            Item(WorkItemStatus.Ready, firstPlan, "Needle design ready") with { Kind = WorkItemKind.Design },
+            Item(WorkItemStatus.Backlog, firstPlan, "Needle implementation backlog") with { Kind = WorkItemKind.Implementation },
+            Item(WorkItemStatus.Done, secondPlan, "Needle design done") with { Kind = WorkItemKind.Design },
+            Item(WorkItemStatus.Ready, secondPlan, "Needle design elsewhere") with { Kind = WorkItemKind.Design },
+            Item(WorkItemStatus.Ready, firstPlan, "Unrelated design work") with { Kind = WorkItemKind.Design },
+            Item(WorkItemStatus.Ready, null, "Needle documentation no plan") with { Kind = WorkItemKind.Documentation },
+            Item(WorkItemStatus.Backlog, null, "Needle documentation backlog") with { Kind = WorkItemKind.Documentation }
         };
         await using var board = new Board(
-            request =>
-            {
-                var query = request.RequestUri!.Query;
-                var matching = items.Where(item =>
-                    (!query.Contains("status=ready", StringComparison.OrdinalIgnoreCase) ||
-                     item.Status == WorkItemStatus.Ready) &&
-                    (!query.Contains("kind=documentation", StringComparison.OrdinalIgnoreCase) ||
-                     item.Kind == WorkItemKind.Documentation));
-                return Task.FromResult(Response(matching.ToArray(), items.Length));
-            },
+            _ => Task.FromResult(Response(items, items.Length)),
             _ => Task.FromResult(PlansResponse([Plan(firstPlan, "Alpha"), Plan(secondPlan, "Beta")])));
 
         var html = await board.RenderAsync();
         Assert.Contains("Search work items", html);
-        Assert.Contains("Plan filter", html);
-        Assert.Contains("4 MATCHING", html);
+        Assert.Contains("Status filter", html);
+        Assert.Contains("Kind filter", html);
+        Assert.DoesNotContain("Plan filter", html);
+        Assert.Contains("6 MATCHING", html);
 
         html = await board.InvokeAsync("ChangeSearchAsync", "needle");
-        Assert.Contains("3 MATCHING", html);
+        Assert.Contains("5 MATCHING", html);
         Assert.Contains("search=needle", board.Navigation.Uri);
 
-        html = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Ready);
-        Assert.Contains("2 MATCHING", html);
+        html = await board.InvokeAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Ready, WorkItemStatus.Done });
+        Assert.Contains("4 MATCHING", html);
         Assert.Contains("status=ready", board.Navigation.Uri);
+        Assert.Contains("status=done", board.Navigation.Uri);
 
-        html = await board.InvokeAsync("ChangePlanAsync", (Guid?)firstPlan);
-        Assert.Contains("1 MATCHING", html);
-        Assert.Contains("plan=11111111-1111-4111-8111-111111111111", board.Navigation.Uri);
+        html = await board.InvokeAsync(
+            "ChangeKindFiltersAsync", new[] { WorkItemKind.Design, WorkItemKind.Documentation });
+        Assert.Contains("4 MATCHING", html);
+        Assert.DoesNotContain("plan=", board.Navigation.Uri);
+        Assert.Contains("Alpha", html);
+        Assert.Contains("Beta", html);
+        Assert.Contains("No plan", html);
         Assert.Contains("Needle design ready", html);
-        Assert.DoesNotContain("Needle design elsewhere", html);
+        Assert.Contains("Needle design elsewhere", html);
 
-        html = await board.InvokeAsync("ChangeKindAsync", WorkItemKind.Documentation);
+        html = await board.InvokeAsync("ChangeStatusFiltersAsync", Array.Empty<WorkItemStatus>());
         Assert.Contains("No work items match the selected filters.", html);
         Assert.Contains("0 MATCHING", html);
-        Assert.Contains("4 TOTAL", html);
+        Assert.Contains("7 TOTAL", html);
+        Assert.Contains("status=", board.Navigation.Uri);
     }
 
     [Fact]
@@ -1273,7 +1315,7 @@ public sealed class WorkItemsTests
         await using var board = new Board(
             request => Task.FromResult(PageResponse(request, selected)),
             _ => Task.FromResult(PlansResponse([Plan(planId, "Selected plan")])),
-            initialUri: $"http://localhost/work-items?view=board&status=ready&kind=implementation&plan={planId:D}&search=Selected&keep=value");
+            initialUri: $"http://localhost/work-items?view=board&status=ready&status=blocked&kind=implementation&kind=design&plan={planId:D}&search=Selected&keep=value");
         await board.RenderAsync();
         await board.InvokeActionAsync("ToggleDetails", selected);
 
@@ -1282,20 +1324,25 @@ public sealed class WorkItemsTests
             var html = await board.InvokeAsync("ChangeView", view);
 
             Assert.Equal(view, board.State.Context.View);
-            Assert.Equal(WorkItemStatus.Ready, board.State.Context.StatusFilter);
-            Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
-            Assert.Equal(planId, board.State.Context.PlanFilter);
+            Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Ready, WorkItemStatus.Blocked]));
+            Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation, WorkItemKind.Design]));
             Assert.Equal("Selected", board.State.Context.SearchText);
             Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
             Assert.Equal(selected.Id, board.SelectedItem?.Id);
             Assert.Contains($"item={selected.Id:D}", board.Navigation.Uri);
             Assert.Contains("status=ready", board.Navigation.Uri);
+            Assert.Contains("status=blocked", board.Navigation.Uri);
             Assert.Contains("kind=implementation", board.Navigation.Uri);
-            Assert.Contains($"plan={planId:D}", board.Navigation.Uri);
+            Assert.Contains("kind=design", board.Navigation.Uri);
+            Assert.DoesNotContain("plan=", board.Navigation.Uri);
             Assert.Contains("search=Selected", board.Navigation.Uri);
             Assert.Contains("keep=value", board.Navigation.Uri);
             Assert.Contains("role=\"complementary\"", html);
         }
+
+        await board.InvokeActionAsync("LoadAsync");
+        Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Ready, WorkItemStatus.Blocked]));
+        Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation, WorkItemKind.Design]));
     }
 
     [Fact]
@@ -1324,7 +1371,7 @@ public sealed class WorkItemsTests
 
         await using var board = new Board(
             _ => Task.FromResult(Response(items)),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled");
         html = await board.RenderAsync();
         Assert.Contains("class=\"work-item-board\"", html);
         Assert.Contains("work-item-board-column", html);
@@ -1447,14 +1494,11 @@ public sealed class WorkItemsTests
         };
         await using var board = new Board(request =>
         {
-            var matches = request.RequestUri!.Query.Contains("status=ready", StringComparison.OrdinalIgnoreCase)
-                ? new[] { items[0] }
-                : items;
-            return Task.FromResult(Response(matches));
-        }, initialUri: "http://localhost/work-items?view=board");
+            return Task.FromResult(Response(items));
+        }, initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled");
 
         await board.RenderAsync();
-        var html = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Ready);
+        var html = await board.InvokeAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Ready });
 
         Assert.Contains("1 MATCHING", html);
         Assert.Contains("3 TOTAL", html);
@@ -1533,9 +1577,8 @@ public sealed class WorkItemsTests
 
         Assert.Equal(1, createRequests);
         Assert.Contains("Created item", html);
-        Assert.Null(board.State.Context.StatusFilter);
-        Assert.Null(board.State.Context.KindFilter);
-        Assert.Null(board.State.Context.PlanFilter);
+        Assert.True(board.State.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters));
+        Assert.True(board.State.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters));
         Assert.Equal("", board.State.Context.SearchText);
         Assert.DoesNotContain("status=", board.Navigation.Uri);
         Assert.DoesNotContain("kind=", board.Navigation.Uri);
@@ -1616,7 +1659,7 @@ public sealed class WorkItemsTests
         var items = Enum.GetValues<WorkItemStatus>().Select(status => Item(status)).ToArray();
         await using var board = new Board(
             _ => Task.FromResult(Response(items)),
-            initialUri: "http://localhost/work-items?view=board");
+            initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled");
         var html = await board.RenderAsync();
 
         foreach (var item in items)
@@ -1641,7 +1684,7 @@ public sealed class WorkItemsTests
             var matching = query.Contains("status=done", StringComparison.Ordinal) ? [items[1]]
                 : query.Contains("kind=design", StringComparison.Ordinal) ? Array.Empty<WorkItemReadModel>() : items;
             return Task.FromResult(Response(matching, items.Length));
-        }, initialUri: "http://localhost/work-items?view=board");
+        }, initialUri: "http://localhost/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled");
         await board.RenderAsync();
         var toggled = await board.InvokeAsync("ToggleSection", (Guid?)null, WorkItemStatus.Done);
         AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
@@ -1650,16 +1693,17 @@ public sealed class WorkItemsTests
         AssertSectionExpanded(toggled, WorkItemStatus.Backlog, false);
         AssertSectionExpanded(toggled, WorkItemStatus.Done, true);
 
-        var filtered = await board.InvokeAsync("ChangeStatusAsync", WorkItemStatus.Done);
+        var filtered = await board.InvokeAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Done });
         Assert.DoesNotContain("work-items-Backlog", filtered);
         AssertSectionExpanded(filtered, WorkItemStatus.Done, true);
         Assert.Contains("1 MATCHING", filtered);
         Assert.Contains("3 TOTAL", filtered);
-        await board.InvokeAsync("ChangeStatusAsync", (object?)null);
-        var empty = await board.InvokeAsync("ChangeKindAsync", WorkItemKind.Design);
+        await board.InvokeAsync("ChangeStatusFiltersAsync", WorkItemViewContext.Default.StatusFilters);
+        var empty = await board.InvokeAsync("ChangeKindFiltersAsync", Array.Empty<WorkItemKind>());
         Assert.DoesNotContain("work-item-section-toggle", empty);
         Assert.Contains("0 MATCHING", empty);
-        await board.InvokeAsync("ChangeKindAsync", (object?)null);
+        await board.InvokeAsync("ChangeKindFiltersAsync", WorkItemViewContext.Default.KindFilters);
+        await board.InvokeAsync("ChangeStatusFiltersAsync", Enum.GetValues<WorkItemStatus>());
         var refreshed = await board.InvokeAsync("LoadAsync");
         AssertSectionExpanded(refreshed, WorkItemStatus.Backlog, false);
         AssertSectionExpanded(refreshed, WorkItemStatus.Done, true);
@@ -1688,10 +1732,7 @@ public sealed class WorkItemsTests
                     Content = JsonContent.Create(new { items = Array.Empty<object>() })
                 });
 
-            var status = request.RequestUri.Query;
-            return Task.FromResult(Response(
-                status.Contains("status=done", StringComparison.OrdinalIgnoreCase) ? [replacement] : [selected, replacement],
-                2));
+            return Task.FromResult(Response([selected, replacement], 2));
         }, initialUri: "http://localhost/work-items?keep=retained&view=list&search=term");
         await board.RenderAsync();
 
@@ -1705,8 +1746,8 @@ public sealed class WorkItemsTests
         Assert.Contains("keep=retained", board.Navigation.Uri);
         Assert.Contains($"item={selected.Id:D}", board.Navigation.Uri);
 
-        await board.InvokeActionAsync("ChangeStatusAsync", WorkItemStatus.Done);
-        Assert.Equal(WorkItemStatus.Done, board.State.Context.StatusFilter);
+        await board.InvokeActionAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Done });
+        Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Done]));
         Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
         Assert.Equal(selected.Id, board.SelectedItem?.Id);
         Assert.Contains("status=done", board.Navigation.Uri);
@@ -1738,8 +1779,8 @@ public sealed class WorkItemsTests
         Assert.Contains("role=\"complementary\"", html);
         Assert.DoesNotContain("aria-modal=\"true\"", html);
         Assert.Equal("list", board.State.Context.View);
-        Assert.Equal(WorkItemStatus.Backlog, board.State.Context.StatusFilter);
-        Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+        Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Backlog]));
+        Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation]));
         Assert.Equal("keep", board.State.Context.SearchText);
         Assert.Equal(item.Id, board.State.Context.SelectedItemId);
         Assert.Contains("view=list", board.Navigation.Uri);
@@ -1993,16 +2034,15 @@ public sealed class WorkItemsTests
             Assert.Equal(target.Id, board.State.Context.SelectedItemId);
             Assert.Equal(target.Id, board.SelectedItem?.Id);
             Assert.Equal("list", board.State.Context.View);
-            Assert.Equal(WorkItemStatus.Ready, board.State.Context.StatusFilter);
-            Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
-            Assert.Equal(planId, board.State.Context.PlanFilter);
+            Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Ready]));
+            Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation]));
             Assert.Equal("preserve", board.State.Context.SearchText);
             Assert.Contains("role=\"complementary\"", html);
             Assert.Contains(target.Title, html);
             Assert.Contains("view=list", board.Navigation.Uri);
             Assert.Contains("status=ready", board.Navigation.Uri);
             Assert.Contains("kind=implementation", board.Navigation.Uri);
-            Assert.Contains($"plan={planId:D}", board.Navigation.Uri);
+            Assert.DoesNotContain("plan=", board.Navigation.Uri);
             Assert.Contains("search=preserve", board.Navigation.Uri);
             Assert.Contains("keep=value", board.Navigation.Uri);
             Assert.Contains(expandedItem.Id, board.State.ExpandedNodeIds);
@@ -2101,7 +2141,7 @@ public sealed class WorkItemsTests
         Assert.Contains("role=\"complementary\"", html);
         Assert.Equal(parent.Id, board.SelectedItem?.Id);
         Assert.Contains("status=awaitingReview", board.Navigation.Uri, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+        Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation]));
 
         html = await board.NavigatePanelAsync(child.Id);
 
@@ -2139,7 +2179,7 @@ public sealed class WorkItemsTests
         var html = await remountedPage.CurrentHtmlAsync();
 
         Assert.Equal("board", remountedPage.State.Context.View);
-        Assert.Equal(WorkItemStatus.Done, remountedPage.State.Context.StatusFilter);
+        Assert.True(remountedPage.State.Context.StatusFilters.SetEquals([WorkItemStatus.Done]));
         Assert.Equal("term", remountedPage.State.Context.SearchText);
         Assert.Equal(item.Id, remountedPage.State.Context.SelectedItemId);
         Assert.Equal(item.Id, remountedPage.SelectedItem?.Id);

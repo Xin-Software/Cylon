@@ -134,10 +134,16 @@ The UI displays supplied caller claims as unverified.
 Items without a parent or with a missing parent are roots.
 Iterative depth-first traversal has no fixed depth limit and visits each ID once per traversal.
 The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
-The toolbar stores view, status, kind, plan, search, and selected-item state in the URL.
+The toolbar stores view, status and kind selection sets, search, and selected-item state in the URL.
+The default status selection excludes Done and Cancelled; the default kind selection includes every kind.
+Repeated `status` and `kind` query parameters store selections; an empty parameter stores an explicit empty selection.
+The page reads legacy single-value status and kind parameters.
+The page removes legacy plan-filter parameters and does not apply them.
 All views load the complete paginated item collection and apply filters locally.
+Status and kind filters match any selected value, and search combines with both filters using AND.
+An empty status or kind selection produces no matches.
 Board applies status and kind filters to branch roots.
-Search and plan filters apply to loaded items in every view.
+Plan names group matching items in Hierarchy and Board views; the page has no plan filter.
 Work-item search matches title, description, and the displayed eight-character ID prefix.
 Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
 During search, hierarchy rows expand their matching paths without changing saved per-node expansion choices.

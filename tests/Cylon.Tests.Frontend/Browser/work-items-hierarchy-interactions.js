@@ -98,8 +98,12 @@ async (page) => {
     await page.route("**/api/**", handler);
     try {
         await page.addInitScript(() => sessionStorage.removeItem("cylon.work-items.expanded"));
-        await page.goto(`${origin.origin}/work-items`);
+        await page.goto(`${origin.origin}/work-items?status=backlog&status=ready&status=done&status=cancelled&kind=implementation&plan=${planId}`);
         await page.getByRole("treegrid", { name: "Deep hierarchy fixture work item hierarchy" }).waitFor();
+        assert.ok(!new URL(page.url()).searchParams.has("plan"),
+            "Legacy plan filters must be removed from the URL.");
+        assert.equal(await page.getByText("Plan filter", { exact: true }).count(), 0,
+            "The toolbar must not expose a plan filter.");
         assert.equal(await page.locator(".work-item-tree-row").count(), 1,
             "The unexpanded hierarchy must show only its root.");
         assert.equal(await row(1).getAttribute("aria-level"), "1");
