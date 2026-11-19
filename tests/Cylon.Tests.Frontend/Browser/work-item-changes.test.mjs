@@ -30,6 +30,10 @@ class EventSourceStub extends EventTarget {
     fail() {
         this.dispatchEvent(new Event("error"));
     }
+
+    reset() {
+        this.dispatchEvent(new MessageEvent("work-item-reset", { data: JSON.stringify({ id: null, version: null }) }));
+    }
 }
 
 globalThis.EventSource = EventSourceStub;
@@ -75,4 +79,19 @@ test("reconnect schedules one refresh and does not refresh on initial open", asy
     assert.deepEqual(calls[0], ["OnWorkItemChangesAsync", [], true]);
     module.unsubscribe(subscription);
     assert.equal(source.closed, true);
+});
+
+test("overflow reset forces a refresh of the selected item", async () => {
+    EventSourceStub.instances = [];
+    const calls = [];
+    const subscription = module.subscribe({
+        invokeMethodAsync: async (...args) => calls.push(args)
+    }, 20);
+    const source = EventSourceStub.instances[0];
+    source.reset();
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+
+    assert.deepEqual(calls, [["OnWorkItemChangesAsync", [], true]]);
+    module.unsubscribe(subscription);
 });

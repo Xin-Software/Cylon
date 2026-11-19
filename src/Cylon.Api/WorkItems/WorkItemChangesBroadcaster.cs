@@ -5,8 +5,8 @@ namespace Cylon.Api.WorkItems;
 
 internal sealed class WorkItemChangesBroadcaster
 {
-    private const int SubscriberCapacity = 64;
-    private readonly ConcurrentDictionary<Guid, Channel<WorkItemChangeNotification>> _subscribers = new();
+    internal const int SubscriberCapacity = 64;
+    private readonly ConcurrentDictionary<Guid, Subscription> _subscribers = new();
 
     public Subscription Subscribe()
     {
@@ -14,35 +14,58 @@ internal sealed class WorkItemChangesBroadcaster
         var channel = Channel.CreateBounded<WorkItemChangeNotification>(
             new BoundedChannelOptions(SubscriberCapacity)
             {
-                FullMode = BoundedChannelFullMode.DropOldest,
+                FullMode = BoundedChannelFullMode.Wait,
                 SingleReader = true,
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });
-        _subscribers[id] = channel;
-        return new Subscription(this, id, channel);
+        var overflow = Channel.CreateBounded<bool>(
+            new BoundedChannelOptions(1)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = true,
+                SingleWriter = false,
+                AllowSynchronousContinuations = false
+            });
+        var subscription = new Subscription(this, id, channel, overflow);
+        _subscribers[id] = subscription;
+        return subscription;
     }
 
     public void Publish(WorkItemChangeNotification notification)
     {
-        foreach (var channel in _subscribers.Values)
-            channel.Writer.TryWrite(notification);
+        foreach (var subscription in _subscribers.Values)
+            subscription.Publish(notification);
     }
 
     private void Remove(Guid id)
     {
-        if (_subscribers.TryRemove(id, out var channel))
-            channel.Writer.TryComplete();
+        if (_subscribers.TryRemove(id, out var subscription))
+            subscription.Complete();
     }
 
     internal sealed class Subscription(
         WorkItemChangesBroadcaster owner,
         Guid id,
-        Channel<WorkItemChangeNotification> channel) : IAsyncDisposable
+        Channel<WorkItemChangeNotification> channel,
+        Channel<bool> overflow) : IAsyncDisposable
     {
         private WorkItemChangesBroadcaster? _owner = owner;
 
         public ChannelReader<WorkItemChangeNotification> Reader => channel.Reader;
+        public ChannelReader<bool> OverflowReader => overflow.Reader;
+
+        internal void Publish(WorkItemChangeNotification notification)
+        {
+            if (!channel.Writer.TryWrite(notification))
+                overflow.Writer.TryWrite(true);
+        }
+
+        internal void Complete()
+        {
+            channel.Writer.TryComplete();
+            overflow.Writer.TryComplete();
+        }
 
         public ValueTask DisposeAsync()
         {

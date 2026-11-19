@@ -141,6 +141,7 @@ public sealed class ApiDocumentationTests
                     content.TryGetProperty("text/event-stream", out var eventStream),
                     "GET /api/work-items/changes must document text/event-stream.");
                 AssertSchemaProperties(root, eventStream.GetProperty("schema"), ["id", "version"]);
+                Assert.Contains("work-item-reset", description.GetString(), StringComparison.Ordinal);
             }
             else if (successStatus == "410")
                 AssertProblemSchema(operation, "410");

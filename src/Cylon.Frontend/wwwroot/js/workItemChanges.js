@@ -8,17 +8,17 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150) {
     let timer;
     let hasOpened = false;
     let reconnectPending = false;
-    let pendingReconnect = false;
+    let pendingSelectedItemRefresh = false;
 
-    const scheduleRefresh = (reconnected = false) => {
-        pendingReconnect ||= reconnected;
+    const scheduleRefresh = (refreshSelectedItem = false) => {
+        pendingSelectedItemRefresh ||= refreshSelectedItem;
         clearTimeout(timer);
         timer = setTimeout(() => {
             const ids = [...changedIds];
-            const didReconnect = pendingReconnect;
+            const shouldRefreshSelectedItem = pendingSelectedItemRefresh;
             changedIds.clear();
-            pendingReconnect = false;
-            void dotNetReference.invokeMethodAsync("OnWorkItemChangesAsync", ids, didReconnect);
+            pendingSelectedItemRefresh = false;
+            void dotNetReference.invokeMethodAsync("OnWorkItemChangesAsync", ids, shouldRefreshSelectedItem);
         }, debounceMilliseconds);
     };
 
@@ -32,6 +32,7 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150) {
             return;
         }
     });
+    source.addEventListener("work-item-reset", () => scheduleRefresh(true));
     source.addEventListener("open", () => {
         if (hasOpened && reconnectPending)
             scheduleRefresh(true);

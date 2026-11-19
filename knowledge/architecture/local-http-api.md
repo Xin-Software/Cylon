@@ -147,6 +147,9 @@ It rejects missing or invalid caller attribution and obsolete actor identity fie
 The API adds no provider or autonomous worker.
 The change stream reports work-item IDs and versions through `text/event-stream`.
 The event handler queues notifications with `IAfterCommitActions`, so rolled-back writes publish nothing.
+Each subscriber has a bounded 64-item notification channel and a bounded one-item overflow signal channel.
+When a notification cannot enter the full channel, the stream sends `work-item-reset` with null ID and version fields.
+Clients refresh authoritative work-item data after a reset.
 The stream does not require the optional API control token.
 
 Plan routes use `/api/plans`.

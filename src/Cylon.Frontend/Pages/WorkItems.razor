@@ -606,11 +606,11 @@
     private Task LoadAsync() => LoadAsyncCore(false);
 
     [JSInvokable]
-    public Task OnWorkItemChangesAsync(Guid[] changedItemIds, bool reconnected) =>
+    public Task OnWorkItemChangesAsync(Guid[] changedItemIds, bool refreshSelectedItem) =>
         InvokeAsync(async () =>
         {
             var selectedItemChanged = _selectedItemId is { } selectedId &&
-                (reconnected || changedItemIds.Contains(selectedId));
+                (refreshSelectedItem || changedItemIds.Contains(selectedId));
             if (selectedItemChanged)
                 _openItemRefreshVersion++;
 

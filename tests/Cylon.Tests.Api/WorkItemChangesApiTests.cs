@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Cylon.Application.Auditing;
+using Cylon.Api.WorkItems;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Results;
@@ -58,6 +59,32 @@ public sealed class WorkItemChangesApiTests
         using var data = JsonDocument.Parse(change.Data);
         Assert.Equal(id, data.RootElement.GetProperty("id").GetGuid());
         Assert.Equal(1, data.RootElement.GetProperty("version").GetInt32());
+    }
+
+    [Fact]
+    public async Task Changes_SendsResetWhenSubscriberBufferOverflows()
+    {
+        var broadcaster = new WorkItemChangesBroadcaster();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var stream = WorkItemChangesEndpoint.StreamAsync(broadcaster, timeout.Token)
+            .GetAsyncEnumerator();
+
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal("heartbeat", stream.Current.EventType);
+
+        for (var version = 1; version <= WorkItemChangesBroadcaster.SubscriberCapacity + 1; version++)
+            broadcaster.Publish(new WorkItemChangeNotification(Guid.NewGuid(), version));
+
+        Assert.True(await stream.MoveNextAsync().AsTask().WaitAsync(timeout.Token));
+        Assert.Equal("work-item-reset", stream.Current.EventType);
+        Assert.Null(stream.Current.Data.Id);
+        Assert.Null(stream.Current.Data.Version);
+
+        for (var index = 0; index < WorkItemChangesBroadcaster.SubscriberCapacity; index++)
+        {
+            Assert.True(await stream.MoveNextAsync().AsTask().WaitAsync(timeout.Token));
+            Assert.Equal("work-item-change", stream.Current.EventType);
+        }
     }
 
     [Fact]

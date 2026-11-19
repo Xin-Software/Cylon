@@ -167,6 +167,17 @@ data: {"id":"...","version":2}
 
 Heartbeat events use the `heartbeat` event name and keep the connection open.
 The stream publishes changes only after the database transaction commits.
+Each subscriber buffers at most 64 work-item changes.
+If a new notification cannot enter the full buffer, the stream sends a `work-item-reset` event with null ID and version fields:
+
+```text
+event: work-item-reset
+data: {"id":null,"version":null}
+```
+
+The reset event means that the client may have missed changes.
+Clients must refresh authoritative data after receiving this event.
+The API coalesces pending reset signals and keeps their buffer bounded.
 The endpoint retains the loopback host check and does not require a control token.
 The stream has no history or replay, so clients should refresh current data after reconnecting.
 
