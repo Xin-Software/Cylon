@@ -141,7 +141,10 @@ When the API omits an unfiltered count, filtered requests load the unfiltered co
 Only the latest status or kind filter request can update results, errors, or loading state.
 The page subscribes to `/api/work-items/changes` through browser `EventSource` interop.
 It debounces notifications and re-fetches the complete work item list without optimistic updates.
-Reconnect and `work-item-reset` events trigger one authoritative list refresh and refresh the selected item.
+Each subscriber buffers at most 64 changes and one coalesced overflow signal.
+Overflow sends `work-item-reset` with null ID and version fields.
+Reconnect and reset events always refresh the list.
+They refresh the selected item only when no draft exists.
 An open item refreshes its detail and histories only when its panel has no draft.
 Changes to an open item show a changed-elsewhere notice and preserve active drafts.
 Hierarchy groups rows by plan and renders compact ARIA treegrids with connector lines, short IDs, kind, status, direct-child counts, and updated times.

@@ -14,7 +14,8 @@ Search, status, kind, and plan filters apply across all views.
 The page loads every required API page and shows matching and unfiltered totals.
 The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
 The browser reconnects automatically, and the page refreshes once after it reconnects.
-If the bounded stream buffer overflows, the server sends a reset event and the page refreshes authoritative data.
+The server queues up to 64 changes per subscriber and coalesces overflow into one bounded `work-item-reset` event.
+That event has null ID and version fields; the page refreshes authoritative data and safely refreshes the selected item.
 An open item refreshes when its panel has no draft.
 If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
 The Hierarchy view groups compact treegrids by plan.
