@@ -81,6 +81,8 @@ async (page) => {
             });
         } else if (path.endsWith("/executions") || path.endsWith("/reviews")) {
             await route.fulfill({ json: { items: [] } });
+        } else if (path.endsWith("/changes")) {
+            await route.fulfill({ contentType: "text/event-stream", body: "" });
         } else {
             const item = hierarchy.find(value => path === `/api/work-items/${value.id}`);
             assert.ok(item, `Unexpected API read: ${path}`);
