@@ -878,6 +878,39 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task ViewSwitching_PreservesFiltersAndSelectedItemAcrossAllViews()
+    {
+        var planId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var selected = Item(WorkItemStatus.Ready, planId, "Selected work");
+        await using var board = new Board(
+            request => Task.FromResult(PageResponse(request, selected)),
+            _ => Task.FromResult(PlansResponse([Plan(planId, "Selected plan")])),
+            initialUri: $"http://localhost/work-items?view=board&status=ready&kind=implementation&plan={planId:D}&search=Selected&keep=value");
+        await board.RenderAsync();
+        await board.InvokeActionAsync("ToggleDetails", selected);
+
+        foreach (var view in new[] { "list", "tree", "board" })
+        {
+            var html = await board.InvokeAsync("ChangeView", view);
+
+            Assert.Equal(view, board.State.Context.View);
+            Assert.Equal(WorkItemStatus.Ready, board.State.Context.StatusFilter);
+            Assert.Equal(WorkItemKind.Implementation, board.State.Context.KindFilter);
+            Assert.Equal(planId, board.State.Context.PlanFilter);
+            Assert.Equal("Selected", board.State.Context.SearchText);
+            Assert.Equal(selected.Id, board.State.Context.SelectedItemId);
+            Assert.Equal(selected.Id, board.SelectedItem?.Id);
+            Assert.Contains($"item={selected.Id:D}", board.Navigation.Uri);
+            Assert.Contains("status=ready", board.Navigation.Uri);
+            Assert.Contains("kind=implementation", board.Navigation.Uri);
+            Assert.Contains($"plan={planId:D}", board.Navigation.Uri);
+            Assert.Contains("search=Selected", board.Navigation.Uri);
+            Assert.Contains("keep=value", board.Navigation.Uri);
+            Assert.Contains("role=\"complementary\"", html);
+        }
+    }
+
+    [Fact]
     public async Task Views_RenderDistinctHierarchyBoardAndFlatListPresentations()
     {
         var parent = Item(WorkItemStatus.Backlog, title: "Parent");
