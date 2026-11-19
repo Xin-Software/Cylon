@@ -23,6 +23,9 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<KnowledgeEdgeModel> KnowledgeEdges => Set<KnowledgeEdgeModel>();
     public DbSet<KnowledgeEdgeHistoryModel> KnowledgeEdgeHistory => Set<KnowledgeEdgeHistoryModel>();
     public DbSet<KnowledgeChangeModel> KnowledgeChanges => Set<KnowledgeChangeModel>();
+    public DbSet<KnowledgeIndexingJobModel> KnowledgeIndexingJobs => Set<KnowledgeIndexingJobModel>();
+    public DbSet<KnowledgeEmbeddingModel> KnowledgeEmbeddings => Set<KnowledgeEmbeddingModel>();
+    public DbSet<KnowledgeCorpusMetaModel> KnowledgeCorpusMetadata => Set<KnowledgeCorpusMetaModel>();
 
     public override int SaveChanges()
     {
@@ -44,7 +47,11 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
             .HasName("json_extract").IsBuiltIn();
         modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JsonExtractText))!)
             .HasName("json_extract").IsBuiltIn();
-        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JulianDay))!)
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(
+                nameof(SqliteDatabaseFunctions.JulianDay), [typeof(string)])!)
+            .HasName("julianday").IsBuiltIn();
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(
+                nameof(SqliteDatabaseFunctions.JulianDay), [typeof(string), typeof(string)])!)
             .HasName("julianday").IsBuiltIn();
         modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.Length))!)
             .HasName("length").IsBuiltIn();
@@ -56,5 +63,6 @@ internal static class SqliteDatabaseFunctions
     public static int JsonExtractInteger(string payload, string path) => throw new NotSupportedException();
     public static string? JsonExtractText(string payload, string path) => throw new NotSupportedException();
     public static double JulianDay(string value) => throw new NotSupportedException();
+    public static double JulianDay(string value, string modifier) => throw new NotSupportedException();
     public static int Length(string value) => throw new NotSupportedException();
 }

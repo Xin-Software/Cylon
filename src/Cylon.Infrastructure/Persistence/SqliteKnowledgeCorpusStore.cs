@@ -1123,119 +1123,133 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("Indexing jobs cannot be claimed inside a knowledge write.")
                 .ToFailureResult<KnowledgeIndexingJob?>());
 
-        var connection = (SqliteConnection)transaction.Context.Database.GetDbConnection();
-        Guid? jobId = null;
-        Guid documentId = default;
-        int revision = 0;
-        int attempt = 0;
-        string? hash = null;
-        using (var databaseTransaction = connection.BeginTransaction(deferred: false))
+        var context = transaction.Context;
+        using var databaseTransaction = context.Database.BeginTransaction();
+        var claimTime = Format(DateTimeOffset.UtcNow);
+        var abandonedJobs = context.KnowledgeIndexingJobs
+            .Where(job => job.State == "processing" && job.Attempts >= 3
+                && job.StartedAt != null
+                && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                    < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))
+            .ToArray();
+        foreach (var abandoned in abandonedJobs)
         {
-            var claimTime = Format(DateTimeOffset.UtcNow);
-            using (var expire = connection.CreateCommand())
+            abandoned.State = "failed";
+            abandoned.Error = "Indexing retry limit reached after host interruption.";
+            abandoned.CompletedAt = claimTime;
+            var document = context.KnowledgeDocuments.AsNoTracking()
+                .Where(item => item.Id == abandoned.DocumentId && item.Revision == abandoned.Revision)
+                .Select(item => new { item.Reference, item.Revision })
+                .SingleOrDefault();
+            context.KnowledgeDocuments
+                .Where(item => item.Id == abandoned.DocumentId
+                    && item.Revision == abandoned.Revision
+                    && item.ContentHash == abandoned.ContentHash)
+                .ExecuteUpdate(update => update.SetProperty(item => item.EmbeddingState, "failed"));
+            if (document is not null)
             {
-                expire.Transaction = databaseTransaction;
-                expire.CommandText = """
-                    UPDATE knowledge_indexing_jobs
-                    SET state = 'failed', error = 'Indexing retry limit reached after host interruption.',
-                        completed_at = $completed_at
-                    WHERE state = 'processing' AND attempts >= 3
-                      AND julianday(started_at) < julianday('now', '-5 minutes')
-                    """;
-                expire.Parameters.AddWithValue("$completed_at", claimTime);
-                expire.ExecuteNonQuery();
-            }
-            using (var failDocuments = connection.CreateCommand())
-            {
-                failDocuments.Transaction = databaseTransaction;
-                failDocuments.CommandText = """
-                    UPDATE knowledge_documents SET embedding_state = 'failed'
-                    WHERE EXISTS (
-                        SELECT 1 FROM knowledge_indexing_jobs j
-                        WHERE j.document_id = knowledge_documents.id
-                          AND j.revision = knowledge_documents.revision
-                          AND j.content_hash = knowledge_documents.content_hash
-                          AND j.state = 'failed'
-                          AND j.error = 'Indexing retry limit reached after host interruption.'
-                          AND j.completed_at = $completed_at
-                    )
-                    """;
-                failDocuments.Parameters.AddWithValue("$completed_at", claimTime);
-                failDocuments.ExecuteNonQuery();
-            }
-            using (var history = connection.CreateCommand())
-            {
-                history.Transaction = databaseTransaction;
-                history.CommandText = """
-                    INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
-                    SELECT 'index_failed', d.reference, d.revision, 'indexing', $completed_at
-                    FROM knowledge_documents d
-                    JOIN knowledge_indexing_jobs j ON j.document_id = d.id AND j.revision = d.revision
-                    WHERE j.state = 'failed'
-                      AND j.error = 'Indexing retry limit reached after host interruption.'
-                      AND j.completed_at = $completed_at
-                    """;
-                history.Parameters.AddWithValue("$completed_at", claimTime);
-                history.ExecuteNonQuery();
-            }
-            using var command = connection.CreateCommand();
-            command.Transaction = databaseTransaction;
-            command.CommandText = """
-                UPDATE knowledge_indexing_jobs
-                SET state = 'processing', attempts = attempts + 1, error = NULL, started_at = $started_at
-                WHERE id = (
-                    SELECT id FROM knowledge_indexing_jobs
-                    WHERE (state = 'pending' AND attempts < 3)
-                       OR (state = 'processing' AND attempts < 3
-                           AND julianday(started_at) < julianday('now', '-5 minutes'))
-                    ORDER BY requested_at, id
-                    LIMIT 1
-                )
-                RETURNING id, document_id, revision, attempts, content_hash
-                """;
-            command.Parameters.AddWithValue("$started_at", Format(DateTimeOffset.UtcNow));
-            using (var reader = command.ExecuteReader())
-            {
-                if (reader.Read())
+                context.KnowledgeChanges.Add(new KnowledgeChangeModel
                 {
-                    jobId = Guid.Parse(reader.GetString(0));
-                    documentId = Guid.Parse(reader.GetString(1));
-                    revision = reader.GetInt32(2);
-                    attempt = reader.GetInt32(3);
-                    hash = reader.GetString(4);
-                }
+                    Operation = "index_failed",
+                    Reference = document.Reference,
+                    Revision = document.Revision,
+                    ChangeKind = "indexing",
+                    ChangedAt = claimTime
+                });
             }
-            databaseTransaction.Commit();
         }
+        if (abandonedJobs.Length > 0)
+            context.SaveChanges();
 
-        if (!jobId.HasValue)
-            return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(null));
-
-        using var markdownCommand = CreateCommand("""
-            SELECT raw_frontmatter || char(10) || markdown FROM knowledge_documents
-            WHERE id = $id AND revision = $revision AND content_hash = $hash
-            """);
-        markdownCommand.Parameters.AddWithValue("$id", documentId.ToString("D"));
-        markdownCommand.Parameters.AddWithValue("$revision", revision);
-        markdownCommand.Parameters.AddWithValue("$hash", hash!);
-        var markdown = markdownCommand.ExecuteScalar() as string;
-        if (markdown is null)
+        var candidateId = context.KnowledgeIndexingJobs
+            .Where(job => (job.State == "pending" && job.Attempts < 3)
+                || (job.State == "processing" && job.Attempts < 3
+                    && job.StartedAt != null
+                    && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                        < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes")))
+            .OrderBy(job => job.RequestedAt)
+            .ThenBy(job => job.Id)
+            .Select(job => job.Id)
+            .FirstOrDefault();
+        if (candidateId is null)
         {
-            Execute("UPDATE knowledge_indexing_jobs SET state = 'stale', completed_at = $at WHERE id = $id",
-                ("$at", Format(DateTimeOffset.UtcNow)),
-                ("$id", jobId.Value.ToString("D")));
+            databaseTransaction.Commit();
             return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(null));
         }
 
-        Execute("""
-            UPDATE knowledge_documents SET embedding_state = 'processing'
-            WHERE id = $id AND revision = $revision AND content_hash = $hash
-            """,
-            ("$id", documentId.ToString("D")),
-            ("$revision", revision),
-            ("$hash", hash!));
+        var startedAt = Format(DateTimeOffset.UtcNow);
+        var claimedCount = context.KnowledgeIndexingJobs
+            .Where(job => job.Id == candidateId
+                && ((job.State == "pending" && job.Attempts < 3)
+                    || (job.State == "processing" && job.Attempts < 3
+                        && job.StartedAt != null
+                        && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                            < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))))
+            .ExecuteUpdate(update => update
+                .SetProperty(job => job.State, "processing")
+                .SetProperty(job => job.Attempts, job => job.Attempts + 1)
+                .SetProperty(job => job.Error, (string?)null)
+                .SetProperty(job => job.StartedAt, startedAt));
+        if (claimedCount != 1)
+        {
+            databaseTransaction.Rollback();
+            return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(null));
+        }
+
+        var claimed = context.KnowledgeIndexingJobs.AsNoTracking()
+            .Where(job => job.Id == candidateId)
+            .Select(job => new
+            {
+                job.Id,
+                job.DocumentId,
+                job.Revision,
+                job.Attempts,
+                job.ContentHash
+            })
+            .Single();
+        var documentContent = context.KnowledgeDocuments.AsNoTracking()
+            .Where(document => document.Id == claimed.DocumentId
+                && document.Revision == claimed.Revision
+                && document.ContentHash == claimed.ContentHash)
+            .Select(document => new { document.RawFrontmatter, document.Markdown })
+            .SingleOrDefault();
+        if (documentContent is null)
+        {
+            context.KnowledgeIndexingJobs
+                .Where(job => job.Id == claimed.Id && job.State == "processing"
+                    && job.Attempts == claimed.Attempts)
+                .ExecuteUpdate(update => update
+                    .SetProperty(job => job.State, "stale")
+                    .SetProperty(job => job.CompletedAt, Format(DateTimeOffset.UtcNow)));
+            databaseTransaction.Commit();
+            return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(null));
+        }
+
+        var updatedDocumentCount = context.KnowledgeDocuments
+            .Where(document => document.Id == claimed.DocumentId
+                && document.Revision == claimed.Revision
+                && document.ContentHash == claimed.ContentHash)
+            .ExecuteUpdate(update => update.SetProperty(document => document.EmbeddingState, "processing"));
+        if (updatedDocumentCount != 1)
+        {
+            context.KnowledgeIndexingJobs
+                .Where(job => job.Id == claimed.Id && job.State == "processing"
+                    && job.Attempts == claimed.Attempts)
+                .ExecuteUpdate(update => update
+                    .SetProperty(job => job.State, "stale")
+                    .SetProperty(job => job.CompletedAt, Format(DateTimeOffset.UtcNow)));
+            databaseTransaction.Commit();
+            return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(null));
+        }
+
+        databaseTransaction.Commit();
         return Task.FromResult(Result<KnowledgeIndexingJob?>.Success(new KnowledgeIndexingJob(
-            jobId.Value, documentId, revision, attempt, hash!, markdown)));
+            Guid.Parse(claimed.Id),
+            Guid.Parse(claimed.DocumentId),
+            claimed.Revision,
+            claimed.Attempts,
+            claimed.ContentHash,
+            documentContent.RawFrontmatter + "\n" + documentContent.Markdown)));
     }
 
     public Task<Result<Unit>> PublishAsync(
@@ -1264,93 +1278,92 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
         var bytes = new byte[vector.Length * sizeof(float)];
         Buffer.BlockCopy(vector, 0, bytes, 0, bytes.Length);
-        var connection = (SqliteConnection)transaction.Context.Database.GetDbConnection();
-        using var databaseTransaction = connection.BeginTransaction(deferred: false);
-        using var insert = connection.CreateCommand();
-        insert.Transaction = databaseTransaction;
-        insert.CommandText = """
-            INSERT INTO knowledge_embeddings(
-                document_id, revision, model, dimensions, vector, content_hash, created_at
-            )
-            SELECT d.id, d.revision, $model, $dimensions, $vector, d.content_hash, $created_at
-            FROM knowledge_documents d
-            WHERE d.id = $document_id AND d.revision = $revision AND d.content_hash = $hash
-              AND EXISTS (
-                  SELECT 1 FROM knowledge_indexing_jobs
-                  WHERE id = $job_id AND state = 'processing' AND attempts = $attempt
-              )
-            ON CONFLICT(document_id, revision, model) DO UPDATE SET
-                dimensions = excluded.dimensions,
-                vector = excluded.vector,
-                content_hash = excluded.content_hash,
-                created_at = excluded.created_at
-            """;
-        insert.Parameters.AddWithValue("$model", model);
-        insert.Parameters.AddWithValue("$dimensions", vector.Length);
-        insert.Parameters.AddWithValue("$vector", bytes);
-        insert.Parameters.AddWithValue("$created_at", Format(DateTimeOffset.UtcNow));
-        insert.Parameters.AddWithValue("$document_id", job.DocumentId.ToString("D"));
-        insert.Parameters.AddWithValue("$revision", job.Revision);
-        insert.Parameters.AddWithValue("$hash", job.ContentHash);
-        insert.Parameters.AddWithValue("$job_id", job.Id.ToString("D"));
-        insert.Parameters.AddWithValue("$attempt", job.Attempt);
-        if (insert.ExecuteNonQuery() != 1)
+        var context = transaction.Context;
+        using var databaseTransaction = context.Database.BeginTransaction();
+        var documentId = job.DocumentId.ToString("D");
+        var document = context.KnowledgeDocuments.AsNoTracking()
+            .SingleOrDefault(item => item.Id == documentId
+                && item.Revision == job.Revision
+                && item.ContentHash == job.ContentHash);
+        var isCurrentAttempt = context.KnowledgeIndexingJobs.AsNoTracking()
+            .Any(item => item.Id == job.Id.ToString("D")
+                && item.State == "processing"
+                && item.Attempts == job.Attempt);
+        if (document is null || !isCurrentAttempt)
         {
             databaseTransaction.Rollback();
             return Task.FromResult(new ConcurrencyError("The knowledge indexing claim is stale.")
                 .ToFailureResult<Unit>());
         }
 
-        using var update = connection.CreateCommand();
-        update.Transaction = databaseTransaction;
-        update.CommandText = """
-            UPDATE knowledge_documents SET embedding_state = 'ready'
-            WHERE id = $document_id AND revision = $revision AND content_hash = $hash
-              AND EXISTS (
-                  SELECT 1 FROM knowledge_indexing_jobs
-                  WHERE id = $job_id AND state = 'processing' AND attempts = $attempt
-              )
-            """;
-        update.Parameters.AddWithValue("$document_id", job.DocumentId.ToString("D"));
-        update.Parameters.AddWithValue("$revision", job.Revision);
-        update.Parameters.AddWithValue("$hash", job.ContentHash);
-        update.Parameters.AddWithValue("$job_id", job.Id.ToString("D"));
-        update.Parameters.AddWithValue("$attempt", job.Attempt);
-        var current = update.ExecuteNonQuery() == 1;
-        if (!current)
+        var embedding = context.KnowledgeEmbeddings.Find(documentId, job.Revision, model);
+        if (embedding is null)
+        {
+            embedding = new KnowledgeEmbeddingModel
+            {
+                DocumentId = documentId,
+                Revision = job.Revision,
+                Model = model,
+                Dimensions = vector.Length,
+                Vector = bytes,
+                ContentHash = job.ContentHash,
+                CreatedAt = Format(DateTimeOffset.UtcNow)
+            };
+            context.KnowledgeEmbeddings.Add(embedding);
+        }
+        else
+        {
+            embedding.Dimensions = vector.Length;
+            embedding.Vector = bytes;
+            embedding.ContentHash = job.ContentHash;
+            embedding.CreatedAt = Format(DateTimeOffset.UtcNow);
+        }
+
+        var updatedDocumentCount = context.KnowledgeDocuments
+            .Where(item => item.Id == documentId
+                && item.Revision == job.Revision
+                && item.ContentHash == job.ContentHash
+                && context.KnowledgeIndexingJobs.Any(indexingJob =>
+                    indexingJob.Id == job.Id.ToString("D")
+                    && indexingJob.State == "processing"
+                    && indexingJob.Attempts == job.Attempt))
+            .ExecuteUpdate(update => update.SetProperty(item => item.EmbeddingState, "ready"));
+        if (updatedDocumentCount != 1)
         {
             databaseTransaction.Rollback();
             return Task.FromResult(new ConcurrencyError("The knowledge document changed during indexing.")
                 .ToFailureResult<Unit>());
         }
-        using var finish = connection.CreateCommand();
-        finish.Transaction = databaseTransaction;
-        finish.CommandText = """
-            UPDATE knowledge_indexing_jobs SET state = $state, completed_at = $at
-            WHERE id = $id AND state = 'processing' AND attempts = $attempt
-            """;
-        finish.Parameters.AddWithValue("$state", "completed");
-        finish.Parameters.AddWithValue("$at", Format(DateTimeOffset.UtcNow));
-        finish.Parameters.AddWithValue("$id", job.Id.ToString("D"));
-        finish.Parameters.AddWithValue("$attempt", job.Attempt);
-        if (finish.ExecuteNonQuery() != 1)
+
+        var completedAt = Format(DateTimeOffset.UtcNow);
+        var completedCount = context.KnowledgeIndexingJobs
+            .Where(item => item.Id == job.Id.ToString("D")
+                && item.State == "processing"
+                && item.Attempts == job.Attempt)
+            .ExecuteUpdate(update => update
+                .SetProperty(item => item.State, "completed")
+                .SetProperty(item => item.CompletedAt, completedAt));
+        if (completedCount != 1)
         {
             databaseTransaction.Rollback();
             return Task.FromResult(new ConcurrencyError("The knowledge indexing claim is stale.")
                 .ToFailureResult<Unit>());
         }
-        SetCorpusMeta(connection, databaseTransaction, "embedding_model", model);
-        SetCorpusMeta(connection, databaseTransaction, "embedding_dimensions", vector.Length.ToString(CultureInfo.InvariantCulture));
-        using var change = connection.CreateCommand();
-        change.Transaction = databaseTransaction;
-        change.CommandText = """
-            INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
-            SELECT 'indexed', reference, revision, 'indexing', $at
-            FROM knowledge_documents WHERE id = $id
-            """;
-        change.Parameters.AddWithValue("$at", Format(DateTimeOffset.UtcNow));
-        change.Parameters.AddWithValue("$id", job.DocumentId.ToString("D"));
-        change.ExecuteNonQuery();
+
+        SetCorpusMeta(context, "embedding_model", model);
+        SetCorpusMeta(
+            context,
+            "embedding_dimensions",
+            vector.Length.ToString(CultureInfo.InvariantCulture));
+        context.KnowledgeChanges.Add(new KnowledgeChangeModel
+        {
+            Operation = "indexed",
+            Reference = document.Reference,
+            Revision = document.Revision,
+            ChangeKind = "indexing",
+            ChangedAt = Format(DateTimeOffset.UtcNow)
+        });
+        context.SaveChanges();
         databaseTransaction.Commit();
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
@@ -1367,50 +1380,50 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         if (transaction.IsActive)
             return Task.FromResult(Error.Validation("Indexing jobs cannot fail inside a knowledge write.")
                 .ToFailureResult<Unit>());
-        var connection = (SqliteConnection)transaction.Context.Database.GetDbConnection();
-        using var databaseTransaction = connection.BeginTransaction(deferred: false);
+        var context = transaction.Context;
+        using var databaseTransaction = context.Database.BeginTransaction();
         var at = Format(DateTimeOffset.UtcNow);
-        using var failJob = connection.CreateCommand();
-        failJob.Transaction = databaseTransaction;
-        failJob.CommandText = """
-            UPDATE knowledge_indexing_jobs
-            SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'pending' END,
-                error = $error, completed_at = $at
-            WHERE id = $id AND state = 'processing' AND attempts = $attempt
-            """;
-        failJob.Parameters.AddWithValue("$error", string.IsNullOrWhiteSpace(error) ? "Embedding failed." : error);
-        failJob.Parameters.AddWithValue("$at", at);
-        failJob.Parameters.AddWithValue("$id", job.Id.ToString("D"));
-        failJob.Parameters.AddWithValue("$attempt", job.Attempt);
-        if (failJob.ExecuteNonQuery() != 1)
+        var failedCount = context.KnowledgeIndexingJobs
+            .Where(item => item.Id == job.Id.ToString("D")
+                && item.State == "processing"
+                && item.Attempts == job.Attempt)
+            .ExecuteUpdate(update => update
+                .SetProperty(item => item.State, job.Attempt >= 3 ? "failed" : "pending")
+                .SetProperty(
+                    item => item.Error,
+                    string.IsNullOrWhiteSpace(error) ? "Embedding failed." : error)
+                .SetProperty(item => item.CompletedAt, at));
+        if (failedCount != 1)
         {
             databaseTransaction.Rollback();
             return Task.FromResult(new ConcurrencyError("The knowledge indexing claim is stale.")
                 .ToFailureResult<Unit>());
         }
-        using var updateDocument = connection.CreateCommand();
-        updateDocument.Transaction = databaseTransaction;
-        updateDocument.CommandText = """
-            UPDATE knowledge_documents SET embedding_state = $state
-            WHERE id = $id AND revision = $revision AND content_hash = $hash
-            """;
-        updateDocument.Parameters.AddWithValue("$state", job.Attempt >= 3 ? "failed" : "pending");
-        updateDocument.Parameters.AddWithValue("$id", job.DocumentId.ToString("D"));
-        updateDocument.Parameters.AddWithValue("$revision", job.Revision);
-        updateDocument.Parameters.AddWithValue("$hash", job.ContentHash);
-        if (updateDocument.ExecuteNonQuery() == 1)
+        var document = context.KnowledgeDocuments.AsNoTracking()
+            .Where(item =>
+                item.Id == job.DocumentId.ToString("D")
+                && item.Revision == job.Revision
+                && item.ContentHash == job.ContentHash)
+            .Select(item => new { item.Reference, item.Revision })
+            .SingleOrDefault();
+        var updatedDocumentCount = context.KnowledgeDocuments
+            .Where(item =>
+                item.Id == job.DocumentId.ToString("D")
+                && item.Revision == job.Revision
+                && item.ContentHash == job.ContentHash)
+            .ExecuteUpdate(update => update
+                .SetProperty(item => item.EmbeddingState, job.Attempt >= 3 ? "failed" : "pending"));
+        if (updatedDocumentCount == 1 && document is not null)
         {
-            using var change = connection.CreateCommand();
-            change.Transaction = databaseTransaction;
-            change.CommandText = """
-                INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
-                SELECT $operation, reference, revision, 'indexing', $at
-                FROM knowledge_documents WHERE id = $id
-                """;
-            change.Parameters.AddWithValue("$operation", job.Attempt >= 3 ? "index_failed" : "index_retry");
-            change.Parameters.AddWithValue("$at", at);
-            change.Parameters.AddWithValue("$id", job.DocumentId.ToString("D"));
-            change.ExecuteNonQuery();
+            context.KnowledgeChanges.Add(new KnowledgeChangeModel
+            {
+                Operation = job.Attempt >= 3 ? "index_failed" : "index_retry",
+                Reference = document.Reference,
+                Revision = document.Revision,
+                ChangeKind = "indexing",
+                ChangedAt = at
+            });
+            context.SaveChanges();
         }
         databaseTransaction.Commit();
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
@@ -1594,25 +1607,27 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         KnowledgeImportDocument document,
         DateTimeOffset now)
     {
-        Execute("""
-            UPDATE knowledge_indexing_jobs
-            SET state = 'stale', completed_at = $completed_at
-            WHERE document_id = $document_id AND state IN ('pending', 'processing')
-            """,
-            ("$completed_at", Format(now)),
-            ("$document_id", id.ToString("D")));
+        var context = transaction.Context;
+        var documentId = id.ToString("D");
+        context.KnowledgeIndexingJobs
+            .Where(job => job.DocumentId == documentId
+                && (job.State == "pending" || job.State == "processing"))
+            .ExecuteUpdate(update => update
+                .SetProperty(job => job.State, "stale")
+                .SetProperty(job => job.CompletedAt, Format(now)));
         if (!RequiresEmbedding(document))
             return;
-        Execute("""
-            INSERT INTO knowledge_indexing_jobs(
-                id, document_id, revision, content_hash, state, requested_at
-            ) VALUES ($id, $document_id, $revision, $hash, 'pending', $requested_at)
-            """,
-            ("$id", GuidFactory.New().ToString("D")),
-            ("$document_id", id.ToString("D")),
-            ("$revision", revision),
-            ("$hash", document.ContentHash),
-            ("$requested_at", Format(now)));
+        context.KnowledgeIndexingJobs.Add(new KnowledgeIndexingJobModel
+        {
+            Id = GuidFactory.New().ToString("D"),
+            DocumentId = documentId,
+            Revision = revision,
+            ContentHash = document.ContentHash,
+            State = "pending",
+            Attempts = 0,
+            RequestedAt = Format(now)
+        });
+        context.SaveChanges();
     }
 
     private static bool RequiresEmbedding(KnowledgeImportDocument document) =>
@@ -1680,13 +1695,14 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     private string[] ReadSearchWarnings()
     {
         var warnings = new List<string>();
-        var pending = Count("SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE state = 'pending'");
+        var jobs = transaction.Context.KnowledgeIndexingJobs.AsNoTracking();
+        var pending = jobs.Count(job => job.State == "pending");
         if (pending > 0)
             warnings.Add($"pending_embeddings:{pending}");
-        var processing = Count("SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE state = 'processing'");
+        var processing = jobs.Count(job => job.State == "processing");
         if (processing > 0)
             warnings.Add($"processing_embeddings:{processing}");
-        var failed = Count("SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE state = 'failed'");
+        var failed = jobs.Count(job => job.State == "failed");
         if (failed > 0)
             warnings.Add($"failed_embeddings:{failed}");
         var unavailableSources = Count(
@@ -2004,21 +2020,13 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return command.ExecuteNonQuery();
     }
 
-    private static void SetCorpusMeta(
-        SqliteConnection connection,
-        SqliteDbTransaction transaction,
-        string key,
-        string value)
+    private static void SetCorpusMeta(SqlitePersistenceContext context, string key, string value)
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO knowledge_corpus_meta(key, value) VALUES ($key, $value)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """;
-        command.Parameters.AddWithValue("$key", key);
-        command.Parameters.AddWithValue("$value", value);
-        command.ExecuteNonQuery();
+        var metadata = context.KnowledgeCorpusMetadata.Find(key);
+        if (metadata is null)
+            context.KnowledgeCorpusMetadata.Add(new KnowledgeCorpusMetaModel { Key = key, Value = value });
+        else
+            metadata.Value = value;
     }
 
     private SqliteCommand CreateCommand(string sql)

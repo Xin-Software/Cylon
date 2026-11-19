@@ -13,6 +13,15 @@ sources:
   - id: context
     resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePersistenceContext.cs
     title: Shared SQLite EF Core context
+  - id: indexing-job-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeIndexingJobModel.cs
+    title: Knowledge indexing job persistence mapping
+  - id: embedding-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeEmbeddingModel.cs
+    title: Knowledge embedding persistence mapping
+  - id: corpus-meta-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeCorpusMetaModel.cs
+    title: Knowledge corpus metadata persistence mapping
   - id: edge-model
     resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeEdgeModel.cs
     title: Current relationship edge mapping
@@ -152,9 +161,13 @@ It prefixes documents with `search_document:` and queries with `search_query:`.
 It does not send repository content to a remote service.
 
 The API starts a durable indexing worker by default.
+EF Core maps indexing jobs, embeddings, and corpus metadata through colocated configurations in the shared scoped context.
 Imports enqueue revision-bound jobs in the same SQLite transaction as document changes.
-The worker claims jobs, stores vectors for current revisions, and retries model failures at most three times.
-Stale claims cannot overwrite a newer document revision.
+The worker claims jobs in short SQLite writer transactions, then runs embedding inference outside every transaction.
+Claim attempt guards, revision checks, and atomic vector publication prevent stale work from changing current status.
+Vector BLOBs retain the existing `Buffer.BlockCopy` float encoding.
+Model metadata, embedding status, vectors, and indexing change-feed entries publish in one transaction.
+Model failures retry at most three times, and abandoned claims recover after five minutes.
 Literal and keyword search remain available while embeddings are pending or failed.
 
 The target host has `nomic-embed-text:latest` installed with digest `0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f`.

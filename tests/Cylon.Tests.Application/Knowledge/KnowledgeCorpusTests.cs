@@ -1092,17 +1092,21 @@ public sealed class KnowledgeCorpusTests
             [0.25f, -0.5f, 0.75f]);
         Assert.True(stalePublish.IsFailure);
 
+        var beforePublish = ReadKnowledgeSnapshots(database.Path);
         var published = await jobStore.PublishAsync(
             claimed.Value,
             "test-model",
             [0.25f, -0.5f, 0.75f]);
         Assert.True(published.IsSuccess);
+        var afterPublish = ReadKnowledgeSnapshots(database.Path);
+        Assert.True(afterPublish.Browse > beforePublish.Browse);
+        Assert.Equal(beforePublish.Content, afterPublish.Content);
 
         using var connection = new SqliteConnection($"Data Source={database.Path}");
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT d.embedding_state, e.dimensions, j.state
+            SELECT d.embedding_state, e.dimensions, e.vector, j.state
             FROM knowledge_documents d
             JOIN knowledge_embeddings e ON e.document_id = d.id AND e.revision = d.revision
             JOIN knowledge_indexing_jobs j ON j.id = $job_id
@@ -1114,7 +1118,181 @@ public sealed class KnowledgeCorpusTests
         Assert.True(reader.Read());
         Assert.Equal("ready", reader.GetString(0));
         Assert.Equal(3, reader.GetInt32(1));
-        Assert.Equal("completed", reader.GetString(2));
+        var expectedVector = new byte[3 * sizeof(float)];
+        Buffer.BlockCopy(new[] { 0.25f, -0.5f, 0.75f }, 0, expectedVector, 0, expectedVector.Length);
+        Assert.Equal(expectedVector, reader.GetFieldValue<byte[]>(2));
+        Assert.Equal("completed", reader.GetString(3));
+        reader.Close();
+
+        using var metadata = connection.CreateCommand();
+        metadata.CommandText = """
+            SELECT key, value FROM knowledge_corpus_meta
+            WHERE key IN ('embedding_model', 'embedding_dimensions')
+            ORDER BY key
+            """;
+        using var metadataReader = metadata.ExecuteReader();
+        Assert.True(metadataReader.Read());
+        Assert.Equal("embedding_dimensions", metadataReader.GetString(0));
+        Assert.Equal("3", metadataReader.GetString(1));
+        Assert.True(metadataReader.Read());
+        Assert.Equal("embedding_model", metadataReader.GetString(0));
+        Assert.Equal("test-model", metadataReader.GetString(1));
+        using var changes = connection.CreateCommand();
+        changes.CommandText = """
+            SELECT COUNT(*) FROM knowledge_changes
+            WHERE operation = 'indexed' AND change_kind = 'indexing'
+            """;
+        Assert.True(Convert.ToInt32(changes.ExecuteScalar()) > 0);
+    }
+
+    [Fact]
+    public async Task IndexingPublish_RollsBackVectorAndStatusChangesWhenChangeFeedWriteFails()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+            new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        var job = (await jobs.ClaimNextAsync()).Value!;
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER reject_index_change
+                BEFORE INSERT ON knowledge_changes
+                WHEN NEW.operation = 'indexed'
+                BEGIN SELECT RAISE(ABORT, 'rejected index change'); END
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var exception = await Record.ExceptionAsync(async () =>
+            await jobs.PublishAsync(job, "test-model", [0.25f, -0.5f, 0.75f]));
+        Assert.IsType<SqliteException>(exception);
+
+        using var verification = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+        verification.Open();
+        using var check = verification.CreateCommand();
+        check.CommandText = """
+            SELECT d.embedding_state, j.state,
+                   (SELECT COUNT(*) FROM knowledge_embeddings WHERE document_id = d.id),
+                   (SELECT COUNT(*) FROM knowledge_corpus_meta),
+                   (SELECT COUNT(*) FROM knowledge_changes WHERE operation = 'indexed')
+            FROM knowledge_documents d
+            JOIN knowledge_indexing_jobs j ON j.document_id = d.id
+            WHERE j.id = $job_id
+            """;
+        check.Parameters.AddWithValue("$job_id", job.Id.ToString("D"));
+        using var reader = check.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal("processing", reader.GetString(0));
+        Assert.Equal("processing", reader.GetString(1));
+        Assert.Equal(0, reader.GetInt32(2));
+        Assert.Equal(0, reader.GetInt32(3));
+        Assert.Equal(0, reader.GetInt32(4));
+    }
+
+    [Fact]
+    public async Task IndexingPublish_RejectsAClaimForANewerDocumentRevision()
+    {
+        using var database = new SqliteTestDatabase();
+        var corpusPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-revision-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(corpusPath);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(corpusPath, "revision.md"), "# Revision probe\n\noriginal text");
+            using var provider = CreateProvider(database.Path, knowledgePath: corpusPath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            var job = (await jobs.ClaimNextAsync()).Value!;
+
+            using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    UPDATE knowledge_documents
+                    SET revision = revision + 1, content_hash = 'new-revision-hash',
+                        embedding_state = 'pending'
+                    WHERE id = $document_id
+                    """;
+                command.Parameters.AddWithValue("$document_id", job.DocumentId.ToString("D"));
+                Assert.Equal(1, command.ExecuteNonQuery());
+            }
+
+            var stalePublish = await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
+            Assert.True(stalePublish.IsFailure);
+
+            using var verification = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+            verification.Open();
+            using var check = verification.CreateCommand();
+            check.CommandText = """
+                SELECT revision, embedding_state,
+                       (SELECT COUNT(*) FROM knowledge_embeddings WHERE document_id = $document_id),
+                       (SELECT state FROM knowledge_indexing_jobs WHERE id = $job_id)
+                FROM knowledge_documents WHERE id = $document_id
+                """;
+            check.Parameters.AddWithValue("$document_id", job.DocumentId.ToString("D"));
+            check.Parameters.AddWithValue("$job_id", job.Id.ToString("D"));
+            using var reader = check.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(job.Revision + 1, reader.GetInt32(0));
+            Assert.Equal("pending", reader.GetString(1));
+            Assert.Equal(0, reader.GetInt32(2));
+            Assert.Equal("processing", reader.GetString(3));
+        }
+        finally
+        {
+            Directory.Delete(corpusPath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task IndexingProcessor_ReleasesClaimTransactionBeforeEmbeddingInference()
+    {
+        using var database = new SqliteTestDatabase();
+        var corpusPath = Path.Combine(AppContext.BaseDirectory, $"knowledge-inference-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(corpusPath);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(corpusPath, "first.md"), "# First\n\nfirst source");
+            await File.WriteAllTextAsync(Path.Combine(corpusPath, "second.md"), "# Second\n\nsecond source");
+            IKnowledgeIndexingJobStore? jobs = null;
+            KnowledgeIndexingJob? inferenceClaim = null;
+            var embeddingService = new CallbackEmbeddingService(async cancellationToken =>
+            {
+                var claim = await jobs!.ClaimNextAsync(cancellationToken);
+                Assert.True(claim.IsSuccess);
+                inferenceClaim = claim.Value;
+            });
+            using var provider = CreateProvider(
+                database.Path,
+                embeddingService,
+                corpusPath);
+            using var scope = provider.CreateScope();
+            var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+            jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+            await commands.SendAsync<ImportKnowledgeCommand, KnowledgeImportResponse>(
+                new(new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+
+            var processor = new KnowledgeIndexingProcessor(jobs, embeddingService);
+            var processed = await processor.ProcessNextAsync();
+
+            Assert.True(processed.IsSuccess, processed.Error?.ToString());
+            Assert.True(processed.Value);
+            Assert.NotNull(inferenceClaim);
+        }
+        finally
+        {
+            Directory.Delete(corpusPath, recursive: true);
+        }
     }
 
     [Fact]
@@ -2098,6 +2276,21 @@ public sealed class KnowledgeCorpusTests
         return Guid.Parse((string)command.ExecuteScalar()!);
     }
 
+    private static (long Browse, long Content) ReadKnowledgeSnapshots(string databasePath)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COALESCE(MAX(sequence), 0),
+                   COALESCE(MAX(CASE WHEN change_kind <> 'indexing' THEN sequence END), 0)
+            FROM knowledge_changes
+            """;
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
     private static string ReadDocumentReference(string databasePath, Guid documentId)
     {
         using var connection = new SqliteConnection($"Data Source={databasePath}");
@@ -2174,6 +2367,20 @@ public sealed class KnowledgeCorpusTests
             KnowledgeEmbeddingPurpose purpose,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(Error.System("Model unavailable.").ToFailureResult<float[]>());
+    }
+
+    private sealed class CallbackEmbeddingService(Func<CancellationToken, Task> callback) : IKnowledgeEmbeddingService
+    {
+        public string Model => "test-model";
+
+        public async Task<Result<float[]>> EmbedAsync(
+            string text,
+            KnowledgeEmbeddingPurpose purpose,
+            CancellationToken cancellationToken = default)
+        {
+            await callback(cancellationToken);
+            return new[] { 0.25f, 0.75f }.ToResult();
+        }
     }
 
     private static string RepositoryRoot() =>
