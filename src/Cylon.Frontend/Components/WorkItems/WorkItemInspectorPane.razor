@@ -24,6 +24,15 @@
                tabindex="-1"
                @onkeydown="HandleKeyAsync">
             <div class="work-item-inspector-top">
+                @if (OnBack.HasDelegate)
+                {
+                    <button type="button"
+                            class="work-items-stage-back"
+                            aria-label="@BackLabel"
+                            @onclick="OnBack">
+                        <span aria-hidden="true">‹</span> Back
+                    </button>
+                }
                 <nav class="work-item-inspector-breadcrumb" aria-label="Work item ancestors">
                     <MudIcon Icon="@Icons.Material.Outlined.Home" Class="work-item-explorer-icon" aria-hidden="true" />
                     <span>All Work Items</span>
@@ -318,6 +327,12 @@
     public EventCallback OnClose { get; set; }
 
     [Parameter]
+    public string BackLabel { get; set; } = "Back to branch";
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
+
+    [Parameter]
     public EventCallback OnChanged { get; set; }
 
     [Parameter]
@@ -325,8 +340,6 @@
 
     private ElementReference _panel;
     private IJSObjectReference? _module;
-    private bool _panelRendered;
-    private bool _closing;
     private Guid? _lastItemId;
     private long _lastNotificationVersion;
     private bool _refreshFromNotification;
@@ -390,7 +403,6 @@
         {
             _lastItemId = null;
             _refreshedItem = null;
-            _closing = false;
             return;
         }
 
@@ -408,23 +420,17 @@
         _lastNotificationVersion = NotificationVersion;
         _refreshedItem = Item;
         _addChildOpen = false;
-        _closing = false;
         _focusPanel = true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Item is null || _closing)
-        {
-            await ReleasePanelAsync();
+        if (Item is null)
             return;
-        }
 
-        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
-        await _module.InvokeVoidAsync("configurePanel", _panel);
-        _panelRendered = true;
         if (_focusPanel)
         {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
             await _module.InvokeVoidAsync("focusPanel", _panel);
             _focusPanel = false;
         }
@@ -439,25 +445,7 @@
     private Task HandleKeyAsync(KeyboardEventArgs args) =>
         args.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
 
-    private async Task CloseAsync()
-    {
-        var itemId = Item?.Id;
-        // Event handlers render at their first await; this stops that render from isolating the page again.
-        _closing = true;
-        await ReleasePanelAsync();
-        if (_module is not null && itemId is { } id)
-            await _module.InvokeVoidAsync("restoreWorkItemFocus", id.ToString("D"));
-        await OnClose.InvokeAsync();
-    }
-
-    private async Task ReleasePanelAsync()
-    {
-        if (_module is not null && _panelRendered)
-        {
-            _panelRendered = false;
-            await _module.InvokeVoidAsync("releasePanel", _panel);
-        }
-    }
+    private Task CloseAsync() => OnClose.InvokeAsync();
 
     private Task NavigateAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
 
@@ -484,9 +472,6 @@
     public async ValueTask DisposeAsync()
     {
         if (_module is not null)
-        {
-            await ReleasePanelAsync();
             await _module.DisposeAsync();
-        }
     }
 }

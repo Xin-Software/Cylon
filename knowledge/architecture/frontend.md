@@ -183,7 +183,13 @@ Its Relationships section shows child count, plan link, dependencies, and depend
 The plan link opens `plans?plan={id}`, and the Plans page selects that plan on load.
 Verification criteria and `WorkItemLifecycle` with history follow the relationship sections.
 Inspector navigation changes only the `item` URL parameter and keeps `branch`.
-The inspector sets a closing flag before it releases the panel script, so the close render does not isolate the page again.
+The inspector stays a non-modal complementary region at every width and does not use the panel dialog script.
+Below 768 pixels, the workspace `data-stage` attribute shows only the explorer, branch, or inspector pane.
+Explorer selection opens the branch stage, and branch row selection opens the inspector stage.
+Back buttons return to the previous stage; CSS hides them at 768 pixels or wider.
+The stage stays in page memory; on load the URL selects the deepest stage, limited to valid branch and item records.
+Inspector close in the inspector stage returns to the branch stage.
+`focusStage` in `workItemViewState.js` moves focus only when the focused element left the layout, so wide layouts keep their focus.
 `WorkItemLifecycle.RefreshFromNotificationAsync` renders after its load because the parent calls it outside an event handler.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
@@ -213,7 +219,7 @@ Cards use native buttons with wrapping titles, plan-title subtitles, secondary k
 Cards omit full identifiers; details retain them.
 In Board and Flat List views, selecting an item opens its complete details in a non-modal complementary panel.
 Screens 768 pixels wide or larger dock the panel beside the current view.
-Narrower screens display the panel as a full-screen modal dialog.
+Narrower screens display the panel as a full-screen modal dialog. The Hierarchy inspector does not use this dialog.
 The current view remains mounted, and selection-only URL changes do not reload it.
 The panel provides Details, Children, and Activity tabs.
 Tabs use roving tabindex and automatic selection with Left, Right, Home, and End keys.

@@ -418,13 +418,57 @@
     .work-items-workspace > .work-item-inspector-pane {
         grid-column: 1 / -1;
     }
+}
 
-    .work-items-workspace .work-item-panel {
-        position: static;
-        height: auto;
-        padding: 0;
-        border: 0;
-        background: transparent;
+.work-items-workspace .work-item-panel,
+.work-items-workspace h2,
+.work-items-workspace .work-item-tree-row,
+.work-items-workspace .work-item-branch-row-title {
+    scroll-margin-top: 4.5rem;
+}
+
+.work-items-workspace .work-item-panel {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.work-items-stage-back {
+    display: none;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: var(--mud-default-borderradius);
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.work-items-stage-back:hover {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.work-items-stage-back:focus-visible {
+    outline: 0.15rem solid var(--mud-palette-primary);
+    outline-offset: 0.1rem;
+}
+
+@media (max-width: 767px) {
+    .work-items-stage-back {
+        display: inline-flex;
+    }
+
+    .work-items-workspace[data-stage="explorer"] > :not(.work-item-explorer),
+    .work-items-workspace[data-stage="branch"] > :not(.work-item-branch-pane),
+    .work-items-workspace[data-stage="inspector"] > :not(.work-item-inspector-pane) {
+        display: none;
     }
 }
 

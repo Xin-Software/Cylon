@@ -365,6 +365,92 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Workspace_SelectionAdvancesStagesAndBackControlsReturnWithFocusTargets()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Stage root");
+        var child = Item(WorkItemStatus.Ready, title: "Stage child", parentId: root.Id);
+        var storage = new FakeSessionStorage();
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, child])),
+            initialUri: "http://localhost/work-items?view=tree",
+            sessionStorage: storage);
+
+        var html = await board.RenderAsync();
+        Assert.Contains("data-stage=\"explorer\"", html);
+
+        html = await board.InvokeAsync("SelectExplorerItem", root);
+        Assert.Contains("data-stage=\"branch\"", html);
+        Assert.Contains("aria-label=\"Back to explorer\"", BranchPane(html));
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal(["#work-item-branch-heading"], storage.StageFocusRequests[^1]);
+
+        html = await board.InvokeBranchPaneCallbackAsync("OnInspect", child);
+        Assert.Contains("data-stage=\"inspector\"", html);
+        Assert.Contains("aria-label=\"Back to branch\"", html);
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal(["#work-item-detail-panel"], storage.StageFocusRequests[^1]);
+
+        html = await board.InvokeAsync("ShowBranchStage");
+        Assert.Contains("data-stage=\"branch\"", html);
+        Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal(
+            [$"[data-branch-item-id='{child.Id:N}'] .work-item-branch-row-title", "#work-item-branch-heading"],
+            storage.StageFocusRequests[^1]);
+
+        html = await board.InvokeAsync("ShowExplorerStage");
+        Assert.Contains("data-stage=\"explorer\"", html);
+        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal($"#{WorkItemExplorer.TreeRowId(root.Id)}", storage.StageFocusRequests[^1][0]);
+        Assert.Equal(root.Id, board.FocusedTreeItemId);
+    }
+
+    [Theory]
+    [InlineData("?view=tree", "explorer")]
+    [InlineData("?view=tree&branch={0}", "branch")]
+    [InlineData("?view=tree&branch={0}&item={1}", "inspector")]
+    [InlineData("?view=tree&branch={0}&item={2}", "branch")]
+    [InlineData("?view=tree&branch={2}&item={2}", "explorer")]
+    public async Task Workspace_DeepLinkOpensTheDeepestValidStage(string query, string stage)
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Deep root");
+        var child = Item(WorkItemStatus.Ready, title: "Deep child", parentId: root.Id);
+        await using var board = new Board(
+            request => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/work-items"
+                ? Response([root, child])
+                : new HttpResponseMessage(HttpStatusCode.NotFound)),
+            initialUri: "http://localhost/work-items" + string.Format(query, root.Id, child.Id, Guid.NewGuid()));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains($"data-stage=\"{stage}\"", html);
+    }
+
+    [Fact]
+    public async Task Inspector_CloseReturnsToBranchStageWithoutModalIsolation()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Close root");
+        var child = Item(WorkItemStatus.Ready, title: "Close child", parentId: root.Id);
+        var storage = new FakeSessionStorage();
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, child])),
+            initialUri: $"http://localhost/work-items?view=tree&branch={root.Id:D}&item={child.Id:D}",
+            sessionStorage: storage);
+        await board.RenderAsync();
+        await board.InvokePanelAfterRenderAsync();
+
+        var html = await board.InvokePanelKeyAsync("Escape");
+        await board.InvokeAfterRenderAsync();
+
+        Assert.Contains("data-stage=\"branch\"", html);
+        Assert.DoesNotContain("item=", board.Navigation.Uri);
+        Assert.False(storage.PanelConfigured);
+        Assert.Null(storage.RestoredFocusItemId);
+        Assert.Equal($"#{WorkItemExplorer.TreeRowId(child.Id)}", storage.StageFocusRequests[^1][0]);
+    }
+
+    [Fact]
     public async Task BranchPane_TabsShowAccurateCountsAndRowsForSelectedBranch()
     {
         var root = Item(WorkItemStatus.Ready, title: "Branch root");
@@ -1992,6 +2078,7 @@ public sealed class WorkItemsTests
         var sessionStorage = new FakeSessionStorage();
         await using var board = new Board(
             request => Task.FromResult(PageResponse(request, item)),
+            initialUri: "http://localhost/work-items?view=board",
             sessionStorage: sessionStorage);
         await board.RenderAsync();
         await board.InvokeAsync("ToggleDetails", item);
@@ -2679,6 +2766,7 @@ public sealed class WorkItemsTests
         public string? FocusedTabId { get; set; }
         public bool PanelReleased { get; set; }
         public string? RestoredFocusItemId { get; private set; }
+        public List<string[]> StageFocusRequests { get; } = [];
 
         public string? Load()
         {
@@ -2743,6 +2831,7 @@ public sealed class WorkItemsTests
                 "loadExpandedState" => storage.Load(),
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
                 "focusTreeRow" => null,
+                "focusStage" when args is [string[] selectors] => FocusStage(selectors),
                 "focusPanel" => FocusPanel(),
                 "focusTab" when args is [_, string tabId] => FocusTab(tabId),
                 "configurePanel" => ConfigurePanel(),
@@ -2771,6 +2860,12 @@ public sealed class WorkItemsTests
         private object? FocusTab(string tabId)
         {
             storage.FocusedTabId = tabId;
+            return null;
+        }
+
+        private object? FocusStage(string[] selectors)
+        {
+            storage.StageFocusRequests.Add(selectors);
             return null;
         }
 

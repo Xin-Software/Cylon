@@ -3,11 +3,20 @@
 
 <section class="work-items-pane work-item-branch-pane" aria-labelledby="work-item-branch-heading">
     <header class="work-items-pane-header work-item-branch-header">
+        @if (OnBack.HasDelegate)
+        {
+            <button type="button"
+                    class="work-items-stage-back"
+                    aria-label="Back to explorer"
+                    @onclick="OnBack">
+                <span aria-hidden="true">‹</span> Back
+            </button>
+        }
         <MudIcon Icon="@Icons.Material.Outlined.Folder"
                  Class="work-item-explorer-icon work-item-branch-icon"
                  aria-hidden="true" />
         <div class="work-items-pane-heading">
-            <h2 id="work-item-branch-heading" class="work-item-branch-title page-heading">
+            <h2 id="work-item-branch-heading" class="work-item-branch-title page-heading" tabindex="-1">
                 @(Branch?.Title ?? "No branch selected")
             </h2>
             @if (Branch is not null)
@@ -143,6 +152,9 @@
 
     [Parameter]
     public EventCallback<WorkItemReadModel> OnInspect { get; set; }
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
 
     private enum BranchTab
     {

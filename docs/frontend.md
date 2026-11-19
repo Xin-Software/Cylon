@@ -52,6 +52,15 @@ The inspector does not show generic Related links or sequential IDs.
 Verification criteria, lifecycle controls, and execution and review history follow these sections.
 Select a breadcrumb, parent, child, ancestor, dependency, or dependent item to inspect it.
 These selections change only the inspected item and keep the selected branch.
+Screens 1280 pixels wide or larger show the explorer, branch, and inspector panes side by side.
+Screens from 768 to 1279 pixels wide show the inspector below the explorer and branch panes.
+Screens narrower than 768 pixels show one Hierarchy stage at a time: explorer, branch, or inspector.
+Select an explorer row to open the branch stage.
+Select a branch row to open the inspector stage.
+Use Back to return to the previous stage.
+Focus moves to the new stage, and Back returns focus to the originating row.
+Close or Escape in the inspector stage returns to the branch stage.
+A link with a branch and an item opens the deepest stage that the link can show.
 The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.
@@ -62,7 +71,7 @@ Select a parent path link to open that ancestor in the details panel.
 Use New work item to create a work item.
 In Board and Flat List views, selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
 The panel stays beside the current view and preserves its view, filters, search, and expansion state.
-On narrower screens, the panel or the Hierarchy inspector becomes a modal dialog and covers the full screen.
+On narrower screens, the Board and Flat List panel becomes a modal dialog and covers the full screen.
 The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
 Resizing to desktop restores the non-modal panel and background interaction.
 The panel links to available parents, ancestors, children, dependencies, and items that depend on the selected item.
@@ -94,7 +103,8 @@ The panel browser test intercepts API reads and does not mutate repository recor
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
 This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, panel navigation, Board, and Flat List views.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
-This scenario mocks API reads, rejects non-GET requests, and checks 320 items, keyboard access, and page overflow at 390 pixels across all views.
+This scenario mocks API reads, rejects non-GET requests, and checks 322 items, keyboard access, and page overflow at 390 pixels across all views.
+It also checks the staged Hierarchy flow, Back controls, focus, and a deep link at 390 pixels, and the three panes at 1440 pixels.
 Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` for debounce, reconnect, and overflow-reset checks.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.
