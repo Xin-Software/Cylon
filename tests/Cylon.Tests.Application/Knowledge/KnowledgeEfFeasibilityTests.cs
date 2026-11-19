@@ -21,7 +21,7 @@ public sealed class KnowledgeEfFeasibilityTests
         await using var context = new FtsProbeContext(options);
         var expected = ReadBaseline(database.Path, "cobalt");
 
-        var rankedQuery = context.SearchDocuments("cobalt")
+        var rankedQuery = context.SearchDocuments("cobalt", "bm25()")
             .OrderBy(row => row.Rank)
             .ThenBy(row => EF.Functions.Collate(row.Reference, "BINARY"))
             .Select(row => new RankedReference(row.Reference, row.Rank));
@@ -68,7 +68,7 @@ public sealed class KnowledgeEfFeasibilityTests
             Assert.Equal(1, await context.Documents.CountAsync(row => row.DocumentId == "write-probe"));
             Assert.Equal(
                 1,
-                await context.SearchDocuments("zirconium").CountAsync(row => row.DocumentId == "write-probe"));
+                await context.SearchDocuments("zirconium", "bm25()").CountAsync(row => row.DocumentId == "write-probe"));
             await transaction.RollbackAsync();
         }
 
@@ -78,7 +78,7 @@ public sealed class KnowledgeEfFeasibilityTests
         var count = await context.Documents
             .CountAsync(row => row.DocumentId == "write-probe");
         Assert.Equal(0, count);
-        Assert.Empty(await context.SearchDocuments("zirconium").ToArrayAsync());
+        Assert.Empty(await context.SearchDocuments("zirconium", "bm25()").ToArrayAsync());
     }
 
     private static void SeedFtsRows(string path)
@@ -92,7 +92,9 @@ public sealed class KnowledgeEfFeasibilityTests
             VALUES
                 ('a', 'concept:a', 'a', '', '', 'cobalt cobalt cobalt details', '{}'),
                 ('b', 'concept:b', 'b', '', '', 'cobalt detail', '{}'),
-                ('c', 'concept:c', 'c', '', '', 'cobalt detail', '{}')
+                ('c', 'concept:c', 'c', '', '', 'cobalt detail', '{}');
+            INSERT INTO knowledge_documents_fts(knowledge_documents_fts, rank)
+                VALUES ('rank', 'bm25(0,0,0,0,0,0,0)')
             """;
         command.ExecuteNonQuery();
     }
@@ -120,8 +122,8 @@ public sealed class KnowledgeEfFeasibilityTests
     {
         public DbSet<FtsProbeRow> Documents => Set<FtsProbeRow>();
 
-        public IQueryable<FtsProbeRow> SearchDocuments(string query) =>
-            FromExpression(() => SearchDocuments(query));
+        public IQueryable<FtsProbeRow> SearchDocuments(string query, string rank) =>
+            FromExpression(() => SearchDocuments(query, rank));
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

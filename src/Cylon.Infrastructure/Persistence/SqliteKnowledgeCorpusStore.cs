@@ -465,52 +465,35 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("A keyword search requires at least one searchable term.")
                 .ToFailureResult<KnowledgeSearchResponse>());
 
-        var sourceFilter = query.Mode == KnowledgeSearchMode.Literal
-            ? ""
-            : "JOIN knowledge_documents_fts f ON f.document_id = d.id";
-        var matchFilter = query.Mode == KnowledgeSearchMode.Literal
-            ? """
-              AND (instr(lower(d.reference), lower($text)) > 0
-                   OR instr(lower(d.markdown), lower($text)) > 0
-                   OR instr(lower(d.metadata), lower($text)) > 0)
-              """
-            : "AND knowledge_documents_fts MATCH $fts";
-        var where = $"""
-            FROM knowledge_documents d
-            {sourceFilter}
-            WHERE ($prefix IS NULL OR substr(d.reference, 1, length($prefix)) = $prefix)
-              AND ($concept_type IS NULL OR d.concept_type = $concept_type)
-              AND ($lifecycle IS NULL OR d.lifecycle = $lifecycle)
-              {matchFilter}
-            """;
         var ftsQuery = string.Join(" OR ", terms.Select(term => $"\"{term.Replace("\"", "\"\"")}\""));
-        var count = ExecuteSearchCount(where, query, ftsQuery);
-        using var command = CreateCommand($"""
-            SELECT d.id, d.reference, d.kind, d.markdown, d.lifecycle, d.revision, d.owner,
-                   d.raw_frontmatter, d.content_hash
-            {where}
-            ORDER BY {(query.Mode == KnowledgeSearchMode.Keyword ? "bm25(knowledge_documents_fts), " : "")}d.reference COLLATE BINARY
-            LIMIT $limit OFFSET $offset
-            """);
-        AddSearchParameters(command, query, ftsQuery);
-        command.Parameters.AddWithValue("$limit", query.PageSize);
-        command.Parameters.AddWithValue("$offset", offset);
-        var candidates = new List<SearchCandidate>();
-        using (var reader = command.ExecuteReader())
+        var documents = SearchScope(query);
+        IQueryable<KnowledgeDocumentModel> matched;
+        IQueryable<KnowledgeDocumentModel> ordered;
+        if (query.Mode == KnowledgeSearchMode.Literal)
         {
-            while (reader.Read())
-            {
-                candidates.Add(new SearchCandidate(
-                    Guid.Parse(reader.GetString(0)),
-                    reader.GetString(1),
-                    Enum.Parse<KnowledgeDocumentType>(reader.GetString(2), true),
-                    reader.GetString(3),
-                    Enum.Parse<KnowledgeLifecycle>(reader.GetString(4), true),
-                    reader.GetInt32(5),
-                    reader.GetString(6),
-                    reader.GetString(7)));
-            }
+            matched = documents.Where(document =>
+                SqliteDatabaseFunctions.Lower(document.Reference).Contains(SqliteDatabaseFunctions.Lower(query.Text))
+                || SqliteDatabaseFunctions.Lower(document.Markdown).Contains(SqliteDatabaseFunctions.Lower(query.Text))
+                || SqliteDatabaseFunctions.Lower(document.Metadata).Contains(SqliteDatabaseFunctions.Lower(query.Text)));
+            ordered = matched.OrderBy(document => EF.Functions.Collate(document.Reference, "BINARY"));
         }
+        else
+        {
+            var matches = from row in transaction.Context.SearchKnowledgeFts(ftsQuery, "bm25()").AsNoTracking()
+                          join document in documents on row.DocumentId equals document.Id
+                          select new { Document = document, row.Rank };
+            matched = matches.Select(row => row.Document);
+            ordered = matches.OrderBy(row => row.Rank)
+                .ThenBy(row => EF.Functions.Collate(row.Document.Reference, "BINARY"))
+                .Select(row => row.Document);
+        }
+        var count = matched.Count();
+        var candidates = ordered.Skip(offset).Take(query.PageSize).ToArray()
+            .Select(document => new SearchCandidate(
+                Guid.Parse(document.Id), document.Reference,
+                Enum.Parse<KnowledgeDocumentType>(document.Kind, true), document.Markdown,
+                Enum.Parse<KnowledgeLifecycle>(document.Lifecycle, true), document.Revision,
+                document.Owner, document.RawFrontmatter)).ToArray();
 
         var results = candidates.Select(candidate =>
         {
@@ -538,13 +521,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var activeModes = new[] { query.Mode };
         var diagnostics = new KnowledgeSearchDiagnostics(
             activeModes,
-            Count("SELECT COUNT(*) FROM knowledge_documents"),
-            Count("SELECT COUNT(*) FROM knowledge_documents_fts"),
-            Count("""
-                SELECT COUNT(*) FROM knowledge_embeddings e
-                JOIN knowledge_documents d ON d.id = e.document_id AND d.revision = e.revision
-                WHERE ($model IS NULL OR e.model = $model) AND e.content_hash = d.content_hash
-                """, ("$model", (object?)embeddingModel ?? DBNull.Value)),
+            transaction.Context.KnowledgeDocuments.Count(),
+            transaction.Context.KnowledgeFts.Count(),
+            CountCurrentEmbeddings(embeddingModel),
             ReadSearchWarnings());
         var totalPages = count == 0 ? 0 : (count + query.PageSize - 1) / query.PageSize;
         if (Snapshot() != snapshot)
@@ -573,51 +552,43 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         if (query.Mode == KnowledgeSearchMode.Hybrid && terms.Length == 0)
             terms = [];
 
-        using var candidateCommand = CreateCommand("""
-            SELECT d.id, d.reference, d.kind, d.markdown, d.lifecycle, d.revision, d.owner,
-                   d.raw_frontmatter, e.vector, e.dimensions
-            FROM knowledge_documents d
-            LEFT JOIN knowledge_embeddings e
-              ON e.document_id = d.id AND e.revision = d.revision
-             AND e.content_hash = d.content_hash AND e.model = $model
-            WHERE ($prefix IS NULL OR substr(d.reference, 1, length($prefix)) = $prefix)
-              AND ($concept_type IS NULL OR d.concept_type = $concept_type)
-              AND ($lifecycle IS NULL OR d.lifecycle = $lifecycle)
-            """);
-        AddSearchScopeParameters(candidateCommand, query);
-        candidateCommand.Parameters.AddWithValue("$model", embeddingModel);
+        var embeddings = transaction.Context.KnowledgeEmbeddings.AsNoTracking()
+            .Where(embedding => embedding.Model == embeddingModel);
+        var candidateRows = from document in SearchScope(query)
+                            join embedding in embeddings
+                                on new { document.Id, document.Revision, document.ContentHash }
+                                equals new { Id = embedding.DocumentId, embedding.Revision, embedding.ContentHash }
+                                into matchingEmbeddings
+                            from embedding in matchingEmbeddings.DefaultIfEmpty()
+                            select new
+                            {
+                                document.Id, document.Reference, document.Kind, document.Markdown,
+                                document.Lifecycle, document.Revision, document.Owner, document.RawFrontmatter,
+                                Vector = embedding == null ? null : embedding.Vector,
+                                Dimensions = embedding == null ? (int?)null : embedding.Dimensions
+                            };
         var candidates = new Dictionary<Guid, VectorCandidate>();
         var semanticRanks = new Dictionary<Guid, (int Rank, double Similarity)>();
         var dimensionMismatches = 0;
-        using (var reader = candidateCommand.ExecuteReader())
+        foreach (var row in candidateRows)
         {
-            while (reader.Read())
+            var id = Guid.Parse(row.Id);
+            var candidate = new VectorCandidate(
+                id, row.Reference, Enum.Parse<KnowledgeDocumentType>(row.Kind, true), row.Markdown,
+                Enum.Parse<KnowledgeLifecycle>(row.Lifecycle, true), row.Revision, row.Owner,
+                row.RawFrontmatter, row.Vector, row.Dimensions);
+            candidates.Add(id, candidate);
+            if (candidate.Vector is null)
+                continue;
+            if (candidate.Dimensions != queryVector.Length
+                || candidate.Vector.Length != queryVector.Length * sizeof(float))
             {
-                var id = Guid.Parse(reader.GetString(0));
-                var candidate = new VectorCandidate(
-                    id,
-                    reader.GetString(1),
-                    Enum.Parse<KnowledgeDocumentType>(reader.GetString(2), true),
-                    reader.GetString(3),
-                    Enum.Parse<KnowledgeLifecycle>(reader.GetString(4), true),
-                    reader.GetInt32(5),
-                    reader.GetString(6),
-                    reader.GetString(7),
-                    reader.IsDBNull(8) ? null : (byte[])reader[8],
-                    reader.IsDBNull(9) ? null : reader.GetInt32(9));
-                candidates.Add(id, candidate);
-                if (candidate.Vector is null)
-                    continue;
-                if (candidate.Dimensions != queryVector.Length
-                    || candidate.Vector.Length != queryVector.Length * sizeof(float))
-                {
-                    dimensionMismatches++;
-                    continue;
-                }
-                var vector = new float[candidate.Dimensions!.Value];
-                Buffer.BlockCopy(candidate.Vector, 0, vector, 0, candidate.Vector.Length);
-                semanticRanks[id] = (0, KnowledgeVectorSimilarity.ComputeCosineSimilarity(queryVector, vector));
+                dimensionMismatches++;
+                continue;
             }
+            var vector = new float[candidate.Dimensions!.Value];
+            Buffer.BlockCopy(candidate.Vector, 0, vector, 0, candidate.Vector.Length);
+            semanticRanks[id] = (0, KnowledgeVectorSimilarity.ComputeCosineSimilarity(queryVector, vector));
         }
 
         var orderedSemantic = semanticRanks
@@ -633,23 +604,14 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         if (query.Mode == KnowledgeSearchMode.Hybrid && terms.Length > 0)
         {
             var ftsQuery = string.Join(" OR ", terms.Select(term => $"\"{term.Replace("\"", "\"\"")}\""));
-            using var keywordCommand = CreateCommand("""
-                SELECT d.id
-                FROM knowledge_documents_fts
-                JOIN knowledge_documents d ON d.id = knowledge_documents_fts.document_id
-                WHERE knowledge_documents_fts MATCH $fts
-                  AND ($prefix IS NULL OR substr(d.reference, 1, length($prefix)) = $prefix)
-                  AND ($concept_type IS NULL OR d.concept_type = $concept_type)
-                  AND ($lifecycle IS NULL OR d.lifecycle = $lifecycle)
-                ORDER BY bm25(knowledge_documents_fts), d.reference COLLATE BINARY
-                """);
-            keywordCommand.Parameters.AddWithValue("$fts", ftsQuery);
-            AddSearchScopeParameters(keywordCommand, query);
-            using var reader = keywordCommand.ExecuteReader();
+            var keywordRows = from row in transaction.Context.SearchKnowledgeFts(ftsQuery, "bm25()").AsNoTracking()
+                              join document in SearchScope(query) on row.DocumentId equals document.Id
+                              orderby row.Rank, EF.Functions.Collate(document.Reference, "BINARY")
+                              select document.Id;
             var rank = 0;
-            while (reader.Read())
+            foreach (var documentId in keywordRows)
             {
-                var id = Guid.Parse(reader.GetString(0));
+                var id = Guid.Parse(documentId);
                 if (candidates.ContainsKey(id))
                     keywordRanks[id] = ++rank;
             }
@@ -708,13 +670,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             query.Mode == KnowledgeSearchMode.Hybrid
                 ? [KnowledgeSearchMode.Keyword, KnowledgeSearchMode.Semantic]
                 : [KnowledgeSearchMode.Semantic],
-            Count("SELECT COUNT(*) FROM knowledge_documents"),
-            Count("SELECT COUNT(*) FROM knowledge_documents_fts"),
-            Count("""
-                SELECT COUNT(*) FROM knowledge_embeddings e
-                JOIN knowledge_documents d ON d.id = e.document_id AND d.revision = e.revision
-                WHERE e.model = $model AND e.content_hash = d.content_hash
-                """, ("$model", embeddingModel)),
+            transaction.Context.KnowledgeDocuments.Count(),
+            transaction.Context.KnowledgeFts.Count(),
+            CountCurrentEmbeddings(embeddingModel),
             diagnosticsWarnings.ToArray());
         if (Snapshot() != snapshot)
             return new ConcurrencyError("The knowledge corpus changed during search enumeration.")
@@ -1655,55 +1613,39 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     private static bool RequiresEmbedding(KnowledgeImportDocument document) =>
         document.Owner == "source" || document.Kind == "Concept";
 
-    private int ExecuteSearchCount(string where, SearchKnowledgeQuery query, string ftsQuery)
+    private IQueryable<KnowledgeDocumentModel> SearchScope(SearchKnowledgeQuery query)
     {
-        using var command = CreateCommand($"SELECT COUNT(*) {where}");
-        AddSearchParameters(command, query, ftsQuery);
-        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        var documents = transaction.Context.KnowledgeDocuments.AsNoTracking();
+        if (query.PathPrefix is { } prefix)
+            documents = documents.Where(document =>
+                document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
+        if (query.ConceptType is { } conceptType)
+            documents = documents.Where(document => document.ConceptType == conceptType);
+        if (query.Lifecycle is { } lifecycle)
+        {
+            var value = lifecycle.ToString();
+            documents = documents.Where(document => document.Lifecycle == value);
+        }
+        return documents;
     }
 
-    private static void AddSearchParameters(SqliteCommand command, SearchKnowledgeQuery query, string ftsQuery)
+    private int CountCurrentEmbeddings(string? model)
     {
-        AddSearchScopeParameters(command, query);
-        command.Parameters.AddWithValue("$text", query.Text);
-        command.Parameters.AddWithValue("$fts", ftsQuery);
+        var embeddings = transaction.Context.KnowledgeEmbeddings.AsNoTracking();
+        if (model is not null)
+            embeddings = embeddings.Where(embedding => embedding.Model == model);
+        return (from embedding in embeddings
+                join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                    on new { embedding.DocumentId, embedding.Revision, embedding.ContentHash }
+                    equals new { DocumentId = document.Id, document.Revision, document.ContentHash }
+                select embedding).Count();
     }
 
-    private static void AddSearchScopeParameters(SqliteCommand command, SearchKnowledgeQuery query)
-    {
-        command.Parameters.AddWithValue("$prefix", (object?)query.PathPrefix ?? DBNull.Value);
-        command.Parameters.AddWithValue("$concept_type", (object?)query.ConceptType ?? DBNull.Value);
-        command.Parameters.AddWithValue("$lifecycle", (object?)query.Lifecycle?.ToString() ?? DBNull.Value);
-    }
-
-    private int Count(string sql)
-    {
-        using var command = CreateCommand(sql);
-        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
-    }
-
-    private int Count(string sql, params (string Name, object Value)[] parameters)
-    {
-        using var command = CreateCommand(sql);
-        foreach (var (name, value) in parameters)
-            command.Parameters.AddWithValue(name, value);
-        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
-    }
-
-    private string[] ReadSources(string reference)
-    {
-        using var command = CreateCommand("""
-            SELECT DISTINCT to_ref FROM knowledge_edges
-            WHERE from_ref = $reference AND relation = 'derived_from'
-            ORDER BY to_ref COLLATE BINARY
-            """);
-        command.Parameters.AddWithValue("$reference", reference);
-        using var reader = command.ExecuteReader();
-        var sources = new List<string>();
-        while (reader.Read())
-            sources.Add(reader.GetString(0));
-        return sources.ToArray();
-    }
+    private string[] ReadSources(string reference) =>
+        transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.FromReference == reference && edge.Relation == "derived_from")
+            .Select(edge => edge.ToReference).Distinct()
+            .OrderBy(value => EF.Functions.Collate(value, "BINARY")).ToArray();
 
     private string? ReadSourceState(Guid documentId)
     {
@@ -1727,8 +1669,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var failed = jobs.Count(job => job.State == "failed");
         if (failed > 0)
             warnings.Add($"failed_embeddings:{failed}");
-        var unavailableSources = Count(
-            "SELECT COUNT(*) FROM knowledge_source_documents WHERE state <> 'current'");
+        var unavailableSources = transaction.Context.KnowledgeSourceDocuments.Count(source => source.State != "current");
         if (unavailableSources > 0)
             warnings.Add($"unavailable_sources:{unavailableSources}");
         return warnings.ToArray();

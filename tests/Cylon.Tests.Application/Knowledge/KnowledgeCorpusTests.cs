@@ -5,8 +5,11 @@ using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure;
+using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -1725,6 +1728,196 @@ public sealed class KnowledgeCorpusTests
         {
             Directory.Delete(corpusPath, recursive: true);
         }
+    }
+
+    [Fact]
+    public void SearchFtsMapping_SupportsTransactionalTypedWrites()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var assembly = typeof(SqliteDatabaseInitializer).Assembly;
+        var contextType = assembly.GetType("Cylon.Infrastructure.Persistence.SqlitePersistenceContext")!;
+        var rowType = assembly.GetType("Cylon.Infrastructure.Persistence.Models.KnowledgeFtsModel")!;
+        var context = (DbContext)scope.ServiceProvider.GetRequiredService(contextType);
+        var row = Activator.CreateInstance(rowType)!;
+        foreach (var (name, value) in new Dictionary<string, object>
+        {
+            ["RowId"] = 42L, ["DocumentId"] = "probe", ["Reference"] = "concept:probe",
+            ["Title"] = "probe", ["Description"] = "", ["Tags"] = "", ["Content"] = "zirconium", ["Metadata"] = "{}"
+        })
+            rowType.GetProperty(name)!.SetValue(row, value);
+
+        using (var transaction = context.Database.BeginTransaction())
+        {
+            context.Add(row);
+            context.SaveChanges();
+            using var command = context.Database.GetDbConnection().CreateCommand();
+            command.Transaction = context.Database.CurrentTransaction!.GetDbTransaction();
+            command.CommandText = "SELECT count(*) FROM knowledge_documents_fts WHERE knowledge_documents_fts MATCH 'zirconium'";
+            Assert.Equal(1L, command.ExecuteScalar());
+            rowType.GetProperty("Content")!.SetValue(row, "hafnium");
+            context.SaveChanges();
+            Assert.Equal(0L, command.ExecuteScalar());
+            command.CommandText = "SELECT count(*) FROM knowledge_documents_fts WHERE knowledge_documents_fts MATCH 'hafnium'";
+            Assert.Equal(1L, command.ExecuteScalar());
+            context.Remove(row);
+            context.SaveChanges();
+            Assert.Equal(0L, command.ExecuteScalar());
+            transaction.Rollback();
+        }
+    }
+
+    [Fact]
+    public async Task Search_ReadsRankedAndFilteredPagesWithCoverage()
+    {
+        using var database = new SqliteTestDatabase();
+        var log = new KnowledgeCommandLog();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([1f, 0f]), interceptor: log);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        foreach (var (reference, markdown, lifecycle) in new[]
+        {
+            ("concept:search/a", "# cobalt cobalt cobalt 100%_needle Æther", KnowledgeLifecycle.Stable),
+            ("concept:search/b", "# cobalt detail", KnowledgeLifecycle.Stable),
+            ("concept:search/c", "# cobalt detail", KnowledgeLifecycle.Draft),
+            ("concept:other/d", "# cobalt detail", KnowledgeLifecycle.Stable)
+        })
+        {
+            var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(reference, markdown, [], "guidance", lifecycle,
+                    new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(created.IsSuccess, created.Error?.ToString());
+        }
+
+        for (var index = 0; index < 3; index++)
+        {
+            var job = (await jobs.ClaimNextAsync()).Value!;
+            var reference = ReadDocumentReference(database.Path, job.DocumentId);
+            await jobs.PublishAsync(job, "test-model", reference.EndsWith("/a") ? [1f, 0f] : [0f, 1f]);
+        }
+
+        foreach (var mode in new[] { KnowledgeSearchMode.Keyword, KnowledgeSearchMode.Semantic, KnowledgeSearchMode.Hybrid })
+        {
+            var query = new SearchKnowledgeQuery("cobalt", mode, PathPrefix: "concept:search/",
+                ConceptType: "guidance", PageSize: 1);
+            var first = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(query);
+            Assert.True(first.IsSuccess, first.Error?.ToString());
+            Assert.Equal("concept:search/a", first.Value!.Results[0].Reference);
+            Assert.Equal(4, first.Value.Diagnostics.CorpusDocuments);
+            Assert.Equal(4, first.Value.Diagnostics.KeywordIndexedDocuments);
+            Assert.Equal(3, first.Value.Diagnostics.EmbeddingIndexedDocuments);
+            Assert.Contains("pending_embeddings:1", first.Value.Diagnostics.Warnings);
+            if (mode == KnowledgeSearchMode.Semantic)
+                Assert.Equal(1d, first.Value.Results[0].Score!.Value, precision: 6);
+            if (mode == KnowledgeSearchMode.Hybrid)
+                Assert.Equal(2d / 61, first.Value.Results[0].Score!.Value, precision: 6);
+            Assert.NotNull(first.Value.ContinuationToken);
+            var second = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                query with { ContinuationToken = first.Value.ContinuationToken });
+            Assert.True(second.IsSuccess, second.Error?.ToString());
+            Assert.Equal("concept:search/b", second.Value!.Results[0].Reference);
+            var third = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                query with { ContinuationToken = second.Value.ContinuationToken });
+            Assert.True(third.IsSuccess, third.Error?.ToString());
+            Assert.Equal("concept:search/c", third.Value!.Results[0].Reference);
+            Assert.Null(third.Value.ContinuationToken);
+            Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
+            Assert.True((await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+                query with { Text = "different", ContinuationToken = first.Value.ContinuationToken })).IsFailure);
+        }
+
+        var literal = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("100%_needle", KnowledgeSearchMode.Literal));
+        Assert.True(literal.IsSuccess, literal.Error?.ToString());
+        Assert.Equal("concept:search/a", Assert.Single(literal.Value!.Results).Reference);
+        var wildcard = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("100%needle", KnowledgeSearchMode.Literal));
+        Assert.Empty(wildcard.Value!.Results);
+        var nonAscii = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("æther", KnowledgeSearchMode.Literal));
+        Assert.Empty(nonAscii.Value!.Results);
+
+        var escaped = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("cobalt OR \"neon\"", KnowledgeSearchMode.Keyword));
+        Assert.True(escaped.IsSuccess, escaped.Error?.ToString());
+        var ranked = log.ExecutedCommands.First(command =>
+            command.CommandText.Contains("\"knowledge_documents_fts\"(")
+            && command.CommandText.Contains("ORDER BY"));
+        Assert.Contains("\"rank\"", ranked.CommandText);
+        Assert.Contains("bm25()", ranked.Parameters.Values);
+        Assert.Contains("COLLATE BINARY", ranked.CommandText);
+        Assert.Contains("LIMIT", ranked.CommandText);
+        Assert.Contains(log.ExecutedCommands, command =>
+            command.CommandText.Contains("\"knowledge_documents_fts\"(")
+            && command.Parameters.Values.Contains("\"cobalt\" OR \"OR\" OR \"neon\""));
+
+        var stable = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("cobalt", KnowledgeSearchMode.Hybrid, PathPrefix: "concept:search/",
+                ConceptType: "guidance", Lifecycle: KnowledgeLifecycle.Stable));
+        Assert.Equal(new[] { "concept:search/a", "concept:search/b" },
+            stable.Value!.Results.Select(result => result.Reference));
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_embeddings SET dimensions = 3, vector = zeroblob(12)
+                WHERE document_id = (SELECT id FROM knowledge_documents WHERE reference = 'concept:search/c')
+                """;
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+        var mismatch = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("cobalt", KnowledgeSearchMode.Semantic, PathPrefix: "concept:search/"));
+        Assert.True(mismatch.IsSuccess, mismatch.Error?.ToString());
+        Assert.Contains("embedding_dimension_mismatch:1", mismatch.Value!.Diagnostics.Warnings);
+        Assert.Contains("embedding_coverage:2/3", mismatch.Value.Diagnostics.Warnings);
+        Assert.Equal(3, mismatch.Value.Diagnostics.EmbeddingIndexedDocuments);
+    }
+
+    [Fact]
+    public async Task Search_UsesBinaryKeywordAndOrdinalVectorTieOrder()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, new FixedEmbeddingService([1f, 0f]));
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        var binaryFirst = "concept:tie/\uE000";
+        var ordinalFirst = "concept:tie/\U0001F004";
+        foreach (var reference in new[] { binaryFirst, ordinalFirst })
+        {
+            var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(reference, "# cobalt", [], "guidance", KnowledgeLifecycle.Stable,
+                    new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+            Assert.True(result.IsSuccess, result.Error?.ToString());
+        }
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE knowledge_documents_fts
+                SET reference = 'same', title = 'same', description = '', tags = '',
+                    content = 'cobalt', metadata = '{}'
+                """;
+            command.ExecuteNonQuery();
+        }
+        for (var index = 0; index < 2; index++)
+        {
+            var job = (await jobs.ClaimNextAsync()).Value!;
+            await jobs.PublishAsync(job, "test-model", [1f, 0f]);
+        }
+        var keyword = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("cobalt", KnowledgeSearchMode.Keyword));
+        var semantic = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("cobalt", KnowledgeSearchMode.Semantic));
+        Assert.Equal(new[] { binaryFirst, ordinalFirst }, keyword.Value!.Results.Select(result => result.Reference));
+        Assert.Equal(new[] { ordinalFirst, binaryFirst }, semantic.Value!.Results.Select(result => result.Reference));
     }
 
     [Fact]

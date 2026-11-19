@@ -34,6 +34,9 @@ sources:
   - id: document-model
     resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeDocumentModel.cs
     title: Knowledge document persistence mapping
+  - id: fts-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeFtsModel.cs
+    title: FTS5 search and projection mapping
   - id: commands
     resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.cs
     title: Knowledge concept command handlers
@@ -90,6 +93,13 @@ Anchor-only Markdown links point to the current document.
 Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
+Search reads use the shared EF Core context and keep scope filters and literal or keyword paging in SQLite.
+Literal search uses SQLite lowercase substring matching without wildcard interpretation.
+Keyword search passes escaped terms to the FTS5 table-valued function.
+Its explicit `bm25()` rank selection preserves the original scoring even when the index has another rank configuration.
+Keyword ties use SQLite binary reference order.
+Semantic and hybrid ranking retain their existing scoped vector scan and .NET ordinal tie order.
+Search diagnostics count current embeddings and report indexing and source warnings.
 Document, revision, alias, legacy source, relationship edge, edge-history, and change-sequence reads use the shared EF Core context.
 The SQLite initializer remains responsible for the schema.
 Document listing applies prefix filtering, binary ordering, and paging in SQLite.
