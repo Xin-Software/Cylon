@@ -21,7 +21,7 @@ Use the agreed plan as the implementation boundary.
 8. Use the user's decision before implementation when approval is required.
 9. Re-read the plan before implementation.
 10. Require `status: agreed` and `agreedRevision == revision`.
-11. Recheck agreement after every content or checklist change.
+11. Recheck agreement after every content or structural checklist change.
 12. Report blocked approval instead of implementing unapproved scope.
 
 Agreement requires the user's decision when the workflow requires approval.
@@ -33,8 +33,11 @@ Do not label an agent's request as `human` because a user approved the plan.
 Plan `revision` and aggregate `version` are different counters.
 Use the detail body's `revision` for `expectedRevision`.
 Use the quoted `ETag` from the detail in `If-Match`.
-Checklist checked-state changes also change the content revision.
-Old agreement does not approve a later plan revision.
+Checklist additions, text edits, removals, and reordering change the content revision.
+Checking or unchecking records progress, advances aggregate version, and emits an audit event.
+Progress changes preserve the content revision and current agreement fields.
+Setting the existing check state is a no-op with no counter or audit change.
+A prior agreement does not approve a later content revision.
 Do not report a matching agreement without checking the current detail.
 
 ## Current plan routes

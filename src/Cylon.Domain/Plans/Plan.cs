@@ -170,13 +170,27 @@ public sealed class Plan
 
             var contentChanged = !string.Equals(Title, current.Title, StringComparison.Ordinal)
                 || !string.Equals(Body, current.Body, StringComparison.Ordinal)
-                || !Checklist.SequenceEqual(current.Checklist);
+                || !HasSameChecklistContent(Checklist, current.Checklist);
             if ((contentChanged && Revision != current.Revision + 1)
                 || (!contentChanged && Revision != current.Revision)
                 || (this != current && !UpdatedAt.HasValue))
                 return Error.Validation("Plan content revisions and update timestamps must match state changes.")
                     .ToFailureResult<Unit>();
             return Result<Unit>.Success();
+        }
+
+        private static bool HasSameChecklistContent(
+            PlanChecklistItem[] checklist, PlanChecklistItem[] currentChecklist)
+        {
+            if (checklist.Length != currentChecklist.Length)
+                return false;
+            for (var index = 0; index < checklist.Length; index++)
+            {
+                if (checklist[index].Id != currentChecklist[index].Id
+                    || !string.Equals(checklist[index].Text, currentChecklist[index].Text, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
         }
 
         private static bool IsValidNextStatus(PlanStatus current, PlanStatus next) =>

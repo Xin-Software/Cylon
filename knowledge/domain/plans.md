@@ -60,7 +60,8 @@ Plan state does not contain work-item or knowledge-document relationships.
 
 Every mutation receives the expected content revision and a `MutationContext`.[^mutations]
 Stale revisions return a validation error before state changes.
-Title, body, and checklist changes increase content revision.
+Title, body, and structural checklist changes increase content revision.
+Checklist progress changes do not increase content revision.
 Agreement, withdrawal, closure, and abandonment do not increase content revision.
 The aggregate version follows the one-increase-per-loaded-instance rule.
 No-op content changes and repeated agreement emit no events.
@@ -72,7 +73,7 @@ No-op content changes and repeated agreement emit no events.
 | `EditChecklistItem` | Updates existing item text. |
 | `RemoveChecklistItem` | Removes an existing item. |
 | `ReorderChecklist` | Requires every current item ID exactly once. |
-| `SetChecklistItemChecked` | Checks or unchecks an existing item. |
+| `SetChecklistItemChecked` | Changes progress without changing content revision. An actual toggle advances aggregate version and emits an audit event. A no-op changes no state or counters and emits no event. |
 | `Agree` | Stores caller attribution without a `WorkActor`; legacy actor IDs remain optional history. |
 | `WithdrawAgreement` | Requires an agreed plan, accepts caller attribution, and clears current agreement attribution. |
 | `Close` / `Abandon` | Accepts either nonterminal status and either caller or legacy actor context. |

@@ -20,8 +20,8 @@ public class PlanChecklistTests
         var added = plan.AddChecklistItem(1, Id(3), "Third", Context).ToValueOrThrow();
         var edited = plan.EditChecklistItem(2, Id(3), "Updated third", Context).ToValueOrThrow();
         var checkedItem = plan.SetChecklistItemChecked(3, Id(1), true, Context).ToValueOrThrow();
-        var reordered = plan.ReorderChecklist(4, [Id(3), Id(1), Id(2)], Context).ToValueOrThrow();
-        var removed = plan.RemoveChecklistItem(5, Id(2), Context).ToValueOrThrow();
+        var reordered = plan.ReorderChecklist(3, [Id(3), Id(1), Id(2)], Context).ToValueOrThrow();
+        var removed = plan.RemoveChecklistItem(4, Id(2), Context).ToValueOrThrow();
 
         Assert.IsType<PlanChecklistItemAdded>(Assert.Single(added.Item2));
         Assert.IsType<PlanChecklistItemEdited>(Assert.Single(edited.Item2));
@@ -31,8 +31,25 @@ public class PlanChecklistTests
         Assert.Equal([Id(3), Id(1)], plan.Checklist.Select(item => item.Id));
         Assert.Equal("Updated third", plan.Checklist[0].Text);
         Assert.True(plan.Checklist[1].IsChecked);
-        Assert.Equal(6, plan.Revision);
+        Assert.Equal(5, plan.Revision);
         Assert.Equal(2, plan.Version);
+    }
+
+    [Fact]
+    public void ChecklistProgressChanges_KeepContentRevisionAndRecordCurrentRevisionInEvent()
+    {
+        var plan = NewPlan([Item(1, "First")]);
+
+        var changed = plan.SetChecklistItemChecked(1, Id(1), true, Context).ToValueOrThrow();
+
+        var checkEvent = Assert.IsType<PlanChecklistItemCheckChanged>(Assert.Single(changed.Item2));
+        Assert.True(plan.Checklist[0].IsChecked);
+        Assert.Equal(1, checkEvent.PreviousRevision);
+        Assert.Equal(1, checkEvent.Revision);
+        Assert.Equal(2, checkEvent.Version);
+        Assert.Equal(1, plan.Revision);
+        Assert.Equal(2, plan.Version);
+        Assert.Equal(Context.Now, plan.UpdatedAt);
     }
 
     [Fact]

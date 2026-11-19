@@ -45,6 +45,10 @@ Every existing-plan mutation requires a positive expected content revision.
 Every audited plan write also requires a top-level `attribution` object.
 The object uses lowercase `human` or `agent` in `kind`, with an optional nonblank `label`.
 The server stores caller claims as audit attribution and does not verify identities.
+Checklist check-state writes use the current content revision and aggregate-version ETag.
+An actual check or uncheck persists progress, advances aggregate version, and records an audit event.
+It preserves content revision and agreement fields.
+Setting the existing check state is a no-op that changes neither counter nor audit history.
 
 ## Preconditions and caller attribution
 

@@ -324,35 +324,35 @@ public sealed class PlansApiTests
         await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{firstItemId}/checked",
             """{"isChecked":true,"expectedRevision":4,"attribution":{"kind":"human"}}""", 4);
         await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{firstItemId}",
-            """{"text":"First edited","expectedRevision":5,"attribution":{"kind":"human"}}""", 5);
+            """{"text":"First edited","expectedRevision":4,"attribution":{"kind":"human"}}""", 5);
         await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
-            """{"text":"Second","expectedRevision":6,"attribution":{"kind":"agent"}}""", 6);
+            """{"text":"Second","expectedRevision":5,"attribution":{"kind":"agent"}}""", 6);
         checklist = await ReadPlanAsync(client, id);
         var itemIds = checklist.RootElement.GetProperty("checklist").EnumerateArray()
             .Select(item => item.GetProperty("id").GetGuid()).ToArray();
         await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/order",
-            JsonSerializer.Serialize(new { itemIds = itemIds.Reverse().ToArray(), expectedRevision = 7,
+            JsonSerializer.Serialize(new { itemIds = itemIds.Reverse().ToArray(), expectedRevision = 6,
                 attribution = new { kind = "agent" } }), 7);
         await SendMutationAsync(client, HttpMethod.Delete, $"{Root}/{id}/checklist/{firstItemId}",
-            """{"expectedRevision":8,"attribution":{"kind":"human"}}""", 8);
+            """{"expectedRevision":7,"attribution":{"kind":"human"}}""", 8);
 
         using (var agree = Mutation(HttpMethod.Post, $"{Root}/{id}/agreement",
-                   """{"expectedRevision":9,"attribution":{"kind":"human","label":"decision caller"}}""", "\"9\""))
+                   """{"expectedRevision":8,"attribution":{"kind":"human","label":"decision caller"}}""", "\"9\""))
         using (var agreeResponse = await client.SendAsync(agree))
             Assert.Equal(HttpStatusCode.OK, agreeResponse.StatusCode);
 
         var agreed = await ReadPlanAsync(client, id);
         Assert.Equal("agreed", agreed.RootElement.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, agreed.RootElement.GetProperty("agreedBy").ValueKind);
-        Assert.Equal(9, agreed.RootElement.GetProperty("agreedRevision").GetInt32());
+        Assert.Equal(8, agreed.RootElement.GetProperty("agreedRevision").GetInt32());
         Assert.Equal("human", agreed.RootElement.GetProperty("agreementAttribution").GetProperty("kind").GetString());
 
         using (var withdrawal = Mutation(HttpMethod.Post, $"{Root}/{id}/withdrawal",
-                   """{"expectedRevision":9,"attribution":{"kind":"agent","label":"withdrawal caller"}}""", "\"10\""))
+                   """{"expectedRevision":8,"attribution":{"kind":"agent","label":"withdrawal caller"}}""", "\"10\""))
         using (var withdrawalResponse = await client.SendAsync(withdrawal))
             Assert.Equal(HttpStatusCode.OK, withdrawalResponse.StatusCode);
         await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/close",
-            """{"expectedRevision":9,"attribution":{"kind":"agent"}}""", 11);
+            """{"expectedRevision":8,"attribution":{"kind":"agent"}}""", 11);
 
         var closed = await ReadPlanAsync(client, id);
         Assert.Equal("closed", closed.RootElement.GetProperty("status").GetString());
@@ -365,6 +365,156 @@ public sealed class PlansApiTests
             """{"expectedRevision":1,"attribution":{"kind":"human"}}""", 1);
         var abandoned = await ReadPlanAsync(secondClient, secondId);
         Assert.Equal("abandoned", abandoned.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task ChecklistProgress_ChangesVersionAndAuditWithoutChangingRevisionOrAgreement()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var id = await CreatePlanAsync(client);
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
+            """{"text":"First","expectedRevision":1,"attribution":{"kind":"agent"}}""", 1);
+        using var checklist = await ReadPlanAsync(client, id);
+        var itemId = checklist.RootElement.GetProperty("checklist")[0].GetProperty("id").GetGuid();
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/agreement",
+            """{"expectedRevision":2,"attribution":{"kind":"agent","label":"approver"}}""", 2);
+
+        using var agreed = await ReadPlanAsync(client, id);
+        var agreedAt = agreed.RootElement.GetProperty("agreedAt").GetDateTimeOffset();
+        var agreementAttribution = agreed.RootElement.GetProperty("agreementAttribution").Clone();
+
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{itemId}/checked",
+            """{"isChecked":true,"expectedRevision":2,"attribution":{"kind":"agent"}}""", 3);
+
+        using var checkedPlan = await ReadPlanAsync(client, id);
+        Assert.True(checkedPlan.RootElement.GetProperty("checklist")[0].GetProperty("isChecked").GetBoolean());
+        Assert.Equal(4, checkedPlan.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(2, checkedPlan.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal("agreed", checkedPlan.RootElement.GetProperty("status").GetString());
+        Assert.Equal(2, checkedPlan.RootElement.GetProperty("agreedRevision").GetInt32());
+        Assert.Equal(JsonValueKind.Null, checkedPlan.RootElement.GetProperty("agreedBy").ValueKind);
+        Assert.Equal(agreedAt, checkedPlan.RootElement.GetProperty("agreedAt").GetDateTimeOffset());
+        Assert.Equal(agreementAttribution.GetRawText(),
+            checkedPlan.RootElement.GetProperty("agreementAttribution").GetRawText());
+
+        var checkedAudit = await ReadAuditAsync(factory, id);
+        Assert.Equal(4, checkedAudit.Count);
+        Assert.Equal(4, checkedAudit[^1].AggregateVersion);
+        Assert.Equal("Cylon.Domain.Plans.PlanChecklistItemCheckChanged", checkedAudit[^1].EventType);
+
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{itemId}/checked",
+            """{"isChecked":false,"expectedRevision":2,"attribution":{"kind":"agent"}}""", 4);
+
+        using var uncheckedPlan = await ReadPlanAsync(client, id);
+        Assert.False(uncheckedPlan.RootElement.GetProperty("checklist")[0].GetProperty("isChecked").GetBoolean());
+        Assert.Equal(5, uncheckedPlan.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(2, uncheckedPlan.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal("agreed", uncheckedPlan.RootElement.GetProperty("status").GetString());
+        Assert.Equal(2, uncheckedPlan.RootElement.GetProperty("agreedRevision").GetInt32());
+        Assert.Equal(JsonValueKind.Null, uncheckedPlan.RootElement.GetProperty("agreedBy").ValueKind);
+        Assert.Equal(agreedAt, uncheckedPlan.RootElement.GetProperty("agreedAt").GetDateTimeOffset());
+        Assert.Equal(agreementAttribution.GetRawText(),
+            uncheckedPlan.RootElement.GetProperty("agreementAttribution").GetRawText());
+
+        var uncheckedAudit = await ReadAuditAsync(factory, id);
+        Assert.Equal(5, uncheckedAudit.Count);
+        Assert.Equal(5, uncheckedAudit[^1].AggregateVersion);
+        Assert.Equal("Cylon.Domain.Plans.PlanChecklistItemCheckChanged", uncheckedAudit[^1].EventType);
+    }
+
+    [Fact]
+    public async Task ChecklistProgressNoOp_PreservesCountersAndAuditAndRejectsStaleVersion()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var id = await CreatePlanAsync(client);
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
+            """{"text":"First","expectedRevision":1,"attribution":{"kind":"agent"}}""", 1);
+        using var checklist = await ReadPlanAsync(client, id);
+        var itemId = checklist.RootElement.GetProperty("checklist")[0].GetProperty("id").GetGuid();
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{itemId}/checked",
+            """{"isChecked":true,"expectedRevision":2,"attribution":{"kind":"agent"}}""", 2);
+        using var changedPlan = await ReadPlanAsync(client, id);
+        var changedAt = changedPlan.RootElement.GetProperty("updatedAt").GetDateTimeOffset();
+
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{itemId}/checked",
+            """{"isChecked":true,"expectedRevision":2,"attribution":{"kind":"agent"}}""", 3);
+
+        using var noOpPlan = await ReadPlanAsync(client, id);
+        Assert.Equal(3, noOpPlan.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(2, noOpPlan.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal(changedAt, noOpPlan.RootElement.GetProperty("updatedAt").GetDateTimeOffset());
+        Assert.Equal(3, (await ReadAuditAsync(factory, id)).Count);
+
+        using var stale = Mutation(HttpMethod.Put, $"{Root}/{id}/checklist/{itemId}/checked",
+            """{"isChecked":false,"expectedRevision":2,"attribution":{"kind":"agent"}}""", "\"2\"");
+        using var staleResponse = await client.SendAsync(stale);
+
+        await AssertProblemAsync(staleResponse, HttpStatusCode.PreconditionFailed, "stale_version");
+        using var unchanged = await ReadPlanAsync(client, id);
+        Assert.True(unchanged.RootElement.GetProperty("checklist")[0].GetProperty("isChecked").GetBoolean());
+        Assert.Equal(3, unchanged.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(2, unchanged.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal(3, (await ReadAuditAsync(factory, id)).Count);
+    }
+
+    [Fact]
+    public async Task ContentChanges_AfterAgreementAdvanceRevisionAndPreserveAgreementHistory()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var id = await CreatePlanAsync(client);
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
+            """{"text":"First","expectedRevision":1,"attribution":{"kind":"agent"}}""", 1);
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
+            """{"text":"Second","expectedRevision":2,"attribution":{"kind":"agent"}}""", 2);
+        using var checklist = await ReadPlanAsync(client, id);
+        var initialItems = checklist.RootElement.GetProperty("checklist").EnumerateArray().ToArray();
+        var firstItemId = initialItems[0].GetProperty("id").GetGuid();
+        var secondItemId = initialItems[1].GetProperty("id").GetGuid();
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/agreement",
+            """{"expectedRevision":3,"attribution":{"kind":"agent","label":"approver"}}""", 3);
+
+        using var agreed = await ReadPlanAsync(client, id);
+        var agreedAt = agreed.RootElement.GetProperty("agreedAt").GetDateTimeOffset();
+        var agreementAttribution = agreed.RootElement.GetProperty("agreementAttribution").Clone();
+
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/title",
+            """{"title":"Updated title","expectedRevision":3,"attribution":{"kind":"agent"}}""", 4);
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/body",
+            """{"body":"Updated body","expectedRevision":4,"attribution":{"kind":"agent"}}""", 5);
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/{firstItemId}",
+            """{"text":"Edited first","expectedRevision":5,"attribution":{"kind":"agent"}}""", 6);
+        await SendMutationAsync(client, HttpMethod.Post, $"{Root}/{id}/checklist",
+            """{"text":"Third","expectedRevision":6,"attribution":{"kind":"agent"}}""", 7);
+        using var extendedChecklist = await ReadPlanAsync(client, id);
+        var extendedItems = extendedChecklist.RootElement.GetProperty("checklist").EnumerateArray().ToArray();
+        var thirdItemId = extendedItems[2].GetProperty("id").GetGuid();
+        await SendMutationAsync(client, HttpMethod.Put, $"{Root}/{id}/checklist/order",
+            JsonSerializer.Serialize(new
+            {
+                itemIds = new[] { secondItemId, thirdItemId, firstItemId },
+                expectedRevision = 7,
+                attribution = new { kind = "agent" }
+            }), 8);
+        await SendMutationAsync(client, HttpMethod.Delete, $"{Root}/{id}/checklist/{secondItemId}",
+            """{"expectedRevision":8,"attribution":{"kind":"agent"}}""", 9);
+
+        using var changed = await ReadPlanAsync(client, id);
+        Assert.Equal("Updated title", changed.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Updated body", changed.RootElement.GetProperty("body").GetString());
+        Assert.Equal(10, changed.RootElement.GetProperty("version").GetInt32());
+        Assert.Equal(9, changed.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal(3, changed.RootElement.GetProperty("agreedRevision").GetInt32());
+        Assert.Equal(JsonValueKind.Null, changed.RootElement.GetProperty("agreedBy").ValueKind);
+        Assert.Equal(agreedAt, changed.RootElement.GetProperty("agreedAt").GetDateTimeOffset());
+        Assert.Equal(agreementAttribution.GetRawText(),
+            changed.RootElement.GetProperty("agreementAttribution").GetRawText());
+        Assert.Equal("agreed", changed.RootElement.GetProperty("status").GetString());
+        Assert.Equal(new[] { thirdItemId, firstItemId },
+            changed.RootElement.GetProperty("checklist").EnumerateArray()
+                .Select(item => item.GetProperty("id").GetGuid()));
     }
 
     [Fact]
@@ -589,6 +739,12 @@ public sealed class PlansApiTests
         using var response = await client.GetAsync($"{Root}/{id}");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+    }
+
+    private static async Task<IReadOnlyList<AuditEntry>> ReadAuditAsync(ApiFactory factory, Guid id)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAsync(id);
     }
 
     private static HttpRequestMessage Mutation(

@@ -79,11 +79,15 @@ public abstract record PlanChecklistChanged : WorkDomainEvent
     private readonly PlanChecklistItem[] _newChecklist;
 
     protected PlanChecklistChanged(
-        Plan plan, PlanChecklistItem[] oldChecklist, PlanChecklistItem[] newChecklist, MutationContext context)
+        Plan plan,
+        PlanChecklistItem[] oldChecklist,
+        PlanChecklistItem[] newChecklist,
+        MutationContext context,
+        bool incrementsRevision = true)
         : base(plan.Id.Value, nameof(Plan), context, plan.Version)
     {
         PlanId = plan.Id;
-        PreviousRevision = plan.Revision - 1;
+        PreviousRevision = incrementsRevision ? plan.Revision - 1 : plan.Revision;
         Revision = plan.Revision;
         _oldChecklist = oldChecklist.ToArray();
         _newChecklist = newChecklist.ToArray();
@@ -152,7 +156,7 @@ public sealed record PlanChecklistItemCheckChanged : PlanChecklistChanged
         PlanChecklistItem oldItem,
         PlanChecklistItem newItem,
         MutationContext context)
-        : base(plan, oldChecklist, plan.Checklist, context)
+        : base(plan, oldChecklist, plan.Checklist, context, incrementsRevision: false)
     {
         OldItem = oldItem;
         NewItem = newItem;

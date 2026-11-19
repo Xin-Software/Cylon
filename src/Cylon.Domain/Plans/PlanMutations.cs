@@ -198,7 +198,8 @@ public static class PlanMutations
         var nextChecklist = oldChecklist.ToArray();
         nextChecklist[index] = newItem;
         return CommitChecklist(plan, nextChecklist, context,
-            () => new PlanChecklistItemCheckChanged(plan, oldChecklist, oldItem, newItem, context));
+            () => new PlanChecklistItemCheckChanged(plan, oldChecklist, oldItem, newItem, context),
+            incrementsRevision: false);
     }
 
     public static Result<(Plan, Event[])> Agree(
@@ -330,18 +331,22 @@ public static class PlanMutations
     }
 
     private static Result<(Plan, Event[])> CommitChecklist(
-        Plan plan, PlanChecklistItem[] nextChecklist, MutationContext context, Func<Event> createEvent)
+        Plan plan,
+        PlanChecklistItem[] nextChecklist,
+        MutationContext context,
+        Func<Event> createEvent,
+        bool incrementsRevision = true)
     {
         if (plan.Checklist.SequenceEqual(nextChecklist))
             return (plan, Array.Empty<Event>()).ToResult();
-        if (plan.Revision == int.MaxValue)
+        if (incrementsRevision && plan.Revision == int.MaxValue)
             return Error.Validation("The plan revision cannot be increased further.")
                 .ToFailureResult<(Plan, Event[])>();
 
         var commit = plan.CommitState(plan.CurrentState with
         {
             Checklist = nextChecklist,
-            Revision = plan.Revision + 1,
+            Revision = incrementsRevision ? plan.Revision + 1 : plan.Revision,
             UpdatedAt = context.Now
         });
         if (commit.IsFailure)

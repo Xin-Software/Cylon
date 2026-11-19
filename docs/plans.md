@@ -16,7 +16,11 @@ The body can be empty, but the title cannot be blank.
 
 Content mutations require the current expected content revision.
 `SetTitle` and `SetBody` change content revision only when values change.
-Checklist add, edit, remove, reorder, check, and uncheck operations also change content revision.
+Checklist additions, text edits, removals, and reordering also change content revision.
+Checking and unchecking checklist items changes progress, not content.
+An actual toggle advances the aggregate version, updates the timestamp, and emits an audit event.
+It preserves the content revision and current agreement fields.
+Repeating the current checked state is a no-op that changes no counter, timestamp, or audit history.
 Each successful content change updates the timestamp and emits an immutable audit event.
 No-op content changes return no events and change no state.
 Stale revisions return validation errors before state changes.
@@ -25,6 +29,8 @@ The aggregate version differs from the content revision.
 The aggregate version follows the loaded-instance rule used by work items.
 It increases on the first successful mutation of a loaded plan.
 Content revision increases for each content change.
+Checklist progress changes do not increase content revision.
+Actual checklist progress changes still advance the aggregate version and record an audit event.
 Agreement and terminal lifecycle operations do not change content revision.
 Persistence must enforce aggregate versions for concurrent lifecycle changes.
 
