@@ -167,6 +167,7 @@ Agents can use browsing, literal search, or relationship queries when semantic i
 The relationship query accepts `reference`, `direction`, `relation`, `pageSize`, and `continuationToken`.
 The path query accepts `fromReference`, `toReference`, `direction`, `relation`, and `maxDepth`.
 Path traversal accepts a maximum depth from one through eight.
+Path traversal orders neighbors with .NET ordinal comparison and selects equal-neighbor evidence with `Guid.CompareTo`.
 The response reports incomplete results when a traversal limit truncates its search.
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
 Relationship responses preserve the supporting evidence reference and revision.

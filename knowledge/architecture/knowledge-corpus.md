@@ -84,8 +84,9 @@ The API supports snapshot-bound browsing and search, revision-bound range reads,
 Document, revision, alias, legacy source, relationship edge, edge-history, and change-sequence reads use the shared EF Core context.
 The SQLite initializer remains responsible for the schema.
 Document listing applies prefix filtering, binary ordering, and paging in SQLite.
-Relationship reads preserve evidence locations, references, revisions, direction, binary ordering, and paging in SQLite.
-Path traversal uses server-side adjacency queries and respects the caller-provided maximum depth of eight.
+Relationship lists preserve evidence locations, references, revisions, direction, binary ordering, and paging in SQLite.
+Path traversal uses server-side adjacency queries, .NET ordinal neighbor ordering, and `Guid.CompareTo` evidence ties.
+It respects the caller-provided maximum depth of eight.
 Source-impact traversal stops after eight levels or 500 candidates.
 Both traversal APIs report incomplete results when their limits truncate a search.
 Shared-source queries preserve server-side joins, distinct results, binary ordering, and paging without embeddings.

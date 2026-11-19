@@ -26,6 +26,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     IAuditLog auditLog)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
+    private const string PathNeighborCollation = "DOTNET_ORDINAL";
+
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
         Guid documentId,
         CancellationToken cancellationToken = default)
@@ -977,6 +979,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("Knowledge path query values are invalid.")
                 .ToFailureResult<KnowledgePathResponse>());
 
+        ((SqliteConnection)transaction.Context.Database.GetDbConnection())
+            .CreateCollation(PathNeighborCollation, StringComparer.Ordinal.Compare);
         var snapshot = Snapshot();
         var visited = new HashSet<string>(StringComparer.Ordinal) { query.FromReference };
         var parents = new Dictionary<string, (string Previous, KnowledgeRelationshipReadModel Edge)>(
@@ -1866,13 +1870,13 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var ordered = query.Direction switch
         {
             KnowledgeRelationshipDirection.Outgoing => edges
-                .OrderBy(edge => EF.Functions.Collate(edge.ToReference, "BINARY")),
+                .OrderBy(edge => EF.Functions.Collate(edge.ToReference, PathNeighborCollation)),
             KnowledgeRelationshipDirection.Incoming => edges
-                .OrderBy(edge => EF.Functions.Collate(edge.FromReference, "BINARY")),
+                .OrderBy(edge => EF.Functions.Collate(edge.FromReference, PathNeighborCollation)),
             KnowledgeRelationshipDirection.Both => edges.OrderBy(edge => EF.Functions.Collate(
                 edge.FromReference == reference ? edge.ToReference : edge.FromReference,
-                "BINARY")),
-            _ => edges.OrderBy(edge => EF.Functions.Collate(edge.ToReference, "BINARY"))
+                PathNeighborCollation)),
+            _ => edges.OrderBy(edge => EF.Functions.Collate(edge.ToReference, PathNeighborCollation))
         };
         return ordered
             .ThenBy(edge => EF.Functions.Collate(edge.Id, "BINARY"))

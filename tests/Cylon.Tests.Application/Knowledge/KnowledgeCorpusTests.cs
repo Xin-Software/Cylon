@@ -1376,6 +1376,70 @@ public sealed class KnowledgeCorpusTests
         Assert.True(path.Value.IsComplete);
     }
 
+    [Theory]
+    [InlineData(KnowledgeRelationshipDirection.Outgoing)]
+    [InlineData(KnowledgeRelationshipDirection.Incoming)]
+    [InlineData(KnowledgeRelationshipDirection.Both)]
+    public async Task RelationshipPath_OrdersNeighborsWithOrdinalStringComparison(
+        KnowledgeRelationshipDirection direction)
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
+        using var scope = provider.CreateScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:start", "concept:target", direction, MaxDepth: 2));
+
+        var start = "concept:start";
+        var target = "concept:target";
+        var bmpNeighbor = "concept:branch-\uE000";
+        var astralNeighbor = "concept:branch-\U00010000";
+        var neighbors = new[] { bmpNeighbor, astralNeighbor };
+        var edges = new List<(string Id, string From, string To, string? Location)>();
+        for (var index = 0; index < neighbors.Length; index++)
+        {
+            var neighbor = neighbors[index];
+            var branchLocation = neighbor == astralNeighbor ? "ordinal-first" : "binary-first";
+            var firstFrom = direction == KnowledgeRelationshipDirection.Incoming ? neighbor : start;
+            var firstTo = direction == KnowledgeRelationshipDirection.Incoming ? start : neighbor;
+            var lastFrom = direction == KnowledgeRelationshipDirection.Incoming ? target : neighbor;
+            var lastTo = direction == KnowledgeRelationshipDirection.Incoming ? neighbor : target;
+            edges.Add(($"{index + 1:x8}-0000-0000-0000-000000000000", firstFrom, firstTo, branchLocation));
+            edges.Add(($"{index + 3:x8}-0000-0000-0000-000000000000", lastFrom, lastTo, null));
+        }
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at
+                )
+                VALUES ($id, $from, $to, 'related_to', 'markdown', 'concept:start', 1,
+                        $location, '', NULL, NULL, 1, '2026-01-01')
+                """;
+            foreach (var edge in edges)
+            {
+                seed.Parameters.Clear();
+                seed.Parameters.AddWithValue("$id", edge.Id);
+                seed.Parameters.AddWithValue("$from", edge.From);
+                seed.Parameters.AddWithValue("$to", edge.To);
+                seed.Parameters.AddWithValue("$location", (object?)edge.Location ?? DBNull.Value);
+                seed.ExecuteNonQuery();
+            }
+        }
+
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new(start, target, direction, MaxDepth: 2));
+
+        Assert.True(path.IsSuccess, path.Error?.ToString());
+        Assert.True(path.Value!.IsComplete);
+        Assert.Equal([start, astralNeighbor, target], path.Value.References);
+        Assert.Equal("ordinal-first", path.Value.Edges[0].EvidenceLocation);
+    }
+
     [Fact]
     public async Task RelationshipTraversal_FindsPathsPastBatchesAndBoundsSourceImpact()
     {
