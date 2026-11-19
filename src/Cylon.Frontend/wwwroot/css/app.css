@@ -624,6 +624,13 @@
     gap: 0.4rem;
 }
 
+.work-item-inspector-associated-plan {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
 .work-item-inspector-chip,
 .work-item-inspector-id-chip {
     display: inline-flex;
@@ -988,12 +995,20 @@ button.work-item-inspector-row:hover {
     font-size: 1rem;
 }
 
-.work-item-tree-plan-toggle {
+.work-item-tree-plan-heading-row {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    width: 100%;
+    min-width: 0;
     padding: 0.35rem 0.5rem;
+}
+
+.work-item-tree-plan-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 1.5rem;
+    padding: 0.1rem;
     border: 0;
     background: transparent;
     color: var(--mud-palette-text-primary);
@@ -1006,7 +1021,32 @@ button.work-item-inspector-row:hover {
     background: var(--mud-palette-action-default-hover);
 }
 
+.work-item-tree-plan-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.work-item-tree-plan-open {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 0.2rem;
+    border: 0;
+    border-radius: var(--mud-default-borderradius);
+    background: transparent;
+    color: var(--mud-palette-text-secondary);
+    cursor: pointer;
+}
+
+.work-item-tree-plan-open:hover {
+    background: var(--mud-palette-action-default-hover);
+    color: var(--mud-palette-text-primary);
+}
+
 .work-item-tree-plan-toggle:focus-visible,
+.work-item-tree-plan-open:focus-visible,
 .work-item-tree-expander:focus-visible {
     outline: 0.15rem solid var(--mud-palette-primary);
     outline-offset: 0.1rem;
@@ -1019,7 +1059,7 @@ button.work-item-inspector-row:hover {
 }
 
 .work-item-tree-plan-count {
-    margin-inline-start: auto;
+    flex: 0 0 auto;
     color: var(--mud-palette-text-secondary);
     font-size: 0.75rem;
 }

@@ -1,11 +1,32 @@
 @using Cylon.Application.Contracts.WorkItems
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Plans
 @using Cylon.Frontend.WorkItems
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
 <section class="work-items-pane work-item-inspector-pane" aria-label="Work item inspector">
-    @if (Item is null)
+    @if (SelectedPlan is { } selectedPlan)
+    {
+        <aside @ref="_panel"
+               id="work-item-detail-panel"
+               class="work-item-panel work-item-inspector"
+               role="complementary"
+               aria-label="Plan editor"
+               tabindex="-1"
+               @onkeydown="HandleKeyAsync">
+            <PlanEditor @ref="_planEditor"
+                        @key="selectedPlan.Value.Id"
+                        InitialPlan="@selectedPlan"
+                        OnPlanUpdated="OnPlanUpdated"
+                        Back="OnPlanBack"
+                        BackLabel="@PlanBackLabel"
+                        ProtectDraftNavigation="true" />
+        </aside>
+    }
+    else if (Item is null)
     {
         <div class="work-items-pane-body work-item-inspector-empty">
             <MudText Typo="Typo.body2" Color="Color.Secondary">Select a work item to inspect it.</MudText>
@@ -76,6 +97,23 @@
                     <span class="work-item-inspector-chip-label">Depth</span>
                     <span class="technical-value">@(IsDepthKnown(item, ancestors) ? ancestors.Count.ToString() : "—")</span>
                 </span>
+            </div>
+
+            <div class="work-item-inspector-associated-plan" data-inspector-plan>
+                <span class="work-item-inspector-field-label">Plan</span>
+                @if (item.PlanId is { } planId)
+                {
+                    <button type="button"
+                            class="work-item-panel-navigation"
+                            aria-label="@($"Open plan {PlanTitle}")"
+                            @onclick="@(() => OpenPlanAsync(planId))">
+                        @PlanTitle
+                    </button>
+                }
+                else
+                {
+                    <span class="work-item-inspector-muted">No plan</span>
+                }
             </div>
 
             <p class="work-item-inspector-description detail-description" data-inspector-description>
@@ -324,6 +362,21 @@
     public string PlanTitle { get; set; } = "No plan";
 
     [Parameter]
+    public Versioned<PlanReadModel>? SelectedPlan { get; set; }
+
+    [Parameter]
+    public string PlanBackLabel { get; set; } = "Back to explorer";
+
+    [Parameter]
+    public EventCallback<Guid> OnOpenPlan { get; set; }
+
+    [Parameter]
+    public EventCallback OnPlanBack { get; set; }
+
+    [Parameter]
+    public EventCallback<PlanReadModel> OnPlanUpdated { get; set; }
+
+    [Parameter]
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
@@ -344,12 +397,14 @@
     private ElementReference _panel;
     private IJSObjectReference? _module;
     private Guid? _lastItemId;
+    private Guid? _lastPlanId;
     private long _lastNotificationVersion;
     private bool _refreshFromNotification;
     private bool _focusPanel;
     private bool _addChildOpen;
     private WorkItemLifecycle? _lifecycle;
     private WorkItemChildCreation? _childCreation;
+    private PlanEditor? _planEditor;
     private WorkItemReadModel? _refreshedItem;
     private IReadOnlyList<WorkItemReadModel>? _treeItems;
     private WorkItemTree _tree = WorkItemTree.Build([]);
@@ -402,6 +457,19 @@
 
     protected override void OnParametersSet()
     {
+        if (SelectedPlan is { } selectedPlan)
+        {
+            if (_lastPlanId != selectedPlan.Value.Id)
+            {
+                _lastPlanId = selectedPlan.Value.Id;
+                _lastItemId = null;
+                _refreshedItem = null;
+                _focusPanel = true;
+            }
+            return;
+        }
+
+        _lastPlanId = null;
         if (Item is null)
         {
             _lastItemId = null;
@@ -428,7 +496,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Item is null)
+        if (Item is null && SelectedPlan is null)
             return;
 
         if (_focusPanel)
@@ -437,7 +505,7 @@
             await _module.InvokeVoidAsync("focusPanel", _panel);
             _focusPanel = false;
         }
-        if (_refreshFromNotification)
+        if (_refreshFromNotification && Item is not null)
         {
             _refreshFromNotification = false;
             if (_lifecycle is { HasDraft: false } && _childCreation is { HasDraft: false })
@@ -451,6 +519,11 @@
     private Task CloseAsync() => OnClose.InvokeAsync();
 
     private Task NavigateAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
+
+    private Task OpenPlanAsync(Guid planId) => OnOpenPlan.InvokeAsync(planId);
+
+    public Task<bool> ConfirmPlanNavigationAsync() =>
+        _planEditor?.CanNavigateAwayAsync() ?? Task.FromResult(true);
 
     private void ToggleAddChild() => _addChildOpen = !_addChildOpen;
 

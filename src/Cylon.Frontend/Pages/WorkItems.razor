@@ -1,6 +1,8 @@
 @page "/"
 @page "/work-items"
 @using System.Text.Json
+@using Cylon.Application.Contracts
+@using Cylon.Application.Contracts.Plans
 @using Cylon.Application.Contracts.WorkItems
 @using Cylon.Frontend.Api
 @using Cylon.Frontend.Components.WorkItems
@@ -305,6 +307,7 @@
                                   SelectedBranchId="@ViewState.Context.BranchId"
                                   FocusedItemId="@_focusedTreeItemId"
                                   OnSelect="SelectExplorerItem"
+                                  OnSelectPlan="SelectPlanAsync"
                                   OnToggleGroup="ToggleHierarchyGroup"
                                   OnToggleItem="@(args => ToggleTreeItem(args.ItemId, args.IsExpanded))"
                                   OnKeyDown="@(args => HandleTreeKeyAsync(args.ItemId, args.Args))"
@@ -312,11 +315,17 @@
                                   OnExpandAll="ExpandAllHierarchyAsync"
                                   OnCollapseAll="CollapseAllHierarchy" />
             }
-            <WorkItemInspectorPane Item="_selectedWorkItem"
+            <WorkItemInspectorPane @ref="_inspectorPane"
+                                   Item="_selectedWorkItem"
                                    Items="_relatedItems"
                                    ItemsLoaded="_relatedItemsLoaded"
                                    NotificationVersion="_openItemRefreshVersion"
                                    PlanTitle="@(_selectedWorkItem is { } inspected ? PlanTitle(inspected) : "No plan")"
+                                   SelectedPlan="_selectedPlan"
+                                   PlanBackLabel="@(_returnToWorkItemId is null ? "Back to explorer" : "Back to work item")"
+                                   OnOpenPlan="SelectPlanAsync"
+                                   OnPlanBack="BackFromPlanAsync"
+                                   OnPlanUpdated="UpdateSelectedPlan"
                                    OnNavigate="NavigateDetails"
                                    OnClose="CloseDetails"
                                    BackLabel="Back to explorer"
@@ -426,16 +435,20 @@
     ];
 
     private readonly LatestRequest _loads = new();
+    private readonly LatestRequest _planLoads = new();
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
     private bool _relatedItemsLoaded;
     private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
     private WorkItemReadModel? _selectedWorkItem;
+    private Versioned<PlanReadModel>? _selectedPlan;
+    private WorkItemInspectorPane? _inspectorPane;
     private IJSObjectReference? _changesModule;
     private DotNetObjectReference<WorkItems>? _changesReference;
     private int? _changesSubscriptionId;
     private long _openItemRefreshVersion;
     private Guid? _selectedItemId;
+    private Guid? _returnToWorkItemId;
     private string _flatListSortColumn = "title";
     private bool _flatListSortDescending;
     private IJSObjectReference? _viewStateModule;
@@ -668,6 +681,17 @@
 
     private async Task ChangeView(string view)
     {
+        if (_selectedPlan is not null && view != "tree")
+        {
+            if (!await CanNavigateAwayFromPlanAsync())
+                return;
+            _selectedPlan = null;
+            _returnToWorkItemId = null;
+        }
+
+        if (view != "tree")
+            _planLoads.Invalidate();
+
         var currentView = ViewState.Context.View;
         var reload = (currentView == "tree") != (view == "tree") ||
                      view == "board" && currentView != "board";
@@ -771,6 +795,12 @@
 
     private async Task SelectExplorerItem(WorkItemReadModel item)
     {
+        if (!await CanNavigateAwayFromPlanAsync())
+            return;
+
+        _planLoads.Invalidate();
+        _selectedPlan = null;
+        _returnToWorkItemId = null;
         ViewState.SetBranch(item.Id);
         SetSelectedDetails(item);
         _hierarchyStage = HierarchyStage.Inspector;
@@ -782,6 +812,84 @@
     private Task NavigateDetails(WorkItemReadModel item)
     {
         SetSelectedDetails(item);
+        return Task.CompletedTask;
+    }
+
+    private async Task SelectPlanAsync(Guid planId)
+    {
+        if (_selectedPlan?.Value.Id == planId || !await CanNavigateAwayFromPlanAsync())
+            return;
+
+        var returnToWorkItemId = _selectedWorkItem?.Id ?? _returnToWorkItemId;
+        var request = _planLoads.Begin();
+        try
+        {
+            var plan = await Api.GetPlanAsync(planId);
+            _planLoads.TryApply(request, () =>
+            {
+                _returnToWorkItemId = returnToWorkItemId;
+                _selectedPlan = plan;
+                _selectedWorkItem = null;
+                _selectedItemId = null;
+                ViewState.SetSelectedItem(null);
+                _hierarchyStage = HierarchyStage.Inspector;
+                _pendingStageFocus = ["#work-item-detail-panel"];
+                _notice = null;
+                UpdateUrl();
+            });
+        }
+        catch (CylonApiException exception)
+        {
+            _planLoads.TryApply(request, () => _notice = FormatError(exception));
+        }
+        catch (HttpRequestException)
+        {
+            _planLoads.TryApply(request, () =>
+                _notice = "The API could not be reached. The current inspector remains open.");
+        }
+        catch (OperationCanceledException)
+        {
+            _planLoads.TryApply(request, () =>
+                _notice = "Loading the plan timed out. The current inspector remains open.");
+        }
+    }
+
+    private void UpdateSelectedPlan(PlanReadModel updatedPlan)
+    {
+        if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
+            _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
+    }
+
+    private Task<bool> CanNavigateAwayFromPlanAsync() =>
+        _selectedPlan is null || _inspectorPane is null
+            ? Task.FromResult(true)
+            : _inspectorPane.ConfirmPlanNavigationAsync();
+
+    private Task BackFromPlanAsync()
+    {
+        _planLoads.Invalidate();
+        _selectedPlan = null;
+        var returnToWorkItemId = _returnToWorkItemId;
+        _returnToWorkItemId = null;
+
+        var returnItem = returnToWorkItemId is { } itemId
+            ? _items.FirstOrDefault(item => item.Id == itemId)
+                ?? _relatedItems.FirstOrDefault(item => item.Id == itemId)
+            : null;
+        if (returnItem is not null)
+        {
+            SetSelectedDetails(returnItem);
+            _hierarchyStage = HierarchyStage.Inspector;
+            _pendingStageFocus = ["#work-item-detail-panel"];
+            return EnsureRelatedItemsAsync();
+        }
+
+        _selectedWorkItem = null;
+        _selectedItemId = null;
+        ViewState.SetSelectedItem(null);
+        _hierarchyStage = HierarchyStage.Explorer;
+        _pendingStageFocus = ExplorerFocusSelectors(ViewState.Context.BranchId);
+        UpdateUrl();
         return Task.CompletedTask;
     }
 
@@ -827,8 +935,17 @@
         }
     }
 
-    private Task CloseDetails()
+    private async Task CloseDetails()
     {
+        if (!await CanNavigateAwayFromPlanAsync())
+            return;
+        if (_selectedPlan is not null)
+        {
+            await BackFromPlanAsync();
+            return;
+        }
+
+        _planLoads.Invalidate();
         if (ViewState.Context.View == "tree")
         {
             var focusItemId = ViewState.Context.BranchId ?? _selectedItemId;
@@ -841,7 +958,6 @@
         _selectedItemId = null;
         ViewState.SetSelectedItem(null);
         UpdateUrl();
-        return Task.CompletedTask;
     }
 
     private Task ToggleSection(Guid? planId, WorkItemStatus status)
@@ -944,7 +1060,8 @@
             : [".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"];
 
     private HierarchyStage EffectiveHierarchyStage =>
-        _hierarchyStage == HierarchyStage.Inspector && _selectedWorkItem is not null
+        _hierarchyStage == HierarchyStage.Inspector &&
+        (_selectedWorkItem is not null || _selectedPlan is not null)
             ? HierarchyStage.Inspector
             : HierarchyStage.Explorer;
 

@@ -24,21 +24,35 @@
             var rowsById = group.Rows.ToDictionary(row => row.Entry.Item.Id);
             <section @key="group.PlanId" class="work-item-tree-plan">
                 <h3 class="work-item-tree-plan-heading">
-                    <button type="button"
-                            class="work-item-tree-plan-toggle"
-                            aria-controls="@HierarchyContentId(group.PlanId)"
-                            aria-expanded="@group.IsExpanded.ToString().ToLowerInvariant()"
-                            @onclick="@(() => OnToggleGroup.InvokeAsync(group.PlanId))">
-                        <span class="work-item-tree-plan-chevron" aria-hidden="true">
-                            @(group.IsExpanded ? "⌄" : "›")
-                        </span>
+                    <span class="work-item-tree-plan-heading-row">
+                        <button type="button"
+                                class="work-item-tree-plan-toggle"
+                                aria-label="@($"{(group.IsExpanded ? "Collapse" : "Expand")} {group.Title} group")"
+                                aria-controls="@HierarchyContentId(group.PlanId)"
+                                aria-expanded="@group.IsExpanded.ToString().ToLowerInvariant()"
+                                @onclick="@(() => OnToggleGroup.InvokeAsync(group.PlanId))">
+                            <span class="work-item-tree-plan-chevron" aria-hidden="true">
+                                @(group.IsExpanded ? "⌄" : "›")
+                            </span>
+                        </button>
                         <MudIcon Icon="@Icons.Material.Outlined.Folder"
                                  Size="Size.Small"
                                  Class="work-item-explorer-icon"
                                  aria-hidden="true" />
                         <span class="work-item-tree-plan-title">@group.Title</span>
+                        @if (group.PlanId is { } planId)
+                        {
+                            <button type="button"
+                                    class="work-item-tree-plan-open"
+                                    aria-label="@($"Open plan {group.Title}")"
+                                    @onclick="@(() => OnSelectPlan.InvokeAsync(planId))">
+                                <MudIcon Icon="@Icons.Material.Outlined.OpenInNew"
+                                         Size="Size.Small"
+                                         aria-hidden="true" />
+                            </button>
+                        }
                         <span class="work-item-explorer-count work-item-tree-plan-count">@group.DirectMatchCount</span>
-                    </button>
+                    </span>
                 </h3>
                 <div id="@HierarchyContentId(group.PlanId)" hidden="@(!group.IsExpanded)">
                     @if (group.IsExpanded)
@@ -138,6 +152,9 @@
 
     [Parameter]
     public EventCallback<Guid?> OnToggleGroup { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnSelectPlan { get; set; }
 
     [Parameter]
     public EventCallback<(Guid ItemId, bool IsExpanded)> OnToggleItem { get; set; }

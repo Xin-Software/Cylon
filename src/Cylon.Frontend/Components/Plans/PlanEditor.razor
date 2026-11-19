@@ -2,15 +2,17 @@
 @using Cylon.Application.Contracts.Plans
 @using Cylon.Frontend.Api
 @using Cylon.Frontend.Components
+@using Microsoft.JSInterop
 @inject CylonApiClient Api
+@inject IJSRuntime JS
 
 <MudStack Spacing="3">
     <MudButton Variant="Variant.Text"
                Color="Color.Inherit"
                StartIcon="@Icons.Material.Outlined.ArrowBack"
                Disabled="@_saving"
-               OnClick="Back">
-        Back to plans
+               OnClick="NavigateBackAsync">
+        @BackLabel
     </MudButton>
 
     <MudPaper Outlined="true" Elevation="0" Class="pa-4">
@@ -168,6 +170,12 @@
     [Parameter]
     public EventCallback Back { get; set; }
 
+    [Parameter]
+    public string BackLabel { get; set; } = "Back to plans";
+
+    [Parameter]
+    public bool ProtectDraftNavigation { get; set; }
+
     private PlanReadModel _plan = default!;
     private string _etag = "";
     private string _titleDraft = "";
@@ -215,6 +223,32 @@
     {
         _checklistDrafts[change.ItemId] = change.Text;
         return Task.CompletedTask;
+    }
+
+    public async Task<bool> CanNavigateAwayAsync()
+    {
+        if (_saving)
+            return false;
+        if (!HasUnsavedDrafts)
+            return true;
+
+        try
+        {
+            return await JS.InvokeAsync<bool>(
+                "confirm", "You have unsaved plan changes. Leave this plan without saving?");
+        }
+        catch (Exception exception) when (exception is JSException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private async Task NavigateBackAsync()
+    {
+        if (ProtectDraftNavigation && !await CanNavigateAwayAsync())
+            return;
+
+        await Back.InvokeAsync();
     }
 
     private Task SaveTitleAsync()

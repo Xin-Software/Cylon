@@ -4,11 +4,13 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Frontend.Api;
+using Cylon.Frontend.Components.Plans;
 using Cylon.Frontend.Components.WorkItems;
 using Cylon.Frontend.Pages;
 using Cylon.Frontend.WorkItems;
@@ -284,6 +286,167 @@ public sealed class WorkItemsTests
         html = await board.InvokeAsync("ChangeView", "board");
 
         Assert.DoesNotContain("work-items-workspace", html);
+    }
+
+    [Fact]
+    public async Task Hierarchy_PlanGroupExpansionAndPlanSelectionUseSeparateControls()
+    {
+        var planId = Guid.NewGuid();
+        var plan = Plan(planId, "Selectable plan") with
+        {
+            Body = "Plan body",
+            Checklist = [new(Guid.NewGuid(), "Plan checklist item", false)]
+        };
+        var item = Item(WorkItemStatus.Ready, planId, "Linked item");
+        var planDetailReads = 0;
+        var storage = new FakeSessionStorage();
+        await using var board = new Board(
+            _ => Task.FromResult(Response([item])),
+            request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/api/plans")
+                    return Task.FromResult(PlansResponse([plan]));
+                if (path == $"/api/plans/{planId:D}")
+                {
+                    planDetailReads++;
+                    return Task.FromResult(PlanDetailResponse(plan));
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            },
+            sessionStorage: storage);
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("aria-label=\"Collapse Selectable plan group\"", html);
+        Assert.Contains("aria-label=\"Open plan Selectable plan\"", html);
+        Assert.Equal(0, planDetailReads);
+
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)planId);
+
+        Assert.Equal(0, planDetailReads);
+        Assert.DoesNotContain($"data-work-item-id=\"{item.Id:N}\"", html);
+
+        html = await board.InvokeAsync("SelectPlanAsync", planId);
+
+        Assert.Equal(1, planDetailReads);
+        Assert.Contains("PLAN CONTENT", Inspector(html));
+        Assert.Contains("PLAN ACCEPTANCE", Inspector(html));
+        Assert.Contains("CHECKLIST", Inspector(html));
+        Assert.Contains("Plan body", Inspector(html));
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal("#work-item-detail-panel", storage.StageFocusRequests[^1][0]);
+
+        await board.InvokePlanEditorBackAsync();
+        await board.InvokeAfterRenderAsync();
+        Assert.Equal(".work-item-tree-row[tabindex='0']", storage.StageFocusRequests[^1][0]);
+    }
+
+    [Fact]
+    public async Task Inspector_ShowsAssociatedPlanBeforeDescriptionAndOpensItsEditor()
+    {
+        var planId = Guid.NewGuid();
+        var plan = Plan(planId, "Inspector plan") with { Body = "Inspector plan body" };
+        var item = Item(WorkItemStatus.Ready, planId, "Linked work item");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([item])),
+            request => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/plans"
+                ? PlansResponse([plan])
+                : PlanDetailResponse(plan)));
+        await board.RenderAsync();
+
+        var html = await board.InvokeAsync("SelectExplorerItem", item);
+        var inspector = Inspector(html);
+
+        Assert.Contains("aria-label=\"Open plan Inspector plan\"", inspector);
+        Assert.True(
+            inspector.IndexOf("data-inspector-plan", StringComparison.Ordinal)
+            < inspector.IndexOf("data-inspector-description", StringComparison.Ordinal));
+
+        html = await board.OpenPlanFromInspectorAsync(planId);
+
+        Assert.Contains("Inspector plan body", Inspector(html));
+        Assert.DoesNotContain("data-inspector-plan", Inspector(html));
+
+        html = await board.InvokePlanEditorBackAsync();
+
+        Assert.Contains("Linked work item", Inspector(html));
+        Assert.Contains($"item={item.Id:D}", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task PlanInspector_PreservesDraftWhenExplorerNavigationIsCancelled()
+    {
+        var planId = Guid.NewGuid();
+        var plan = Plan(planId, "Draft plan");
+        var item = Item(WorkItemStatus.Ready, planId, "Navigation item");
+        var storage = new FakeSessionStorage { ConfirmPlanNavigation = false };
+        await using var board = new Board(
+            _ => Task.FromResult(Response([item])),
+            request => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/plans"
+                ? PlansResponse([plan])
+                : PlanDetailResponse(plan)),
+            sessionStorage: storage);
+        await board.RenderAsync();
+        await board.SelectPlanAsync(planId);
+        board.SetPlanEditorField("_titleDraft", "Unsaved plan title");
+
+        var html = await board.InvokeAsync("SelectExplorerItem", item);
+
+        Assert.Equal(1, storage.PlanNavigationConfirmationRequests);
+        Assert.Equal(planId, board.SelectedPlan?.Value.Id);
+        Assert.Equal("Unsaved plan title", board.PlanEditorTitleDraft);
+        Assert.Contains("Unsaved plan title", Inspector(html));
+
+        storage.ConfirmPlanNavigation = true;
+        html = await board.InvokeAsync("SelectExplorerItem", item);
+
+        Assert.Equal(2, storage.PlanNavigationConfirmationRequests);
+        Assert.Contains("Navigation item", Inspector(html));
+        Assert.DoesNotContain("PLAN CONTENT", Inspector(html));
+    }
+
+    [Fact]
+    public async Task PlanInspector_RequiresConfirmationBeforeSelectingAnotherPlan()
+    {
+        var firstPlanId = Guid.NewGuid();
+        var secondPlanId = Guid.NewGuid();
+        var plans = new[]
+        {
+            Plan(firstPlanId, "First plan"),
+            Plan(secondPlanId, "Second plan")
+        };
+        var detailReads = new List<Guid>();
+        var storage = new FakeSessionStorage { ConfirmPlanNavigation = false };
+        await using var board = new Board(
+            _ => Task.FromResult(Response([])),
+            request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/api/plans")
+                    return Task.FromResult(PlansResponse(plans));
+                var id = Guid.Parse(path["/api/plans/".Length..]);
+                detailReads.Add(id);
+                return Task.FromResult(PlanDetailResponse(plans.Single(plan => plan.Id == id)));
+            },
+            sessionStorage: storage);
+        await board.RenderAsync();
+        await board.SelectPlanAsync(firstPlanId);
+        board.SetPlanEditorField("_bodyDraft", "Unsaved plan body");
+
+        var html = await board.SelectPlanAsync(secondPlanId);
+
+        Assert.Equal([firstPlanId], detailReads);
+        Assert.Equal(firstPlanId, board.SelectedPlan?.Value.Id);
+        Assert.Equal("Unsaved plan body", board.PlanEditorBodyDraft);
+        Assert.Contains("First plan", Inspector(html));
+
+        storage.ConfirmPlanNavigation = true;
+        html = await board.SelectPlanAsync(secondPlanId);
+
+        Assert.Equal([firstPlanId, secondPlanId], detailReads);
+        Assert.Equal(secondPlanId, board.SelectedPlan?.Value.Id);
+        Assert.Contains("Second plan", Inspector(html));
     }
 
     [Fact]
@@ -2335,6 +2498,19 @@ public sealed class WorkItemsTests
                 })
         };
 
+    private static HttpResponseMessage PlanDetailResponse(PlanReadModel plan)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+                Content = JsonContent.Create(plan, options: new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                {
+                    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+                })
+        };
+        response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"1\"");
+        return response;
+    }
+
     private static HttpResponseMessage WorkItemResponse(WorkItemReadModel item)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK)
@@ -2398,6 +2574,11 @@ public sealed class WorkItemsTests
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> Send { get; set; }
         public Func<HttpRequestMessage, Task<HttpResponseMessage>> PlanSend { get; set; }
         public object? Panel => _activator.Panel;
+        public Versioned<PlanReadModel>? SelectedPlan =>
+            (Versioned<PlanReadModel>?)typeof(WorkItems).GetField(
+                "_selectedPlan", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_activator.Page);
+        public string PlanEditorTitleDraft => Field<string>("_titleDraft");
+        public string PlanEditorBodyDraft => Field<string>("_bodyDraft");
         public bool ChildRefreshRequired => (bool)typeof(WorkItemChildCreation)
             .GetField("_refreshRequired", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(_activator.ChildCreation!)!;
@@ -2421,7 +2602,9 @@ public sealed class WorkItemsTests
             services.AddSingleton(State);
             services.AddSingleton<IComponentActivator>(_activator);
             services.AddSingleton(new CylonApiClient(new HttpClient(new Handler(request =>
-                request.RequestUri!.AbsolutePath == "/api/plans" ? PlanSend(request) : Send(request)))
+                request.RequestUri!.AbsolutePath.StartsWith("/api/plans", StringComparison.Ordinal)
+                    ? PlanSend(request)
+                    : Send(request)))
             {
                 BaseAddress = new("http://localhost/")
             }));
@@ -2481,6 +2664,14 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
+        public Task<string> SelectPlanAsync(Guid planId) => InvokeAsync("SelectPlanAsync", planId);
+
+        public Task<string> OpenPlanFromInspectorAsync(Guid planId) =>
+            InvokeComponentAsync(_activator.Panel!, "OpenPlanAsync", planId);
+
+        public Task<string> InvokePlanEditorBackAsync() =>
+            InvokeComponentAsync(_activator.PlanEditor!, "NavigateBackAsync");
+
         public Task InvokeActionAsync(string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -2509,10 +2700,13 @@ public sealed class WorkItemsTests
         public Task<string> InvokeLifecycleAsync(string method) => InvokeComponentAsync(_activator.Lifecycle!, method);
 
         private Task<string> InvokeComponentAsync(object component, string method) =>
+            InvokeComponentAsync(component, method, []);
+
+        private Task<string> InvokeComponentAsync(object component, string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
                 var result = component.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(component, null);
+                    .Invoke(component, args);
                 if (result is Task task)
                     await task;
                 typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -2648,6 +2842,14 @@ public sealed class WorkItemsTests
             typeof(WorkItems).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(_activator.Page, value);
 
+        public void SetPlanEditorField(string name, object value) =>
+            typeof(PlanEditor).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_activator.PlanEditor!, value);
+
+        private T Field<T>(string name) =>
+            (T)typeof(PlanEditor).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(_activator.PlanEditor!)!;
+
         public async ValueTask DisposeAsync()
         {
             await _renderer.DisposeAsync();
@@ -2662,6 +2864,7 @@ public sealed class WorkItemsTests
         public WorkItemDetails? Details { get; private set; }
         public WorkItemLifecycle? Lifecycle { get; private set; }
         public WorkItemChildCreation? ChildCreation { get; private set; }
+        public PlanEditor? PlanEditor { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
@@ -2675,6 +2878,8 @@ public sealed class WorkItemsTests
                 Lifecycle = lifecycle;
             if (component is WorkItemChildCreation childCreation)
                 ChildCreation = childCreation;
+            if (component is PlanEditor planEditor)
+                PlanEditor = planEditor;
             return component;
         }
     }
@@ -2692,6 +2897,8 @@ public sealed class WorkItemsTests
         public bool ConfirmExpandAll { get; set; } = true;
         public int ExpandAllConfirmationRequests { get; private set; }
         public string? ExpandAllConfirmationMessage { get; private set; }
+        public bool ConfirmPlanNavigation { get; set; } = true;
+        public int PlanNavigationConfirmationRequests { get; private set; }
         public int PanelFocusRequests { get; private set; }
         public bool PanelConfigured { get; set; }
         public string? FocusedTabId { get; set; }
@@ -2720,6 +2927,12 @@ public sealed class WorkItemsTests
             return ConfirmExpandAll;
         }
 
+        public bool ConfirmPlanDiscard()
+        {
+            PlanNavigationConfirmationRequests++;
+            return ConfirmPlanNavigation;
+        }
+
         public void FocusPanel() => PanelFocusRequests++;
 
         public void RestoreFocus(string itemId) => RestoredFocusItemId = itemId;
@@ -2736,7 +2949,9 @@ public sealed class WorkItemsTests
             object?[]? args)
         {
             if (identifier == "confirm" && args is [string message])
-                return ValueTask.FromResult((TValue)(object)storage.Confirm(message));
+                return ValueTask.FromResult((TValue)(object)(message.StartsWith("Expand all", StringComparison.Ordinal)
+                    ? storage.Confirm(message)
+                    : storage.ConfirmPlanDiscard()));
 
             if (identifier != "import" || args is not [string path] ||
                 path is not ("./js/workItemViewState.js" or "./js/workItemPanel.js"

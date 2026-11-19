@@ -61,6 +61,7 @@ async (page) => {
         createdAt: timestamp,
         updatedAt: null
     };
+    let planDetailReads = 0;
     const handler = async route => {
         const request = route.request();
         assert.equal(request.method(), "GET", "This browser scenario must remain read-only.");
@@ -80,10 +81,13 @@ async (page) => {
             await route.fulfill({
                 json: { page: 1, pageSize: 100, totalCount: 1, totalPages: 1, items: [plan] }
             });
+        } else if (path === `/api/plans/${planId}`) {
+            planDetailReads++;
+            await route.fulfill({ headers: { ETag: '"1"' }, json: plan });
         } else if (path.endsWith("/executions") || path.endsWith("/reviews")) {
             await route.fulfill({ json: { items: [] } });
         } else if (path.endsWith("/changes")) {
-            await route.fulfill({ contentType: "text/event-stream", body: "" });
+            await route.fulfill({ status: 204 });
         } else {
             const item = hierarchy.find(value => path === `/api/work-items/${value.id}`);
             assert.ok(item, `Unexpected API read: ${path}`);
@@ -97,7 +101,13 @@ async (page) => {
 
     await page.route("**/api/**", handler);
     try {
-        await page.addInitScript(() => sessionStorage.removeItem("cylon.work-items.expanded"));
+        await page.addInitScript(() => {
+            sessionStorage.removeItem("cylon.work-items.expanded");
+            window.EventSource = class {
+                addEventListener() { }
+                close() { }
+            };
+        });
         await page.goto(`${origin.origin}/work-items?status=backlog&status=ready&status=done&status=cancelled&kind=implementation&plan=${planId}`);
         await page.getByRole("treegrid", { name: "Deep hierarchy fixture work item hierarchy" }).waitFor();
         assert.ok(!new URL(page.url()).searchParams.has("plan"),
@@ -108,6 +118,16 @@ async (page) => {
             "The unexpanded hierarchy must show only its root.");
         assert.equal(await row(1).getAttribute("aria-level"), "1");
         assert.equal(await row(1).getAttribute("aria-expanded"), "false");
+        const planGroupToggle = () => page.getByRole("button", {
+            name: /(?:Expand|Collapse) Deep hierarchy fixture group/
+        });
+        await planGroupToggle().click();
+        assert.equal(await page.locator(".work-item-tree-row").count(), 0,
+            "The plan group control must expand or collapse rows only.");
+        assert.equal(planDetailReads, 0,
+            "Expanding the plan group must not select or load its plan.");
+        await planGroupToggle().click();
+        assert.equal(await page.locator(".work-item-tree-row").count(), 1);
 
         await page.getByRole("button", { name: "Expand Level 0 branch", exact: true }).click();
         await row(2).waitFor();
@@ -201,6 +221,52 @@ async (page) => {
 
         await inspector.getByRole("button", { name: "Close work item details" }).click();
         await inspector.waitFor({ state: "detached" });
+
+        let acceptPlanNavigation = false;
+        let planNavigationDialogs = 0;
+        const planNavigationDialog = async dialog => {
+            assert.ok(dialog.message().includes("unsaved plan changes"),
+                "Plan navigation must explain that unsaved changes can be lost.");
+            planNavigationDialogs++;
+            if (acceptPlanNavigation)
+                await dialog.accept();
+            else
+                await dialog.dismiss();
+        };
+        page.on("dialog", planNavigationDialog);
+        const planInspector = page.getByRole("complementary", { name: "Plan editor" });
+        await page.getByRole("button", { name: "Open plan Deep hierarchy fixture" }).click();
+        await planInspector.getByRole("heading", { name: "PLAN CONTENT", exact: true }).waitFor();
+        assert.equal(planDetailReads, 1, "Selecting a plan must load its full detail.");
+        await planInspector.getByRole("textbox", { name: "Title" }).fill("Unsaved plan title");
+        await page.getByRole("button", { name: "Collapse Deep hierarchy fixture group" }).click();
+        await page.getByRole("button", { name: "Expand Deep hierarchy fixture group" }).click();
+        assert.equal(await planInspector.getByRole("textbox", { name: "Title" }).inputValue(),
+            "Unsaved plan title", "Group expansion must not select another record or lose plan drafts.");
+        assert.equal(planNavigationDialogs, 0,
+            "Group expansion must not prompt to discard plan drafts.");
+        await row(1).click();
+        await planInspector.getByRole("textbox", { name: "Title" }).waitFor();
+        assert.equal(await planInspector.getByRole("textbox", { name: "Title" }).inputValue(),
+            "Unsaved plan title", "Cancelling navigation must preserve the plan draft.");
+        assert.equal(planNavigationDialogs, 1);
+        acceptPlanNavigation = true;
+        await row(1).click();
+        const workItemInspector = page.getByRole("complementary", { name: "Work item details" });
+        await workItemInspector.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
+        assert.equal(planNavigationDialogs, 2,
+            "Leaving the plan inspector must require an explicit discard decision.");
+        const associatedPlanPrecedesDescription = await workItemInspector.evaluate(element =>
+            Boolean(element.querySelector("[data-inspector-plan]")?.compareDocumentPosition(
+                element.querySelector("[data-inspector-description]")) & Node.DOCUMENT_POSITION_FOLLOWING));
+        assert.ok(associatedPlanPrecedesDescription,
+            "The associated plan must appear before the work item description.");
+        await workItemInspector.getByRole("button", { name: "Open plan Deep hierarchy fixture" }).click();
+        await planInspector.getByRole("heading", { name: "PLAN CONTENT", exact: true }).waitFor();
+        await planInspector.getByRole("button", { name: "Back to work item" }).click();
+        await workItemInspector.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
+        page.off("dialog", planNavigationDialog);
+
         await page.getByRole("button", { name: "Collapse all", exact: true }).click();
         await page.getByRole("button", { name: "Board", exact: true }).click();
         const board = page.locator(".work-item-board");
