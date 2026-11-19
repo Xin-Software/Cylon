@@ -28,6 +28,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 {
     private const string PathNeighborCollation = "DOTNET_ORDINAL";
     private const int IndexingRecoveryBatchSize = 64;
+    private const int EdgeHistoryArchiveBatchSize = 64;
     private const string AbandonedIndexingError = "Indexing retry limit reached after host interruption.";
 
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
@@ -123,9 +124,10 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             "created");
         AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
         QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.CreatedAt);
-        RefreshFts(importDocument);
-        Execute("UPDATE knowledge_edges SET resolved = 1 WHERE to_ref = $reference",
-            ("$reference", document.Reference.ToString()));
+        RefreshConceptFts(document.Id.Value, importDocument);
+        transaction.Context.KnowledgeEdges
+            .Where(edge => edge.ToReference == document.Reference.ToString())
+            .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
         foreach (var edge in edges)
             InsertEdge(edge, document.CreatedAt);
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
@@ -182,35 +184,25 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
         if (!projectedEdges.IsSuccessGetValue(out var edges))
             return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var context = transaction.Context;
         int changedRows;
         try
         {
-            changedRows = ExecuteWithResult("""
-            UPDATE knowledge_documents SET
-                reference = $reference,
-                markdown = $markdown,
-                metadata = $metadata,
-                raw_frontmatter = $frontmatter,
-                concept_type = $concept_type,
-                lifecycle = $lifecycle,
-                revision = $revision,
-                updated_at = $updated_at,
-                content_hash = $hash,
-                embedding_state = $state
-            WHERE id = $id AND revision = $expected_revision
-            """,
-            ("$reference", nextReference),
-            ("$markdown", importDocument.Markdown),
-            ("$metadata", importDocument.MetadataJson),
-            ("$frontmatter", importDocument.RawFrontmatter),
-            ("$concept_type", (object?)importDocument.ConceptType ?? DBNull.Value),
-            ("$lifecycle", importDocument.Lifecycle),
-            ("$revision", document.Revision),
-            ("$updated_at", Format(document.UpdatedAt!.Value)),
-            ("$hash", importDocument.ContentHash),
-            ("$state", RequiresEmbedding(importDocument) ? "pending" : "not_applicable"),
-            ("$id", document.Id.Value.ToString("D")),
-            ("$expected_revision", expectedRevision));
+            changedRows = context.KnowledgeDocuments
+                .Where(item => item.Id == document.Id.Value.ToString("D")
+                    && item.Revision == expectedRevision)
+                .ExecuteUpdate(update => update
+                    .SetProperty(item => item.Reference, nextReference)
+                    .SetProperty(item => item.Markdown, importDocument.Markdown)
+                    .SetProperty(item => item.Metadata, importDocument.MetadataJson)
+                    .SetProperty(item => item.RawFrontmatter, importDocument.RawFrontmatter)
+                    .SetProperty(item => item.ConceptType, importDocument.ConceptType)
+                    .SetProperty(item => item.Lifecycle, importDocument.Lifecycle)
+                    .SetProperty(item => item.Revision, document.Revision)
+                    .SetProperty(item => item.UpdatedAt, Format(document.UpdatedAt!.Value))
+                    .SetProperty(item => item.ContentHash, importDocument.ContentHash)
+                    .SetProperty(item => item.EmbeddingState,
+                        RequiresEmbedding(importDocument) ? "pending" : "not_applicable"));
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
         {
@@ -223,35 +215,36 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     $"Knowledge document revision {expectedRevision} is no longer current.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
-        ArchiveEdges(previousReference, document.UpdatedAt.Value, includeIncoming: previousReference != nextReference);
-        Execute("DELETE FROM knowledge_edges WHERE evidence_ref = $reference",
-            ("$reference", previousReference));
+        ArchiveEdges(previousReference, document.UpdatedAt!.Value, includeIncoming: previousReference != nextReference);
+        context.KnowledgeEdges
+            .Where(edge => edge.EvidenceReference == previousReference)
+            .ExecuteDelete();
         if (!string.Equals(previousReference, nextReference, StringComparison.Ordinal))
         {
-            Execute("""
-                INSERT INTO knowledge_aliases(old_reference, document_id, created_at)
-                VALUES ($reference, $document_id, $created_at)
-                ON CONFLICT(old_reference) DO NOTHING
-                """,
-                ("$reference", previousReference),
-                ("$document_id", document.Id.Value.ToString("D")),
-                ("$created_at", Format(document.UpdatedAt.Value)));
-            Execute("""
-                UPDATE knowledge_edges
-                SET from_ref = $new_reference, evidence_ref = $new_reference,
-                    evidence_revision = $revision
-                WHERE evidence_ref = $old_reference
-                """,
-                ("$new_reference", nextReference),
-                ("$revision", document.Revision),
-                ("$old_reference", previousReference));
-            Execute("UPDATE knowledge_edges SET to_ref = $new_reference WHERE to_ref = $old_reference",
-                ("$new_reference", nextReference),
-                ("$old_reference", previousReference));
+            if (!context.KnowledgeAliases.Any(alias => alias.OldReference == previousReference))
+            {
+                context.KnowledgeAliases.Add(new KnowledgeAliasModel
+                {
+                    OldReference = previousReference,
+                    DocumentId = document.Id.Value.ToString("D"),
+                    CreatedAt = Format(document.UpdatedAt!.Value)
+                });
+                context.SaveChanges();
+            }
+            context.KnowledgeEdges
+                .Where(edge => edge.EvidenceReference == previousReference)
+                .ExecuteUpdate(update => update
+                    .SetProperty(edge => edge.FromReference, nextReference)
+                    .SetProperty(edge => edge.EvidenceReference, nextReference)
+                    .SetProperty(edge => edge.EvidenceRevision, document.Revision));
+            context.KnowledgeEdges
+                .Where(edge => edge.ToReference == previousReference)
+                .ExecuteUpdate(update => update.SetProperty(edge => edge.ToReference, nextReference));
             AddChange("moved", previousReference, document.Revision, "reference", document.UpdatedAt.Value);
         }
-        Execute("UPDATE knowledge_edges SET resolved = 1 WHERE to_ref = $reference",
-            ("$reference", nextReference));
+        context.KnowledgeEdges
+            .Where(edge => edge.ToReference == nextReference)
+            .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
         foreach (var edge in edges)
             InsertEdge(edge, document.UpdatedAt.Value);
 
@@ -264,7 +257,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             operation);
         AddChange(operation, nextReference, document.Revision, "content", document.UpdatedAt.Value);
         QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.UpdatedAt.Value);
-        RefreshFts(importDocument);
+        RefreshConceptFts(document.Id.Value, importDocument);
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
     }
 
@@ -1415,30 +1408,28 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         int revision,
         DateTimeOffset createdAt,
         DateTimeOffset? updatedAt,
-        string indexingState) =>
-        Execute("""
-            INSERT INTO knowledge_documents (
-                id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle,
-                revision, created_at, updated_at, content_hash, owner, embedding_state
-            ) VALUES (
-                $id, $reference, $kind, $markdown, $metadata, $frontmatter, $concept_type, $lifecycle,
-                $revision, $created_at, $updated_at, $hash, $owner, $state
-            )
-            """,
-            ("$id", id.ToString("D")),
-            ("$reference", document.Reference),
-            ("$kind", document.Kind),
-            ("$markdown", document.Markdown),
-            ("$metadata", document.MetadataJson),
-            ("$frontmatter", document.RawFrontmatter),
-            ("$concept_type", (object?)document.ConceptType ?? DBNull.Value),
-            ("$lifecycle", document.Lifecycle),
-            ("$revision", revision),
-            ("$created_at", Format(createdAt)),
-            ("$updated_at", (object?)FormatOrNull(updatedAt) ?? DBNull.Value),
-            ("$hash", document.ContentHash),
-            ("$owner", document.Owner),
-            ("$state", indexingState));
+        string indexingState)
+    {
+        var context = transaction.Context;
+        context.KnowledgeDocuments.Add(new KnowledgeDocumentModel
+        {
+            Id = id.ToString("D"),
+            Reference = document.Reference,
+            Kind = document.Kind,
+            Markdown = document.Markdown,
+            Metadata = document.MetadataJson,
+            RawFrontmatter = document.RawFrontmatter,
+            ConceptType = document.ConceptType,
+            Lifecycle = document.Lifecycle,
+            Revision = revision,
+            CreatedAt = Format(createdAt),
+            UpdatedAt = FormatOrNull(updatedAt),
+            ContentHash = document.ContentHash,
+            Owner = document.Owner,
+            EmbeddingState = indexingState
+        });
+        context.SaveChanges();
+    }
 
     private static Error? ValidateMutation(KnowledgeDocument document, string actor)
     {
@@ -1517,69 +1508,63 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         int revision,
         string actor,
         DateTimeOffset changedAt,
-        string operation) =>
-        Execute("""
-            INSERT INTO knowledge_revisions (
-                document_id, revision, reference, markdown, metadata, raw_frontmatter, concept_type,
-                lifecycle, content_hash, actor, changed_at, operation
-            ) VALUES (
-                $id, $revision, $reference, $markdown, $metadata, $frontmatter, $concept_type,
-                $lifecycle, $hash, $actor, $changed_at, $operation
-            )
-            """,
-            ("$id", id.ToString("D")),
-            ("$revision", revision),
-            ("$reference", document.Reference),
-            ("$markdown", document.Markdown),
-            ("$metadata", document.MetadataJson),
-            ("$frontmatter", document.RawFrontmatter),
-            ("$concept_type", (object?)document.ConceptType ?? DBNull.Value),
-            ("$lifecycle", document.Lifecycle),
-            ("$hash", document.ContentHash),
-            ("$actor", actor),
-            ("$changed_at", Format(changedAt)),
-            ("$operation", operation));
+        string operation)
+    {
+        transaction.Context.KnowledgeRevisions.Add(new KnowledgeRevisionModel
+        {
+            DocumentId = id.ToString("D"),
+            Revision = revision,
+            Reference = document.Reference,
+            Markdown = document.Markdown,
+            Metadata = document.MetadataJson,
+            RawFrontmatter = document.RawFrontmatter,
+            ConceptType = document.ConceptType,
+            Lifecycle = document.Lifecycle,
+            ContentHash = document.ContentHash,
+            Actor = actor,
+            ChangedAt = Format(changedAt),
+            Operation = operation
+        });
+        transaction.Context.SaveChanges();
+    }
 
     private KnowledgeImportEdge InsertEdge(KnowledgeImportEdge edge, DateTimeOffset createdAt)
     {
         if (ReadAliasDocumentId(edge.ToReference) is { } aliasedDocumentId)
             edge = edge with { ToReference = ReadReference(aliasedDocumentId), IsResolved = true };
 
-        Execute("""
-            INSERT INTO knowledge_edges (
-                id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                evidence_location, context, anchor, original_target, resolved, created_at
-            ) VALUES (
-                $id, $from_ref, $to_ref, $relation, $origin, $evidence_ref, $revision,
-                $location, $context, $anchor, $target, $resolved, $created_at
-            )
-            """,
-            ("$id", GuidFactory.New().ToString("D")),
-            ("$from_ref", edge.FromReference),
-            ("$to_ref", edge.ToReference),
-            ("$relation", edge.Relation),
-            ("$origin", edge.Origin),
-            ("$evidence_ref", edge.FromReference),
-            ("$revision", ReadDocument(edge.FromReference)?.Revision ?? 1),
-            ("$location", (object?)edge.Location ?? DBNull.Value),
-            ("$context", edge.Context),
-            ("$anchor", (object?)edge.Anchor ?? DBNull.Value),
-            ("$target", (object?)edge.OriginalTarget ?? DBNull.Value),
-            ("$resolved", edge.IsResolved ? 1 : 0),
-            ("$created_at", Format(createdAt)));
+        transaction.Context.KnowledgeEdges.Add(new KnowledgeEdgeModel
+        {
+            Id = GuidFactory.New().ToString("D"),
+            FromReference = edge.FromReference,
+            ToReference = edge.ToReference,
+            Relation = edge.Relation,
+            Origin = edge.Origin,
+            EvidenceReference = edge.FromReference,
+            EvidenceRevision = ReadDocument(edge.FromReference)?.Revision ?? 1,
+            EvidenceLocation = edge.Location,
+            Context = edge.Context,
+            Anchor = edge.Anchor,
+            OriginalTarget = edge.OriginalTarget,
+            Resolved = edge.IsResolved,
+            CreatedAt = Format(createdAt)
+        });
+        transaction.Context.SaveChanges();
         return edge;
     }
 
-    private void AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now) =>
-        Execute("""
-            INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
-            VALUES ($operation, $reference, $revision, $kind, $changed_at)
-            """,
-            ("$operation", operation),
-            ("$reference", reference),
-            ("$revision", (object?)revision ?? DBNull.Value),
-            ("$kind", kind),
-            ("$changed_at", Format(now)));
+    private void AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now)
+    {
+        transaction.Context.KnowledgeChanges.Add(new KnowledgeChangeModel
+        {
+            Operation = operation,
+            Reference = reference,
+            Revision = revision,
+            ChangeKind = kind,
+            ChangedAt = Format(now)
+        });
+        transaction.Context.SaveChanges();
+    }
 
     private void QueueIndexingJob(
         Guid id,
@@ -1736,6 +1721,26 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             ("$tags", document.Tags),
             ("$content", document.Markdown),
             ("$metadata", document.RawFrontmatter));
+    }
+
+    private void RefreshConceptFts(Guid idValue, KnowledgeImportDocument document)
+    {
+        var context = transaction.Context;
+        var id = idValue.ToString("D");
+        context.KnowledgeFts
+            .Where(row => row.DocumentId == id)
+            .ExecuteDelete();
+        context.KnowledgeFts.Add(new KnowledgeFtsModel
+        {
+            DocumentId = id,
+            Reference = document.Reference,
+            Title = document.Title,
+            Description = document.Description,
+            Tags = document.Tags,
+            Content = document.Markdown,
+            Metadata = document.RawFrontmatter
+        });
+        context.SaveChanges();
     }
 
     private StoredDocument? ReadDocument(string reference)
@@ -1905,19 +1910,41 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private void ArchiveEdges(string reference, DateTimeOffset changedAt, bool includeIncoming = false)
     {
-        var incomingClause = includeIncoming ? " OR to_ref = $reference" : string.Empty;
-        Execute($"""
-            INSERT INTO knowledge_edge_history(
-                edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                evidence_location, context, anchor, original_target, resolved, created_at, archived_at
-            )
-            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                   evidence_location, context, anchor, original_target, resolved, created_at, $archived_at
-            FROM knowledge_edges
-            WHERE evidence_ref = $reference OR from_ref = $reference{incomingClause}
-            """,
-            ("$reference", reference),
-            ("$archived_at", Format(changedAt)));
+        var context = transaction.Context;
+        var lastRowId = long.MinValue;
+        while (true)
+        {
+            var batch = context.KnowledgeEdges.AsNoTracking()
+                .Where(edge => edge.EvidenceReference == reference || edge.FromReference == reference
+                    || (includeIncoming && edge.ToReference == reference))
+                .Where(edge => EF.Property<long>(edge, "RowId") > lastRowId)
+                .OrderBy(edge => EF.Property<long>(edge, "RowId"))
+                .Select(edge => new { RowId = EF.Property<long>(edge, "RowId"), Edge = edge })
+                .Take(EdgeHistoryArchiveBatchSize)
+                .ToArray();
+            if (batch.Length == 0)
+                return;
+
+            context.KnowledgeEdgeHistory.AddRange(batch.Select(item => new KnowledgeEdgeHistoryModel
+            {
+                EdgeId = item.Edge.Id,
+                FromReference = item.Edge.FromReference,
+                ToReference = item.Edge.ToReference,
+                Relation = item.Edge.Relation,
+                Origin = item.Edge.Origin,
+                EvidenceReference = item.Edge.EvidenceReference,
+                EvidenceRevision = item.Edge.EvidenceRevision,
+                EvidenceLocation = item.Edge.EvidenceLocation,
+                Context = item.Edge.Context,
+                Anchor = item.Edge.Anchor,
+                OriginalTarget = item.Edge.OriginalTarget,
+                Resolved = item.Edge.Resolved,
+                CreatedAt = item.Edge.CreatedAt,
+                ArchivedAt = Format(changedAt)
+            }));
+            context.SaveChanges();
+            lastRowId = batch[^1].RowId;
+        }
     }
 
     private StoredDocument? ReadRevision(Guid id, int revision)
@@ -1973,14 +2000,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
         command.ExecuteNonQuery();
-    }
-
-    private int ExecuteWithResult(string sql, params (string Name, object Value)[] parameters)
-    {
-        using var command = CreateCommand(sql);
-        foreach (var (name, value) in parameters)
-            command.Parameters.AddWithValue(name, value);
-        return command.ExecuteNonQuery();
     }
 
     private static void SetCorpusMeta(SqlitePersistenceContext context, string key, string value)

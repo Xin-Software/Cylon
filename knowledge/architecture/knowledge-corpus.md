@@ -112,7 +112,9 @@ Shared-source queries preserve server-side joins, distinct results, binary order
 Browse snapshots use the greatest generated change sequence, including indexing changes.
 Import-preview snapshots use the greatest non-indexing sequence, so indexing-only progress does not invalidate previews.
 Read APIs expose incomplete content explicitly.
-Concept create, update, and move commands use domain validation and expected revisions.
+Concept create, update, and move commands use domain validation, expected revisions, and typed writes through the shared EF context.
+These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
+Relationship-history archival uses bounded pages in SQLite storage order.
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
 Concept writes do not require work records or a running embedding model.
 Moves preserve prior references as aliases and update current edge references.

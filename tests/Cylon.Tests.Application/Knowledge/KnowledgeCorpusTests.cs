@@ -510,6 +510,10 @@ public sealed class KnowledgeCorpusTests
         Assert.True(search.IsSuccess);
         Assert.Contains(search.Value!.Results, result =>
             result.Reference == "concept:custom/moved-lifecycle" && result.Revision == 3);
+        var staleKeyword = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new SearchKnowledgeQuery("Original", KnowledgeSearchMode.Keyword));
+        Assert.True(staleKeyword.IsSuccess);
+        Assert.Empty(staleKeyword.Value!.Results);
 
         var oldRevision = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
             new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle", Revision: 1));
@@ -1323,6 +1327,152 @@ public sealed class KnowledgeCorpusTests
         {
             Directory.Delete(corpusPath, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task ConceptNoOps_DoNotAdvanceRevisionOrRefreshSearchAndIndexState()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/no-op",
+                "# No-op",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value!.Id,
+                1,
+                "# No-op",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.Equal(1, updated.Value!.Revision);
+
+        var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value.Id,
+                1,
+                "concept:custom/no-op",
+                CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow.AddMinutes(2))));
+        Assert.True(moved.IsSuccess, moved.Error?.ToString());
+        Assert.Equal(1, moved.Value!.Revision);
+
+        using var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM knowledge_revisions WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_changes WHERE reference = 'concept:custom/no-op'),
+                (SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_documents_fts WHERE document_id = $id)
+            """;
+        command.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(1, reader.GetInt32(0));
+        Assert.Equal(1, reader.GetInt32(1));
+        Assert.Equal(1, reader.GetInt32(2));
+        Assert.Equal(1, reader.GetInt32(3));
+    }
+
+    [Fact]
+    public async Task ConceptMoveAuditFailure_RollsBackDocumentGraphAliasFtsAndIndexingEffects()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var now = DateTimeOffset.UtcNow;
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/audit-rollback",
+                "# Originalterm",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "test", now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at)
+                VALUES ($id, 'concept:custom/audit-rollback', 'concept:custom/missing',
+                    'link', 'markdown', 'concept:custom/audit-rollback', 1,
+                    NULL, 'test', NULL, NULL, 0, $created_at);
+                CREATE TRIGGER reject_concept_audit BEFORE INSERT ON audit_entries
+                WHEN NEW.aggregate_type = 'KnowledgeDocument'
+                BEGIN SELECT RAISE(ABORT, 'Injected concept audit failure'); END;
+                """;
+            seed.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
+            seed.Parameters.AddWithValue("$created_at", now.ToString("O"));
+            seed.ExecuteNonQuery();
+        }
+
+        await Assert.ThrowsAsync<SqliteException>(() =>
+            commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    created.Value!.Id,
+                    1,
+                    "concept:custom/audit-rollback-moved",
+                    CallerContext(AttributionKind.Agent, "test", now.AddMinutes(1)))));
+
+        var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/audit-rollback"));
+        Assert.True(current.IsSuccess, current.Error?.ToString());
+        Assert.Equal(1, current.Value!.Revision);
+        Assert.Equal("concept:custom/audit-rollback", current.Value.Reference);
+        Assert.Equal("# Originalterm", current.Value.Markdown);
+
+        using var verify = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+        verify.Open();
+        using var command = verify.CreateCommand();
+        command.CommandText = """
+            SELECT
+                (SELECT COUNT(*) FROM knowledge_revisions WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_edges WHERE evidence_ref = 'concept:custom/audit-rollback'),
+                (SELECT COUNT(*) FROM knowledge_edge_history WHERE evidence_ref = 'concept:custom/audit-rollback'),
+                (SELECT COUNT(*) FROM knowledge_aliases WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_changes WHERE reference IN
+                    ('concept:custom/audit-rollback', 'concept:custom/audit-rollback-moved')),
+                (SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_documents_fts WHERE document_id = $id),
+                (SELECT COUNT(*) FROM knowledge_documents_fts
+                    WHERE document_id = $id AND reference = 'concept:custom/audit-rollback'),
+                (SELECT COUNT(*) FROM knowledge_documents_fts
+                    WHERE document_id = $id AND reference = 'concept:custom/audit-rollback-moved'),
+                (SELECT COUNT(*) FROM audit_entries WHERE aggregate_type = 'KnowledgeDocument'
+                    AND aggregate_id = $id)
+            """;
+        command.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(1, reader.GetInt32(0));
+        Assert.Equal(1, reader.GetInt32(1));
+        Assert.Equal(0, reader.GetInt32(2));
+        Assert.Equal(0, reader.GetInt32(3));
+        Assert.Equal(1, reader.GetInt32(4));
+        Assert.Equal(1, reader.GetInt32(5));
+        Assert.Equal(1, reader.GetInt32(6));
+        Assert.Equal(1, reader.GetInt32(7));
+        Assert.Equal(0, reader.GetInt32(8));
+        Assert.Equal(1, reader.GetInt32(9));
     }
 
     [Fact]
@@ -2503,6 +2653,95 @@ public sealed class KnowledgeCorpusTests
         {
             Directory.Delete(bundlePath, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Update_ArchivesEdgesInBoundedBatchesAndPreservesStorageOrder()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var now = DateTimeOffset.UtcNow;
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:custom/batched-edges",
+                "# Original",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "test", now)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        var edgeIds = Enumerable.Range(0, 70).Select(_ => Guid.NewGuid().ToString("D")).ToArray();
+        string[] baselineOrder;
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at)
+                VALUES ($id, $reference, 'concept:custom/missing', 'link', 'markdown', $reference, 1,
+                    NULL, 'test', NULL, NULL, 0, $created_at)
+                """;
+            var idParameter = seed.Parameters.Add("$id", SqliteType.Text);
+            seed.Parameters.AddWithValue("$reference", "concept:custom/batched-edges");
+            var createdAtParameter = seed.Parameters.Add("$created_at", SqliteType.Text);
+            foreach (var edgeId in edgeIds)
+            {
+                idParameter.Value = edgeId;
+                createdAtParameter.Value = now.ToString("O");
+                seed.ExecuteNonQuery();
+            }
+
+            using var baseline = connection.CreateCommand();
+            baseline.CommandText = """
+                SELECT id FROM knowledge_edges
+                WHERE evidence_ref = $reference OR from_ref = $reference
+                """;
+            baseline.Parameters.AddWithValue("$reference", "concept:custom/batched-edges");
+            using var reader = baseline.ExecuteReader();
+            var rows = new List<string>();
+            while (reader.Read())
+                rows.Add(reader.GetString(0));
+            baselineOrder = rows.ToArray();
+        }
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                created.Value!.Id,
+                1,
+                "# Updated",
+                new Dictionary<string, JsonElement>(),
+                "guidance",
+                KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "test", now.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+        using var verify = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+        verify.Open();
+        using var history = verify.CreateCommand();
+        history.CommandText = """
+            SELECT edge_id FROM knowledge_edge_history
+            WHERE evidence_ref = 'concept:custom/batched-edges'
+            ORDER BY history_id
+            """;
+        var archivedIds = new List<string>();
+        using (var historyReader = history.ExecuteReader())
+        {
+            while (historyReader.Read())
+                archivedIds.Add(historyReader.GetString(0));
+        }
+        Assert.Equal(70, archivedIds.Count);
+        Assert.Equal(baselineOrder, archivedIds);
+        using var remainingEdges = verify.CreateCommand();
+        remainingEdges.CommandText = """
+            SELECT COUNT(*) FROM knowledge_edges
+            WHERE evidence_ref = 'concept:custom/batched-edges'
+            """;
+        Assert.Equal(0L, remainingEdges.ExecuteScalar());
     }
 
     [Fact]

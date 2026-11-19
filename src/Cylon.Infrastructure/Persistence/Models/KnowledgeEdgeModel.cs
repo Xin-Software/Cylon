@@ -43,6 +43,7 @@ internal sealed class KnowledgeEdgeModelConfiguration : IEntityTypeConfiguration
         builder.Property(edge => edge.OriginalTarget).HasColumnName("original_target").HasColumnType("TEXT");
         builder.Property(edge => edge.Resolved).HasColumnName("resolved").HasColumnType("INTEGER");
         builder.Property(edge => edge.CreatedAt).HasColumnName("created_at").HasColumnType("TEXT");
+        builder.Property<long>("RowId").HasColumnName("rowid").ValueGeneratedOnAdd();
         builder.HasIndex(edge => new { edge.FromReference, edge.Relation }).HasDatabaseName("knowledge_edges_from");
         builder.HasIndex(edge => new { edge.ToReference, edge.Relation }).HasDatabaseName("knowledge_edges_to");
     }
