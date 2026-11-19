@@ -177,7 +177,7 @@ Native section buttons expose `aria-expanded` and `aria-controls`, with labels a
 Done and Cancelled start collapsed; nonterminal sections start expanded.
 The page owns collapse choices per plan and status, so filters and data refresh cannot reset recreated sections.
 Choices remain when a section disappears and returns during the current page session.
-Navigation away or browser reload resets these choices.
+Browser session storage keeps these choices across reloads in the same tab.
 Cards use native buttons with wrapping titles, plan-title subtitles, secondary kind labels, and theme-based hover, selection, and focus states.
 Cards omit full identifiers; details retain them.
 Selecting an item opens its complete details in a non-modal complementary panel.
