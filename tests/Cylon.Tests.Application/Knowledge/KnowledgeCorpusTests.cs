@@ -670,6 +670,147 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task RelationshipQueries_PreserveDirectionEvidenceTiesAndSnapshotPaging()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
+        using var scope = provider.CreateScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target"));
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                INSERT INTO knowledge_changes(
+                    sequence, operation, reference, revision, change_kind, changed_at
+                ) VALUES (100, 'seed', 'concept:target', 1, 'content', '2026-01-01');
+                INSERT INTO knowledge_edges VALUES
+                    ('00000000-0000-0000-0000-000000000001', 'concept:a', 'concept:target',
+                     'derived_from', 'markdown', 'concept:a', 2, 'a.md:7', 'A', NULL, NULL, 1, '2026-01-01'),
+                    ('00000000-0000-0000-0000-000000000002', 'concept:b', 'concept:target',
+                     'derived_from', 'markdown', 'concept:b', 3, 'b.md:11', 'B', NULL, NULL, 1, '2026-01-01'),
+                    ('00000000-0000-0000-0000-000000000003', 'concept:target', 'concept:z',
+                     'derived_from', 'markdown', 'concept:target', 1, 'z-first.md:1', 'first', NULL, NULL, 1, '2026-01-01'),
+                    ('00000000-0000-0000-0000-000000000004', 'concept:target', 'concept:z',
+                     'derived_from', 'markdown', 'concept:target', 1, 'z-second.md:1', 'second', NULL, NULL, 1, '2026-01-01')
+                ;
+                INSERT INTO knowledge_edge_history(
+                    history_id, edge_id, from_ref, to_ref, relation, origin, evidence_ref,
+                    evidence_revision, evidence_location, context, anchor, original_target,
+                    resolved, created_at, archived_at
+                ) VALUES
+                    (7, '00000000-0000-0000-0000-000000000001', 'concept:a', 'concept:target',
+                     'derived_from', 'markdown', 'concept:a', 2, 'a.md:7', 'A', NULL, NULL, 1,
+                     '2026-01-01', '2026-01-02T00:00:00.0000000+00:00'),
+                    (8, '00000000-0000-0000-0000-000000000002', 'concept:b', 'concept:target',
+                     'derived_from', 'markdown', 'concept:b', 3, 'b.md:11', 'B', NULL, NULL, 1,
+                     '2026-01-01', '2026-01-03T00:00:00.0000000+00:00')
+                """;
+            seed.ExecuteNonQuery();
+        }
+
+        var first = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        var firstEdge = Assert.Single(first.Value!.Items);
+        Assert.Equal("concept:a", firstEdge.FromReference);
+        Assert.Equal("a.md:7", firstEdge.EvidenceLocation);
+        Assert.Equal(2, firstEdge.EvidenceRevision);
+        Assert.Equal(100L, first.Value.Snapshot);
+
+        var second = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1,
+                ContinuationToken: first.Value.ContinuationToken));
+        Assert.Equal("concept:b", Assert.Single(second.Value!.Items).FromReference);
+        Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
+
+        var incoming = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Incoming));
+        Assert.Equal(["concept:a", "concept:b"], incoming.Value!.Items.Select(edge => edge.FromReference));
+        var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target", Relation: "derived_from", PageSize: 1));
+        Assert.Equal("z-first.md:1", Assert.Single(outgoing.Value!.Items).EvidenceLocation);
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:target", "concept:z", MaxDepth: 1));
+        Assert.Equal("z-first.md:1", Assert.Single(path.Value!.Edges).EvidenceLocation);
+        var historyFirst = await queries.GetAsync<
+            GetKnowledgeRelationshipHistoryQuery,
+            KnowledgeRelationshipHistoryPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1));
+        var archived = Assert.Single(historyFirst.Value!.Items);
+        Assert.Equal("b.md:11", archived.Relationship.EvidenceLocation);
+        Assert.Equal(DateTimeOffset.Parse("2026-01-03T00:00:00.0000000+00:00"), archived.ArchivedAt);
+        var historySecond = await queries.GetAsync<
+            GetKnowledgeRelationshipHistoryQuery,
+            KnowledgeRelationshipHistoryPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1,
+                ContinuationToken: historyFirst.Value.ContinuationToken));
+        Assert.Equal("a.md:7", Assert.Single(historySecond.Value!.Items).Relationship.EvidenceLocation);
+        Assert.Equal(historyFirst.Value.Snapshot, historySecond.Value.Snapshot);
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var advance = connection.CreateCommand();
+            advance.CommandText = """
+                INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
+                VALUES ('indexing', 'concept:target', 1, 'indexing', '2026-01-02')
+                """;
+            advance.ExecuteNonQuery();
+            advance.CommandText = "SELECT MAX(sequence) FROM knowledge_changes";
+            Assert.Equal(101L, advance.ExecuteScalar());
+        }
+
+        var stale = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1,
+                ContinuationToken: first.Value.ContinuationToken));
+        Assert.True(stale.IsFailure);
+        var staleHistory = await queries.GetAsync<
+            GetKnowledgeRelationshipHistoryQuery,
+            KnowledgeRelationshipHistoryPage>(
+            new("concept:target", KnowledgeRelationshipDirection.Both, PageSize: 1,
+                ContinuationToken: historyFirst.Value.ContinuationToken));
+        Assert.True(staleHistory.IsFailure);
+    }
+
+    [Fact]
+    public async Task RelationshipSnapshot_SeesRawChangeSequenceWithinTheActiveTransaction()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        var result = await unitOfWork.ExecuteAsync(async cancellationToken =>
+        {
+            var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(
+                    "concept:custom/transaction-snapshot",
+                    "# Transaction snapshot",
+                    new Dictionary<string, JsonElement>(),
+                    "Guideline",
+                    KnowledgeLifecycle.Stable,
+                    CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow)),
+                cancellationToken);
+            Assert.True(created.IsSuccess, created.Error?.ToString());
+
+            var page = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
+                new("concept:custom/transaction-snapshot"),
+                cancellationToken);
+            Assert.True(page.IsSuccess, page.Error?.ToString());
+            return page.Value!.Snapshot.ToResult();
+        });
+
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        Assert.Equal(1L, result.Value);
+    }
+
+    [Fact]
     public async Task ConceptWrite_RollsBackDocumentHistoryAuditAndIndexingTogether()
     {
         using var database = new SqliteTestDatabase();
@@ -1233,6 +1374,74 @@ public sealed class KnowledgeCorpusTests
             path.Value!.References);
         Assert.Single(path.Value.Edges);
         Assert.True(path.Value.IsComplete);
+    }
+
+    [Fact]
+    public async Task RelationshipTraversal_ReportsIncompleteWhenItReachesGraphLimits()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
+        using var scope = provider.CreateScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:root", "concept:target", MaxDepth: 1));
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                WITH RECURSIVE edges(number) AS (
+                    SELECT 0 UNION ALL SELECT number + 1 FROM edges WHERE number < 500
+                )
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at
+                )
+                SELECT printf('%08d-0000-0000-0000-000000000000', number),
+                       'concept:root',
+                       CASE WHEN number = 500 THEN 'concept:target'
+                            ELSE printf('concept:overflow/%03d', number) END,
+                       'related_to', 'markdown', 'concept:root', 1, NULL, '', NULL, NULL, 1, '2026-01-01'
+                FROM edges
+                """;
+            seed.ExecuteNonQuery();
+        }
+
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:root", "concept:target", MaxDepth: 1));
+
+        Assert.True(path.IsSuccess, path.Error?.ToString());
+        Assert.False(path.Value!.IsComplete);
+        Assert.Equal(["concept:root"], path.Value.References);
+        Assert.Empty(path.Value.Edges);
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                WITH RECURSIVE edges(number) AS (
+                    SELECT 0 UNION ALL SELECT number + 1 FROM edges WHERE number < 500
+                )
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at
+                )
+                SELECT printf('%08d-0000-0000-0001-000000000000', number),
+                       printf('concept:impact/%03d', number), 'source:src/Example.cs',
+                       'derived_from', 'markdown', printf('concept:impact/%03d', number),
+                       1, NULL, '', NULL, NULL, 1, '2026-01-01'
+                FROM edges
+                """;
+            seed.ExecuteNonQuery();
+        }
+
+        var impact = await queries.GetAsync<GetKnowledgeSourceImpactQuery, KnowledgeSourceImpactResponse>(
+            new("source:src/Example.cs"));
+        Assert.True(impact.IsSuccess, impact.Error?.ToString());
+        Assert.Equal(500, impact.Value!.DirectEvidence.Length);
+        Assert.False(impact.Value.IsComplete);
     }
 
     [Fact]

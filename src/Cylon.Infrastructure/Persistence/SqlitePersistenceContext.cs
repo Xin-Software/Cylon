@@ -20,6 +20,9 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<KnowledgeRevisionModel> KnowledgeRevisions => Set<KnowledgeRevisionModel>();
     public DbSet<KnowledgeAliasModel> KnowledgeAliases => Set<KnowledgeAliasModel>();
     public DbSet<KnowledgeSourceDocumentModel> KnowledgeSourceDocuments => Set<KnowledgeSourceDocumentModel>();
+    public DbSet<KnowledgeEdgeModel> KnowledgeEdges => Set<KnowledgeEdgeModel>();
+    public DbSet<KnowledgeEdgeHistoryModel> KnowledgeEdgeHistory => Set<KnowledgeEdgeHistoryModel>();
+    public DbSet<KnowledgeChangeModel> KnowledgeChanges => Set<KnowledgeChangeModel>();
 
     public override int SaveChanges()
     {

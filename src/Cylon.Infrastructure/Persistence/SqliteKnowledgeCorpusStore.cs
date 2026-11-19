@@ -746,55 +746,32 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     .ToFailureResult<KnowledgeRelationshipPage>());
         }
 
-        using var command = CreateCommand("""
-            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                   evidence_location, context, anchor, original_target, resolved
-            FROM knowledge_edges
-            WHERE (
-                ($direction = 'Outgoing' AND from_ref = $reference)
-                OR ($direction = 'Incoming' AND to_ref = $reference)
-                OR ($direction = 'Both' AND (from_ref = $reference OR to_ref = $reference))
-            )
-            AND ($relation IS NULL OR relation = $relation)
-            ORDER BY from_ref COLLATE BINARY, to_ref COLLATE BINARY, id COLLATE BINARY
-            LIMIT $limit OFFSET $offset
-            """);
-        command.Parameters.AddWithValue("$reference", query.Reference);
-        command.Parameters.AddWithValue("$direction", query.Direction.ToString());
-        command.Parameters.AddWithValue("$relation", (object?)query.Relation ?? DBNull.Value);
-        command.Parameters.AddWithValue("$limit", query.PageSize + 1);
-        command.Parameters.AddWithValue("$offset", offset);
-        var items = new List<KnowledgeRelationshipReadModel>();
-        var hasMore = false;
-        using (var reader = command.ExecuteReader())
+        IQueryable<KnowledgeEdgeModel> edges = transaction.Context.KnowledgeEdges.AsNoTracking();
+        edges = query.Direction switch
         {
-            while (reader.Read())
-            {
-                if (items.Count == query.PageSize)
-                {
-                    hasMore = true;
-                    break;
-                }
-                items.Add(new KnowledgeRelationshipReadModel(
-                    Guid.Parse(reader.GetString(0)),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5),
-                    reader.GetInt32(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    reader.IsDBNull(10) ? null : reader.GetString(10),
-                    reader.GetInt32(11) == 1));
-            }
-        }
+            KnowledgeRelationshipDirection.Outgoing => edges.Where(edge => edge.FromReference == query.Reference),
+            KnowledgeRelationshipDirection.Incoming => edges.Where(edge => edge.ToReference == query.Reference),
+            KnowledgeRelationshipDirection.Both => edges.Where(edge =>
+                edge.FromReference == query.Reference || edge.ToReference == query.Reference),
+            _ => edges
+        };
+        if (query.Relation is not null)
+            edges = edges.Where(edge => edge.Relation == query.Relation);
+
+        var rows = edges
+            .OrderBy(edge => EF.Functions.Collate(edge.FromReference, "BINARY"))
+            .ThenBy(edge => EF.Functions.Collate(edge.ToReference, "BINARY"))
+            .ThenBy(edge => EF.Functions.Collate(edge.Id, "BINARY"))
+            .Skip(offset)
+            .Take(query.PageSize + 1)
+            .ToArray();
+        var hasMore = rows.Length > query.PageSize;
+        var items = rows.Take(query.PageSize).Select(ToRelationshipReadModel).ToArray();
         return Task.FromResult(new KnowledgeRelationshipPage(
-            items.ToArray(),
+            items,
             snapshot,
             !hasMore,
-            hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null).ToResult());
+            hasMore ? EncodeContinuation(snapshot, offset + items.Length) : null).ToResult());
     }
 
     public Task<Result<KnowledgeRelationshipHistoryPage>> GetRelationshipHistoryAsync(
@@ -826,62 +803,36 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     .ToFailureResult<KnowledgeRelationshipHistoryPage>());
         }
 
-        using var command = CreateCommand("""
-            SELECT edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                   evidence_location, context, anchor, original_target, resolved, archived_at
-            FROM knowledge_edge_history
-            WHERE (
-                ($direction = 'Outgoing' AND from_ref = $reference)
-                OR ($direction = 'Incoming' AND to_ref = $reference)
-                OR ($direction = 'Both' AND (from_ref = $reference OR to_ref = $reference))
-            )
-            AND ($relation IS NULL OR relation = $relation)
-            ORDER BY history_id DESC
-            LIMIT $limit OFFSET $offset
-            """);
-        command.Parameters.AddWithValue("$reference", query.Reference);
-        command.Parameters.AddWithValue("$direction", query.Direction.ToString());
-        command.Parameters.AddWithValue("$relation", (object?)query.Relation ?? DBNull.Value);
-        command.Parameters.AddWithValue("$limit", query.PageSize + 1);
-        command.Parameters.AddWithValue("$offset", offset);
-
-        var items = new List<KnowledgeRelationshipHistoryReadModel>();
-        var hasMore = false;
-        using (var reader = command.ExecuteReader())
+        IQueryable<KnowledgeEdgeHistoryModel> edges = transaction.Context.KnowledgeEdgeHistory.AsNoTracking();
+        edges = query.Direction switch
         {
-            while (reader.Read())
-            {
-                if (items.Count == query.PageSize)
-                {
-                    hasMore = true;
-                    break;
-                }
-                items.Add(new KnowledgeRelationshipHistoryReadModel(
-                    new KnowledgeRelationshipReadModel(
-                        Guid.Parse(reader.GetString(0)),
-                        reader.GetString(1),
-                        reader.GetString(2),
-                        reader.GetString(3),
-                        reader.GetString(4),
-                        reader.GetString(5),
-                        reader.GetInt32(6),
-                        reader.IsDBNull(7) ? null : reader.GetString(7),
-                        reader.GetString(8),
-                        reader.IsDBNull(9) ? null : reader.GetString(9),
-                        reader.IsDBNull(10) ? null : reader.GetString(10),
-                        reader.GetInt32(11) == 1),
-                    DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture)));
-            }
-        }
+            KnowledgeRelationshipDirection.Outgoing => edges.Where(edge => edge.FromReference == query.Reference),
+            KnowledgeRelationshipDirection.Incoming => edges.Where(edge => edge.ToReference == query.Reference),
+            KnowledgeRelationshipDirection.Both => edges.Where(edge =>
+                edge.FromReference == query.Reference || edge.ToReference == query.Reference),
+            _ => edges
+        };
+        if (query.Relation is not null)
+            edges = edges.Where(edge => edge.Relation == query.Relation);
+        var rows = edges.OrderByDescending(edge => edge.HistoryId)
+            .Skip(offset)
+            .Take(query.PageSize + 1)
+            .ToArray();
+        var hasMore = rows.Length > query.PageSize;
+        var items = rows.Take(query.PageSize)
+            .Select(edge => new KnowledgeRelationshipHistoryReadModel(
+                ToRelationshipReadModel(edge),
+                DateTimeOffset.Parse(edge.ArchivedAt, CultureInfo.InvariantCulture)))
+            .ToArray();
         if (Snapshot() != snapshot)
             return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during relationship history enumeration.")
                 .ToFailureResult<KnowledgeRelationshipHistoryPage>());
 
         return Task.FromResult(new KnowledgeRelationshipHistoryPage(
-            items.ToArray(),
+            items,
             snapshot,
             !hasMore,
-            hasMore ? EncodeFingerprintContinuation(snapshot, offset + items.Count, fingerprint) : null).ToResult());
+            hasMore ? EncodeFingerprintContinuation(snapshot, offset + items.Length, fingerprint) : null).ToResult());
     }
 
     public Task<Result<KnowledgeSourceImpactResponse>> GetSourceImpactAsync(
@@ -1026,35 +977,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("Knowledge path query values are invalid.")
                 .ToFailureResult<KnowledgePathResponse>());
 
-        var edges = new List<KnowledgeRelationshipReadModel>();
-        using (var command = CreateCommand("""
-            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                   evidence_location, context, anchor, original_target, resolved
-            FROM knowledge_edges
-            WHERE $relation IS NULL OR relation = $relation
-            ORDER BY from_ref COLLATE BINARY, to_ref COLLATE BINARY, id COLLATE BINARY
-            """))
-        {
-            command.Parameters.AddWithValue("$relation", (object?)query.Relation ?? DBNull.Value);
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                edges.Add(new KnowledgeRelationshipReadModel(
-                    Guid.Parse(reader.GetString(0)),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5),
-                    reader.GetInt32(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    reader.IsDBNull(10) ? null : reader.GetString(10),
-                    reader.GetInt32(11) == 1));
-            }
-        }
-
+        const int maxGraphEdges = 500;
+        var snapshot = Snapshot();
         var visited = new HashSet<string>(StringComparer.Ordinal) { query.FromReference };
         var parents = new Dictionary<string, (string Previous, KnowledgeRelationshipReadModel Edge)>(
             StringComparer.Ordinal);
@@ -1063,12 +987,29 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         queue.Enqueue(query.FromReference);
         var found = string.Equals(query.FromReference, query.ToReference, StringComparison.Ordinal);
         var reachedDepthLimit = false;
+        var reachedGraphLimit = false;
+        var readEdges = 0;
         while (queue.Count > 0 && !found)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var current = queue.Dequeue();
+            var remaining = maxGraphEdges - readEdges;
+            if (remaining == 0)
+            {
+                if (ReadPathEdges(current, query, 1).Length > 0)
+                    reachedGraphLimit = true;
+                continue;
+            }
+
+            var adjacentEdges = ReadPathEdges(current, query, remaining + 1);
+            if (adjacentEdges.Length > remaining)
+            {
+                Array.Resize(ref adjacentEdges, remaining);
+                reachedGraphLimit = true;
+            }
+            readEdges += adjacentEdges.Length;
             var depth = depths[current];
-            var neighbors = edges.Select(edge => (Edge: edge, Reference: Neighbor(edge, current, query.Direction)))
+            var neighbors = adjacentEdges.Select(edge => (Edge: edge, Reference: Neighbor(edge, current, query.Direction)))
                 .Where(item => item.Reference is not null)
                 .OrderBy(item => item.Reference, StringComparer.Ordinal)
                 .ThenBy(item => item.Edge.Id)
@@ -1096,6 +1037,10 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             }
         }
 
+        if (Snapshot() != snapshot)
+            return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during path enumeration.")
+                .ToFailureResult<KnowledgePathResponse>());
+
         var pathReferences = new List<string>();
         var pathEdges = new List<KnowledgeRelationshipReadModel>();
         if (found)
@@ -1121,8 +1066,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             pathReferences.ToArray(),
             pathEdges.ToArray(),
             query.MaxDepth,
-            Snapshot(),
-            found || !reachedDepthLimit).ToResult());
+            snapshot,
+            !reachedGraphLimit && (found || !reachedDepthLimit)).ToResult());
     }
 
     public Task<Result<KnowledgeSharedSourcePage>> GetSharedSourcesAsync(
@@ -1146,46 +1091,43 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     .ToFailureResult<KnowledgeSharedSourcePage>());
         }
 
-        using var command = CreateCommand("""
-            SELECT DISTINCT source.to_ref, related.from_ref, related.evidence_ref,
-                   related.evidence_revision, related.context
-            FROM knowledge_edges source
-            JOIN knowledge_edges related ON related.to_ref = source.to_ref
-            WHERE source.from_ref = $reference
-              AND source.relation = 'derived_from'
-              AND related.relation = 'derived_from'
-              AND related.from_ref <> source.from_ref
-            ORDER BY source.to_ref COLLATE BINARY, related.from_ref COLLATE BINARY,
-                     related.evidence_ref COLLATE BINARY
-            LIMIT $limit OFFSET $offset
-            """);
-        command.Parameters.AddWithValue("$reference", query.Reference);
-        command.Parameters.AddWithValue("$limit", query.PageSize + 1);
-        command.Parameters.AddWithValue("$offset", offset);
-        var items = new List<KnowledgeSharedSourceReadModel>();
-        var hasMore = false;
-        using (var reader = command.ExecuteReader())
-        {
-            while (reader.Read())
-            {
-                if (items.Count == query.PageSize)
+        var sources = transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.FromReference == query.Reference && edge.Relation == "derived_from");
+        var related = transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.Relation == "derived_from" && edge.FromReference != query.Reference);
+        var rows = sources.Join(
+                related,
+                source => source.ToReference,
+                edge => edge.ToReference,
+                (source, edge) => new
                 {
-                    hasMore = true;
-                    break;
-                }
-                items.Add(new KnowledgeSharedSourceReadModel(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetInt32(3),
-                    reader.GetString(4)));
-            }
-        }
+                    SourceReference = source.ToReference,
+                    RelatedReference = edge.FromReference,
+                    edge.EvidenceReference,
+                    edge.EvidenceRevision,
+                    edge.Context
+                })
+            .Distinct()
+            .OrderBy(item => EF.Functions.Collate(item.SourceReference, "BINARY"))
+            .ThenBy(item => EF.Functions.Collate(item.RelatedReference, "BINARY"))
+            .ThenBy(item => EF.Functions.Collate(item.EvidenceReference, "BINARY"))
+            .Skip(offset)
+            .Take(query.PageSize + 1)
+            .ToArray();
+        var hasMore = rows.Length > query.PageSize;
+        var items = rows.Take(query.PageSize)
+            .Select(item => new KnowledgeSharedSourceReadModel(
+                item.SourceReference,
+                item.RelatedReference,
+                item.EvidenceReference,
+                item.EvidenceRevision,
+                item.Context))
+            .ToArray();
         return Task.FromResult(new KnowledgeSharedSourcePage(
-            items.ToArray(),
+            items,
             snapshot,
             !hasMore,
-            hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null).ToResult());
+            hasMore ? EncodeContinuation(snapshot, offset + items.Length) : null).ToResult());
     }
 
     public Task<Result<KnowledgeIndexingJob?>> ClaimNextAsync(CancellationToken cancellationToken = default)
@@ -1864,38 +1806,84 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         string? relation,
         int limit)
     {
-        using var command = CreateCommand("""
-            SELECT id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                   evidence_location, context, anchor, original_target, resolved
-            FROM knowledge_edges
-            WHERE to_ref = $reference
-              AND ($relation IS NULL OR relation = $relation)
-            ORDER BY from_ref COLLATE BINARY, id COLLATE BINARY
-            LIMIT $limit
-            """);
-        command.Parameters.AddWithValue("$reference", targetReference);
-        command.Parameters.AddWithValue("$relation", (object?)relation ?? DBNull.Value);
-        command.Parameters.AddWithValue("$limit", limit);
-        using var reader = command.ExecuteReader();
-        var edges = new List<KnowledgeRelationshipReadModel>();
-        while (reader.Read())
-        {
-            edges.Add(new KnowledgeRelationshipReadModel(
-                Guid.Parse(reader.GetString(0)),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetString(5),
-                reader.GetInt32(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.GetString(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.GetInt32(11) == 1));
-        }
-        return edges;
+        IQueryable<KnowledgeEdgeModel> edges = transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.ToReference == targetReference);
+        if (relation is not null)
+            edges = edges.Where(edge => edge.Relation == relation);
+        return edges
+            .OrderBy(edge => EF.Functions.Collate(edge.FromReference, "BINARY"))
+            .ThenBy(edge => EF.Functions.Collate(edge.Id, "BINARY"))
+            .Take(limit)
+            .ToArray()
+            .Select(ToRelationshipReadModel)
+            .ToList();
     }
+
+    private KnowledgeRelationshipReadModel[] ReadPathEdges(
+        string reference,
+        GetKnowledgePathQuery query,
+        int limit)
+    {
+        IQueryable<KnowledgeEdgeModel> edges = transaction.Context.KnowledgeEdges.AsNoTracking();
+        edges = query.Direction switch
+        {
+            KnowledgeRelationshipDirection.Outgoing => edges.Where(edge => edge.FromReference == reference),
+            KnowledgeRelationshipDirection.Incoming => edges.Where(edge => edge.ToReference == reference),
+            KnowledgeRelationshipDirection.Both => edges.Where(edge =>
+                edge.FromReference == reference || edge.ToReference == reference),
+            _ => edges
+        };
+        if (query.Relation is not null)
+            edges = edges.Where(edge => edge.Relation == query.Relation);
+
+        var ordered = query.Direction switch
+        {
+            KnowledgeRelationshipDirection.Outgoing => edges
+                .OrderBy(edge => EF.Functions.Collate(edge.ToReference, "BINARY")),
+            KnowledgeRelationshipDirection.Incoming => edges
+                .OrderBy(edge => EF.Functions.Collate(edge.FromReference, "BINARY")),
+            KnowledgeRelationshipDirection.Both => edges.OrderBy(edge => EF.Functions.Collate(
+                edge.FromReference == reference ? edge.ToReference : edge.FromReference,
+                "BINARY")),
+            _ => edges.OrderBy(edge => EF.Functions.Collate(edge.ToReference, "BINARY"))
+        };
+        return ordered
+            .ThenBy(edge => EF.Functions.Collate(edge.Id, "BINARY"))
+            .Take(limit)
+            .ToArray()
+            .Select(ToRelationshipReadModel)
+            .ToArray();
+    }
+
+    private static KnowledgeRelationshipReadModel ToRelationshipReadModel(KnowledgeEdgeModel edge) =>
+        new(
+            Guid.Parse(edge.Id),
+            edge.FromReference,
+            edge.ToReference,
+            edge.Relation,
+            edge.Origin,
+            edge.EvidenceReference,
+            edge.EvidenceRevision,
+            edge.EvidenceLocation,
+            edge.Context,
+            edge.Anchor,
+            edge.OriginalTarget,
+            edge.Resolved);
+
+    private static KnowledgeRelationshipReadModel ToRelationshipReadModel(KnowledgeEdgeHistoryModel edge) =>
+        new(
+            Guid.Parse(edge.EdgeId),
+            edge.FromReference,
+            edge.ToReference,
+            edge.Relation,
+            edge.Origin,
+            edge.EvidenceReference,
+            edge.EvidenceRevision,
+            edge.EvidenceLocation,
+            edge.Context,
+            edge.Anchor,
+            edge.OriginalTarget,
+            edge.Resolved);
 
     private string[] ReadKnownReferences()
     {
@@ -1966,11 +1954,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             .Select(document => document.Reference).First();
     }
 
-    private long Snapshot()
-    {
-        using var command = CreateCommand("SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes");
-        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
-    }
+    private long Snapshot() => KnowledgeChangeSnapshots.ReadBrowse(transaction.Context);
 
     private void Execute(string sql, params (string Name, object Value)[] parameters)
     {

@@ -302,9 +302,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
     private string ImportSnapshot()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        const string changeSnapshotFingerprint =
+            "SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes WHERE change_kind != 'indexing'";
         foreach (var sql in new[]
         {
-            "SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes WHERE change_kind != 'indexing'",
+            changeSnapshotFingerprint,
             """
             SELECT id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, content_hash
             FROM knowledge_documents ORDER BY reference COLLATE BINARY
@@ -317,9 +319,16 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             """
         })
         {
+            hash.AppendData(Encoding.UTF8.GetBytes(sql));
+            if (sql == changeSnapshotFingerprint)
+            {
+                hash.AppendData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                    new object?[] { KnowledgeChangeSnapshots.ReadContent(transaction.Context) })));
+                continue;
+            }
+
             using var command = CreateCommand(sql);
             using var reader = command.ExecuteReader();
-            hash.AppendData(Encoding.UTF8.GetBytes(sql));
             while (reader.Read())
             {
                 var row = Enumerable.Range(0, reader.FieldCount)
