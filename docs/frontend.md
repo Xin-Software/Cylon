@@ -10,6 +10,9 @@ Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
 The Work Items page provides Hierarchy, Board, and Flat List views.
+The page header shows the title, a tagline, and the matching and total item counts.
+It also shows the Ready, In Progress, Blocked, and Cancelled counts for all loaded items.
+The toolbar contains search, the status, kind, and plan filters, the view switch, and New work item.
 Search, status, kind, and plan filters apply across all views.
 The page loads every required API page and shows matching and unfiltered totals.
 The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
@@ -20,8 +23,9 @@ The server queues up to 64 changes per subscriber and coalesces overflow into on
 That event has null ID and version fields; the page refreshes authoritative data and safely refreshes the selected item.
 An open item refreshes when its panel has no draft.
 If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
-The Hierarchy view groups compact treegrids by plan.
-Rows show indentation, short IDs, kind, status, direct-child counts, and updated times.
+The Hierarchy view is a workspace with three panes: an explorer, a branch, and an inspector.
+The left Work Item Explorer groups compact treegrids by plan.
+Explorer rows show connector lines, a folder or leaf icon, a status dot, the title, and a descendant count badge.
 Search matches titles, descriptions, and displayed short IDs.
 Search expands matching branches without changing saved expansion choices.
 You can collapse a search-expanded branch until the search text changes.
@@ -32,12 +36,14 @@ Use Arrow Up and Arrow Down to move between visible rows.
 Use Arrow Right to expand a branch or move to its first child.
 Use Arrow Left to collapse a branch or move to its parent.
 Use Home and End to move to the first or last visible row.
-Press Enter or select a row to open its details.
+Press Enter or select an explorer row to show it in the branch and inspector panes.
+The URL keeps the selected branch and the inspected item, so links and reloads restore them.
 The centre branch pane shows the selected explorer row as a branch.
 Its Children and All Descendants tabs list direct children or all descendants with their counts.
 Active filters also apply to these rows and counts.
 Sort the branch table by title or updated time in either direction.
 Select a branch row to inspect it without changing the selected branch.
+On narrow screens, the branch table scrolls horizontally inside its pane.
 The right inspector pane shows the inspected item in Hierarchy view.
 Its breadcrumb shows All Work Items, the available ancestors, and the item.
 Chips show the status, kind, eight-character short ID, and hierarchy depth.
@@ -95,13 +101,17 @@ Accepted changes also refresh related items when the detail refresh fails.
 Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
-The browser returns keyboard focus to the selected row when the panel closes.
+The browser returns keyboard focus to the selected item's Show details button when the panel closes.
 
 Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Browser/work-item-panel.test.mjs`.
 Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` through Playwright against the worktree's loopback application.
 The panel browser test intercepts API reads and does not mutate repository records.
+Run `tests/Cylon.Tests.Frontend/Browser/work-items-interactions.js` through Playwright against the worktree's loopback application.
+This read-only scenario checks Board section toggles and detail panel activation by keyboard and mouse.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
-This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, panel navigation, Board, and Flat List views.
+This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, inspector navigation, Board, and Flat List views.
+At 1440 pixels, it also checks explorer selection, Children and All Descendants tabs, and row inspection.
+Row inspection must change only the inspector and the `item` URL parameter.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
 This scenario mocks API reads, rejects non-GET requests, and checks 322 items, keyboard access, and page overflow at 390 pixels across all views.
 It also checks the staged Hierarchy flow, Back controls, focus, and a deep link at 390 pixels, and the three panes at 1440 pixels.

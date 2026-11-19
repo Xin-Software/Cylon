@@ -158,6 +158,8 @@ Reconnect and reset events always refresh the list.
 They refresh the selected item only when no draft exists.
 An open item refreshes its detail and histories only when its panel has no draft.
 Changes to an open item show a changed-elsewhere notice and preserve active drafts.
+The page header shows the title, tagline, matching and total counts, and Ready, In Progress, Blocked, and Cancelled counts.
+Status counts use all loaded items and ignore active filters.
 Hierarchy renders a three-pane workspace with an explorer, a branch pane, and an inspector pane.
 The explorer groups rows by plan and renders compact ARIA treegrids with connector lines, node icons, status dots, and descendant counts.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
@@ -173,6 +175,8 @@ The table shows Title, Kind, Status, and Updated columns.
 Title and Updated sort in both directions with `aria-sort`; items without an update time stay last.
 Tab and sort choices stay in component memory and do not enter the URL.
 A branch row click or Enter changes only the inspected item and marks that row.
+Branch titles keep a minimum width, so narrow branch tables scroll inside the pane body.
+Pane headers and the tab list do not shrink when the pane body scrolls.
 The table has no bulk-selection checkboxes, row menus, or Related tab.
 `WorkItemInspectorPane` renders the Hierarchy inspector without tabs; Board and Flat List keep the tabbed `WorkItemPanel`.
 The inspector shows a breadcrumb, title, status, kind, short-ID, and depth chips, and the description.
@@ -233,6 +237,7 @@ The panel provides navigation to available ancestors, parents, direct children, 
 Selecting a related item updates the panel and preserves other URL context.
 The panel focuses itself when it opens or changes the selected item.
 The close button and Escape close the panel and restore focus to the selected row.
+`restoreWorkItemFocus` focuses a row with `tabindex`; otherwise it focuses the row's Show details button.
 The desktop panel does not trap keyboard focus.
 The panel script switches mobile semantics to `dialog` with `aria-modal`.
 It traps mobile Tab navigation and makes background sibling branches inert.

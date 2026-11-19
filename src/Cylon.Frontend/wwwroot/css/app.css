@@ -497,6 +497,7 @@
 
 .work-items-pane-header {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: 0.5rem;
     min-height: 2.75rem;
@@ -571,6 +572,7 @@
 
 .work-item-branch-tabs {
     display: flex;
+    flex: 0 0 auto;
     gap: 1rem;
     padding: 0 0.75rem;
     border-bottom: 1px solid var(--mud-palette-divider);
@@ -626,6 +628,11 @@
     white-space: nowrap;
 }
 
+.work-item-branch-table th .work-item-list-sort {
+    letter-spacing: inherit;
+    text-transform: inherit;
+}
+
 .work-item-branch-row {
     cursor: pointer;
 }
@@ -642,7 +649,9 @@
 .work-item-branch-row-title {
     display: flex;
     align-items: center;
+    justify-content: flex-start;
     gap: 0.4rem;
+    min-width: 10rem;
     padding: 0;
     border: 0;
     background: transparent;

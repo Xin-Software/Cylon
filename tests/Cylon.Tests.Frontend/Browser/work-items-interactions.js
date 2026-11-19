@@ -52,6 +52,8 @@ async (page) => {
             });
         } else if (path.endsWith("/executions") || path.endsWith("/reviews")) {
             await route.fulfill({ json: { items: [] } });
+        } else if (path === "/api/work-items/changes") {
+            await route.fulfill({ contentType: "text/event-stream", body: "" });
         } else {
             const item = items.find(value => path === `/api/work-items/${value.id}`);
             assert.ok(item, `Unexpected detail request: ${path}`);
@@ -70,23 +72,23 @@ async (page) => {
     const expanded = async (status, expected, linked = true) =>
         assert.equal(await section(status, linked).getAttribute("aria-expanded"), String(expected), status);
     const expectDetails = async item => {
-        const dialog = page.getByRole("dialog");
-        await dialog.waitFor({ state: "visible" });
-        await dialog.getByText(item.id, { exact: true }).waitFor();
-        await dialog.getByRole("heading", { name: item.title, exact: true }).waitFor();
+        const panel = page.locator("#work-item-detail-panel");
+        await panel.waitFor({ state: "visible" });
+        await panel.getByText(item.id, { exact: true }).waitFor();
+        await panel.getByRole("heading", { name: item.title, exact: true }).waitFor();
         await page.keyboard.press("Escape");
-        await dialog.waitFor({ state: "detached" });
+        await panel.waitFor({ state: "detached" });
     };
     await page.route("**/api/work-items**", handler);
     await page.route("**/api/plans**", planHandler);
     try {
-        await page.goto(`${origin.origin}/work-items`);
+        await page.goto(`${origin.origin}/work-items?view=board`);
         await section("Done", true).waitFor();
         await section("Cancelled", false).waitFor();
         await expanded("Ready", true, true);
         await expanded("Done", false, true);
         await expanded("Cancelled", false, false);
-        assert.equal(await page.locator(".work-item-card").count(), 1);
+        assert.equal(await page.locator(".work-item-board-entry").count(), 1);
         assert.equal(await page.locator(".work-item-card-plan").first().textContent(), "Interaction plan");
 
         await section("Done", true).press("Enter");
@@ -98,7 +100,7 @@ async (page) => {
 
         await section("Done", true).press("Space");
         await expanded("Done", false, true);
-        assert.equal(await page.locator(`#${sectionId("Done", true)} .work-item-card`).count(), 0);
+        assert.equal(await page.locator(`#${sectionId("Done", true)} .work-item-board-entry`).count(), 0);
         assert.equal(await section("Done", true).textContent().then(text => text.trim().replace(/\s+/g, " ")), "Done 1");
 
         await section("Cancelled", false).press("Space");

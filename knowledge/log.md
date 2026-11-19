@@ -11,3 +11,7 @@
   See [local HTTP API](/architecture/local-http-api.md).
 * **Update**: `Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the published API under `tools/net10.0/any/api/`.
   The frontend project fixes hosted publish placeholders. See [repository-local CLI](/architecture/repository-local-cli.md).
+
+## 2026-11-19
+* **Update**: The Hierarchy view is a three-pane workspace with an explorer, a branch table, and an inspector.
+  Board and Flat List panels restore focus to the selected item's Show details button. See [frontend](/architecture/frontend.md).

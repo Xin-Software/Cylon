@@ -16,15 +16,19 @@ async (page) => {
                 unfilteredTotalCount: 1, totalPages: 1, items: path.endsWith("plans") ? [] : [item] } });
         else if (path.endsWith("/executions") || path.endsWith("/reviews"))
             await route.fulfill({ json: { items: [] } });
-        else
+        else if (path === "/api/work-items/changes")
+            await route.fulfill({ contentType: "text/event-stream", body: "" });
+        else {
+            check(path === `/api/work-items/${item.id}`, `Unexpected API read: ${path}`);
             await route.fulfill({ headers: { ETag: '"1"' }, json: item });
+        }
     };
     await page.route("**/api/**", handler);
     try {
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(`${origin}/work-items?view=list`);
         const row = page.locator(`[data-work-item-id="${item.id.replaceAll("-", "")}"]`).first();
-        await row.click();
+        await row.getByRole("button", { name: `Show details for ${item.title}`, exact: true }).click();
         const panel = page.locator("#work-item-detail-panel");
         await page.waitForFunction(() => document.querySelector("#work-item-detail-panel")?.getAttribute("role") === "complementary");
         for (const width of [320, 390, 767, 768, 1440]) {
@@ -39,8 +43,11 @@ async (page) => {
             check(await page.locator("header, .app-bar").first().evaluate(element => !!element.closest("[inert]")) === mobile,
                 `Header isolation at ${width}`);
             if (mobile) {
-                const controls = panel.locator("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]");
+                const controls = panel.locator(
+                    ":is(button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]):not([tabindex='-1']):visible");
+                check(await controls.count() > 1, `Visible controls at ${width}`);
                 await controls.last().focus();
+                check(await controls.last().evaluate(element => element === document.activeElement), "The last control must take focus.");
                 await page.keyboard.press("Tab");
                 check(await controls.first().evaluate(element => element === document.activeElement), "Tab must wrap to first control.");
                 await page.keyboard.press("Shift+Tab");
@@ -51,7 +58,9 @@ async (page) => {
         await page.waitForFunction(() => document.querySelector("#work-item-detail-panel")?.getAttribute("role") === "dialog");
         await page.keyboard.press("Escape");
         await panel.waitFor({ state: "detached" });
-        await page.waitForFunction(() => document.activeElement?.hasAttribute("data-work-item-id"));
+        await page.waitForFunction(expected =>
+            document.activeElement?.closest("[data-work-item-id]")?.dataset.workItemId === expected,
+            item.id.replaceAll("-", ""));
         check(await page.locator("[inert]").count() === 0, "Closing must restore the background.");
         return "PASS: desktop non-modal; mobile dialog, inert background, Tab wrapping, Escape and focus restoration.";
     } finally {
