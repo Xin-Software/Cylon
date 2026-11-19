@@ -22,7 +22,7 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150) {
         }, debounceMilliseconds);
     };
 
-    source.addEventListener("message", event => {
+    source.addEventListener("work-item-change", event => {
         try {
             const message = JSON.parse(event.data);
             if (typeof message.id === "string")

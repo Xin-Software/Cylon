@@ -20,7 +20,7 @@ class EventSourceStub extends EventTarget {
     }
 
     message(data) {
-        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
+        this.dispatchEvent(new MessageEvent("work-item-change", { data: JSON.stringify(data) }));
     }
 
     open() {
@@ -35,7 +35,7 @@ class EventSourceStub extends EventTarget {
 globalThis.EventSource = EventSourceStub;
 const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
-test("work item messages debounce into one authoritative refresh", async () => {
+test("named work-item-change events debounce into one authoritative refresh", async () => {
     EventSourceStub.instances = [];
     const calls = [];
     const subscription = module.subscribe({

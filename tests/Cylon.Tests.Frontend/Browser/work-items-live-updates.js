@@ -45,7 +45,7 @@ async (page) => {
             open() { this.dispatchEvent(new Event("open")); }
             fail() { this.dispatchEvent(new Event("error")); }
             message(data) {
-                this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
+                this.dispatchEvent(new MessageEvent("work-item-change", { data: JSON.stringify(data) }));
             }
         }
         globalThis.EventSource = TestEventSource;
