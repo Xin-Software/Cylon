@@ -1214,23 +1214,14 @@ button.work-item-inspector-row:hover {
 
 .work-item-tree-indent {
     position: relative;
-    flex: 0 0 calc(var(--tree-depth) * 1.125rem);
-    align-self: stretch;
-    background: repeating-linear-gradient(
-        to right,
-        transparent 0 0.53rem,
-        var(--mud-palette-divider) 0.53rem 0.59rem,
-        transparent 0.59rem 1.125rem);
-}
-
-.work-item-tree-branch {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: 0;
-    width: 0.59rem;
-    height: 50%;
-    border-inline-start: 1px solid var(--mud-palette-divider);
-    border-block-end: 1px solid var(--mud-palette-divider);
+    inset-inline-start: calc(0.35rem + 0.5rem - 0.5ch);
+    flex: 0 0 calc(var(--tree-depth) * 1ch);
+    color: var(--mud-palette-text-secondary);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 1.875rem;
+    line-height: 2rem;
+    letter-spacing: 0;
+    white-space: pre;
 }
 
 .work-item-tree-expander,

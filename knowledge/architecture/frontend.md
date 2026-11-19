@@ -161,7 +161,9 @@ Changes to an open item show a changed-elsewhere notice and preserve active draf
 The page header shows the title, tagline, matching and total counts, and Ready, In Progress, Blocked, and Cancelled counts.
 Status counts use all loaded items and ignore active filters.
 Hierarchy renders a three-pane workspace with an explorer, a branch pane, and an inspector pane.
-The explorer groups rows by plan and renders compact ARIA treegrids with connector lines, node icons, status dots, and descendant counts.
+The explorer groups rows by plan and renders compact ARIA treegrids with tree connector characters, node icons, status dots, and descendant counts.
+The connector characters follow visible siblings and ancestor branches, and assistive technology ignores them.
+Connector columns use the monospace character width and align below their parent expanders without inherited letter spacing.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
 Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.

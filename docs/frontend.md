@@ -25,7 +25,8 @@ An open item refreshes when its panel has no draft.
 If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
 The Hierarchy view is a workspace with three panes: an explorer, a branch, and an inspector.
 The left Work Item Explorer groups compact treegrids by plan.
-Explorer rows show connector lines, a folder or leaf icon, a status dot, the title, and a descendant count badge.
+Explorer rows show tree connector characters, a folder or leaf icon, a status dot, the title, and a descendant count badge.
+Each connector column aligns below its parent chevron.
 Search matches titles, descriptions, and displayed short IDs.
 Search expands matching branches without changing saved expansion choices.
 You can collapse a search-expanded branch until the search text changes.

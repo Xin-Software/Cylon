@@ -730,6 +730,48 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_RendersTreeCharactersForSiblingsAndAncestors()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Root");
+        var first = Item(WorkItemStatus.Ready, title: "First", parentId: root.Id);
+        var firstChild = Item(WorkItemStatus.Ready, title: "First child", parentId: first.Id);
+        var firstLastChild = Item(WorkItemStatus.Ready, title: "First last child", parentId: first.Id);
+        var last = Item(WorkItemStatus.Ready, title: "Last", parentId: root.Id);
+        var lastChild = Item(WorkItemStatus.Ready, title: "Last child", parentId: last.Id);
+        await using var board = new Board(_ => Task.FromResult(Response(
+            [root, first, firstChild, firstLastChild, last, lastChild])));
+        board.State.SetExpanded(root.Id, true);
+        board.State.SetExpanded(first.Id, true);
+        board.State.SetExpanded(last.Id, true);
+
+        var html = await board.RenderAsync();
+
+        Assert.Equal("", TreeConnectors(html, root.Id));
+        Assert.Equal("├", TreeConnectors(html, first.Id));
+        Assert.Equal("│├", TreeConnectors(html, firstChild.Id));
+        Assert.Equal("│└", TreeConnectors(html, firstLastChild.Id));
+        Assert.Equal("└", TreeConnectors(html, last.Id));
+        Assert.Equal(" └", TreeConnectors(html, lastChild.Id));
+    }
+
+    [Fact]
+    public async Task Hierarchy_TreeCharactersFollowFilteredSiblings()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Root");
+        var hidden = Item(WorkItemStatus.Ready, title: "Hidden", parentId: root.Id);
+        var match = Item(WorkItemStatus.Done, title: "Match", parentId: root.Id);
+        await using var board = new Board(
+            _ => Task.FromResult(Response([root, hidden, match])),
+            initialUri: "http://localhost/work-items?status=done");
+        board.State.SetExpanded(root.Id, true);
+
+        var html = await board.RenderAsync();
+
+        Assert.DoesNotContain($"id=\"work-item-tree-row-{hidden.Id:N}\"", html);
+        Assert.Equal("└", TreeConnectors(html, match.Id));
+    }
+
+    [Fact]
     public async Task Hierarchy_SearchFindsWorkItemByDisplayedShortId()
     {
         var item = Item(WorkItemStatus.Ready, title: "Identifier-only match") with
@@ -2255,6 +2297,15 @@ public sealed class WorkItemsTests
         var end = html.IndexOf("</tr>", marker, StringComparison.Ordinal);
         Assert.True(start >= 0 && end >= start, $"The tree row for {itemId:D} is incomplete.");
         return html[start..(end + "</tr>".Length)];
+    }
+
+    private static string TreeConnectors(string html, Guid itemId)
+    {
+        var row = TreeRow(html, itemId);
+        var match = Regex.Match(row, "<span class=\"work-item-tree-indent\" aria-hidden=\"true\">(.*?)</span>",
+            RegexOptions.Singleline);
+        Assert.True(match.Success, "The decorative tree connector is missing.");
+        return WebUtility.HtmlDecode(match.Groups[1].Value);
     }
 
     private static string BranchPane(string html)

@@ -117,6 +117,21 @@ async (page) => {
             "Expand all must reveal every nested level and sibling.");
         assert.equal(await row(7).getAttribute("aria-level"), "7",
             "The fixture must contain six nested levels below its root.");
+        for (const item of hierarchy.filter(item => item.parentId)) {
+            const offset = await page.locator(
+                `#work-item-tree-row-${item.id.replaceAll("-", "")} .work-item-tree-indent`
+            ).evaluate((indent, parentId) => {
+                const range = document.createRange();
+                range.setStart(indent.firstChild, indent.textContent.length - 1);
+                range.setEnd(indent.firstChild, indent.textContent.length);
+                const connector = range.getBoundingClientRect();
+                const expander = document.querySelector(
+                    `#work-item-tree-row-${parentId.replaceAll("-", "")} .work-item-tree-expander`
+                ).getBoundingClientRect();
+                return Math.abs(connector.x + connector.width / 2 - expander.x - expander.width / 2);
+            }, item.parentId);
+            assert.ok(offset <= 1, `${item.title}: the connector must align within 1px of its parent chevron.`);
+        }
         await page.getByRole("button", { name: "Collapse all", exact: true }).click();
         assert.equal(await page.locator(".work-item-tree-row").count(), 1);
 

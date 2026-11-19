@@ -21,6 +21,7 @@
         @foreach (var group in Groups)
         {
             var focusedItemId = FocusedRowId(group.Rows);
+            var rowsById = group.Rows.ToDictionary(row => row.Entry.Item.Id);
             <section @key="group.PlanId" class="work-item-tree-plan">
                 <h3 class="work-item-tree-plan-heading">
                     <button type="button"
@@ -74,12 +75,7 @@
                                         <td role="gridcell"
                                             class="work-item-tree-title-cell"
                                             style="@($"--tree-depth:{row.Entry.Depth}")">
-                                            <span class="work-item-tree-indent" aria-hidden="true">
-                                                @if (row.Entry.Depth > 0)
-                                                {
-                                                    <span class="work-item-tree-branch"></span>
-                                                }
-                                            </span>
+                                            <span class="work-item-tree-indent" aria-hidden="true">@TreeConnectors(row, rowsById)</span>
                                             @if (row.HasChildren)
                                             {
                                                 <button type="button"
@@ -162,6 +158,25 @@
 
     public static string HierarchyContentId(Guid? planId) =>
         $"work-item-tree-content-{planId?.ToString("N") ?? "unplanned"}";
+
+    private static string TreeConnectors(
+        WorkItemExplorerRow row,
+        IReadOnlyDictionary<Guid, WorkItemExplorerRow> rowsById)
+    {
+        if (row.Entry.Depth == 0)
+            return "";
+
+        var connectors = new List<char> { row.Position < row.SetSize ? '├' : '└' };
+        var parentId = row.Entry.Item.ParentId;
+        while (parentId is { } id && rowsById.TryGetValue(id, out var parent) && parent.Entry.Depth > 0)
+        {
+            connectors.Add(parent.Position < parent.SetSize ? '│' : ' ');
+            parentId = parent.Entry.Item.ParentId;
+        }
+
+        connectors.Reverse();
+        return new string(connectors.ToArray());
+    }
 
     private Guid? FocusedRowId(IReadOnlyList<WorkItemExplorerRow> rows)
     {
