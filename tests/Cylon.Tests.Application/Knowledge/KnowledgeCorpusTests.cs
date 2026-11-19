@@ -1743,7 +1743,7 @@ public sealed class KnowledgeCorpusTests
         var row = Activator.CreateInstance(rowType)!;
         foreach (var (name, value) in new Dictionary<string, object>
         {
-            ["RowId"] = 42L, ["DocumentId"] = "probe", ["Reference"] = "concept:probe",
+            ["DocumentId"] = "probe", ["Reference"] = "concept:probe",
             ["Title"] = "probe", ["Description"] = "", ["Tags"] = "", ["Content"] = "zirconium", ["Metadata"] = "{}"
         })
             rowType.GetProperty(name)!.SetValue(row, value);
@@ -1752,6 +1752,8 @@ public sealed class KnowledgeCorpusTests
         {
             context.Add(row);
             context.SaveChanges();
+            var firstRowId = (long)rowType.GetProperty("RowId")!.GetValue(row)!;
+            Assert.NotEqual(0, firstRowId);
             using var command = context.Database.GetDbConnection().CreateCommand();
             command.Transaction = context.Database.CurrentTransaction!.GetDbTransaction();
             command.CommandText = "SELECT count(*) FROM knowledge_documents_fts WHERE knowledge_documents_fts MATCH 'zirconium'";

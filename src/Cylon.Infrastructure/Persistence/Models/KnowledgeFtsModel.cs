@@ -23,7 +23,7 @@ internal sealed class KnowledgeFtsModelConfiguration : IEntityTypeConfiguration<
     {
         builder.ToTable("knowledge_documents_fts", table => table.UseSqlReturningClause(false));
         builder.HasKey(row => row.RowId);
-        builder.Property(row => row.RowId).HasColumnName("rowid").ValueGeneratedNever();
+        builder.Property(row => row.RowId).HasColumnName("rowid").ValueGeneratedOnAdd();
         builder.Property(row => row.DocumentId).HasColumnName("document_id");
         builder.Property(row => row.Reference).HasColumnName("reference");
         builder.Property(row => row.Title).HasColumnName("title");
