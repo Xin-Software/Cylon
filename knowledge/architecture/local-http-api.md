@@ -146,6 +146,8 @@ Each review write uses the shared audited-request parser.
 It rejects missing or invalid caller attribution and obsolete actor identity fields.
 The API adds no provider or autonomous worker.
 The change stream reports work-item IDs and versions through `text/event-stream`.
+The server sends `work-item-change` events with `{ id, version }` payloads.
+The server sends a `heartbeat` event immediately and every 15 seconds.
 The event handler queues notifications with `IAfterCommitActions`, so rolled-back writes publish nothing.
 Each subscriber has a bounded 64-item notification channel and a bounded one-item overflow signal channel.
 When a notification cannot enter the full channel, the stream sends `work-item-reset` with null ID and version fields.

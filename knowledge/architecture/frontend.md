@@ -141,6 +141,8 @@ When the API omits an unfiltered count, filtered requests load the unfiltered co
 Only the latest status or kind filter request can update results, errors, or loading state.
 The page subscribes to `/api/work-items/changes` through browser `EventSource` interop.
 It debounces notifications and re-fetches the complete work item list without optimistic updates.
+The server sends `work-item-change` events with `{ id, version }` payloads.
+The server sends a `heartbeat` event immediately and every 15 seconds.
 Each subscriber buffers at most 64 changes and one coalesced overflow signal.
 Overflow sends `work-item-reset` with null ID and version fields.
 Reconnect and reset events always refresh the list.

@@ -13,6 +13,8 @@ The Work Items page provides Hierarchy, Board, and Flat List views.
 Search, status, kind, and plan filters apply across all views.
 The page loads every required API page and shows matching and unfiltered totals.
 The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
+The server sends `work-item-change` events with `{ id, version }` payloads.
+The server sends a `heartbeat` event immediately and every 15 seconds.
 The browser reconnects automatically, and the page refreshes once after it reconnects.
 The server queues up to 64 changes per subscriber and coalesces overflow into one bounded `work-item-reset` event.
 That event has null ID and version fields; the page refreshes authoritative data and safely refreshes the selected item.
