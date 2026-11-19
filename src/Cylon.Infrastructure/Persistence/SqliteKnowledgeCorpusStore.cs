@@ -12,10 +12,8 @@ using Cylon.Domain.Knowledge;
 using Cylon.Infrastructure.Persistence.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
-using SqliteDbTransaction = Microsoft.Data.Sqlite.SqliteTransaction;
 
 namespace Cylon.Infrastructure.Persistence;
 
@@ -124,7 +122,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             "created");
         AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
         QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.CreatedAt);
-        RefreshConceptFts(document.Id.Value, importDocument);
+        RefreshFts(document.Id.Value, importDocument);
         transaction.Context.KnowledgeEdges
             .Where(edge => edge.ToReference == document.Reference.ToString())
             .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
@@ -257,7 +255,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             operation);
         AddChange(operation, nextReference, document.Revision, "content", document.UpdatedAt.Value);
         QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.UpdatedAt.Value);
-        RefreshConceptFts(document.Id.Value, importDocument);
+        RefreshFts(document.Id.Value, importDocument);
         return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
     }
 
@@ -1706,24 +1704,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             + (start + length < markdown.Length ? "…" : string.Empty);
     }
 
-    private void RefreshFts(KnowledgeImportDocument document)
-    {
-        var id = ReadDocument(document.Reference)!.Id;
-        Execute("DELETE FROM knowledge_documents_fts WHERE document_id = $id", ("$id", id.ToString("D")));
-        Execute("""
-            INSERT INTO knowledge_documents_fts(document_id, reference, title, description, tags, content, metadata)
-            VALUES ($id, $reference, $title, $description, $tags, $content, $metadata)
-            """,
-            ("$id", id.ToString("D")),
-            ("$reference", document.Reference),
-            ("$title", document.Title),
-            ("$description", document.Description),
-            ("$tags", document.Tags),
-            ("$content", document.Markdown),
-            ("$metadata", document.RawFrontmatter));
-    }
-
-    private void RefreshConceptFts(Guid idValue, KnowledgeImportDocument document)
+    private void RefreshFts(Guid idValue, KnowledgeImportDocument document)
     {
         var context = transaction.Context;
         var id = idValue.ToString("D");
@@ -1994,14 +1975,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private long Snapshot() => KnowledgeChangeSnapshots.ReadBrowse(transaction.Context);
 
-    private void Execute(string sql, params (string Name, object Value)[] parameters)
-    {
-        using var command = CreateCommand(sql);
-        foreach (var (name, value) in parameters)
-            command.Parameters.AddWithValue(name, value);
-        command.ExecuteNonQuery();
-    }
-
     private static void SetCorpusMeta(SqlitePersistenceContext context, string key, string value)
     {
         var metadata = context.KnowledgeCorpusMetadata.Find(key);
@@ -2009,14 +1982,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             context.KnowledgeCorpusMetadata.Add(new KnowledgeCorpusMetaModel { Key = key, Value = value });
         else
             metadata.Value = value;
-    }
-
-    private SqliteCommand CreateCommand(string sql)
-    {
-        var command = ((SqliteConnection)transaction.Context.Database.GetDbConnection()).CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = transaction.Transaction?.GetDbTransaction() as SqliteDbTransaction;
-        return command;
     }
 
     private static string EncodeContinuation(long snapshot, int offset) =>

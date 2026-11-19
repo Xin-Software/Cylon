@@ -1,11 +1,12 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Application.Auditing;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
+using Cylon.Infrastructure.Persistence.Models;
+using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -25,12 +26,10 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
                 ? existing.ToResult()
                 : new BusinessRuleViolationError("The submission ID already identifies different input.")
                     .ToFailureResult<KnowledgeImportPreview>());
-        using (var capacity = CreateCommand(
-            "SELECT COALESCE(SUM(payload_bytes), 0) FROM knowledge_import_previews WHERE payload IS NOT NULL"))
-        {
-            if (Convert.ToInt64(capacity.ExecuteScalar()) + bundle.ContentBytes > options.MaxPendingBytes)
-                return Task.FromResult(new KnowledgeImportCapacityError().ToFailureResult<KnowledgeImportPreview>());
-        }
+        var db = transaction.Context;
+        var pendingBytes = db.KnowledgeImportPreviews.Where(row => row.Payload != null).Sum(row => row.PayloadBytes);
+        if (pendingBytes + bundle.ContentBytes > options.MaxPendingBytes)
+            return Task.FromResult(new KnowledgeImportCapacityError().ToFailureResult<KnowledgeImportPreview>());
         var decisions = bundle.Batch.Documents.Select(document =>
         {
             var stored = ReadDocument(document.Reference);
@@ -57,23 +56,28 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
                 new KnowledgeImportWarning(edge.FromReference, edge.ToReference, edge.Location, edge.OriginalTarget)).ToArray());
         var batch = new KnowledgeImportBatch(
             bundle.Batch.Documents.Where(document => !ignored.Contains(document.Reference)).ToArray(), edges);
-        Execute("""
-            INSERT INTO knowledge_import_previews(
-                submission_id, fingerprint, preview, baseline, expires_at, payload, payload_bytes)
-            VALUES ($id, $fingerprint, $preview, $baseline, $expires, $payload, $bytes)
-            """,
-            ("$id", submissionId.ToString("D")), ("$fingerprint", bundle.Fingerprint),
-            ("$preview", JsonSerializer.Serialize(preview)), ("$baseline", ImportSnapshot()),
-            ("$expires", Format(preview.ExpiresAt)), ("$payload", JsonSerializer.Serialize(batch)),
-            ("$bytes", bundle.ContentBytes));
-        foreach (var document in bundle.Batch.Documents)
-            Execute("""
-                INSERT INTO knowledge_import_provenance(
-                    submission_id, reference, path, content_hash, bundle_root, submitted_by, submitted_at)
-                VALUES ($submission, $reference, $path, $hash, $root, $actor, $now)
-                """, ("$submission", submissionId.ToString("D")), ("$reference", document.Reference),
-                ("$path", document.SourcePath!), ("$hash", document.ContentHash), ("$root", bundle.BundleRoot),
-                ("$actor", submittedBy), ("$now", Format(now)));
+        var submission = submissionId.ToString("D");
+        db.KnowledgeImportPreviews.Add(new KnowledgeImportPreviewModel
+        {
+            SubmissionId = submission,
+            Fingerprint = bundle.Fingerprint,
+            Preview = JsonSerializer.Serialize(preview),
+            Baseline = ImportSnapshot(),
+            ExpiresAt = Format(preview.ExpiresAt),
+            Payload = JsonSerializer.Serialize(batch),
+            PayloadBytes = bundle.ContentBytes
+        });
+        db.KnowledgeImportProvenance.AddRange(bundle.Batch.Documents.Select(document => new KnowledgeImportProvenanceModel
+        {
+            SubmissionId = submission,
+            Reference = document.Reference,
+            Path = document.SourcePath!,
+            ContentHash = document.ContentHash,
+            BundleRoot = bundle.BundleRoot,
+            SubmittedBy = submittedBy,
+            SubmittedAt = Format(now)
+        }));
+        db.SaveChanges();
         return Task.FromResult(preview.ToResult());
     }
 
@@ -105,13 +109,10 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             return new BusinessRuleViolationError(
                 $"The preview contains conflicting current document references: {string.Join(", ", preview.Documents.Where(item => item.Disposition == "conflict").Select(item => item.Reference))}.")
                 .ToFailureResult<KnowledgeImportPreview>();
-        KnowledgeImportBatch batch;
-        using (var command = CreateCommand(
-            "SELECT payload FROM knowledge_import_previews WHERE submission_id = $id"))
-        {
-            command.Parameters.AddWithValue("$id", submissionId.ToString("D"));
-            batch = JsonSerializer.Deserialize<KnowledgeImportBatch>((string)command.ExecuteScalar()!)!;
-        }
+        var db = transaction.Context;
+        var submission = submissionId.ToString("D");
+        var payload = PreviewRow(submissionId).Select(row => row.Payload).Single();
+        var batch = JsonSerializer.Deserialize<KnowledgeImportBatch>(payload!)!;
         var imported = 0;
         foreach (var document in batch.Documents)
         {
@@ -124,15 +125,15 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
             InsertRevision(id, document, 1, context.Actor, context.Now, "imported");
             AddChange("imported", document.Reference, 1, "content", context.Now);
             QueueIndexingJob(id, 1, document, context.Now);
-            RefreshFts(document);
+            RefreshFts(id, document);
             var audit = await WriteImportAuditAsync(id, document, context, cancellationToken);
             if (!audit.IsSuccess)
                 return audit.Error.ToFailureResult<KnowledgeImportPreview>();
-            Execute("""
-                UPDATE knowledge_import_provenance SET document_id = $id, imported_at = $now
-                WHERE submission_id = $submission AND reference = $reference
-                """, ("$id", id.ToString("D")), ("$now", Format(context.Now)),
-                ("$submission", submissionId.ToString("D")), ("$reference", document.Reference));
+            db.KnowledgeImportProvenance
+                .Where(row => row.SubmissionId == submission && row.Reference == document.Reference)
+                .ExecuteUpdate(update => update
+                    .SetProperty(row => row.DocumentId, id.ToString("D"))
+                    .SetProperty(row => row.ImportedAt, Format(context.Now)));
             imported++;
         }
         var known = ReadKnownReferences().ToHashSet(StringComparer.Ordinal);
@@ -150,10 +151,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
                 "relationship", context.Now);
             relationships++;
         }
-        Execute("""
-            UPDATE knowledge_edges SET resolved = 1
-            WHERE resolved = 0 AND to_ref IN (SELECT reference FROM knowledge_documents)
-            """);
+        var documentReferences = db.KnowledgeDocuments.Select(document => document.Reference);
+        db.KnowledgeEdges.Where(edge => !edge.Resolved && documentReferences.Contains(edge.ToReference))
+            .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
+
+        // AddChange saves generated sequences before Snapshot reads them in this transaction.
         preview = preview with { Status = "applied", Outcome = new(imported, 0,
             preview.Documents.Length - imported, relationships, unresolved, Snapshot()) };
         StorePreview(preview);
@@ -164,10 +166,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
     {
         if (preview.Status != "previewed")
             return preview;
-        using var command = CreateCommand(
-            "SELECT baseline FROM knowledge_import_previews WHERE submission_id = $id");
-        command.Parameters.AddWithValue("$id", preview.SubmissionId.ToString("D"));
-        if ((string)command.ExecuteScalar()! == ImportSnapshot())
+        var baseline = PreviewRow(preview.SubmissionId).Select(row => row.Baseline).Single();
+        if (baseline == ImportSnapshot())
             return preview;
         preview = preview with { Status = "stale" };
         StorePreview(preview);
@@ -183,10 +183,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
 
     private Result<KnowledgeImportEdge[]> ProjectDocumentEdges(KnowledgeImportDocument document, Guid documentId)
     {
-        using var command = CreateCommand(
-            "SELECT bundle_root FROM knowledge_import_provenance WHERE document_id = $id LIMIT 1");
-        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
-        if (command.ExecuteScalar() is string bundleRoot)
+        var id = documentId.ToString("D");
+        var bundleRoot = transaction.Context.KnowledgeImportProvenance
+            .Where(row => row.DocumentId == id)
+            .Select(row => row.BundleRoot).FirstOrDefault();
+        if (bundleRoot is not null)
         {
             var repositoryRoot = Path.Combine(Path.DirectorySeparatorChar.ToString(), "__cylon_repository__");
             return bundleReader.ProjectEdges(Path.Combine(repositoryRoot, bundleRoot),
@@ -195,21 +196,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
         return bundleReader.ProjectEdges(corpusOptions.BundlePath, document, ReadKnownReferences());
     }
 
-    private List<KnowledgeImportEdge> ReadImportEdges()
-    {
-        using var command = CreateCommand("""
-            SELECT from_ref, to_ref, relation, origin, context, evidence_location, anchor, original_target, resolved
-            FROM knowledge_edges
-            """);
-        using var reader = command.ExecuteReader();
-        var edges = new List<KnowledgeImportEdge>();
-        while (reader.Read())
-            edges.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.GetBoolean(8)));
-        return edges;
-    }
+    private List<KnowledgeImportEdge> ReadImportEdges() =>
+        transaction.Context.KnowledgeEdges
+            .Select(edge => new KnowledgeImportEdge(edge.FromReference, edge.ToReference, edge.Relation,
+                edge.Origin, edge.Context, edge.EvidenceLocation, edge.Anchor, edge.OriginalTarget, edge.Resolved))
+            .ToList();
 
     private Task<Result<Unit>> WriteImportAuditAsync(
         Guid id, KnowledgeImportDocument document, KnowledgeMutationContext context, CancellationToken cancellationToken)
@@ -239,33 +230,37 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
 
     private KnowledgeImportPreview? ReadPreview(Guid submissionId)
     {
-        using var command = CreateCommand(
-            "SELECT preview FROM knowledge_import_previews WHERE submission_id = $id");
-        command.Parameters.AddWithValue("$id", submissionId.ToString("D"));
-        return command.ExecuteScalar() is string json
+        return PreviewRow(submissionId).Select(row => row.Preview).SingleOrDefault() is string json
             ? JsonSerializer.Deserialize<KnowledgeImportPreview>(json) : null;
+    }
+
+    private IQueryable<KnowledgeImportPreviewModel> PreviewRow(Guid submissionId)
+    {
+        var id = submissionId.ToString("D");
+        return transaction.Context.KnowledgeImportPreviews.Where(row => row.SubmissionId == id);
     }
 
     private void ExpirePreviews(DateTimeOffset now)
     {
-        var expired = new List<KnowledgeImportPreview>();
-        using (var command = CreateCommand(
-            "SELECT preview FROM knowledge_import_previews WHERE payload IS NOT NULL AND expires_at <= $now"))
+        var cutoff = Format(now);
+        var expired = transaction.Context.KnowledgeImportPreviews
+            .Where(row => row.Payload != null && string.Compare(row.ExpiresAt, cutoff) <= 0)
+            .Select(row => row.Preview).ToList();
+        foreach (var json in expired)
         {
-            command.Parameters.AddWithValue("$now", Format(now));
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                expired.Add(JsonSerializer.Deserialize<KnowledgeImportPreview>(reader.GetString(0))!);
-        }
-        foreach (var preview in expired)
+            var preview = JsonSerializer.Deserialize<KnowledgeImportPreview>(json)!;
             StorePreview(preview with { Status = "expired" });
+        }
     }
 
-    private void StorePreview(KnowledgeImportPreview preview) =>
-        Execute("""
-            UPDATE knowledge_import_previews SET preview = $preview, payload = NULL, payload_bytes = 0
-            WHERE submission_id = $id
-            """, ("$preview", JsonSerializer.Serialize(preview)), ("$id", preview.SubmissionId.ToString("D")));
+    private void StorePreview(KnowledgeImportPreview preview)
+    {
+        var json = JsonSerializer.Serialize(preview);
+        PreviewRow(preview.SubmissionId).ExecuteUpdate(update => update
+            .SetProperty(row => row.Preview, json)
+            .SetProperty(row => row.Payload, (string?)null)
+            .SetProperty(row => row.PayloadBytes, 0));
+    }
 
     private KnowledgeImportEdge CanonicalEdge(KnowledgeImportEdge edge, HashSet<string> known)
     {
@@ -301,42 +296,52 @@ internal sealed partial class SqliteKnowledgeCorpusStore : IKnowledgeImportStore
 
     private string ImportSnapshot()
     {
+        var db = transaction.Context;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        const string changeSnapshotFingerprint =
-            "SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes WHERE change_kind != 'indexing'";
-        foreach (var sql in new[]
-        {
-            changeSnapshotFingerprint,
-            """
+        void AppendRow(params object?[] values) => hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(values));
+
+        // These legacy query strings are hash section markers, not executable SQL.
+        // Changing their bytes invalidates previews stored by previous builds.
+        hash.AppendData("SELECT COALESCE(MAX(sequence), 0) FROM knowledge_changes WHERE change_kind != 'indexing'"u8);
+        AppendRow(KnowledgeChangeSnapshots.ReadContent(db));
+
+        hash.AppendData("""
             SELECT id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, content_hash
             FROM knowledge_documents ORDER BY reference COLLATE BINARY
-            """,
-            "SELECT old_reference, document_id FROM knowledge_aliases ORDER BY old_reference COLLATE BINARY",
-            """
+            """u8);
+        var documents = db.KnowledgeDocuments
+            .OrderBy(row => EF.Functions.Collate(row.Reference, "BINARY"))
+            .Select(row => new { row.Id, row.Reference, row.Kind, row.Markdown, row.Metadata,
+                row.RawFrontmatter, row.ConceptType, row.Lifecycle, row.ContentHash });
+        foreach (var row in documents)
+            AppendRow(row.Id, row.Reference, row.Kind, row.Markdown, CanonicalMetadata(row.Metadata),
+                row.RawFrontmatter, row.ConceptType, row.Lifecycle, row.ContentHash);
+
+        hash.AppendData("SELECT old_reference, document_id FROM knowledge_aliases ORDER BY old_reference COLLATE BINARY"u8);
+        var aliases = db.KnowledgeAliases
+            .OrderBy(row => EF.Functions.Collate(row.OldReference, "BINARY"))
+            .Select(row => new { row.OldReference, row.DocumentId });
+        foreach (var row in aliases)
+            AppendRow(row.OldReference, row.DocumentId);
+
+        hash.AppendData("""
             SELECT from_ref, to_ref, relation, origin, evidence_ref, evidence_location, context, anchor, original_target
             FROM knowledge_edges ORDER BY from_ref, to_ref, relation, origin, evidence_ref, evidence_location,
                 context, anchor, original_target
-            """
-        })
-        {
-            hash.AppendData(Encoding.UTF8.GetBytes(sql));
-            if (sql == changeSnapshotFingerprint)
+            """u8);
+        var edges = db.KnowledgeEdges
+            .OrderBy(row => row.FromReference).ThenBy(row => row.ToReference).ThenBy(row => row.Relation)
+            .ThenBy(row => row.Origin).ThenBy(row => row.EvidenceReference).ThenBy(row => row.EvidenceLocation)
+            .ThenBy(row => row.Context).ThenBy(row => row.Anchor).ThenBy(row => row.OriginalTarget)
+            .Select(row => new
             {
-                hash.AppendData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-                    new object?[] { KnowledgeChangeSnapshots.ReadContent(transaction.Context) })));
-                continue;
-            }
+                row.FromReference, row.ToReference, row.Relation, row.Origin, row.EvidenceReference,
+                row.EvidenceLocation, row.Context, row.Anchor, row.OriginalTarget
+            });
+        foreach (var row in edges)
+            AppendRow(row.FromReference, row.ToReference, row.Relation, row.Origin, row.EvidenceReference,
+                row.EvidenceLocation, row.Context, row.Anchor, row.OriginalTarget);
 
-            using var command = CreateCommand(sql);
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                var row = Enumerable.Range(0, reader.FieldCount)
-                    .Select(index => reader.IsDBNull(index) ? null : reader.GetName(index) == "metadata"
-                        ? CanonicalMetadata(reader.GetString(index)) : reader.GetValue(index)).ToArray();
-                hash.AppendData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(row)));
-            }
-        }
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 }

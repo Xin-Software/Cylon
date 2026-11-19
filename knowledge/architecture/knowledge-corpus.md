@@ -55,6 +55,12 @@ sources:
   - id: imports
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteKnowledgeImportStore.cs
     title: Captured previews, snapshots, provenance, and atomic apply
+  - id: import-preview-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeImportPreviewModel.cs
+    title: Captured preview persistence mapping
+  - id: import-provenance-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeImportProvenanceModel.cs
+    title: Per-document import provenance persistence mapping
   - id: import-handlers
     resource: ../../src/Cylon.Application/Knowledge/KnowledgeImportHandlers.cs
     title: Import command and cleanup transaction boundaries
@@ -147,8 +153,10 @@ Imported links remain separate from authored assertions and inferred proposals.
 
 The apply transaction checks a corpus-wide content snapshot before writing.
 It covers document identity and content, metadata, kind, type, lifecycle, aliases, relationships, and non-indexing changes.
+Typed EF Core projections keep the existing fingerprint format, so pending previews remain usable across builds.
 Unrelated content changes also invalidate previews.
 Indexing-only progress does not invalidate previews.
+Apply checks expiration before staleness and checks staleness before conflicts.
 Apply returns 409 for stale previews, 410 for expired previews, and 429 for unavailable pending capacity.
 Identical documents keep their identities, revisions, timestamps, and audit history.
 New documents use the existing revision, audit-log, indexing, and FTS transaction boundaries.
@@ -164,6 +172,11 @@ Cleanup runs at startup and each minute, independently of embeddings.
 Import requests also expire captured input.
 Applied, stale, and expired previews release their captured content.
 Compact outcomes and provenance remain indefinitely.
+Preview capture, status reads, cleanup, and apply use the shared scoped EF Core context and SQLite unit of work.
+Apply shares typed document and FTS writes with concept commands.
+The store saves generated change sequences before it reads the outcome snapshot in the same transaction.
+The final update stores the outcome and releases the payload atomically with document, provenance, and audit changes.
+The SQLite initializer still owns the schema, and this persistence change needs no data rewrite or corpus reimport.
 
 # Local semantic retrieval
 

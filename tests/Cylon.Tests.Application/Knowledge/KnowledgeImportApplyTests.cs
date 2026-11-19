@@ -17,28 +17,78 @@ public sealed class KnowledgeImportApplyTests
         using var database = new SqliteTestDatabase();
         var id = Guid.NewGuid();
         KnowledgeImportPreview applied;
+        const string markdown = "# Café  \r\n[B](b.md#anchor)\r\n";
         using (var provider = Provider(database.Path))
         {
-            await Preview(provider, id, new("a.md", "# A\n[B](b.md#anchor)"), new("b.md", "# B"));
+            await Preview(provider, id, new("a.md", markdown), new("b.md", "# B"));
+        }
+        using (var provider = Provider(database.Path))
+        {
             var concurrent = await Task.WhenAll(Enumerable.Range(0, 3)
                 .Select(_ => Task.Run(() => Apply(provider, id))));
             applied = concurrent[0];
             Assert.All(concurrent, item => Assert.Equal("applied", item.Status));
             Assert.Equal(2, applied.Outcome!.ImportedDocuments);
+            Assert.Equal(1, applied.Outcome.Relationships);
+            Assert.Equal(3, applied.Outcome.Snapshot);
+        }
+        using (var restarted = Provider(database.Path))
+        {
+            var replay = await Apply(restarted, id);
+            Assert.Equal(JsonSerializer.Serialize(applied), JsonSerializer.Serialize(replay));
+            Assert.Equal(JsonSerializer.Serialize(applied), JsonSerializer.Serialize(await Read(restarted, id)));
+            using var scope = restarted.CreateScope();
+            var document = await scope.ServiceProvider.GetRequiredService<IQueryBus>()
+                .GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(new("concept:a"));
+            Assert.Equal(markdown, document.Value!.Markdown);
             Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents"));
             Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_revisions"));
             Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM audit_entries"));
             Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE state = 'pending'"));
             Assert.Equal(1L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_edges"));
             Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents_fts"));
+            Assert.Equal(3L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_changes"));
+            Assert.Equal(2L, Scalar(database.Path,
+                "SELECT COUNT(*) FROM knowledge_import_provenance WHERE document_id IS NOT NULL AND imported_at IS NOT NULL"));
             Assert.Equal(0L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_previews WHERE payload IS NOT NULL"));
+            Assert.Equal(0L, Scalar(database.Path, "SELECT SUM(payload_bytes) FROM knowledge_import_previews"));
         }
-        using (var restarted = Provider(database.Path))
+    }
+
+    [Fact]
+    public async Task Apply_AcceptsTheLegacyContentFingerprintAfterReopen()
+    {
+        using var database = new SqliteTestDatabase();
+        var id = Guid.NewGuid();
+        using (var provider = Provider(database.Path))
         {
-            var replay = await Apply(restarted, id);
-            Assert.Equal(applied.Outcome, replay.Outcome);
-            Assert.Equal("applied", (await Read(restarted, id)).Status);
+            await Preview(provider, Guid.NewGuid(), new KnowledgeBundleDocument("setup.md", "# Setup"));
+            Execute(database.Path, """
+                INSERT INTO knowledge_documents
+                    (id, reference, kind, markdown, metadata, raw_frontmatter, lifecycle, revision,
+                     created_at, content_hash, owner, embedding_state)
+                VALUES ('11111111-1111-1111-1111-111111111111', 'concept:a', 'Concept', '# A', '{}', '', 'Stable', 1,
+                    '2026-01-01T00:00:00.0000000+00:00', 'fixture-hash', 'concept', 'pending');
+                INSERT INTO knowledge_aliases(old_reference, document_id, created_at)
+                VALUES ('concept:old', '11111111-1111-1111-1111-111111111111', '2026-01-01T00:00:00.0000000+00:00');
+                INSERT INTO knowledge_edges
+                    (id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision, context, resolved, created_at)
+                VALUES ('22222222-2222-2222-2222-222222222222', 'concept:a', 'concept:a', 'links_to',
+                    'ImportedLink', 'concept:a', 1, 'Fixture', 1, '2026-01-01T00:00:00.0000000+00:00');
+                INSERT INTO knowledge_changes(sequence, operation, reference, revision, change_kind, changed_at)
+                VALUES (9, 'imported', 'concept:a', 1, 'content', '2026-01-01T00:00:00.0000000+00:00'),
+                    (10, 'indexed', 'concept:a', 1, 'indexing', '2026-01-01T00:00:00.0000000+00:00');
+                """);
+            await Preview(provider, id, new KnowledgeBundleDocument("b.md", "# B"));
+            // This hash uses the pre-EF fingerprint format for the rows above.
+            Assert.Equal(1L, Scalar(database.Path, $"""
+                SELECT COUNT(*) FROM knowledge_import_previews
+                WHERE submission_id = '{id:D}'
+                    AND baseline = '908A91E845FF165C9339F2A21BB5A8099F3CC7FDC12AB2BA6E38120822403245'
+                """));
         }
+        using var reopened = Provider(database.Path);
+        Assert.Equal(11, (await Apply(reopened, id)).Outcome!.Snapshot);
     }
 
     [Fact]
@@ -92,7 +142,7 @@ public sealed class KnowledgeImportApplyTests
     }
 
     [Fact]
-    public async Task Apply_IgnoresIndexingOnlyChangesAndRejectsExpiry()
+    public async Task Apply_IgnoresIndexingOnlyChangesAndExpiresBeforeCheckingForStaleness()
     {
         using var database = new SqliteTestDatabase();
         var clock = new TestClock();
@@ -110,6 +160,7 @@ public sealed class KnowledgeImportApplyTests
         Assert.Equal("applied", (await Apply(provider, pending)).Status);
         var expired = Guid.NewGuid();
         var preview = await Preview(provider, expired, new KnowledgeBundleDocument("c.md", "# C"));
+        Execute(database.Path, "UPDATE knowledge_documents SET markdown = '# Changed' WHERE reference = 'concept:a'");
         clock.Now = preview.ExpiresAt;
         Assert.Equal("expired", (await Apply(provider, expired)).Status);
         Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_documents"));
@@ -313,23 +364,34 @@ public sealed class KnowledgeImportApplyTests
     public async Task Apply_RollsBackRelationshipsAuditsAndProvenanceWhenTheFinalOutcomeWriteFails()
     {
         using var database = new SqliteTestDatabase();
-        using var provider = Provider(database.Path);
         var id = Guid.NewGuid();
-        await Preview(provider, id, new("a.md", "[B](b.md)"), new("b.md", "# B"));
-        Execute(database.Path, """
-            CREATE TRIGGER reject_outcome BEFORE UPDATE ON knowledge_import_previews
-            WHEN json_extract(NEW.preview, '$.Status') = 'applied'
-            BEGIN SELECT RAISE(ABORT, 'Injected outcome failure'); END
-            """);
-        await Assert.ThrowsAsync<SqliteException>(() => Apply(provider, id));
+        using (var provider = Provider(database.Path))
+        {
+            await Preview(provider, id, new("a.md", "[B](b.md)"), new("b.md", "# B"));
+            Execute(database.Path, """
+                CREATE TRIGGER reject_outcome AFTER UPDATE ON knowledge_import_previews
+                WHEN json_extract(NEW.preview, '$.Status') = 'applied'
+                BEGIN SELECT RAISE(ABORT, 'Injected outcome failure'); END
+                """);
+            var failure = await Assert.ThrowsAsync<SqliteException>(() => Apply(provider, id));
+            Assert.Contains("Injected outcome failure", failure.Message);
+        }
+        using var reopened = Provider(database.Path);
+        var preview = await Read(reopened, id);
+        Assert.Equal("previewed", preview.Status);
+        Assert.Null(preview.Outcome);
         foreach (var table in new[] { "knowledge_documents", "knowledge_revisions", "knowledge_edges",
             "knowledge_documents_fts", "knowledge_indexing_jobs", "knowledge_changes", "audit_entries" })
             Assert.Equal(0L, Scalar(database.Path, $"SELECT COUNT(*) FROM {table}"));
+        Assert.Equal(2L, Scalar(database.Path, "SELECT COUNT(*) FROM knowledge_import_provenance"));
         Assert.Equal(0L, Scalar(database.Path,
             "SELECT COUNT(*) FROM knowledge_import_provenance WHERE document_id IS NOT NULL OR imported_at IS NOT NULL"));
-        Assert.Equal("previewed", (await Read(provider, id)).Status);
+        Assert.Equal(1L, Scalar(database.Path,
+            "SELECT COUNT(*) FROM knowledge_import_previews WHERE payload IS NOT NULL AND payload_bytes > 0"));
         Execute(database.Path, "DROP TRIGGER reject_outcome");
-        Assert.Equal("applied", (await Apply(provider, id)).Status);
+        var applied = await Apply(reopened, id);
+        Assert.Equal("applied", applied.Status);
+        Assert.Equal(3, applied.Outcome!.Snapshot);
     }
 
     private sealed class RejectingAuditLog : IAuditLog
