@@ -52,6 +52,9 @@ sources:
   - id: work-item-branch-pane
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemBranchPane.razor
     title: Branch table with Children and All Descendants tabs
+  - id: work-item-inspector-pane
+    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemInspectorPane.razor
+    title: Hierarchy workspace inspector pane
   - id: frontend-styles
     resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
     title: Card hierarchy and interaction styles
@@ -171,6 +174,17 @@ Title and Updated sort in both directions with `aria-sort`; items without an upd
 Tab and sort choices stay in component memory and do not enter the URL.
 A branch row click or Enter changes only the inspected item and marks that row.
 The table has no bulk-selection checkboxes, row menus, or Related tab.
+`WorkItemInspectorPane` renders the Hierarchy inspector without tabs; Board and Flat List keep the tabbed `WorkItemPanel`.
+The inspector shows a breadcrumb, title, status, kind, short-ID, and depth chips, and the description.
+Its Hierarchy section shows the parent or root marker, direct child rows with descendant counts, and an Add child toggle.
+The toggle hides `WorkItemChildCreation` with the `hidden` attribute, so drafts survive while it is closed.
+Its Ancestry count includes the inspected item, as the design mockup shows.
+Its Relationships section shows child count, plan link, dependencies, and dependent items; it has no generic Related row.
+The plan link opens `plans?plan={id}`, and the Plans page selects that plan on load.
+Verification criteria and `WorkItemLifecycle` with history follow the relationship sections.
+Inspector navigation changes only the `item` URL parameter and keeps `branch`.
+The inspector sets a closing flag before it releases the panel script, so the close render does not isolate the page again.
+`WorkItemLifecycle.RefreshFromNotificationAsync` renders after its load because the parent calls it outside an event handler.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
 Expand All and Collapse All change expandable nodes in the current filtered hierarchy scope.
 Collapse All suppresses search-forced expansion in that scope until search text changes or the user expands those nodes.
@@ -197,7 +211,7 @@ Choices remain when a section disappears and returns during the current page ses
 Browser session storage keeps these choices across reloads in the same tab.
 Cards use native buttons with wrapping titles, plan-title subtitles, secondary kind labels, and theme-based hover, selection, and focus states.
 Cards omit full identifiers; details retain them.
-Selecting an item opens its complete details in a non-modal complementary panel.
+In Board and Flat List views, selecting an item opens its complete details in a non-modal complementary panel.
 Screens 768 pixels wide or larger dock the panel beside the current view.
 Narrower screens display the panel as a full-screen modal dialog.
 The current view remains mounted, and selection-only URL changes do not reload it.
@@ -276,6 +290,7 @@ Only the latest page request can update plans, totals, errors, or loading state.
 The page labels the existing `Closed` status as `Completed` in rows and status filters.
 The editor uses the same label and preserves the `Closed` API value.
 Selecting a row loads its authoritative detail and quoted ETag.
+A `plan` query parameter selects that plan when the page loads.
 Only the current detail selection can update the editor, and Back invalidates pending detail loads.
 Read timeouts show an explicit error and retain the retry control.
 Page handlers do not request cancellation; generation guards ignore failures from superseded requests.

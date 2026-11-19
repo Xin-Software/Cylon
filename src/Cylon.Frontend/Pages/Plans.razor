@@ -160,7 +160,15 @@ else
     private string? _listError;
     private string? _detailError;
 
-    protected override Task OnInitializedAsync() => LoadPageAsync();
+    [SupplyParameterFromQuery(Name = "plan")]
+    public Guid? RequestedPlanId { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (RequestedPlanId is { } planId)
+            await SelectPlanAsync(planId);
+        await LoadPageAsync();
+    }
 
     private async Task LoadPageAsync()
     {

@@ -38,6 +38,20 @@ Its Children and All Descendants tabs list direct children or all descendants wi
 Active filters also apply to these rows and counts.
 Sort the branch table by title or updated time in either direction.
 Select a branch row to inspect it without changing the selected branch.
+The right inspector pane shows the inspected item in Hierarchy view.
+Its breadcrumb shows All Work Items, the available ancestors, and the item.
+Chips show the status, kind, eight-character short ID, and hierarchy depth.
+The description follows the chips.
+The Hierarchy section shows the parent or "— (Root)" and the direct children.
+Each child row shows a folder or leaf icon, a status dot, and its descendant count.
+Use Add child in the Hierarchy section to open the child creation form.
+The Ancestry section lists the root-to-item chain with short IDs.
+The Relationships section shows the child count, the plan, dependencies, and dependent items.
+Select the plan link to open that plan on the Plans page.
+The inspector does not show generic Related links or sequential IDs.
+Verification criteria, lifecycle controls, and execution and review history follow these sections.
+Select a breadcrumb, parent, child, ancestor, dependency, or dependent item to inspect it.
+These selections change only the inspected item and keep the selected branch.
 The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.
@@ -46,9 +60,9 @@ The Flat List shows matching items in a compact table.
 Sort by title, short ID, parent path, kind, status, plan, or updated time.
 Select a parent path link to open that ancestor in the details panel.
 Use New work item to create a work item.
-Selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
+In Board and Flat List views, selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
 The panel stays beside the current view and preserves its view, filters, search, and expansion state.
-On narrower screens, the panel becomes a modal dialog and covers the full screen.
+On narrower screens, the panel or the Hierarchy inspector becomes a modal dialog and covers the full screen.
 The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
 Resizing to desktop restores the non-modal panel and background interaction.
 The panel links to available parents, ancestors, children, dependencies, and items that depend on the selected item.

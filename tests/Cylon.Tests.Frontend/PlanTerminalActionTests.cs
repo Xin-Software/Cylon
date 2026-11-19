@@ -136,6 +136,33 @@ public sealed class PlanTerminalActionTests
         }
     }
 
+    [Fact]
+    public async Task PlansPage_WithPlanQueryParameterOpensThatPlan()
+    {
+        var requests = new List<string>();
+        using var http = CreateHttp(request =>
+        {
+            requests.Add(request.RequestUri!.AbsolutePath);
+            if (request.RequestUri.AbsolutePath == $"/api/plans/{PlanId:D}")
+                return Task.FromResult(PlanResponse(Plan(PlanStatus.Agreed)));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new ApiPage<PlanReadModel>(1, 25, 0, 1, []))
+            });
+        });
+        var page = new Plans { RequestedPlanId = PlanId };
+        typeof(Plans).GetProperty("Api", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(page, new CylonApiClient(http));
+
+        await (Task)typeof(Plans).GetMethod("OnInitializedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null)!;
+
+        Assert.Contains($"/api/plans/{PlanId:D}", requests);
+        var selected = (Versioned<PlanReadModel>?)typeof(Plans)
+            .GetField("_selectedPlan", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
+        Assert.Equal(PlanId, selected?.Value.Id);
+    }
+
     private static PlanReadModel Plan(PlanStatus status) => new(
         PlanId, "Title", "Body", [new(ItemId, "Unchecked criterion", false)],
         status, 8, 4,

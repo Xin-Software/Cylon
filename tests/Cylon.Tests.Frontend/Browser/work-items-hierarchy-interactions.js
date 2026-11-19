@@ -139,8 +139,8 @@ async (page) => {
         await panel.getByRole("navigation", { name: "Work item ancestors" })
             .getByRole("button", { name: "Level 3 branch", exact: true }).click();
         await panel.getByRole("heading", { name: "Level 3 branch", exact: true }).waitFor();
-        await panel.getByRole("tab", { name: "Children", exact: true }).click();
-        await panel.getByRole("button", { name: "Level 4 branch · Ready", exact: true }).click();
+        await panel.getByRole("list", { name: "Children" })
+            .getByRole("button", { name: /^Level 4 branch\b/ }).click();
         await panel.getByRole("heading", { name: "Level 4 branch", exact: true }).waitFor();
         await panel.getByRole("button", { name: "Close work item details" }).click();
         await panel.waitFor({ state: "detached" });

@@ -68,8 +68,14 @@ public partial class WorkItemLifecycle
 
     private Task ReloadAsync() => LoadCurrentAsync(true);
 
-    public Task RefreshFromNotificationAsync() =>
-        HasDraft ? Task.CompletedTask : LoadCurrentAsync(false);
+    public async Task RefreshFromNotificationAsync()
+    {
+        if (HasDraft)
+            return;
+        await LoadCurrentAsync(false);
+        // The parent calls this outside an event handler, so no render follows automatically.
+        StateHasChanged();
+    }
 
     private async Task LoadCurrentAsync(bool notifyParent)
     {

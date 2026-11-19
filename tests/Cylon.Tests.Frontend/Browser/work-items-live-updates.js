@@ -113,7 +113,6 @@ async (page) => {
         assert.equal(listReads, 3, "An overflow reset must refresh the list.");
         assert.equal(detailReads, 3, "An overflow reset must refresh the open item when safe.");
 
-        await panel.getByRole("tab", { name: "Activity", exact: true }).click();
         const summary = panel.getByRole("textbox", { name: "Completion summary" });
         await summary.fill("Keep this draft");
         currentItem = { ...currentItem, title: "Changed while drafting", version: 4 };
