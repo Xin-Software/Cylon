@@ -482,6 +482,7 @@
     <WorkItemPanel Item="selected"
                    Items="_relatedItems"
                    ItemsLoaded="_relatedItemsLoaded"
+                   NotificationVersion="_openItemRefreshVersion"
                    PlanTitle="@PlanTitle(selected)"
                    OnNavigate="NavigateDetails"
                    OnClose="CloseDetails"
@@ -511,6 +512,10 @@
     private bool _relatedItemsLoaded;
     private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
     private WorkItemReadModel? _selectedWorkItem;
+    private IJSObjectReference? _changesModule;
+    private DotNetObjectReference<WorkItems>? _changesReference;
+    private int? _changesSubscriptionId;
+    private long _openItemRefreshVersion;
     private WorkItemStatus? _statusFilter;
     private WorkItemKind? _kindFilter;
     private Guid? _selectedItemId;
@@ -566,6 +571,25 @@
                 _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
                 StateHasChanged();
             }
+
+            try
+            {
+                _changesModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/workItemChanges.js");
+                _changesReference = DotNetObjectReference.Create(this);
+                _changesSubscriptionId = await _changesModule.InvokeAsync<int>(
+                    "subscribe", _changesReference);
+            }
+            catch (JSException)
+            {
+                _notice = "Live work item updates are unavailable.";
+                StateHasChanged();
+            }
+            catch (InvalidOperationException)
+            {
+                _notice = "Live work item updates are unavailable.";
+                StateHasChanged();
+            }
         }
 
         if (_createDialogOpen && !_createDialogShown)
@@ -580,6 +604,22 @@
     }
 
     private Task LoadAsync() => LoadAsyncCore(false);
+
+    [JSInvokable]
+    public Task OnWorkItemChangesAsync(Guid[] changedItemIds, bool reconnected) =>
+        InvokeAsync(async () =>
+        {
+            var selectedItemChanged = _selectedItemId is { } selectedId &&
+                (reconnected || changedItemIds.Contains(selectedId));
+            if (selectedItemChanged)
+                _openItemRefreshVersion++;
+
+            await LoadAsync();
+
+            if (selectedItemChanged)
+                _notice = "This work item changed elsewhere. Review its current details before continuing.";
+            StateHasChanged();
+        });
 
     private async Task LoadAsyncCore(bool requireRelatedRefresh)
     {
@@ -1388,6 +1428,11 @@
     {
         Navigation.LocationChanged -= HandleLocationChanged;
         ViewState.ExpandedStateChanged -= PersistExpandedState;
+        if (_changesModule is not null && _changesSubscriptionId is { } subscriptionId)
+            await _changesModule.InvokeVoidAsync("unsubscribe", subscriptionId);
+        _changesReference?.Dispose();
+        if (_changesModule is not null)
+            await _changesModule.DisposeAsync();
         if (_createDialogShown && _createDialogModule is not null)
             await _createDialogModule.InvokeVoidAsync("close", _createDialog);
         if (_createDialogModule is not null)

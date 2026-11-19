@@ -37,6 +37,9 @@ sources:
   - id: work-item-view-state-script
     resource: ../../src/Cylon.Frontend/wwwroot/js/workItemViewState.js
     title: Expansion storage and tree row focus
+  - id: work-item-changes-script
+    resource: ../../src/Cylon.Frontend/wwwroot/js/workItemChanges.js
+    title: Debounced work item change stream
   - id: work-item-tree
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemTree.cs
     title: Client-side work item hierarchy index and traversal
@@ -136,6 +139,11 @@ The chevron, keyboard, and click toggles use the effective row state; collapsing
 The typed client requests every API page for work items and plans before rendering.
 When the API omits an unfiltered count, filtered requests load the unfiltered count separately.
 Only the latest status or kind filter request can update results, errors, or loading state.
+The page subscribes to `/api/work-items/changes` through browser `EventSource` interop.
+It debounces notifications and re-fetches the complete work item list without optimistic updates.
+Reconnect triggers one authoritative list refresh.
+An open item refreshes its detail and histories only when its panel has no draft.
+Changes to an open item show a changed-elsewhere notice and preserve active drafts.
 Hierarchy groups rows by plan and renders compact ARIA treegrids with connector lines, short IDs, kind, status, direct-child counts, and updated times.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
 Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.

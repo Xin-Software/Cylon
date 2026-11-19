@@ -127,7 +127,8 @@
                     }
                 </section>
             }
-            <WorkItemChildCreation @key="Item.Id"
+            <WorkItemChildCreation @ref="_childCreation"
+                                   @key="Item.Id"
                                    Item="DisplayItem"
                                    OnItemRefreshed="UpdateDisplayItem"
                                    OnChanged="OnChildChanged" />
@@ -140,7 +141,8 @@
              aria-labelledby="@TabId("activity")"
              tabindex="0"
              hidden="@(_activeTab != "activity")">
-        <WorkItemLifecycle @key="Item.Id"
+        <WorkItemLifecycle @ref="_lifecycle"
+                           @key="Item.Id"
                            Item="Item"
                            ShowItemTitle="false"
                            ShowDetails="false"
@@ -176,6 +178,9 @@
     public string PlanTitle { get; set; } = "No plan";
 
     [Parameter]
+    public long NotificationVersion { get; set; }
+
+    [Parameter]
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
@@ -190,6 +195,10 @@
     private ElementReference _panel;
     private IJSObjectReference? _module;
     private Guid? _lastItemId;
+    private long _lastNotificationVersion;
+    private bool _refreshFromNotification;
+    private WorkItemLifecycle? _lifecycle;
+    private WorkItemChildCreation? _childCreation;
     private bool _focusPanel;
     private string? _focusTabId;
     private WorkItemReadModel? _refreshedItem;
@@ -222,9 +231,17 @@
     protected override void OnParametersSet()
     {
         if (_lastItemId == Item.Id)
+        {
+            if (_lastNotificationVersion != NotificationVersion)
+            {
+                _lastNotificationVersion = NotificationVersion;
+                _refreshFromNotification = true;
+            }
             return;
+        }
 
         _lastItemId = Item.Id;
+        _lastNotificationVersion = NotificationVersion;
         _refreshedItem = Item;
         _focusPanel = true;
     }
@@ -242,6 +259,12 @@
         {
             await _module.InvokeVoidAsync("focusTab", _panel, tabId);
             _focusTabId = null;
+        }
+        if (_refreshFromNotification)
+        {
+            _refreshFromNotification = false;
+            if (_lifecycle is { HasDraft: false } && _childCreation is { HasDraft: false })
+                await _lifecycle.RefreshFromNotificationAsync();
         }
     }
 

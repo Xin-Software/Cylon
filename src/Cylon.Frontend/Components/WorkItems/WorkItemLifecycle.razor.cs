@@ -41,6 +41,10 @@ public partial class WorkItemLifecycle
     private bool Disabled => _busy || _refreshRequired || _current is null;
     private WorkExecutionReadModel? CurrentExecution =>
         _executions.FirstOrDefault(execution => execution.Id == _current?.Value.CurrentExecutionId);
+    public bool HasDraft => _criterionResults.Count > 0 || _children.Length > 0
+        || _outcome != WorkExecutionOutcome.Succeeded || _recovery != WorkRecoveryDecision.Retry
+        || _resolutionIsClear || !string.IsNullOrEmpty(_summary) || !string.IsNullOrEmpty(_cause)
+        || !string.IsNullOrEmpty(_recommendation) || !string.IsNullOrEmpty(_reason);
     private bool CanReviewFailure => !string.IsNullOrWhiteSpace(_cause)
         && !string.IsNullOrWhiteSpace(_recommendation)
         && (_recovery == WorkRecoveryDecision.Retry || !string.IsNullOrWhiteSpace(_reason))
@@ -63,6 +67,9 @@ public partial class WorkItemLifecycle
     protected override Task OnInitializedAsync() => LoadCurrentAsync(false);
 
     private Task ReloadAsync() => LoadCurrentAsync(true);
+
+    public Task RefreshFromNotificationAsync() =>
+        HasDraft ? Task.CompletedTask : LoadCurrentAsync(false);
 
     private async Task LoadCurrentAsync(bool notifyParent)
     {

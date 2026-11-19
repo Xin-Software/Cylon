@@ -2244,7 +2244,8 @@ public sealed class WorkItemsTests
                 return ValueTask.FromResult((TValue)(object)storage.Confirm(message));
 
             if (identifier != "import" || args is not [string path] ||
-                path is not ("./js/workItemViewState.js" or "./js/workItemPanel.js"))
+                path is not ("./js/workItemViewState.js" or "./js/workItemPanel.js"
+                    or "./js/workItemChanges.js"))
                 throw new JSException($"Unexpected JS call: {identifier}");
 
             return ValueTask.FromResult((TValue)(object)new FakeJavaScriptModule(storage));
@@ -2271,7 +2272,8 @@ public sealed class WorkItemsTests
                 "configurePanel" => ConfigurePanel(),
                 "releasePanel" => ReleasePanel(),
                 "restoreWorkItemFocus" when args is [string itemId] => RestoreFocus(itemId),
-                "open" or "close" => null,
+                "subscribe" => 1,
+                "unsubscribe" or "open" or "close" => null,
                 _ => throw new JSException($"Unexpected module call: {identifier}")
             };
 

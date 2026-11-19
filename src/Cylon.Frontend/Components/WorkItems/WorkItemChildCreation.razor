@@ -65,6 +65,8 @@
     private string? _notice;
 
     private string? DisabledReason => GetDisabledReason(Item);
+    public bool HasDraft => !string.IsNullOrWhiteSpace(_title) || !string.IsNullOrEmpty(_description)
+        || _kind != WorkItemKind.General;
     private bool FieldsDisabled => _busy || _refreshRequired || DisabledReason is not null;
     private bool SubmitDisabled => FieldsDisabled || string.IsNullOrWhiteSpace(_title);
 

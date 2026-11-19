@@ -12,6 +12,10 @@ The interface has no left navigation drawer.
 The Work Items page provides Hierarchy, Board, and Flat List views.
 Search, status, kind, and plan filters apply across all views.
 The page loads every required API page and shows matching and unfiltered totals.
+The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
+The browser reconnects automatically, and the page refreshes once after it reconnects.
+An open item refreshes when its panel has no draft.
+If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
 The Hierarchy view groups compact treegrids by plan.
 Rows show indentation, short IDs, kind, status, direct-child counts, and updated times.
 Search matches titles, descriptions, and displayed short IDs.
@@ -68,6 +72,9 @@ Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` th
 This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, panel navigation, Board, and Flat List views.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
 This scenario mocks API reads, rejects non-GET requests, and checks 320 items, keyboard access, and page overflow at 390 pixels across all views.
+Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` for debounce and reconnect checks.
+Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
+This read-only scenario checks safe detail refresh, notification debounce, changed-elsewhere notices, draft preservation, and reconnect refresh.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.
