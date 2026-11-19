@@ -66,6 +66,8 @@ Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` throug
 The panel browser test intercepts API reads and does not mutate repository records.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
 This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, panel navigation, Board, and Flat List views.
+Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
+This scenario mocks API reads, rejects non-GET requests, and checks 320 items, keyboard access, and page overflow at 390 pixels across all views.
 
 The Knowledge page uses the existing document list and detail APIs.
 Use Previous and Next to browse document pages.
