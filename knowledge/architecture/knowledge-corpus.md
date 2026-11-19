@@ -85,7 +85,7 @@ Document, revision, alias, legacy source, relationship edge, edge-history, and c
 The SQLite initializer remains responsible for the schema.
 Document listing applies prefix filtering, binary ordering, and paging in SQLite.
 Relationship reads preserve evidence locations, references, revisions, direction, binary ordering, and paging in SQLite.
-Path traversal uses server-side adjacency queries and stops after eight levels or 500 examined edges.
+Path traversal uses server-side adjacency queries and respects the caller-provided maximum depth of eight.
 Source-impact traversal stops after eight levels or 500 candidates.
 Both traversal APIs report incomplete results when their limits truncate a search.
 Shared-source queries preserve server-side joins, distinct results, binary ordering, and paging without embeddings.

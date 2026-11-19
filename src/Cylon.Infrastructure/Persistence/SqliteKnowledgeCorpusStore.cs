@@ -977,7 +977,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("Knowledge path query values are invalid.")
                 .ToFailureResult<KnowledgePathResponse>());
 
-        const int maxGraphEdges = 500;
         var snapshot = Snapshot();
         var visited = new HashSet<string>(StringComparer.Ordinal) { query.FromReference };
         var parents = new Dictionary<string, (string Previous, KnowledgeRelationshipReadModel Edge)>(
@@ -987,43 +986,26 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         queue.Enqueue(query.FromReference);
         var found = string.Equals(query.FromReference, query.ToReference, StringComparison.Ordinal);
         var reachedDepthLimit = false;
-        var reachedGraphLimit = false;
-        var readEdges = 0;
         while (queue.Count > 0 && !found)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var current = queue.Dequeue();
-            var remaining = maxGraphEdges - readEdges;
-            if (remaining == 0)
-            {
-                if (ReadPathEdges(current, query, 1).Length > 0)
-                    reachedGraphLimit = true;
-                continue;
-            }
-
-            var adjacentEdges = ReadPathEdges(current, query, remaining + 1);
-            if (adjacentEdges.Length > remaining)
-            {
-                Array.Resize(ref adjacentEdges, remaining);
-                reachedGraphLimit = true;
-            }
-            readEdges += adjacentEdges.Length;
             var depth = depths[current];
-            var neighbors = adjacentEdges.Select(edge => (Edge: edge, Reference: Neighbor(edge, current, query.Direction)))
-                .Where(item => item.Reference is not null)
-                .OrderBy(item => item.Reference, StringComparer.Ordinal)
-                .ThenBy(item => item.Edge.Id)
-                .ToArray();
             if (depth >= query.MaxDepth)
             {
-                if (neighbors.Any(item => !visited.Contains(item.Reference!)))
-                    reachedDepthLimit = true;
+                foreach (var (reference, _) in ReadPathNeighbors(current, query, cancellationToken))
+                {
+                    if (!visited.Contains(reference))
+                    {
+                        reachedDepthLimit = true;
+                        break;
+                    }
+                }
                 continue;
             }
 
-            foreach (var (edge, reference) in neighbors)
+            foreach (var (next, edge) in ReadPathNeighbors(current, query, cancellationToken))
             {
-                var next = reference!;
                 if (!visited.Add(next))
                     continue;
                 parents[next] = (current, edge);
@@ -1067,7 +1049,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             pathEdges.ToArray(),
             query.MaxDepth,
             snapshot,
-            !reachedGraphLimit && (found || !reachedDepthLimit)).ToResult());
+            found || !reachedDepthLimit).ToResult());
     }
 
     public Task<Result<KnowledgeSharedSourcePage>> GetSharedSourcesAsync(
@@ -1819,10 +1801,55 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             .ToList();
     }
 
-    private KnowledgeRelationshipReadModel[] ReadPathEdges(
+    private IEnumerable<(string Reference, KnowledgeRelationshipReadModel Edge)> ReadPathNeighbors(
         string reference,
         GetKnowledgePathQuery query,
-        int limit)
+        CancellationToken cancellationToken)
+    {
+        const int batchSize = 500;
+        var offset = 0;
+        string? currentReference = null;
+        KnowledgeRelationshipReadModel? selectedEdge = null;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var edges = ReadPathEdgeBatch(reference, query, offset, batchSize);
+            offset += edges.Length;
+            foreach (var edge in edges)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var neighbor = Neighbor(edge, reference, query.Direction);
+                if (neighbor is null)
+                    continue;
+                if (currentReference is not null
+                    && !string.Equals(currentReference, neighbor, StringComparison.Ordinal))
+                {
+                    yield return (currentReference, selectedEdge!);
+                    currentReference = neighbor;
+                    selectedEdge = edge;
+                }
+                else if (currentReference is null)
+                {
+                    currentReference = neighbor;
+                    selectedEdge = edge;
+                }
+                else if (edge.Id.CompareTo(selectedEdge!.Id) < 0)
+                    selectedEdge = edge;
+            }
+
+            if (edges.Length < batchSize)
+                break;
+        }
+
+        if (currentReference is not null)
+            yield return (currentReference, selectedEdge!);
+    }
+
+    private KnowledgeRelationshipReadModel[] ReadPathEdgeBatch(
+        string reference,
+        GetKnowledgePathQuery query,
+        int offset,
+        int batchSize)
     {
         IQueryable<KnowledgeEdgeModel> edges = transaction.Context.KnowledgeEdges.AsNoTracking();
         edges = query.Direction switch
@@ -1849,7 +1876,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         };
         return ordered
             .ThenBy(edge => EF.Functions.Collate(edge.Id, "BINARY"))
-            .Take(limit)
+            .Skip(offset)
+            .Take(batchSize)
             .ToArray()
             .Select(ToRelationshipReadModel)
             .ToArray();

@@ -1377,7 +1377,7 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task RelationshipTraversal_ReportsIncompleteWhenItReachesGraphLimits()
+    public async Task RelationshipTraversal_FindsPathsPastBatchesAndBoundsSourceImpact()
     {
         using var database = new SqliteTestDatabase();
         using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
@@ -1412,9 +1412,9 @@ public sealed class KnowledgeCorpusTests
             new("concept:root", "concept:target", MaxDepth: 1));
 
         Assert.True(path.IsSuccess, path.Error?.ToString());
-        Assert.False(path.Value!.IsComplete);
-        Assert.Equal(["concept:root"], path.Value.References);
-        Assert.Empty(path.Value.Edges);
+        Assert.True(path.Value!.IsComplete);
+        Assert.Equal(["concept:root", "concept:target"], path.Value.References);
+        Assert.Single(path.Value.Edges);
 
         using (var connection = new SqliteConnection($"Data Source={database.Path}"))
         {
@@ -1442,6 +1442,47 @@ public sealed class KnowledgeCorpusTests
         Assert.True(impact.IsSuccess, impact.Error?.ToString());
         Assert.Equal(500, impact.Value!.DirectEvidence.Length);
         Assert.False(impact.Value.IsComplete);
+    }
+
+    [Fact]
+    public async Task RelationshipPath_PreservesGuidTieOrderAcrossBatches()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path, knowledgePath: "absent-knowledge");
+        using var scope = provider.CreateScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:root", "concept:target", MaxDepth: 1));
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                WITH RECURSIVE edges(number) AS (
+                    SELECT 1 UNION ALL SELECT number + 1 FROM edges WHERE number < 500
+                )
+                INSERT INTO knowledge_edges(
+                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
+                    evidence_location, context, anchor, original_target, resolved, created_at
+                )
+                SELECT printf('%08d-0000-0000-0000-000000000000', number),
+                       'concept:root', 'concept:target', 'related_to', 'markdown',
+                       'concept:root', 1, printf('edge-%03d', number), '', NULL, NULL, 1, '2026-01-01'
+                FROM edges;
+                INSERT INTO knowledge_edges VALUES
+                    ('80000000-0000-0000-0000-000000000001', 'concept:root', 'concept:target',
+                     'related_to', 'markdown', 'concept:root', 1, 'winner', '', NULL, NULL, 1, '2026-01-01')
+                """;
+            seed.ExecuteNonQuery();
+        }
+
+        var path = await queries.GetAsync<GetKnowledgePathQuery, KnowledgePathResponse>(
+            new("concept:root", "concept:target", MaxDepth: 1));
+
+        Assert.True(path.IsSuccess, path.Error?.ToString());
+        Assert.True(path.Value!.IsComplete);
+        Assert.Equal("edge-001", Assert.Single(path.Value.Edges).EvidenceLocation);
     }
 
     [Fact]
