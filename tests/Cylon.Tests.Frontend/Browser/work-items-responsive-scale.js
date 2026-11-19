@@ -154,18 +154,29 @@ async (page) => {
         await page.goto(`${origin.origin}/work-items?view=tree`);
         await tree.waitFor();
 
-        await page.getByRole("button", { name: "Board", exact: true }).press("Enter");
+        const viewGroup = page.getByRole("group", { name: "Work item view", exact: true });
+        const boardView = viewGroup.getByRole("checkbox", { name: "Board", exact: true });
+        await boardView.press("Enter");
         const board = page.locator(".work-item-board");
         await board.waitFor();
+        assert.equal(await boardView.getAttribute("aria-checked"), "true",
+            "The keyboard-selected Board view must be marked selected.");
+        assert.equal(await viewGroup.getByRole("checkbox", { checked: true }).count(), 1,
+            "Only one view may stay selected.");
         assert.equal(await board.locator(".work-item-board-root").count(), roots.length,
             "Board must render every root once.");
         await assertNoHorizontalPageOverflow("Board");
 
-        await page.getByRole("button", { name: "Flat List", exact: true }).press("Enter");
+        const flatListView = viewGroup.getByRole("checkbox", { name: "Flat List", exact: true });
+        await flatListView.press("Enter");
         const flatList = page.getByRole("table", { name: "Flat list of work items" });
         await flatList.waitFor();
         await page.waitForFunction(expected =>
             document.querySelectorAll(".work-items-flat-list tbody tr").length === expected, items.length);
+        assert.equal(await flatListView.getAttribute("aria-checked"), "true",
+            "The keyboard-selected Flat List view must be marked selected.");
+        assert.equal(await viewGroup.getByRole("checkbox", { checked: true }).count(), 1,
+            "Only one view may stay selected after switching.");
         assert.equal(await flatList.locator("tbody tr").count(), items.length,
             "Flat List must render all items loaded across API pages.");
         await assertNoHorizontalPageOverflow("Flat List");

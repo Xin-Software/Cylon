@@ -89,26 +89,28 @@
             </MudSelect>
         </div>
         <div class="work-items-toolbar-actions">
-            <div role="group" aria-label="Work item view" class="work-item-view-switch">
-                <MudButton Variant="@ViewVariant("tree")"
-                           Color="Color.Primary"
-                           Size="Size.Small"
-                           StartIcon="@Icons.Material.Outlined.AccountTree"
-                           aria-pressed="@(ViewState.Context.View == "tree" ? "true" : "false")"
-                           OnClick="@(() => ChangeView("tree"))">Hierarchy</MudButton>
-                <MudButton Variant="@ViewVariant("board")"
-                           Color="Color.Primary"
-                           Size="Size.Small"
-                           StartIcon="@Icons.Material.Outlined.GridView"
-                           aria-pressed="@(ViewState.Context.View == "board" ? "true" : "false")"
-                           OnClick="@(() => ChangeView("board"))">Board</MudButton>
-                <MudButton Variant="@ViewVariant("list")"
-                           Color="Color.Primary"
-                           Size="Size.Small"
-                           StartIcon="@Icons.Material.Outlined.ViewList"
-                           aria-pressed="@(ViewState.Context.View == "list" ? "true" : "false")"
-                           OnClick="@(() => ChangeView("list"))">Flat List</MudButton>
-            </div>
+            <MudToggleGroup T="string"
+                            SelectionMode="SelectionMode.SingleSelection"
+                            Value="@ViewState.Context.View"
+                            ValueChanged="ChangeView"
+                            Color="Color.Primary"
+                            Size="Size.Small"
+                            Outlined="true"
+                            Class="work-item-view-switch"
+                            aria-label="Work item view">
+                <MudToggleItem Value="@("tree")">
+                    <MudIcon Icon="@Icons.Material.Outlined.AccountTree" />
+                    Hierarchy
+                </MudToggleItem>
+                <MudToggleItem Value="@("board")">
+                    <MudIcon Icon="@Icons.Material.Outlined.GridView" />
+                    Board
+                </MudToggleItem>
+                <MudToggleItem Value="@("list")">
+                    <MudIcon Icon="@Icons.Material.Outlined.ViewList" />
+                    Flat List
+                </MudToggleItem>
+            </MudToggleGroup>
             <MudButton Color="Color.Primary"
                        Variant="Variant.Outlined"
                        StartIcon="@Icons.Material.Filled.Add"
@@ -700,9 +702,6 @@
         if (reload)
             await LoadAsync();
     }
-
-    private Variant ViewVariant(string view) =>
-        ViewState.Context.View == view ? Variant.Filled : Variant.Outlined;
 
     private void OpenCreateDialog()
     {

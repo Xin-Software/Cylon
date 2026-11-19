@@ -1453,21 +1453,27 @@ public sealed class WorkItemsTests
         Assert.Contains("Hierarchy", html);
         Assert.Contains("Board", html);
         Assert.Contains("Flat List", html);
+        Assert.Contains("mud-toggle-group", html);
+        Assert.Contains("mud-toggle-group-outlined", html);
+        Assert.Contains("aria-label=\"Work item view\"", html);
+        Assert.Single(Regex.Matches(html, "aria-checked=\"true\"").Cast<Match>());
 
         html = await board.InvokeAsync("ChangeView", "board");
 
         Assert.Equal("board", board.State.Context.View);
         Assert.Contains("view=board", board.Navigation.Uri);
-        Assert.Contains("aria-pressed=\"true\"", html);
+        Assert.Single(Regex.Matches(html, "aria-checked=\"true\"").Cast<Match>());
         Assert.Contains(">Ready<", html);
 
-        await board.InvokeAsync("ChangeView", "list");
+        html = await board.InvokeAsync("ChangeView", "list");
         Assert.Equal("list", board.State.Context.View);
         Assert.Contains("view=list", board.Navigation.Uri);
+        Assert.Single(Regex.Matches(html, "aria-checked=\"true\"").Cast<Match>());
 
-        await board.InvokeAsync("ChangeView", "tree");
+        html = await board.InvokeAsync("ChangeView", "tree");
         Assert.Equal("tree", board.State.Context.View);
         Assert.DoesNotContain("view=", board.Navigation.Uri);
+        Assert.Single(Regex.Matches(html, "aria-checked=\"true\"").Cast<Match>());
     }
 
     [Fact]

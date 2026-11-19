@@ -268,9 +268,30 @@ async (page) => {
         page.off("dialog", planNavigationDialog);
 
         await page.getByRole("button", { name: "Collapse all", exact: true }).click();
-        await page.getByRole("button", { name: "Board", exact: true }).click();
+        const viewGroup = page.getByRole("group", { name: "Work item view", exact: true });
+        const viewControls = {
+            Hierarchy: viewGroup.getByRole("checkbox", { name: "Hierarchy", exact: true }),
+            Board: viewGroup.getByRole("checkbox", { name: "Board", exact: true }),
+            "Flat List": viewGroup.getByRole("checkbox", { name: "Flat List", exact: true })
+        };
+        assert.equal(await viewGroup.getByRole("checkbox").count(), 3,
+            "The view selector must contain three named choices.");
+        const assertSelectedView = async selected => {
+            for (const [view, control] of Object.entries(viewControls))
+                assert.equal(await control.getAttribute("aria-checked"), String(view === selected),
+                    `${view} selection state`);
+        };
+        await assertSelectedView("Hierarchy");
+        await viewControls.Hierarchy.focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await viewControls.Board.evaluate(element => element === document.activeElement),
+            true, "Keyboard focus must move from Hierarchy to Board.");
+        await page.keyboard.press("Enter");
         const board = page.locator(".work-item-board");
         await board.waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("view"), "board",
+            "Selecting Board must preserve its URL view state.");
+        await assertSelectedView("Board");
         assert.equal(await board.locator(".work-item-board-root").count(), 1,
             "The Board must show the matching branch root once.");
         await board.getByRole("button", { name: "Expand Level 0 branch", exact: true }).click();
@@ -278,9 +299,15 @@ async (page) => {
         assert.equal(await board.locator(".work-item-board-entry").count(), 2,
             "Board expansion must reveal direct children without duplicating descendants.");
 
-        await page.getByRole("button", { name: "Flat List", exact: true }).click();
+        await page.keyboard.press("Tab");
+        assert.equal(await viewControls["Flat List"].evaluate(element => element === document.activeElement),
+            true, "Keyboard focus must move from Board to Flat List.");
+        await page.keyboard.press("Enter");
         const flatList = page.getByRole("table", { name: "Flat list of work items" });
         await flatList.waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("view"), "list",
+            "Selecting Flat List must preserve its URL view state.");
+        await assertSelectedView("Flat List");
         assert.equal(await flatList.locator("tbody tr").count(), hierarchy.length,
             "Flat List must show each matching item as one row.");
         assert.equal(await flatList.locator(`[data-work-item-id="${targetIdN}"]`).count(), 1);
@@ -301,6 +328,7 @@ async (page) => {
                 "Panel navigation works through breadcrumbs, direct children, and flat-list parent paths.",
                 "At 1440px, explorer selection opens the inspector and preserves the selected row in the URL.",
                 "Inspector links update the inspected item without changing the selected explorer row.",
+                "The labeled toggle group keeps one view selected and switches views with keyboard controls.",
                 "Board expansion and Flat List render distinct views without API mutations."
             ]
         };
