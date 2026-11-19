@@ -16,6 +16,60 @@ public sealed class WorkItemApiTests
 {
     private const string Root = "/api/work-items";
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(",\"planId\":null", null)]
+    [InlineData(",\"planId\":\"11111111-1111-4111-8111-111111111111\"", "11111111-1111-4111-8111-111111111111")]
+    public async Task Create_WithOptionalPlanId_PreservesIdentityInReadsAndAudit(string planProperty, string? value)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var body = """{"title":"Plan item","description":"An optional plan","kind":"general" """
+            + planProperty + "}";
+        var expectedPlanId = value is null ? (Guid?)null : Guid.Parse(value);
+
+        using var create = Mutation(HttpMethod.Post, Root, body, includeVersion: false);
+        using var created = await client.SendAsync(create);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = await ReadResponseIdAsync(created);
+        using var read = await client.GetAsync($"{Root}/{id}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal(expectedPlanId, item.RootElement.GetProperty("planId").Deserialize<Guid?>());
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(expectedPlanId, Assert.Single(page.RootElement.GetProperty("items").EnumerateArray())
+            .GetProperty("planId").Deserialize<Guid?>());
+        using var scope = factory.Services.CreateScope();
+        var entry = Assert.Single(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+        using var audit = JsonDocument.Parse(entry.SerializedPayload);
+        var planId = audit.RootElement.GetProperty("PlanId");
+        Assert.Equal(expectedPlanId, planId.ValueKind == JsonValueKind.Null
+            ? null
+            : planId.GetProperty("Value").GetGuid());
+    }
+
+    [Theory]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("not-a-guid")]
+    public async Task Create_WithInvalidPlanId_RejectsWithoutWrites(string planId)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var create = Mutation(HttpMethod.Post, Root, $$"""
+            {"title":"Rejected","description":"An invalid plan","kind":"general","planId":"{{planId}}"}
+            """, includeVersion: false);
+
+        using var response = await client.SendAsync(create);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
     [Fact]
     public async Task CreateAndRead_ReturnsLocationEtagAndStringEnums()
     {

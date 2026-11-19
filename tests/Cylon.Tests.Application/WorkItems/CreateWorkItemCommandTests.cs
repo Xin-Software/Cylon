@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cylon.Application.Auditing;
 using Cylon.Application.WorkItems;
 using Cylon.Application.Contracts.WorkItems;
@@ -37,6 +38,7 @@ public sealed class CreateWorkItemCommandTests : IDisposable
             .ReadAsync(item.Id.Value);
 
         Assert.Equal(command.Title, item.Title);
+        Assert.Null(item.PlanId);
         var entry = Assert.Single(entries);
         Assert.Equal(item.Id.Value, entry.AggregateId);
         Assert.Equal(nameof(WorkItem), entry.AggregateType);
@@ -46,6 +48,60 @@ public sealed class CreateWorkItemCommandTests : IDisposable
         Assert.Equal(typeof(WorkItemCreated).FullName, entry.EventType);
         Assert.Equal(1, entry.SchemaVersion);
         Assert.Contains("\"Title\":\"Create\"", entry.SerializedPayload);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("11111111-1111-4111-8111-111111111111")]
+    public async Task SendAsync_WithOptionalPlanId_CommitsIdentityToStorageReadsAndAudit(string? value)
+    {
+        var planId = value is null ? (Guid?)null : Guid.Parse(value);
+        using (var provider = CreateProvider())
+        using (var scope = provider.CreateScope())
+        {
+            var command = NewCommand("Plan item") with { PlanId = planId };
+            var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
+                .SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command);
+            Assert.True(result.IsSuccess);
+        }
+
+        using var recreatedProvider = CreateProvider();
+        using var readScope = recreatedProvider.CreateScope();
+        var entry = Assert.Single(await readScope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+        var item = await readScope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>()
+            .LoadAsync(new WorkItemId(entry.AggregateId));
+        Assert.True(item.IsSuccess);
+        Assert.Equal(planId, item.Value!.PlanId?.Value);
+        var read = await new GetWorkItemHandler(
+            readScope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>())
+            .HandleAsync(new GetWorkItemQuery(entry.AggregateId));
+        Assert.True(read.IsSuccess);
+        Assert.Equal(planId, read.Value!.PlanId);
+        using var audit = JsonDocument.Parse(entry.SerializedPayload);
+        var auditPlanId = audit.RootElement.GetProperty("PlanId");
+        Assert.Equal(planId, auditPlanId.ValueKind == JsonValueKind.Null
+            ? null
+            : auditPlanId.GetProperty("Value").GetGuid());
+    }
+
+    [Fact]
+    public async Task SendAsync_WithEmptyPlanId_RejectsWithoutWrites()
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var command = NewCommand("Rejected") with { PlanId = Guid.Empty };
+
+        var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
+            .SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command);
+
+        Assert.True(result.IsFailure);
+        Assert.IsType<ValidationError>(result.Error);
+        var page = await new ListWorkItemsHandler(
+            scope.ServiceProvider.GetRequiredService<IWorkItemReadStore>())
+            .HandleAsync(new ListWorkItemsQuery());
+        Assert.True(page.IsSuccess);
+        Assert.Empty(page.Value!.Items);
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
     }
 
     [Fact]

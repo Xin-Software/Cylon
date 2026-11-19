@@ -1,4 +1,5 @@
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Domain.Plans;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -25,7 +26,8 @@ public sealed class CreateWorkItemHandler(
             [],
             [],
             new WorkItemDependencyGraph([]),
-            command.Context.ToDomain()
+            command.Context.ToDomain(),
+            command.PlanId is { } planId ? new PlanId(planId) : null
         );
         if (!creation.IsSuccessGetValue(out var created))
             return Task.FromResult(creation.Error.ToFailureResult<WorkItemIdResponse>());

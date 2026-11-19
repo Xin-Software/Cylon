@@ -189,6 +189,12 @@ The list order uses creation time descending, then ID descending.
 Filters use enum names such as `status=backlog` and `kind=general`.
 
 The create request uses `title`, `description`, `kind`, and root `attribution`.
+It accepts an optional nullable GUID `planId`.
+Omitting `planId` or sending `null` creates an unlinked item.
+A supplied nonempty GUID remains in storage, item reads, and the creation audit.
+The API does not check plan existence or status.
+An empty or malformed GUID returns 400 without creating an item or audit entry.
+The plan identity is immutable after creation.
 Every ordinary work-item write request requires root `attribution`.
 The cancel request uses a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.

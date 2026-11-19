@@ -6,6 +6,24 @@ namespace Cylon.Tests.Api;
 
 public sealed class ApiDocumentationTests
 {
+    [Fact]
+    public async Task OpenApi_CreateWorkItemPlanId_IsOptionalNullableUuid()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/openapi/v1.json");
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        var schema = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("CreateWorkItemRequest");
+        var planId = schema.GetProperty("properties").GetProperty("planId");
+
+        Assert.Equal("uuid", planId.GetProperty("format").GetString());
+        Assert.Equal(new[] { "null", "string" },
+            planId.GetProperty("type").EnumerateArray().Select(type => type.GetString()).Order());
+        Assert.DoesNotContain(schema.GetProperty("required").EnumerateArray(),
+            property => property.GetString() == "planId");
+    }
+
     [Theory]
     [InlineData("Development")]
     [InlineData("Production")]
@@ -154,7 +172,7 @@ public sealed class ApiDocumentationTests
 
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
-            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true)]),
+            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),

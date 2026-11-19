@@ -137,6 +137,8 @@ On `400 invalid_request`, check both fields and `expectedRevision`.
 On `409`, report the plan conflict and stop the blocked action.
 Never blindly repeat an ambiguous POST.
 
-The current work-item API cannot set `PlanId`.
-Mention the plan ID in a work description when useful.
-That text does not create a domain link.
+Work-item creation accepts optional nullable `planId`.
+Supply a nonempty GUID to link the new item.
+Omitting it or sending `null` leaves the item unlinked.
+The API rejects empty or malformed GUIDs but does not check plan existence or status.
+The plan identity is immutable after creation.

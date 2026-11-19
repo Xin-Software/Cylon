@@ -12,7 +12,8 @@ public sealed record CreateWorkItemCommand(
     string Title,
     string Description,
     WorkItemKind Kind,
-    MutationContext Context
+    MutationContext Context,
+    Guid? PlanId = null
 ) : ICommand<WorkItemIdResponse>;
 
 public sealed record CancelWorkItemCommand(

@@ -85,5 +85,9 @@ Existing-plan writes require a quoted aggregate-version `If-Match` and a JSON `e
 The API does not require configured actors for agreement or withdrawal.
 Plan reads expose `agreementAttribution` beside legacy `agreedBy`.
 Old agreements without reliable role data expose unknown legacy attribution.
-Work-item plan linking remains outside the current application and API.
+`CreateWorkItemCommand` and `POST /api/work-items` accept an optional nullable GUID `planId`.
+Omitting it or sending `null` creates an unlinked item.
+A supplied nonempty GUID remains in storage, reads, and creation audits without plan existence or status checks.
+Empty or malformed GUIDs fail without creating an item.
+The API does not support plan reassignment.
 See the [local plan HTTP API](local-plans-api.md) for routes and errors.

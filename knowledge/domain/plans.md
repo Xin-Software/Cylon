@@ -32,6 +32,15 @@ sources:
   - id: response
     resource: ../../src/Cylon.Api/Plans/PlanApiResponses.cs
     title: Plan HTTP response mapping
+  - id: work-contracts
+    resource: ../../src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs
+    title: Work item application contracts
+  - id: work-creation
+    resource: ../../src/Cylon.Application/WorkItems/CreateWorkItemHandler.cs
+    title: Work item creation handler
+  - id: work-endpoint
+    resource: ../../src/Cylon.Api/WorkItems/CreateWorkItemEndpoint.cs
+    title: Work item creation endpoint
 ---
 
 # State
@@ -136,9 +145,16 @@ Hierarchy snapshots also require parent and child plan IDs to match.
 Execution prerequisites require the same plan ID.
 Domain operations do not check plan existence or status.
 
-Work-item linking to plans remains outside the current application and API implementation.
+`CreateWorkItemCommand` and `POST /api/work-items` accept optional nullable GUID `PlanId` and JSON `planId`, respectively.[^work-linking]
+Both default to null, which creates an unlinked item.
+The creation handler passes supplied identities to existing domain validation without plan existence or status checks.
+Empty GUIDs fail domain validation; malformed HTTP GUIDs fail request parsing.
+Neither failure creates an item or audit entry.
+Storage, item reads, and creation audits preserve supplied nonempty identities.
+The API does not support plan reassignment.
 
 [^plan]: Plan.cs
 [^agreement-caller]: `PlanMutations.cs:204-270`; `PlanHandlers.cs:92-109`.
 [^mutations]: PlanMutations.cs
 [^events]: PlanEvents.cs
+[^work-linking]: `WorkItemContracts.cs:11-17`; `CreateWorkItemHandler.cs`; `CreateWorkItemEndpoint.cs`.
