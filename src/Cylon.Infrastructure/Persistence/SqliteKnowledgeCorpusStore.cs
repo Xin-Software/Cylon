@@ -9,6 +9,7 @@ using Cylon.Application.Knowledge;
 using Cylon.Application.Auditing;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
+using Cylon.Infrastructure.Persistence.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -371,38 +372,29 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         }
 
         var prefix = string.IsNullOrWhiteSpace(pathPrefix) ? null : pathPrefix;
-        using var command = CreateCommand("""
-            SELECT id, reference, kind, concept_type, lifecycle, revision, content_hash, embedding_state
-            FROM knowledge_documents
-            WHERE ($prefix IS NULL OR substr(reference, 1, length($prefix)) = $prefix)
-            ORDER BY reference COLLATE BINARY
-            LIMIT $limit OFFSET $offset
-            """);
-        command.Parameters.AddWithValue("$prefix", (object?)prefix ?? DBNull.Value);
-        command.Parameters.AddWithValue("$limit", pageSize + 1);
-        command.Parameters.AddWithValue("$offset", offset);
-        using var reader = command.ExecuteReader();
-        var items = new List<KnowledgeDocumentSummary>();
-        var hasMore = false;
-        while (reader.Read())
-        {
-            if (items.Count == pageSize)
+        var documents = transaction.Context.KnowledgeDocuments.AsNoTracking();
+        if (prefix is not null)
+            documents = documents.Where(document =>
+                document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
+        var rows = documents.OrderBy(document => EF.Functions.Collate(document.Reference, "BINARY"))
+            .Skip(offset)
+            .Take(pageSize + 1)
+            .Select(document => new
             {
-                hasMore = true;
-                break;
-            }
-            items.Add(new KnowledgeDocumentSummary(
-                Guid.Parse(reader.GetString(0)),
-                reader.GetString(1),
-                Enum.Parse<KnowledgeDocumentType>(reader.GetString(2), true),
-                reader.IsDBNull(3) ? null : reader.GetString(3),
-                Enum.Parse<KnowledgeLifecycle>(reader.GetString(4), true),
-                reader.GetInt32(5),
-                reader.GetString(6),
-                reader.GetString(7)));
-        }
-        var next = hasMore ? EncodeContinuation(snapshot, offset + items.Count) : null;
-        return Task.FromResult(new KnowledgeDocumentPage(items.ToArray(), snapshot, next).ToResult());
+                document.Id, document.Reference, document.Kind, document.ConceptType,
+                document.Lifecycle, document.Revision, document.ContentHash, document.EmbeddingState
+            }).ToArray();
+        var items = rows.Take(pageSize).Select(document => new KnowledgeDocumentSummary(
+            Guid.Parse(document.Id),
+            document.Reference,
+            Enum.Parse<KnowledgeDocumentType>(document.Kind, true),
+            document.ConceptType,
+            Enum.Parse<KnowledgeLifecycle>(document.Lifecycle, true),
+            document.Revision,
+            document.ContentHash,
+            document.EmbeddingState)).ToArray();
+        var next = rows.Length > pageSize ? EncodeContinuation(snapshot, offset + items.Length) : null;
+        return Task.FromResult(new KnowledgeDocumentPage(items, snapshot, next).ToResult());
     }
 
     public Task<Result<KnowledgeSearchResponse>> SearchAsync(
@@ -981,42 +973,30 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
         var documentId = document.Id.ToString("D");
         var revisionAttributions = new Dictionary<int, string?>();
-        using (var attributionCommand = CreateCommand("""
-            SELECT aggregate_version, attribution
-            FROM audit_entries
-            WHERE aggregate_type = 'KnowledgeDocument' AND aggregate_id = $id
-            ORDER BY sequence
-            """))
-        {
-            attributionCommand.Parameters.AddWithValue("$id", documentId);
-            using var attributionReader = attributionCommand.ExecuteReader();
-            while (attributionReader.Read())
-                revisionAttributions[attributionReader.GetInt32(0)] = attributionReader.IsDBNull(1)
-                    ? null
-                    : attributionReader.GetString(1);
-        }
+        var attributions = transaction.Context.AuditEntries.AsNoTracking()
+            .Where(entry => entry.AggregateType == "KnowledgeDocument" && entry.AggregateId == documentId)
+            .OrderBy(entry => entry.Sequence)
+            .Select(entry => new { entry.AggregateVersion, entry.Attribution });
+        foreach (var attribution in attributions)
+            revisionAttributions[attribution.AggregateVersion] = attribution.Attribution;
 
-        using var command = CreateCommand("""
-            SELECT revision, reference, content_hash, actor, changed_at, operation
-            FROM knowledge_revisions
-            WHERE document_id = $id
-            ORDER BY revision DESC
-            """);
-        command.Parameters.AddWithValue("$id", documentId);
-        using var reader = command.ExecuteReader();
-        var revisions = new List<KnowledgeRevisionReadModel>();
-        while (reader.Read())
-        {
-            revisions.Add(new KnowledgeRevisionReadModel(
-                reader.GetInt32(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
-                reader.GetString(5),
-                ReadRevisionAttribution(revisionAttributions.GetValueOrDefault(reader.GetInt32(0)))));
-        }
-        return Task.FromResult(new KnowledgeRevisionPage(revisions.ToArray()).ToResult());
+        var rows = transaction.Context.KnowledgeRevisions.AsNoTracking()
+            .Where(revision => revision.DocumentId == documentId)
+            .OrderByDescending(revision => revision.Revision)
+            .Select(revision => new
+            {
+                revision.Revision, revision.Reference, revision.ContentHash,
+                revision.Actor, revision.ChangedAt, revision.Operation
+            }).ToArray();
+        var revisions = rows.Select(revision => new KnowledgeRevisionReadModel(
+            revision.Revision,
+            revision.Reference,
+            revision.ContentHash,
+            revision.Actor,
+            DateTimeOffset.Parse(revision.ChangedAt, CultureInfo.InvariantCulture),
+            revision.Operation,
+            ReadRevisionAttribution(revisionAttributions.GetValueOrDefault(revision.Revision)))).ToArray();
+        return Task.FromResult(new KnowledgeRevisionPage(revisions).ToResult());
     }
 
     private static Cylon.Application.Contracts.CallerAttribution ReadRevisionAttribution(string? payload)
@@ -1762,10 +1742,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private string? ReadSourceState(Guid documentId)
     {
-        using var command = CreateCommand(
-            "SELECT state FROM knowledge_source_documents WHERE document_id = $id");
-        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
-        return command.ExecuteScalar() as string;
+        var id = documentId.ToString("D");
+        return transaction.Context.KnowledgeSourceDocuments.AsNoTracking()
+            .Where(source => source.DocumentId == id)
+            .Select(source => source.State)
+            .FirstOrDefault();
     }
 
     private string[] ReadSearchWarnings()
@@ -1852,38 +1833,29 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private StoredDocument? ReadDocument(string reference)
     {
-        using var command = CreateCommand("""
-            SELECT d.id, d.reference, d.kind, d.markdown, d.metadata, d.raw_frontmatter, d.concept_type,
-                   d.lifecycle, d.revision, d.content_hash, d.created_at, d.updated_at, d.embedding_state
-            FROM knowledge_documents d
-            LEFT JOIN knowledge_aliases a ON a.document_id = d.id
-            WHERE d.reference = $reference OR a.old_reference = $reference
-            LIMIT 1
-            """);
-        command.Parameters.AddWithValue("$reference", reference);
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? ReadStoredDocument(reader) : null;
+        var document = (from item in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                        join alias in transaction.Context.KnowledgeAliases.AsNoTracking()
+                            on item.Id equals alias.DocumentId into aliases
+                        from alias in aliases.DefaultIfEmpty()
+                        where item.Reference == reference || alias!.OldReference == reference
+                        select item).FirstOrDefault();
+        return document is null ? null : ToStoredDocument(document);
     }
 
     private StoredDocument? ReadDocument(Guid id)
     {
-        using var command = CreateCommand("""
-            SELECT id, reference, kind, markdown, metadata, raw_frontmatter, concept_type,
-                   lifecycle, revision, content_hash, created_at, updated_at, embedding_state
-            FROM knowledge_documents
-            WHERE id = $id
-            """);
-        command.Parameters.AddWithValue("$id", id.ToString("D"));
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? ReadStoredDocument(reader) : null;
+        var documentId = id.ToString("D");
+        var document = transaction.Context.KnowledgeDocuments.AsNoTracking()
+            .FirstOrDefault(item => item.Id == documentId);
+        return document is null ? null : ToStoredDocument(document);
     }
 
     private Guid? ReadAliasDocumentId(string reference)
     {
-        using var command = CreateCommand(
-            "SELECT document_id FROM knowledge_aliases WHERE old_reference = $reference");
-        command.Parameters.AddWithValue("$reference", reference);
-        var value = command.ExecuteScalar() as string;
+        var value = transaction.Context.KnowledgeAliases.AsNoTracking()
+            .Where(alias => alias.OldReference == reference)
+            .Select(alias => alias.DocumentId)
+            .FirstOrDefault();
         return value is null ? null : Guid.Parse(value);
     }
 
@@ -1927,16 +1899,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private string[] ReadKnownReferences()
     {
-        using var command = CreateCommand("""
-            SELECT reference FROM knowledge_documents
-            UNION
-            SELECT old_reference FROM knowledge_aliases
-            """);
-        using var reader = command.ExecuteReader();
-        var references = new List<string>();
-        while (reader.Read())
-            references.Add(reader.GetString(0));
-        return references.ToArray();
+        return transaction.Context.KnowledgeDocuments.AsNoTracking().Select(document => document.Reference)
+            .Union(transaction.Context.KnowledgeAliases.AsNoTracking().Select(alias => alias.OldReference))
+            .ToArray();
     }
 
     private void ArchiveEdges(string reference, DateTimeOffset changedAt, bool includeIncoming = false)
@@ -1958,33 +1923,26 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private StoredDocument? ReadRevision(Guid id, int revision)
     {
-        using var command = CreateCommand("""
-            SELECT d.id, r.reference, d.kind, r.markdown, r.metadata, r.raw_frontmatter, r.concept_type,
-                   r.lifecycle, r.revision, r.content_hash, d.created_at, r.changed_at, d.embedding_state
-            FROM knowledge_revisions r
-            JOIN knowledge_documents d ON d.id = r.document_id
-            WHERE d.id = $id AND r.revision = $revision
-            """);
-        command.Parameters.AddWithValue("$id", id.ToString("D"));
-        command.Parameters.AddWithValue("$revision", revision);
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? ReadStoredDocument(reader) : null;
+        var documentId = id.ToString("D");
+        var row = (from item in transaction.Context.KnowledgeRevisions.AsNoTracking()
+                   join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                       on item.DocumentId equals document.Id
+                   where item.DocumentId == documentId && item.Revision == revision
+                   select new { Item = item, Document = document }).FirstOrDefault();
+        return row is null ? null : new StoredDocument(
+            Guid.Parse(row.Document.Id), row.Item.Reference, row.Document.Kind, row.Item.Markdown,
+            row.Item.Metadata, row.Item.RawFrontmatter, row.Item.ConceptType, row.Item.Lifecycle,
+            row.Item.Revision, row.Item.ContentHash,
+            DateTimeOffset.Parse(row.Document.CreatedAt, CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(row.Item.ChangedAt, CultureInfo.InvariantCulture), row.Document.EmbeddingState);
     }
 
-    private static StoredDocument ReadStoredDocument(SqliteDataReader reader) => new(
-        Guid.Parse(reader.GetString(0)),
-        reader.GetString(1),
-        reader.GetString(2),
-        reader.GetString(3),
-        reader.GetString(4),
-        reader.GetString(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.GetString(7),
-        reader.GetInt32(8),
-        reader.GetString(9),
-        DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture),
-        reader.IsDBNull(11) ? null : DateTimeOffset.Parse(reader.GetString(11), CultureInfo.InvariantCulture),
-        reader.GetString(12));
+    private static StoredDocument ToStoredDocument(KnowledgeDocumentModel document) => new(
+        Guid.Parse(document.Id), document.Reference, document.Kind, document.Markdown, document.Metadata,
+        document.RawFrontmatter, document.ConceptType, document.Lifecycle, document.Revision,
+        document.ContentHash, DateTimeOffset.Parse(document.CreatedAt, CultureInfo.InvariantCulture),
+        document.UpdatedAt is null ? null : DateTimeOffset.Parse(document.UpdatedAt, CultureInfo.InvariantCulture),
+        document.EmbeddingState);
 
     private bool IsValidReference(string reference)
     {
@@ -2002,9 +1960,10 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private string ReadReference(Guid id)
     {
-        using var command = CreateCommand("SELECT reference FROM knowledge_documents WHERE id = $id");
-        command.Parameters.AddWithValue("$id", id.ToString("D"));
-        return (string)command.ExecuteScalar()!;
+        var documentId = id.ToString("D");
+        return transaction.Context.KnowledgeDocuments.AsNoTracking()
+            .Where(document => document.Id == documentId)
+            .Select(document => document.Reference).First();
     }
 
     private long Snapshot()

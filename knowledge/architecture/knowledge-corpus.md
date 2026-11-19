@@ -10,6 +10,12 @@ sources:
   - id: store
     resource: ../../src/Cylon.Infrastructure/Persistence/SqliteKnowledgeCorpusStore.cs
     title: Knowledge corpus persistence and retrieval
+  - id: context
+    resource: ../../src/Cylon.Infrastructure/Persistence/SqlitePersistenceContext.cs
+    title: Shared SQLite EF Core context
+  - id: document-model
+    resource: ../../src/Cylon.Infrastructure/Persistence/Models/KnowledgeDocumentModel.cs
+    title: Knowledge document persistence mapping
   - id: commands
     resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.cs
     title: Knowledge concept command handlers
@@ -66,6 +72,9 @@ Anchor-only Markdown links point to the current document.
 Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
+Document, revision, alias, and legacy source projection reads use the shared EF Core context.
+The SQLite initializer remains responsible for the schema.
+Document listing applies prefix filtering, binary ordering, and paging in SQLite.
 Relationship reads preserve evidence references and revisions.
 Bounded path and shared-source queries do not require embeddings.
 Read APIs expose incomplete content explicitly.

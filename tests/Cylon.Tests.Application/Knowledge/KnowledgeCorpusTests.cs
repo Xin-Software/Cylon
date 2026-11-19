@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Data.Common;
 using Cylon.Application.Auditing;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -765,6 +767,129 @@ public sealed class KnowledgeCorpusTests
         Assert.Single(second.Value!.Items);
         Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
         Assert.NotEqual(first.Value.Items[0].Reference, second.Value.Items[0].Reference);
+    }
+
+    [Fact]
+    public async Task ListDocuments_PreservesBinaryPrefixPagingAndSnapshot()
+    {
+        using var database = new SqliteTestDatabase();
+        var commandLog = new KnowledgeCommandLog();
+        using var provider = CreateProvider(database.Path, interceptor: commandLog);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        foreach (var reference in new[]
+                 {
+                     "concept:page/😀_b", "concept:page/😀_A", "concept:page/😀_a",
+                     "concept:page/😀Xa", "concept:page/😀%a"
+                 })
+        {
+            var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+                new(reference, "# content\r\n", [], "guidance", KnowledgeLifecycle.Stable, context));
+            Assert.True(created.IsSuccess, created.Error?.ToString());
+        }
+
+        commandLog.Commands.Clear();
+        var first = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new("concept:page/😀_", 2));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        Assert.Equal(["concept:page/😀_A", "concept:page/😀_a"], first.Value!.Items.Select(x => x.Reference));
+        Assert.NotNull(first.Value.ContinuationToken);
+        var listSql = Assert.Single(commandLog.Commands, command =>
+            command.Contains("FROM \"knowledge_documents\"", StringComparison.Ordinal)
+            && command.Contains("LIMIT", StringComparison.Ordinal));
+        Assert.Contains("WHERE", listSql);
+        Assert.Contains("substr(", listSql);
+        Assert.Contains("length(", listSql);
+        Assert.Contains("ORDER BY", listSql);
+        Assert.Contains("COLLATE BINARY", listSql);
+        Assert.Contains("OFFSET", listSql);
+        var second = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new("concept:page/😀_", 2, first.Value.ContinuationToken));
+        Assert.True(second.IsSuccess, second.Error?.ToString());
+        Assert.Equal(["concept:page/😀_b"], second.Value!.Items.Select(x => x.Reference));
+        Assert.Null(second.Value.ContinuationToken);
+
+        var percent = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new("concept:page/😀%", 10));
+        Assert.True(percent.IsSuccess, percent.Error?.ToString());
+        Assert.Equal(["concept:page/😀%a"], percent.Value!.Items.Select(x => x.Reference));
+
+        var added = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:page/😀_c", "# added", [], "guidance", KnowledgeLifecycle.Stable, context));
+        Assert.True(added.IsSuccess, added.Error?.ToString());
+        var stale = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
+            new("concept:page/😀_", 2, first.Value.ContinuationToken));
+        Assert.True(stale.IsFailure);
+        Assert.True((await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(new(PageSize: 0))).IsFailure);
+        Assert.True((await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(new(PageSize: 201))).IsFailure);
+    }
+
+    [Fact]
+    public async Task LegacySource_ReadsExactDocumentRevisionAliasAndProjection()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:legacy/seed", "# legacy needle", [], "guidance", KnowledgeLifecycle.Stable,
+                new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
+                UPDATE knowledge_documents
+                SET reference = 'source:src/legacy.cs', kind = 'source', markdown = $markdown,
+                    metadata = $metadata, raw_frontmatter = $frontmatter, concept_type = NULL,
+                    updated_at = NULL, owner = 'source', content_hash = 'current-hash'
+                WHERE id = $id;
+                UPDATE knowledge_revisions
+                SET reference = 'source:src/old.cs', markdown = $oldMarkdown, metadata = $metadata,
+                    raw_frontmatter = $frontmatter, concept_type = NULL, content_hash = 'old-hash'
+                WHERE document_id = $id;
+                INSERT INTO knowledge_aliases(old_reference, document_id, created_at)
+                VALUES ('source:src/old.cs', $id, '2020-01-02T03:04:05.0000000+00:00');
+                INSERT INTO knowledge_source_documents(document_id, source_path, source_hash, refreshed_at, state)
+                VALUES ($id, 'src/legacy.cs', 'source-hash', '2020-01-02T03:04:05.0000000+00:00', 'missing');
+                """;
+            seed.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
+            seed.Parameters.AddWithValue("$markdown", "# legacy needle\r\nα\r\n");
+            seed.Parameters.AddWithValue("$oldMarkdown", "# old needle\r\nβ\n");
+            seed.Parameters.AddWithValue("$metadata", "{\"custom\":{\"value\":null},\"text\":\"λ\"}");
+            seed.Parameters.AddWithValue("$frontmatter", "---\r\ntitle: Legacy\r\n---");
+            seed.ExecuteNonQuery();
+        }
+
+        var current = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new("source:src/old.cs"));
+        Assert.True(current.IsSuccess, current.Error?.ToString());
+        Assert.Equal("source:src/legacy.cs", current.Value!.Reference);
+        Assert.Equal("# legacy needle\r\nα\r\n", current.Value.Markdown);
+        Assert.Equal("λ", current.Value.Metadata.GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, current.Value.Metadata.GetProperty("custom").GetProperty("value").ValueKind);
+        Assert.Null(current.Value.ConceptType);
+        Assert.Null(current.Value.UpdatedAt);
+        Assert.Equal("current-hash", current.Value.ContentHash);
+
+        var historical = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new("source:src/old.cs", Revision: 1));
+        Assert.True(historical.IsSuccess, historical.Error?.ToString());
+        Assert.Equal("source:src/old.cs", historical.Value!.Reference);
+        Assert.Equal("# old needle\r\nβ\n", historical.Value.Markdown);
+        Assert.Equal("old-hash", historical.Value.ContentHash);
+        var history = await queries.GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(new("source:src/old.cs"));
+        Assert.True(history.IsSuccess, history.Error?.ToString());
+        Assert.Equal("old-hash", Assert.Single(history.Value!.Items).ContentHash);
+        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
+            new("needle", KnowledgeSearchMode.Literal));
+        Assert.True(search.IsSuccess, search.Error?.ToString());
+        Assert.Contains("source:missing", Assert.Single(search.Value!.Results).Warnings);
     }
 
     [Fact]
@@ -1680,7 +1805,8 @@ public sealed class KnowledgeCorpusTests
     private static ServiceProvider CreateProvider(
         string databasePath,
         IKnowledgeEmbeddingService? embeddingService = null,
-        string? knowledgePath = null)
+        string? knowledgePath = null,
+        IInterceptor? interceptor = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -1691,6 +1817,8 @@ public sealed class KnowledgeCorpusTests
             .AddQueryHandlersFromAssembly(typeof(GetKnowledgeDocumentHandler).Assembly)
             .AddEventHandlersFromAssembly(typeof(AuditEventHandler).Assembly);
         services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+        if (interceptor is not null)
+            services.AddSingleton(interceptor);
         services.AddScoped<ICommandHandler<ImportKnowledgeFixtureCommand, KnowledgeImportResponse>, ImportKnowledgeFixtureHandler>();
         if (embeddingService is not null)
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
@@ -1698,6 +1826,18 @@ public sealed class KnowledgeCorpusTests
             knowledgePath ?? Path.Combine(RepositoryRoot(), "knowledge")));
         services.AddSqlitePersistence(databasePath);
         return services.BuildServiceProvider();
+    }
+
+    private sealed class KnowledgeCommandLog : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return result;
+        }
     }
 
     private sealed class FixedEmbeddingService(float[] vector) : IKnowledgeEmbeddingService

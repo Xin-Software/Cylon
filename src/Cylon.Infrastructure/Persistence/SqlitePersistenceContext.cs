@@ -16,6 +16,10 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<WorkReviewModel> WorkReviews => Set<WorkReviewModel>();
     public DbSet<AuditEntryModel> AuditEntries => Set<AuditEntryModel>();
     public DbSet<PlanModel> Plans => Set<PlanModel>();
+    public DbSet<KnowledgeDocumentModel> KnowledgeDocuments => Set<KnowledgeDocumentModel>();
+    public DbSet<KnowledgeRevisionModel> KnowledgeRevisions => Set<KnowledgeRevisionModel>();
+    public DbSet<KnowledgeAliasModel> KnowledgeAliases => Set<KnowledgeAliasModel>();
+    public DbSet<KnowledgeSourceDocumentModel> KnowledgeSourceDocuments => Set<KnowledgeSourceDocumentModel>();
 
     public override int SaveChanges()
     {
@@ -39,6 +43,8 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
             .HasName("json_extract").IsBuiltIn();
         modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.JulianDay))!)
             .HasName("julianday").IsBuiltIn();
+        modelBuilder.HasDbFunction(typeof(SqliteDatabaseFunctions).GetMethod(nameof(SqliteDatabaseFunctions.Length))!)
+            .HasName("length").IsBuiltIn();
     }
 }
 
@@ -47,4 +53,5 @@ internal static class SqliteDatabaseFunctions
     public static int JsonExtractInteger(string payload, string path) => throw new NotSupportedException();
     public static string? JsonExtractText(string payload, string path) => throw new NotSupportedException();
     public static double JulianDay(string value) => throw new NotSupportedException();
+    public static int Length(string value) => throw new NotSupportedException();
 }
