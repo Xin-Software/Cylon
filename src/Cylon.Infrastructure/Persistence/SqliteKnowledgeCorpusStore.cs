@@ -1152,21 +1152,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                         abandonedIds.Contains(job.Id)
                         && job.DocumentId == document.Id
                         && job.Revision == document.Revision
-                        && job.ContentHash == document.ContentHash
-                        && job.State == "processing"
-                        && job.Attempts >= 3
-                        && job.StartedAt != null
-                        && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
-                            < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes")))
+                        && job.ContentHash == document.ContentHash))
                 .ExecuteUpdate(update => update.SetProperty(document => document.EmbeddingState, "failed"));
 
             context.KnowledgeIndexingJobs
-                .Where(job => abandonedIds.Contains(job.Id)
-                    && job.State == "processing"
-                    && job.Attempts >= 3
-                    && job.StartedAt != null
-                    && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
-                        < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))
+                .Where(job => abandonedIds.Contains(job.Id))
                 .ExecuteUpdate(update => update
                     .SetProperty(job => job.State, "failed")
                     .SetProperty(job => job.Error, AbandonedIndexingError)
@@ -1178,9 +1168,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     on new { job.DocumentId, job.Revision }
                     equals new { DocumentId = document.Id, document.Revision }
                 where abandonedIds.Contains(job.Id)
-                    && job.State == "failed"
-                    && job.Error == AbandonedIndexingError
-                    && job.CompletedAt == claimTime
                 select new KnowledgeChangeModel
                 {
                     Operation = "index_failed",

@@ -1554,6 +1554,8 @@ public sealed class KnowledgeCorpusTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
+                using var seedTransaction = connection.BeginTransaction();
+                command.Transaction = seedTransaction;
                 command.CommandText = """
                     UPDATE knowledge_indexing_jobs
                     SET state = 'processing', attempts = 3,
@@ -1595,17 +1597,44 @@ public sealed class KnowledgeCorpusTests
                         'stable', 1, $created_at, NULL, $content_hash, 'concept', 'pending'
                     )
                     """;
-                for (var index = 0; index < 1024; index++)
+                var unrelatedDocuments = Enumerable.Range(0, 1024)
+                    .Select(index => (Id: Guid.NewGuid().ToString("D"), Hash: $"unrelated-{index}"))
+                    .ToArray();
+                foreach (var (id, hash) in unrelatedDocuments)
                 {
                     command.Parameters.Clear();
-                    command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
-                    command.Parameters.AddWithValue("$reference", $"concept:unrelated/{index}");
+                    command.Parameters.AddWithValue("$id", id);
+                    command.Parameters.AddWithValue("$reference", $"concept:unrelated/{id}");
                     command.Parameters.AddWithValue("$created_at", DateTimeOffset.UtcNow.ToString("O"));
-                    command.Parameters.AddWithValue("$content_hash", $"unrelated-{index}");
+                    command.Parameters.AddWithValue("$content_hash", hash);
                     command.ExecuteNonQuery();
                 }
+
+                using var activeJobInsert = connection.CreateCommand();
+                activeJobInsert.Transaction = seedTransaction;
+                activeJobInsert.CommandText = """
+                    INSERT INTO knowledge_indexing_jobs(
+                        id, document_id, revision, content_hash, state, attempts, requested_at, started_at
+                    )
+                    VALUES (
+                        $id, $document_id, 1, $content_hash, 'processing', 1, $at, $at
+                    )
+                    """;
+                var activeAt = DateTimeOffset.UtcNow.ToString("O");
+                for (var index = 0; index < 20_000; index++)
+                {
+                    var document = unrelatedDocuments[index % unrelatedDocuments.Length];
+                    activeJobInsert.Parameters.Clear();
+                    activeJobInsert.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
+                    activeJobInsert.Parameters.AddWithValue("$document_id", document.Id);
+                    activeJobInsert.Parameters.AddWithValue("$content_hash", document.Hash);
+                    activeJobInsert.Parameters.AddWithValue("$at", activeAt);
+                    activeJobInsert.ExecuteNonQuery();
+                }
+                seedTransaction.Commit();
             }
 
+            Assert.Equal(20_000, CountIndexingJobs(database.Path, "processing", 1));
             commandLog.Commands.Clear();
             commandLog.ExecutedCommands.Clear();
             var firstRecovery = await jobs.ClaimNextAsync();
@@ -1613,37 +1642,73 @@ public sealed class KnowledgeCorpusTests
             Assert.Null(firstRecovery.Value);
             Assert.InRange(commandLog.Commands.Count(command =>
                 command.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)), 0, 4);
-            var recoveryDocumentStatements = commandLog.ExecutedCommands
-                .Where(command => command.CommandText.Contains("knowledge_documents", StringComparison.OrdinalIgnoreCase)
-                    && (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
-                        || command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)))
-                .ToArray();
-            Assert.Equal(2, recoveryDocumentStatements.Length);
-            foreach (var statement in recoveryDocumentStatements)
-            {
-                var plan = ExplainQueryPlan(database.Path, statement);
-                const string aliasMarker = "\"knowledge_documents\" AS \"";
-                var aliasStart = statement.CommandText.IndexOf(aliasMarker, StringComparison.OrdinalIgnoreCase);
-                Assert.True(aliasStart >= 0);
-                aliasStart += aliasMarker.Length;
-                var aliasEnd = statement.CommandText.IndexOf('"', aliasStart);
-                Assert.True(aliasEnd > aliasStart);
-                var documentAlias = statement.CommandText[aliasStart..aliasEnd];
-                Assert.Contains(plan, detail =>
-                    detail.Contains("sqlite_autoindex_knowledge_documents_1", StringComparison.OrdinalIgnoreCase));
-                Assert.DoesNotContain(plan, detail =>
-                    string.Equals(detail, $"SCAN {documentAlias}", StringComparison.OrdinalIgnoreCase));
-            }
+            var documentUpdate = Assert.Single(commandLog.ExecutedCommands, command =>
+                command.CommandText.TrimStart().StartsWith(
+                    "UPDATE \"knowledge_documents\"",
+                    StringComparison.OrdinalIgnoreCase));
             var recoveryJobUpdate = Assert.Single(commandLog.ExecutedCommands, command =>
                 command.CommandText.TrimStart().StartsWith(
                     "UPDATE \"knowledge_indexing_jobs\"",
                     StringComparison.OrdinalIgnoreCase));
-            var recoveryJobPlan = ExplainQueryPlan(database.Path, recoveryJobUpdate);
-            Assert.Contains(recoveryJobPlan, detail => detail.Contains("SEARCH", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(recoveryJobPlan, detail => detail.StartsWith("SCAN", StringComparison.OrdinalIgnoreCase));
-            Assert.Equal(64, CountIndexingJobs(database.Path, "failed"));
-            Assert.Equal(64, CountIndexingJobs(database.Path, "processing"));
+            var changeFeedRead = Assert.Single(commandLog.ExecutedCommands, command =>
+                command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("knowledge_documents", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains("@abandonedDocumentIds", documentUpdate.CommandText, StringComparison.Ordinal);
+            foreach (var command in new[] { documentUpdate, recoveryJobUpdate, changeFeedRead })
+                Assert.Contains("@abandonedIds", command.CommandText, StringComparison.Ordinal);
+
+            var postSelectionPlans = new[]
+            {
+                (
+                    Name: "document UPDATE",
+                    Statement: documentUpdate,
+                    Indexes: new[]
+                    {
+                        "sqlite_autoindex_knowledge_documents_1",
+                        "sqlite_autoindex_knowledge_indexing_jobs_1"
+                    },
+                    Tables: new[] { "knowledge_documents", "knowledge_indexing_jobs" }),
+                (
+                    Name: "job UPDATE",
+                    Statement: recoveryJobUpdate,
+                    Indexes: new[] { "sqlite_autoindex_knowledge_indexing_jobs_1" },
+                    Tables: new[] { "knowledge_indexing_jobs" }),
+                (
+                    Name: "change-feed read",
+                    Statement: changeFeedRead,
+                    Indexes: new[]
+                    {
+                        "sqlite_autoindex_knowledge_indexing_jobs_1",
+                        "sqlite_autoindex_knowledge_documents_1"
+                    },
+                    Tables: new[] { "knowledge_indexing_jobs", "knowledge_documents" })
+            };
+            var planFailures = new List<string>();
+            foreach (var (name, statement, indexes, tables) in postSelectionPlans)
+            {
+                var plan = ExplainQueryPlan(database.Path, statement);
+                var missingIndexes = indexes
+                    .Where(index => !plan.Any(detail => detail.Contains(index, StringComparison.OrdinalIgnoreCase)))
+                    .ToArray();
+                var scannedTables = tables
+                    .Select(table => (Table: table, Alias: ReadSqlAlias(statement.CommandText, table)))
+                    .Where(table => plan.Any(detail =>
+                        string.Equals(detail, $"SCAN {table.Alias}", StringComparison.OrdinalIgnoreCase)))
+                    .Select(table => table.Table)
+                    .ToArray();
+                var usesJobStateIndex = plan.Any(detail =>
+                    detail.Contains("knowledge_jobs_state", StringComparison.OrdinalIgnoreCase));
+                if (missingIndexes.Length > 0 || scannedTables.Length > 0 || usesJobStateIndex)
+                    planFailures.Add(
+                        $"{name} missing [{string.Join(", ", missingIndexes)}], scanned [{string.Join(", ", scannedTables)}], state-index={usesJobStateIndex}: {string.Join(" | ", plan)}");
+            }
+            Assert.True(planFailures.Count == 0, string.Join(Environment.NewLine, planFailures));
+
+            Assert.Equal(64, CountIndexingJobs(database.Path, "failed", 3));
+            Assert.Equal(64, CountIndexingJobs(database.Path, "processing", 3));
             Assert.Equal(64, CountIndexingChanges(database.Path));
+            Assert.Equal("failed", ReadDocumentEmbeddingState(database.Path, claimed.DocumentId));
+            Assert.Equal(1024, CountUnrelatedDocuments(database.Path, "pending"));
 
             commandLog.Commands.Clear();
             commandLog.ExecutedCommands.Clear();
@@ -1652,8 +1717,8 @@ public sealed class KnowledgeCorpusTests
             Assert.Null(secondRecovery.Value);
             Assert.InRange(commandLog.Commands.Count(command =>
                 command.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)), 0, 4);
-            Assert.Equal(128, CountIndexingJobs(database.Path, "failed"));
-            Assert.Equal(0, CountIndexingJobs(database.Path, "processing"));
+            Assert.Equal(128, CountIndexingJobs(database.Path, "failed", 3));
+            Assert.Equal(0, CountIndexingJobs(database.Path, "processing", 3));
             Assert.Equal(128, CountIndexingChanges(database.Path));
         }
         finally
@@ -2502,13 +2567,40 @@ public sealed class KnowledgeCorpusTests
         return (string)command.ExecuteScalar()!;
     }
 
-    private static int CountIndexingJobs(string databasePath, string state)
+    private static int CountIndexingJobs(string databasePath, string state, int attempts)
     {
         using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM knowledge_indexing_jobs WHERE state = $state";
+        command.CommandText = """
+            SELECT COUNT(*) FROM knowledge_indexing_jobs
+            WHERE state = $state AND attempts = $attempts
+            """;
         command.Parameters.AddWithValue("$state", state);
+        command.Parameters.AddWithValue("$attempts", attempts);
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    private static string ReadDocumentEmbeddingState(string databasePath, Guid documentId)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT embedding_state FROM knowledge_documents WHERE id = $id";
+        command.Parameters.AddWithValue("$id", documentId.ToString("D"));
+        return (string)command.ExecuteScalar()!;
+    }
+
+    private static int CountUnrelatedDocuments(string databasePath, string embeddingState)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM knowledge_documents
+            WHERE reference LIKE 'concept:unrelated/%' AND embedding_state = $state
+            """;
+        command.Parameters.AddWithValue("$state", embeddingState);
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
@@ -2537,6 +2629,19 @@ public sealed class KnowledgeCorpusTests
         while (reader.Read())
             details.Add(reader.GetString(3));
         return details.ToArray();
+    }
+
+    private static string ReadSqlAlias(string commandText, string tableName)
+    {
+        var marker = $"\"{tableName}\" AS \"";
+        var aliasStart = commandText.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (aliasStart < 0)
+            throw new InvalidOperationException($"The generated query does not alias {tableName}.");
+        aliasStart += marker.Length;
+        var aliasEnd = commandText.IndexOf('"', aliasStart);
+        if (aliasEnd <= aliasStart)
+            throw new InvalidOperationException($"The generated query has no alias for {tableName}.");
+        return commandText[aliasStart..aliasEnd];
     }
 
     private static MutationContext CallerContext(
