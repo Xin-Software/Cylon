@@ -49,12 +49,9 @@ sources:
   - id: work-item-explorer
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemExplorer.razor
     title: Hierarchy workspace explorer pane
-  - id: work-item-branch-pane
-    resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemBranchPane.razor
-    title: Branch table with Children and All Descendants tabs
   - id: work-item-inspector-pane
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemInspectorPane.razor
-    title: Hierarchy workspace inspector pane
+    title: Hierarchy inspector with static tree and dependency lists
   - id: frontend-styles
     resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
     title: Card hierarchy and interaction styles
@@ -160,41 +157,31 @@ An open item refreshes its detail and histories only when its panel has no draft
 Changes to an open item show a changed-elsewhere notice and preserve active drafts.
 The page header shows the title, tagline, matching and total counts, and Ready, In Progress, Blocked, and Cancelled counts.
 Status counts use all loaded items and ignore active filters.
-Hierarchy renders a three-pane workspace with an explorer, a branch pane, and an inspector pane.
+Hierarchy renders a two-pane workspace with an explorer and an inspector.
 The explorer groups rows by plan and renders compact ARIA treegrids with tree connector characters, node icons, status dots, and descendant counts.
 The connector characters follow visible siblings and ancestor branches, and assistive technology ignores them.
 Connector columns use the monospace character width and align below their parent expanders without inherited letter spacing.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
 Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
-Enter or a row click selects the row as the branch and the inspected item.
-The `branch` and `item` URL parameters keep these selections.
-The branch pane shows the selected branch title and its child and descendant counts.
-Its Children and All Descendants tabs list direct children or all descendants in tree order.
-Active status, kind, plan, and search filters apply to branch rows; tab and subtitle counts include only matching rows.
-Explorer badges keep unfiltered descendant counts.
-The table shows Title, Kind, Status, and Updated columns.
-Title and Updated sort in both directions with `aria-sort`; items without an update time stay last.
-Tab and sort choices stay in component memory and do not enter the URL.
-A branch row click or Enter changes only the inspected item and marks that row.
-Branch titles keep a minimum width, so narrow branch tables scroll inside the pane body.
-Pane headers and the tab list do not shrink when the pane body scrolls.
-The table has no bulk-selection checkboxes, row menus, or Related tab.
+Enter or a row click selects the explorer item and opens its inspector.
+The `branch` and `item` URL parameters keep the selected explorer row and inspected item.
 `WorkItemInspectorPane` renders the Hierarchy inspector without tabs; Board and Flat List keep the tabbed `WorkItemPanel`.
 The inspector shows a breadcrumb, title, status, kind, short-ID, and depth chips, and the description.
-Its Hierarchy section shows the parent or root marker, direct child rows with descendant counts, and an Add child toggle.
+Its Hierarchy section shows a static tree of the parent or root marker, current item, and direct children.
+Direct child rows show descendant counts and have an Add child toggle.
 The toggle hides `WorkItemChildCreation` with the `hidden` attribute, so drafts survive while it is closed.
-Its Ancestry count includes the inspected item, as the design mockup shows.
-Its Relationships section shows child count, plan link, dependencies, and dependent items; it has no generic Related row.
-The plan link opens `plans?plan={id}`, and the Plans page selects that plan on load.
-Verification criteria and `WorkItemLifecycle` with history follow the relationship sections.
+The breadcrumb keeps the full ancestor path; the inspector has no separate Ancestry section.
+Its Dependencies section shows separate Depends on and Required by lists with status, title, and item navigation.
+Each dependency list has empty and unavailable states; unknown dependency IDs stay visible.
+Verification criteria and `WorkItemLifecycle` with history follow the dependency lists.
 Inspector navigation changes only the `item` URL parameter and keeps `branch`.
 The inspector stays a non-modal complementary region at every width and does not use the panel dialog script.
-Below 768 pixels, the workspace `data-stage` attribute shows only the explorer, branch, or inspector pane.
-Explorer selection opens the branch stage, and branch row selection opens the inspector stage.
-Back buttons return to the previous stage; CSS hides them at 768 pixels or wider.
-The stage stays in page memory; on load the URL selects the deepest stage, limited to valid branch and item records.
-Inspector close in the inspector stage returns to the branch stage.
+Below 768 pixels, the workspace `data-stage` attribute shows only the explorer or inspector pane.
+Explorer selection opens the inspector stage.
+Back and close return to the explorer; CSS hides Back at 768 pixels or wider.
+On load, a valid `item` URL parameter opens the inspector stage.
+Inspector close returns keyboard focus to the selected explorer row.
 `focusStage` in `workItemViewState.js` moves focus only when the focused element left the layout, so wide layouts keep their focus.
 `WorkItemLifecycle.RefreshFromNotificationAsync` renders after its load because the parent calls it outside an event handler.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.

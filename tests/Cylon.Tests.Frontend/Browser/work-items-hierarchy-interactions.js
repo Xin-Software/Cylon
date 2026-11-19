@@ -39,13 +39,14 @@ async (page) => {
         version: 1,
         status: "cancelled",
         kind: "implementation",
-        dependencies: [],
+        dependencies: [itemId(7)],
         verificationCriteria: [],
         createdAt: timestamp,
         updatedAt: null,
         currentExecutionId: null,
         attemptCount: 0
     });
+    hierarchy[6].dependencies = ["70000000-0000-4000-8000-000000000001"];
     const plan = {
         id: planId,
         title: "Deep hierarchy fixture",
@@ -151,6 +152,17 @@ async (page) => {
         await page.locator(`#work-item-tree-row-${targetIdN}`).click();
         const panel = page.getByRole("complementary", { name: "Work item details" });
         await panel.getByRole("heading", { name: targetTitle, exact: true }).waitFor();
+        const staticTree = panel.locator(".work-item-inspector-hierarchy-tree");
+        await staticTree.getByRole("button", { name: "Level 5 branch", exact: true }).waitFor();
+        await staticTree.getByText(targetTitle, { exact: true }).waitFor();
+        assert.equal(await staticTree.getByText("Level 4 branch", { exact: true }).count(), 0,
+            "The static tree must not repeat ancestors beyond the direct parent.");
+        await panel.getByRole("heading", { name: "Dependencies", exact: true }).waitFor();
+        assert.equal(await panel.locator('[data-dependency-list="depends-on"]')
+            .getByText("70000000-0000-4000-8000-000000000001", { exact: true }).count(), 1,
+        "Unknown dependency IDs must remain visible.");
+        await panel.locator('[data-dependency-list="required-by"]')
+            .getByRole("button", { name: /Unmatched sibling/ }).waitFor();
         await panel.getByRole("navigation", { name: "Work item ancestors" })
             .getByRole("button", { name: "Level 3 branch", exact: true }).click();
         await panel.getByRole("heading", { name: "Level 3 branch", exact: true }).waitFor();
@@ -163,49 +175,25 @@ async (page) => {
         await page.getByRole("textbox", { name: "Search work items" }).fill("");
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.getByRole("button", { name: "Expand all", exact: true }).click();
-        const branchHeading = page.locator("#work-item-branch-heading");
         const inspector = page.getByRole("complementary", { name: "Work item details" });
-        const branchRows = page.locator(".work-item-branch-row");
         const selection = () => {
             const query = new URL(page.url()).searchParams;
             return { branch: query.get("branch"), item: query.get("item") };
         };
         await row(2).click();
-        await branchHeading.filter({ hasText: "Level 1 branch" }).waitFor();
         await inspector.getByRole("heading", { name: "Level 1 branch", exact: true }).waitFor();
         assert.equal(await row(2).getAttribute("aria-selected"), "true",
             "Explorer selection must mark the explorer row.");
         assert.equal(JSON.stringify(selection()), JSON.stringify({ branch: itemId(2), item: itemId(2) }),
-            "Explorer selection must set the branch and the inspected item in the URL.");
-        assert.equal(await page.locator("[data-branch-summary]").textContent().then(text => text.trim()),
-            "2 children · 6 descendants");
-
-        const childrenTab = page.getByRole("tab", { name: "Children (2)", exact: true });
-        const descendantsTab = page.getByRole("tab", { name: "All Descendants (6)", exact: true });
-        assert.equal(await childrenTab.getAttribute("aria-selected"), "true", "Children must be the initial tab.");
-        assert.equal(await branchRows.count(), 2, "Children must list only direct children.");
-        await descendantsTab.click();
-        assert.equal(await descendantsTab.getAttribute("aria-selected"), "true");
-        assert.equal(await childrenTab.getAttribute("aria-selected"), "false");
-        assert.equal(await branchRows.count(), 6, "All Descendants must list every nested descendant.");
-        await descendantsTab.press("ArrowLeft");
-        assert.equal(await childrenTab.getAttribute("aria-selected"), "true", "Arrow Left must select Children.");
-        assert.equal(await branchRows.count(), 2);
-        await childrenTab.press("ArrowRight");
-        assert.equal(await descendantsTab.getAttribute("aria-selected"), "true", "Arrow Right must select All Descendants.");
-
-        await page.getByRole("button", { name: "Inspect Level 4 branch", exact: true }).click();
-        await inspector.getByRole("heading", { name: "Level 4 branch", exact: true }).waitFor();
-        assert.equal(await page.getByRole("button", { name: "Inspect Level 4 branch", exact: true })
-            .getAttribute("aria-current"), "true", "Row inspection must mark the inspected row.");
-        assert.equal(await branchHeading.textContent().then(text => text.trim()), "Level 1 branch",
-            "Row inspection must keep the selected branch.");
-        assert.equal(await descendantsTab.getAttribute("aria-selected"), "true", "Row inspection must keep the tab.");
-        assert.equal(await branchRows.count(), 6, "Row inspection must keep the branch rows.");
+            "Explorer selection must set the selected row and inspected item in the URL.");
+        assert.equal(await page.locator(".work-item-branch-pane").count(), 0,
+            "Hierarchy must not render a middle branch pane.");
+        await inspector.locator(`[data-inspector-child-id="${itemId(3).replaceAll("-", "")}"]`).click();
+        await inspector.getByRole("heading", { name: "Level 2 branch", exact: true }).waitFor();
         assert.equal(await row(2).getAttribute("aria-selected"), "true",
-            "Row inspection must keep the explorer selection.");
-        assert.equal(JSON.stringify(selection()), JSON.stringify({ branch: itemId(2), item: itemId(5) }),
-            "Row inspection must change only the inspected item in the URL.");
+            "Inspector navigation must preserve the selected explorer row.");
+        assert.equal(JSON.stringify(selection()), JSON.stringify({ branch: itemId(2), item: itemId(3) }),
+            "Inspector navigation must change only the inspected item in the URL.");
 
         await inspector.getByRole("button", { name: "Close work item details" }).click();
         await inspector.waitFor({ state: "detached" });
@@ -238,10 +226,11 @@ async (page) => {
             checks: [
                 "A six-level hierarchy expands and collapses through row and scope controls.",
                 "Deep filtering preserves every ancestor and removes an unmatched sibling.",
-                "Panel navigation works through ancestors, direct children, and flat-list parent paths.",
-                "At 1440px, explorer selection sets the branch and inspector, and both persist in the URL.",
-                "Children and All Descendants tabs switch by mouse and arrow keys with accurate counts.",
-                "Branch row inspection updates only the inspector and keeps the branch, tab, rows, and explorer selection.",
+                "The inspector shows only the direct parent, current item, and direct children.",
+                "Dependencies show separate lists, unknown IDs, status, and item navigation.",
+                "Panel navigation works through breadcrumbs, direct children, and flat-list parent paths.",
+                "At 1440px, explorer selection opens the inspector and preserves the selected row in the URL.",
+                "Inspector links update the inspected item without changing the selected explorer row.",
                 "Board expansion and Flat List render distinct views without API mutations."
             ]
         };

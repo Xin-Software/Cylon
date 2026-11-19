@@ -23,7 +23,7 @@ The server queues up to 64 changes per subscriber and coalesces overflow into on
 That event has null ID and version fields; the page refreshes authoritative data and safely refreshes the selected item.
 An open item refreshes when its panel has no draft.
 If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
-The Hierarchy view is a workspace with three panes: an explorer, a branch, and an inspector.
+The Hierarchy view is a workspace with two panes: an explorer and an inspector.
 The left Work Item Explorer groups compact treegrids by plan.
 Explorer rows show tree connector characters, a folder or leaf icon, a status dot, the title, and a descendant count badge.
 Each connector column aligns below its parent chevron.
@@ -37,37 +37,32 @@ Use Arrow Up and Arrow Down to move between visible rows.
 Use Arrow Right to expand a branch or move to its first child.
 Use Arrow Left to collapse a branch or move to its parent.
 Use Home and End to move to the first or last visible row.
-Press Enter or select an explorer row to show it in the branch and inspector panes.
-The URL keeps the selected branch and the inspected item, so links and reloads restore them.
-The centre branch pane shows the selected explorer row as a branch.
-Its Children and All Descendants tabs list direct children or all descendants with their counts.
-Active filters also apply to these rows and counts.
-Sort the branch table by title or updated time in either direction.
-Select a branch row to inspect it without changing the selected branch.
-On narrow screens, the branch table scrolls horizontally inside its pane.
+Press Enter or select an explorer row to open its inspector directly.
+The URL keeps the selected explorer row and the inspected item, so links and reloads restore them.
 The right inspector pane shows the inspected item in Hierarchy view.
 Its breadcrumb shows All Work Items, the available ancestors, and the item.
 Chips show the status, kind, eight-character short ID, and hierarchy depth.
 The description follows the chips.
-The Hierarchy section shows the parent or "— (Root)" and the direct children.
+The Hierarchy section shows a static tree of the parent, current item, and direct children.
+Root items show the current item at the top of the tree.
 Each child row shows a folder or leaf icon, a status dot, and its descendant count.
 Use Add child in the Hierarchy section to open the child creation form.
-The Ancestry section lists the root-to-item chain with short IDs.
-The Relationships section shows the child count, the plan, dependencies, and dependent items.
-Select the plan link to open that plan on the Plans page.
+The full ancestor path stays in the breadcrumb.
+The Dependencies section has separate Depends on and Required by lists.
+Each dependency row shows its status and title, and opens that item.
+The lists show empty and unavailable states.
+Unknown dependency IDs stay visible.
 The inspector does not show generic Related links or sequential IDs.
 Verification criteria, lifecycle controls, and execution and review history follow these sections.
-Select a breadcrumb, parent, child, ancestor, dependency, or dependent item to inspect it.
-These selections change only the inspected item and keep the selected branch.
-Screens 1280 pixels wide or larger show the explorer, branch, and inspector panes side by side.
-Screens from 768 to 1279 pixels wide show the inspector below the explorer and branch panes.
-Screens narrower than 768 pixels show one Hierarchy stage at a time: explorer, branch, or inspector.
-Select an explorer row to open the branch stage.
-Select a branch row to open the inspector stage.
-Use Back to return to the previous stage.
-Focus moves to the new stage, and Back returns focus to the originating row.
-Close or Escape in the inspector stage returns to the branch stage.
-A link with a branch and an item opens the deepest stage that the link can show.
+Select a breadcrumb, parent, child, dependency, or dependent item to inspect it.
+Inspector navigation keeps the selected explorer row.
+Screens 768 pixels wide or larger show the explorer and inspector panes side by side.
+Screens narrower than 768 pixels show one Hierarchy stage at a time: explorer or inspector.
+Select an explorer row to open the inspector stage.
+Use Back to return to the explorer.
+Focus moves to the inspector, and Back restores focus to the selected explorer row.
+Close or Escape in the inspector stage returns to the explorer.
+A link with a branch and an item opens the inspector stage.
 The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.
@@ -111,11 +106,12 @@ Run `tests/Cylon.Tests.Frontend/Browser/work-items-interactions.js` through Play
 This read-only scenario checks Board section toggles and detail panel activation by keyboard and mouse.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
 This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, inspector navigation, Board, and Flat List views.
-At 1440 pixels, it also checks explorer selection, Children and All Descendants tabs, and row inspection.
-Row inspection must change only the inspector and the `item` URL parameter.
+At 1440 pixels, it also checks direct explorer selection, the static inspector tree, and dependencies.
+Inspector navigation must preserve the selected explorer row.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
 This scenario mocks API reads, rejects non-GET requests, and checks 322 items, keyboard access, and page overflow at 390 pixels across all views.
-It also checks the staged Hierarchy flow, Back controls, focus, and a deep link at 390 pixels, and the three panes at 1440 pixels.
+It also checks direct Hierarchy selection, Back focus restoration, and a deep link at 390 pixels.
+At 1440 pixels, it checks the explorer and inspector panes side by side.
 Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` for debounce, reconnect, and overflow-reset checks.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.

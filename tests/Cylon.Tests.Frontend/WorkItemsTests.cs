@@ -265,7 +265,7 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task Workspace_RendersExplorerBranchAndInspectorPanesInHierarchyOnly()
+    public async Task Workspace_RendersOnlyExplorerAndInspectorInHierarchyView()
     {
         var item = Item(WorkItemStatus.Ready, title: "Workspace item");
         await using var board = new Board(_ => Task.FromResult(Response([item])));
@@ -274,13 +274,10 @@ public sealed class WorkItemsTests
 
         Assert.Contains("class=\"work-items-workspace\"", html);
         Assert.Contains("work-items-pane work-item-explorer", html);
-        Assert.Contains("work-items-pane work-item-branch-pane", html);
         Assert.Contains("work-items-pane work-item-inspector-pane", html);
+        Assert.DoesNotContain("work-item-branch-pane", html);
         Assert.True(
             html.IndexOf("work-item-explorer", StringComparison.Ordinal)
-            < html.IndexOf("work-item-branch-pane", StringComparison.Ordinal));
-        Assert.True(
-            html.IndexOf("work-item-branch-pane", StringComparison.Ordinal)
             < html.IndexOf("work-item-inspector-pane", StringComparison.Ordinal));
 
         html = await board.InvokeAsync("ChangeView", "board");
@@ -315,7 +312,7 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task Explorer_SelectionSetsBranchAndInspectorAndPersistsInUrl()
+    public async Task Explorer_SelectionOpensInspectorAndPersistsInUrl()
     {
         var root = Item(WorkItemStatus.Ready, title: "Branch root");
         var child = Item(WorkItemStatus.Backlog, title: "Branch child", parentId: root.Id);
@@ -329,11 +326,11 @@ public sealed class WorkItemsTests
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
         Assert.Contains($"item={root.Id:D}", board.Navigation.Uri);
         Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
-        Assert.Contains($"data-branch-item-id=\"{child.Id:N}\"", html);
-        Assert.DoesNotContain($"data-branch-item-id=\"{other.Id:N}\"", html);
+        Assert.Contains("data-stage=\"inspector\"", html);
         Assert.Contains("role=\"complementary\"", html);
+        Assert.Contains("Branch root", Inspector(html));
 
-        html = await board.InvokeAsync("InspectItem", child);
+        html = await board.NavigateInspectorAsync(child);
 
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
         Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
@@ -345,33 +342,31 @@ public sealed class WorkItemsTests
         html = await restored.RenderAsync();
 
         Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
-        Assert.Contains($"data-branch-item-id=\"{child.Id:N}\"", html);
         Assert.Contains("role=\"complementary\"", html);
     }
 
     [Fact]
-    public async Task Explorer_EnterSelectsBranchWithoutClosingTheInspector()
+    public async Task Explorer_EnterOpensTheInspectorDirectly()
     {
         var root = Item(WorkItemStatus.Ready, title: "Enter root");
         await using var board = new Board(_ => Task.FromResult(Response([root])));
         await board.RenderAsync();
 
-        await board.InvokeAsync("HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "Enter" });
         var html = await board.InvokeAsync("HandleTreeKeyAsync", root.Id, new KeyboardEventArgs { Key = "Enter" });
 
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
         Assert.Contains($"item={root.Id:D}", board.Navigation.Uri);
+        Assert.Contains("data-stage=\"inspector\"", html);
         Assert.Contains("role=\"complementary\"", html);
     }
 
     [Fact]
-    public async Task Workspace_SelectionAdvancesStagesAndBackControlsReturnWithFocusTargets()
+    public async Task Workspace_SelectionOpensInspectorAndBackRestoresExplorerFocus()
     {
         var root = Item(WorkItemStatus.Ready, title: "Stage root");
-        var child = Item(WorkItemStatus.Ready, title: "Stage child", parentId: root.Id);
         var storage = new FakeSessionStorage();
         await using var board = new Board(
-            _ => Task.FromResult(Response([root, child])),
+            _ => Task.FromResult(Response([root])),
             initialUri: "http://localhost/work-items?view=tree",
             sessionStorage: storage);
 
@@ -379,26 +374,12 @@ public sealed class WorkItemsTests
         Assert.Contains("data-stage=\"explorer\"", html);
 
         html = await board.InvokeAsync("SelectExplorerItem", root);
-        Assert.Contains("data-stage=\"branch\"", html);
-        Assert.Contains("aria-label=\"Back to explorer\"", BranchPane(html));
-        await board.InvokeAfterRenderAsync();
-        Assert.Equal(["#work-item-branch-heading"], storage.StageFocusRequests[^1]);
-
-        html = await board.InvokeBranchPaneCallbackAsync("OnInspect", child);
         Assert.Contains("data-stage=\"inspector\"", html);
-        Assert.Contains("aria-label=\"Back to branch\"", html);
+        Assert.Contains("aria-label=\"Back to explorer\"", Inspector(html));
         await board.InvokeAfterRenderAsync();
         Assert.Equal(["#work-item-detail-panel"], storage.StageFocusRequests[^1]);
 
-        html = await board.InvokeAsync("ShowBranchStage");
-        Assert.Contains("data-stage=\"branch\"", html);
-        Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
-        await board.InvokeAfterRenderAsync();
-        Assert.Equal(
-            [$"[data-branch-item-id='{child.Id:N}'] .work-item-branch-row-title", "#work-item-branch-heading"],
-            storage.StageFocusRequests[^1]);
-
-        html = await board.InvokeAsync("ShowExplorerStage");
+        html = await board.InvokeAsync("CloseDetails");
         Assert.Contains("data-stage=\"explorer\"", html);
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
         await board.InvokeAfterRenderAsync();
@@ -408,11 +389,11 @@ public sealed class WorkItemsTests
 
     [Theory]
     [InlineData("?view=tree", "explorer")]
-    [InlineData("?view=tree&branch={0}", "branch")]
+    [InlineData("?view=tree&branch={0}", "explorer")]
     [InlineData("?view=tree&branch={0}&item={1}", "inspector")]
-    [InlineData("?view=tree&branch={0}&item={2}", "branch")]
+    [InlineData("?view=tree&branch={0}&item={2}", "explorer")]
     [InlineData("?view=tree&branch={2}&item={2}", "explorer")]
-    public async Task Workspace_DeepLinkOpensTheDeepestValidStage(string query, string stage)
+    public async Task Workspace_DeepLinkOpensTheValidInspectorOrExplorer(string query, string stage)
     {
         var root = Item(WorkItemStatus.Ready, title: "Deep root");
         var child = Item(WorkItemStatus.Ready, title: "Deep child", parentId: root.Id);
@@ -428,7 +409,7 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task Inspector_CloseReturnsToBranchStageWithoutModalIsolation()
+    public async Task Inspector_CloseReturnsToExplorerAndRestoresFocusToTheSelectedTreeRow()
     {
         var root = Item(WorkItemStatus.Ready, title: "Close root");
         var child = Item(WorkItemStatus.Ready, title: "Close child", parentId: root.Id);
@@ -443,75 +424,15 @@ public sealed class WorkItemsTests
         var html = await board.InvokePanelKeyAsync("Escape");
         await board.InvokeAfterRenderAsync();
 
-        Assert.Contains("data-stage=\"branch\"", html);
+        Assert.Contains("data-stage=\"explorer\"", html);
         Assert.DoesNotContain("item=", board.Navigation.Uri);
         Assert.False(storage.PanelConfigured);
         Assert.Null(storage.RestoredFocusItemId);
-        Assert.Equal($"#{WorkItemExplorer.TreeRowId(child.Id)}", storage.StageFocusRequests[^1][0]);
+        Assert.Equal($"#{WorkItemExplorer.TreeRowId(root.Id)}", storage.StageFocusRequests[^1][0]);
     }
 
     [Fact]
-    public async Task BranchPane_TabsShowAccurateCountsAndRowsForSelectedBranch()
-    {
-        var root = Item(WorkItemStatus.Ready, title: "Branch root");
-        var first = Item(WorkItemStatus.Ready, title: "First child", parentId: root.Id);
-        var second = Item(WorkItemStatus.Done, title: "Second child", parentId: root.Id);
-        var grandchild = Item(WorkItemStatus.Backlog, title: "Grandchild", parentId: first.Id);
-        var other = Item(WorkItemStatus.Ready, title: "Other root");
-        var otherChild = Item(WorkItemStatus.Ready, title: "Other child", parentId: other.Id);
-        await using var board = new Board(
-            _ => Task.FromResult(Response([root, first, second, grandchild, other, otherChild])));
-        await board.RenderAsync();
-
-        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
-
-        Assert.Contains("2 children · 3 descendants", pane);
-        Assert.Contains("Children (2)", pane);
-        Assert.Contains("All Descendants (3)", pane);
-        Assert.Contains("aria-selected=\"true\"", BranchTab(pane, "children"));
-        Assert.Equal([first.Id, second.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeBranchPaneAsync("SelectTab", "Descendants"));
-
-        Assert.Contains("aria-selected=\"true\"", BranchTab(pane, "descendants"));
-        Assert.Contains("aria-selected=\"false\"", BranchTab(pane, "children"));
-        Assert.Equal([first.Id, grandchild.Id, second.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeAsync("ChangeStatusAsync", (WorkItemStatus?)WorkItemStatus.Ready));
-
-        Assert.Contains("1 matching child · 1 matching descendant", pane);
-        Assert.Contains("Children (1)", pane);
-        Assert.Contains("All Descendants (1)", pane);
-        Assert.Equal([first.Id], BranchRowIds(pane));
-    }
-
-    [Fact]
-    public async Task BranchPane_RowSelectionUpdatesOnlyTheInspector()
-    {
-        var root = Item(WorkItemStatus.Ready, title: "Branch root");
-        var child = Item(WorkItemStatus.Ready, title: "Inspected child", parentId: root.Id);
-        var sibling = Item(WorkItemStatus.Ready, title: "Sibling child", parentId: root.Id);
-        await using var board = new Board(_ => Task.FromResult(Response([root, child, sibling])));
-        await board.RenderAsync();
-        await board.InvokeAsync("SelectExplorerItem", root);
-
-        var html = await board.InvokeBranchPaneCallbackAsync("OnInspect", child);
-
-        Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
-        Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
-        Assert.Equal(child.Id, board.SelectedItem?.Id);
-        Assert.Contains("aria-selected=\"true\"", TreeRow(html, root.Id));
-        Assert.DoesNotContain("aria-selected=\"true\"", TreeRow(html, child.Id));
-        var pane = BranchPane(html);
-        Assert.Contains("Branch root", pane);
-        Assert.Equal([child.Id, sibling.Id], BranchRowIds(pane));
-        Assert.Contains("work-item-branch-row-selected", BranchRow(pane, child.Id));
-        Assert.Contains("aria-current=\"true\"", BranchRow(pane, child.Id));
-        Assert.DoesNotContain("work-item-branch-row-selected", BranchRow(pane, sibling.Id));
-    }
-
-    [Fact]
-    public async Task Inspector_ShowsHeaderHierarchyAncestryAndRelationshipsWithoutRelatedLinksOrSequentialIds()
+    public async Task Inspector_ShowsBreadcrumbStaticHierarchyAndSeparateDependencies()
     {
         var planId = Guid.NewGuid();
         var root = Item(WorkItemStatus.Ready, planId, "Inspector root");
@@ -534,7 +455,7 @@ public sealed class WorkItemsTests
         await board.RenderAsync();
         await board.InvokeAsync("SelectExplorerItem", root);
 
-        var inspector = Inspector(await board.InvokeAsync("InspectItem", selected));
+        var inspector = Inspector(await board.NavigateInspectorAsync(selected));
 
         Assert.Contains("All Work Items", Breadcrumb(inspector));
         Assert.Contains("Inspector root", Breadcrumb(inspector));
@@ -545,42 +466,40 @@ public sealed class WorkItemsTests
         Assert.Contains(selected.Id.ToString("N")[..8], Marked(inspector, "data-inspector-id"));
         Assert.Contains(">2</span>", Marked(inspector, "data-inspector-depth"));
         Assert.Contains("Inspected description", Marked(inspector, "data-inspector-description"));
-        Assert.Contains("Inspector parent", Marked(inspector, "data-inspector-parent"));
+        Assert.Contains("Inspector parent", InspectorRow(inspector, "data-inspector-parent-id", parent.Id));
+        Assert.Contains("aria-current=\"true\"", Marked(inspector, "data-inspector-current"));
         Assert.Contains("Children (2)", inspector);
         Assert.Contains("1 item", InspectorRow(inspector, "data-inspector-child-id", branchChild.Id));
         Assert.Contains("0 items", InspectorRow(inspector, "data-inspector-child-id", leafChild.Id));
         Assert.DoesNotContain(grandchild.Title, inspector);
-        Assert.Contains("Ancestry (3)", inspector);
-        Assert.Contains(root.Id.ToString("N")[..8], InspectorRow(inspector, "data-inspector-ancestor-id", root.Id));
-        Assert.Contains(parent.Id.ToString("N")[..8], InspectorRow(inspector, "data-inspector-ancestor-id", parent.Id));
-        Assert.Contains("2 children", Relationship(inspector, "decomposes-to"));
-        Assert.Contains($"href=\"plans?plan={planId:D}\"", Relationship(inspector, "plan"));
-        Assert.Contains("Inspector plan", Relationship(inspector, "plan"));
-        Assert.Contains("Inspector dependency", Relationship(inspector, "depends-on"));
-        Assert.Contains("Inspector dependent", Relationship(inspector, "required-by"));
+        Assert.DoesNotContain("Ancestry", inspector);
+        Assert.Contains("Depends on", inspector);
+        Assert.Contains("Required by", inspector);
+        Assert.Contains("Inspector dependency", DependencyList(inspector, "depends-on"));
+        Assert.Contains("Inspector dependent", DependencyList(inspector, "required-by"));
+        Assert.Contains("Done", DependencyList(inspector, "depends-on"));
+        Assert.Contains("Backlog", DependencyList(inspector, "required-by"));
         Assert.Contains("Inspector criterion", inspector);
         Assert.Contains("LIFECYCLE", inspector);
         Assert.DoesNotContain("Related", inspector);
         Assert.DoesNotContain("role=\"tab\"", inspector);
         Assert.DoesNotMatch("WI-\\d", inspector);
 
-        inspector = Inspector(await board.InvokeAsync("InspectItem", root));
+        inspector = Inspector(await board.NavigateInspectorAsync(root));
 
         Assert.Contains("— (Root)", Marked(inspector, "data-inspector-parent"));
         Assert.Contains(">0</span>", Marked(inspector, "data-inspector-depth"));
-        Assert.Contains("Ancestry (1)", inspector);
         Assert.Contains("aria-current=\"true\"", inspector);
 
-        inspector = Inspector(await board.InvokeAsync("InspectItem", dependent));
+        inspector = Inspector(await board.NavigateInspectorAsync(dependent));
 
-        Assert.Contains("—", Relationship(inspector, "plan"));
-        Assert.DoesNotContain("href=", Relationship(inspector, "plan"));
-        Assert.Contains("Inspected item", Relationship(inspector, "depends-on"));
-        Assert.Contains("—", Relationship(inspector, "required-by"));
+        Assert.Contains("Inspected item", DependencyList(inspector, "depends-on"));
+        Assert.Contains("No work items depend on this item.", DependencyList(inspector, "required-by"));
+        Assert.DoesNotContain("Relationships", inspector);
     }
 
     [Fact]
-    public async Task Inspector_ChildAndAncestorNavigationChangesOnlyTheInspectedItem()
+    public async Task Inspector_ChildAndAncestorNavigationKeepsExplorerSelection()
     {
         var root = Item(WorkItemStatus.Ready, title: "Navigation root");
         var selected = Item(WorkItemStatus.Ready, title: "Navigation item", parentId: root.Id);
@@ -589,21 +508,53 @@ public sealed class WorkItemsTests
         await using var board = new Board(request => Task.FromResult(DetailsResponse(request, items)));
         await board.RenderAsync();
         await board.InvokeAsync("SelectExplorerItem", root);
-        await board.InvokeAsync("InspectItem", selected);
+        await board.NavigateInspectorAsync(selected);
 
         var html = await board.NavigateInspectorAsync(child);
 
         Assert.Equal(child.Id, board.SelectedItem?.Id);
         Assert.Contains($"item={child.Id:D}", board.Navigation.Uri);
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
-        Assert.Contains("Navigation root", BranchPane(html));
+        Assert.Contains("Navigation root", TreeRow(html, root.Id));
         Assert.Contains("Navigation child", Inspector(html));
 
         html = await board.NavigateInspectorAsync(root);
 
         Assert.Equal(root.Id, board.SelectedItem?.Id);
         Assert.Contains($"branch={root.Id:D}", board.Navigation.Uri);
-        Assert.Contains("Ancestry (1)", Inspector(html));
+        Assert.Contains("Navigation root", Inspector(html));
+    }
+
+    [Fact]
+    public async Task Inspector_DependencyListsShowUnknownIdsAndMeaningfulStates()
+    {
+        var unknownDependencyId = Guid.NewGuid();
+        var selected = Item(WorkItemStatus.Ready, title: "Unknown dependency item") with
+        {
+            Dependencies = [unknownDependencyId]
+        };
+        var dependent = Item(WorkItemStatus.Blocked, title: "Dependent item") with
+        {
+            Dependencies = [selected.Id]
+        };
+        var empty = Item(WorkItemStatus.Ready, title: "No dependencies");
+        var items = new[] { selected, dependent, empty };
+        await using var board = new Board(request => Task.FromResult(DetailsResponse(request, items)));
+        await board.RenderAsync();
+
+        var inspector = Inspector(await board.NavigateInspectorAsync(selected));
+        Assert.Contains(unknownDependencyId.ToString("D"), DependencyList(inspector, "depends-on"));
+        Assert.Contains("Dependent item", DependencyList(inspector, "required-by"));
+
+        inspector = Inspector(await board.NavigateInspectorAsync(empty));
+        Assert.Contains("No dependencies.", DependencyList(inspector, "depends-on"));
+        Assert.Contains("No work items depend on this item.", DependencyList(inspector, "required-by"));
+
+        board.SetPageField("_relatedItems", (IReadOnlyList<WorkItemReadModel>)[]);
+        board.SetPageField("_relatedItemsLoaded", false);
+        inspector = Inspector(await board.NavigateInspectorAsync(selected));
+        Assert.Contains("Dependency items are unavailable.", DependencyList(inspector, "depends-on"));
+        Assert.Contains("Items that depend on this item are unavailable.", DependencyList(inspector, "required-by"));
     }
 
     [Fact]
@@ -650,56 +601,6 @@ public sealed class WorkItemsTests
         await board.InvokeLifecycleAsync("MarkReadyAsync");
 
         Assert.Equal(($"/api/work-items/{parent.Id:D}/ready", "\"1\""), posts[1]);
-    }
-
-    [Fact]
-    public async Task BranchPane_TitleAndUpdatedColumnsSortInBothDirections()
-    {
-        var root = Item(WorkItemStatus.Ready, title: "Branch root");
-        var now = DateTimeOffset.UtcNow;
-        var alpha = Item(WorkItemStatus.Ready, title: "Alpha", parentId: root.Id) with { UpdatedAt = now.AddHours(-1) };
-        var charlie = Item(WorkItemStatus.Ready, title: "charlie", parentId: root.Id) with { UpdatedAt = now.AddHours(-3) };
-        var bravo = Item(WorkItemStatus.Ready, title: "Bravo", parentId: root.Id) with { UpdatedAt = now.AddHours(-2) };
-        var never = Item(WorkItemStatus.Ready, title: "Delta", parentId: root.Id);
-        await using var board = new Board(_ => Task.FromResult(Response([root, never, alpha, charlie, bravo])));
-        await board.RenderAsync();
-
-        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
-        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "title"));
-        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "updated"));
-        Assert.Equal([never.Id, alpha.Id, charlie.Id, bravo.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Title"));
-        Assert.Contains("aria-sort=\"ascending\"", BranchSortHeader(pane, "title"));
-        Assert.Equal([alpha.Id, bravo.Id, charlie.Id, never.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Title"));
-        Assert.Contains("aria-sort=\"descending\"", BranchSortHeader(pane, "title"));
-        Assert.Equal([never.Id, charlie.Id, bravo.Id, alpha.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Updated"));
-        Assert.Contains("aria-sort=\"none\"", BranchSortHeader(pane, "title"));
-        Assert.Contains("aria-sort=\"ascending\"", BranchSortHeader(pane, "updated"));
-        Assert.Equal([charlie.Id, bravo.Id, alpha.Id, never.Id], BranchRowIds(pane));
-
-        pane = BranchPane(await board.InvokeBranchPaneAsync("ToggleSort", "Updated"));
-        Assert.Contains("aria-sort=\"descending\"", BranchSortHeader(pane, "updated"));
-        Assert.Equal([alpha.Id, bravo.Id, charlie.Id, never.Id], BranchRowIds(pane));
-    }
-
-    [Fact]
-    public async Task BranchPane_HasNoBulkCheckboxesOrRelatedTab()
-    {
-        var root = Item(WorkItemStatus.Ready, title: "Branch root");
-        var child = Item(WorkItemStatus.Ready, title: "Child", parentId: root.Id);
-        await using var board = new Board(_ => Task.FromResult(Response([root, child])));
-        await board.RenderAsync();
-
-        var pane = BranchPane(await board.InvokeAsync("SelectExplorerItem", root));
-
-        Assert.Equal(2, Regex.Matches(pane, "role=\"tab\"").Count);
-        Assert.DoesNotContain("checkbox", pane, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Related", pane, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -2308,14 +2209,6 @@ public sealed class WorkItemsTests
         return WebUtility.HtmlDecode(match.Groups[1].Value);
     }
 
-    private static string BranchPane(string html)
-    {
-        var start = html.IndexOf("work-items-pane work-item-branch-pane", StringComparison.Ordinal);
-        var end = html.IndexOf("work-items-pane work-item-inspector-pane", StringComparison.Ordinal);
-        Assert.True(start >= 0 && end > start, "The branch pane is missing.");
-        return System.Net.WebUtility.HtmlDecode(html[start..end]);
-    }
-
     private static string Inspector(string html)
     {
         var start = html.IndexOf("work-items-pane work-item-inspector-pane", StringComparison.Ordinal);
@@ -2341,39 +2234,13 @@ public sealed class WorkItemsTests
         return match.Value;
     }
 
-    private static string Relationship(string inspector, string name)
+    private static string DependencyList(string inspector, string name)
     {
-        var match = Regex.Match(inspector, $"<div data-relationship=\"{name}\">.*?</dd>", RegexOptions.Singleline);
-        Assert.True(match.Success, $"No relationship row found for {name}.");
-        return match.Value;
-    }
-
-    private static Guid[] BranchRowIds(string pane) =>
-        Regex.Matches(pane, "data-branch-item-id=\"([0-9a-f]{32})\"")
-            .Select(match => Guid.ParseExact(match.Groups[1].Value, "N"))
-            .ToArray();
-
-    private static string BranchRow(string pane, Guid itemId)
-    {
-        var marker = pane.IndexOf($"data-branch-item-id=\"{itemId:N}\"", StringComparison.Ordinal);
-        Assert.True(marker >= 0, $"No branch row found for {itemId:D}.");
-        var start = pane.LastIndexOf("<tr", marker, StringComparison.Ordinal);
-        var end = pane.IndexOf("</tr>", marker, StringComparison.Ordinal);
-        return pane[start..(end + "</tr>".Length)];
-    }
-
-    private static string BranchTab(string pane, string tab)
-    {
-        var match = Regex.Match(pane, $"<button[^>]*data-branch-tab=\"{tab}\"[^>]*>");
-        Assert.True(match.Success, $"No branch tab found for {tab}.");
-        return match.Value;
-    }
-
-    private static string BranchSortHeader(string pane, string column)
-    {
-        var match = Regex.Match(pane, $"<th[^>]*>\\s*<button[^>]*data-branch-sort=\"{column}\"");
-        Assert.True(match.Success, $"No sortable branch header found for {column}.");
-        return match.Value;
+        var marker = inspector.IndexOf($"data-dependency-list=\"{name}\"", StringComparison.Ordinal);
+        Assert.True(marker >= 0, $"No dependency list found for {name}.");
+        var next = inspector.IndexOf("data-dependency-list=", marker + "data-dependency-list=".Length,
+            StringComparison.Ordinal);
+        return inspector[marker..(next < 0 ? inspector.Length : next)];
     }
 
     private static string TreeExpander(string html, Guid itemId)
@@ -2574,30 +2441,6 @@ public sealed class WorkItemsTests
                 return _root.ToHtmlString();
             });
 
-        public Task<string> InvokeBranchPaneAsync(string method, string enumValue) =>
-            _renderer.Dispatcher.InvokeAsync(async () =>
-            {
-                var pane = _activator.BranchPane!;
-                var methodInfo = typeof(WorkItemBranchPane).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var argument = Enum.Parse(methodInfo.GetParameters()[0].ParameterType, enumValue);
-                methodInfo.Invoke(pane, [argument]);
-                typeof(ComponentBase).GetMethod("StateHasChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(pane, null);
-                await _root.QuiescenceTask;
-                return _root.ToHtmlString();
-            });
-
-        public Task<string> InvokeBranchPaneCallbackAsync(string callback, WorkItemReadModel item) =>
-            _renderer.Dispatcher.InvokeAsync(async () =>
-            {
-                var pane = _activator.BranchPane!;
-                var eventCallback = (EventCallback<WorkItemReadModel>)typeof(WorkItemBranchPane)
-                    .GetProperty(callback)!.GetValue(pane)!;
-                await eventCallback.InvokeAsync(item);
-                await _root.QuiescenceTask;
-                return _root.ToHtmlString();
-            });
-
         public Task InvokeActionAsync(string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
@@ -2779,7 +2622,6 @@ public sealed class WorkItemsTests
         public WorkItemDetails? Details { get; private set; }
         public WorkItemLifecycle? Lifecycle { get; private set; }
         public WorkItemChildCreation? ChildCreation { get; private set; }
-        public WorkItemBranchPane? BranchPane { get; private set; }
         public IComponent CreateInstance(Type componentType)
         {
             var component = (IComponent)System.Activator.CreateInstance(componentType)!;
@@ -2793,8 +2635,6 @@ public sealed class WorkItemsTests
                 Lifecycle = lifecycle;
             if (component is WorkItemChildCreation childCreation)
                 ChildCreation = childCreation;
-            if (component is WorkItemBranchPane branchPane)
-                BranchPane = branchPane;
             return component;
         }
     }

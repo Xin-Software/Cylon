@@ -326,13 +326,6 @@
                                   OnFocusItem="SetFocusedTreeItem"
                                   OnExpandAll="ExpandAllHierarchyAsync"
                                   OnCollapseAll="CollapseAllHierarchy" />
-                <WorkItemBranchPane Branch="@SelectedBranch(workspaceTree)"
-                                    Tree="workspaceTree"
-                                    Matches="ViewState.Matches"
-                                    FiltersActive="@HasActiveFilters"
-                                    InspectedItemId="@_selectedItemId"
-                                    OnInspect="InspectItem"
-                                    OnBack="ShowExplorerStage" />
             }
             <WorkItemInspectorPane Item="_selectedWorkItem"
                                    Items="_relatedItems"
@@ -341,8 +334,8 @@
                                    PlanTitle="@(_selectedWorkItem is { } inspected ? PlanTitle(inspected) : "No plan")"
                                    OnNavigate="NavigateDetails"
                                    OnClose="CloseDetails"
-                                   BackLabel="@(HasSelectedBranch ? "Back to branch" : "Back to explorer")"
-                                   OnBack="ShowBranchStage"
+                                   BackLabel="Back to explorer"
+                                   OnBack="CloseDetails"
                                    OnChanged="ReloadAfterLifecycleChangeAsync"
                                    OnChildChanged="ReloadAfterChildChangeAsync" />
         </div>
@@ -487,12 +480,9 @@
         ViewState.ExpandedStateChanged += PersistExpandedState;
         ViewState.ReadUrl(Navigation.Uri);
         ApplyViewContext();
-        _hierarchyStage = ViewState.Context switch
-        {
-            { SelectedItemId: not null } => HierarchyStage.Inspector,
-            { BranchId: not null } => HierarchyStage.Branch,
-            _ => HierarchyStage.Explorer
-        };
+        _hierarchyStage = ViewState.Context.SelectedItemId is not null
+            ? HierarchyStage.Inspector
+            : HierarchyStage.Explorer;
         return LoadAsync();
     }
 
@@ -809,15 +799,6 @@
     {
         ViewState.SetBranch(item.Id);
         SetSelectedDetails(item);
-        _hierarchyStage = HierarchyStage.Branch;
-        _pendingStageFocus = ["#work-item-branch-heading"];
-        StateHasChanged();
-        await EnsureRelatedItemsAsync();
-    }
-
-    private async Task InspectItem(WorkItemReadModel item)
-    {
-        SetSelectedDetails(item);
         _hierarchyStage = HierarchyStage.Inspector;
         _pendingStageFocus = ["#work-item-detail-panel"];
         StateHasChanged();
@@ -874,16 +855,13 @@
 
     private Task CloseDetails()
     {
-        if (ViewState.Context.View == "tree" && _selectedItemId is { } closedId)
+        if (ViewState.Context.View == "tree")
         {
-            _hierarchyStage = HierarchyStage.Branch;
-            _pendingStageFocus =
-            [
-                $"#{WorkItemExplorer.TreeRowId(closedId)}",
-                BranchRowSelector(closedId),
-                "#work-item-branch-heading",
-                .. ExplorerFocusSelectors()
-            ];
+            var focusItemId = ViewState.Context.BranchId ?? _selectedItemId;
+            if (focusItemId is { } itemId)
+                _focusedTreeItemId = itemId;
+            _hierarchyStage = HierarchyStage.Explorer;
+            _pendingStageFocus = ExplorerFocusSelectors(focusItemId);
         }
         _selectedWorkItem = null;
         _selectedItemId = null;
@@ -988,60 +966,25 @@
 
     private int StatusCount(WorkItemStatus status) => _items.Count(item => item.Status == status);
 
-    private void ShowExplorerStage()
-    {
-        _hierarchyStage = HierarchyStage.Explorer;
-        if (ViewState.Context.BranchId is { } branchId)
-            _focusedTreeItemId = branchId;
-        _pendingStageFocus = ExplorerFocusSelectors();
-    }
-
-    private void ShowBranchStage()
-    {
-        if (!HasSelectedBranch)
-        {
-            ShowExplorerStage();
-            return;
-        }
-        _hierarchyStage = HierarchyStage.Branch;
-        _pendingStageFocus = _selectedItemId is { } itemId
-            ? [BranchRowSelector(itemId), "#work-item-branch-heading"]
-            : ["#work-item-branch-heading"];
-    }
-
-    private string[] ExplorerFocusSelectors() =>
-        ViewState.Context.BranchId is { } branchId
-            ? [$"#{WorkItemExplorer.TreeRowId(branchId)}", ".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"]
+    private string[] ExplorerFocusSelectors(Guid? itemId) =>
+        itemId is { } focusedItemId
+            ? [$"#{WorkItemExplorer.TreeRowId(focusedItemId)}", ".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"]
             : [".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"];
 
-    private static string BranchRowSelector(Guid itemId) =>
-        $"[data-branch-item-id='{itemId:N}'] .work-item-branch-row-title";
-
-    private bool HasSelectedBranch =>
-        ViewState.Context.BranchId is { } branchId && _items.Any(item => item.Id == branchId);
-
-    // Narrow screens show only this stage; wider screens show every pane.
     private HierarchyStage EffectiveHierarchyStage =>
-        _hierarchyStage switch
-        {
-            HierarchyStage.Inspector when _selectedWorkItem is not null => HierarchyStage.Inspector,
-            HierarchyStage.Inspector or HierarchyStage.Branch when HasSelectedBranch => HierarchyStage.Branch,
-            _ => HierarchyStage.Explorer
-        };
+        _hierarchyStage == HierarchyStage.Inspector && _selectedWorkItem is not null
+            ? HierarchyStage.Inspector
+            : HierarchyStage.Explorer;
 
     private static string StageKey(HierarchyStage stage) => stage.ToString().ToLowerInvariant();
 
     private enum HierarchyStage
     {
         Explorer,
-        Branch,
         Inspector
     }
 
     private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View != "tree";
-
-    private WorkItemReadModel? SelectedBranch(WorkItemTree tree) =>
-        ViewState.Context.BranchId is { } branchId ? tree.ItemsById.GetValueOrDefault(branchId) : null;
 
     private bool HasActiveFilters =>
         ViewState.Context is { StatusFilter: not null } or { KindFilter: not null } or { PlanFilter: not null } ||

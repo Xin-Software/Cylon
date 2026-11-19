@@ -93,7 +93,6 @@ async (page) => {
 
     const panes = {
         explorer: page.locator(".work-items-workspace > .work-item-explorer"),
-        branch: page.locator(".work-items-workspace > .work-item-branch-pane"),
         inspector: page.locator(".work-items-workspace > .work-item-inspector-pane")
     };
     const assertStage = async stage => {
@@ -104,7 +103,7 @@ async (page) => {
     const activeElement = () => page.evaluate(() => ({
         id: document.activeElement?.id ?? "",
         label: document.activeElement?.getAttribute("aria-label") ?? "",
-        row: document.activeElement?.closest("[data-branch-item-id]")?.dataset.branchItemId ?? ""
+        row: document.activeElement?.closest(".work-item-tree-row")?.dataset.workItemId ?? ""
     }));
     const waitForActive = (predicate, message) =>
         page.waitForFunction(predicate, null, { timeout: 5000 }).catch(() => { throw new Error(message); });
@@ -123,36 +122,19 @@ async (page) => {
         const firstRow = tree.locator(".work-item-tree-row").first();
         assert.equal(await firstRow.getAttribute("tabindex"), "0", "A hierarchy row must receive keyboard focus.");
         await firstRow.press("Enter");
-        await assertStage("branch");
-        await waitForActive(() => document.activeElement?.id === "work-item-branch-heading",
-            "Explorer selection must move focus to the branch heading.");
-        await assertNoHorizontalPageOverflow("Hierarchy branch stage");
-        assert.equal(await page.getByRole("dialog").count(), 0, "The narrow inspector must not open a dialog.");
-
-        await page.getByRole("button", { name: `Inspect ${children[1].title}`, exact: true }).press("Enter");
         await assertStage("inspector");
         await waitForActive(() => document.activeElement?.id === "work-item-detail-panel",
-            "Branch selection must move focus to the inspector.");
-        await page.getByRole("heading", { name: children[1].title, exact: true }).waitFor();
+            "Explorer selection must move focus directly to the inspector.");
+        await page.getByRole("heading", { name: roots[0].title, exact: true }).waitFor();
         assert.equal(await page.locator("[inert]").count(), 0, "The inspector stage must not isolate the page.");
         await assertNoHorizontalPageOverflow("Hierarchy inspector stage");
 
         await page.keyboard.press("Tab");
-        assert.equal((await activeElement()).label, "Back to branch", "Tab must reach the inspector Back control.");
+        assert.equal((await activeElement()).label, "Back to explorer", "Tab must reach the inspector Back control.");
         await page.keyboard.press("Enter");
-        await assertStage("branch");
-        await waitForActive(() => document.activeElement?.closest("[data-branch-item-id]") !== null,
-            "Back to branch must restore focus to the inspected row.");
-        assert.equal((await activeElement()).row, children[1].id.replaceAll("-", ""),
-            "Back to branch must focus the originating branch row.");
-
-        await page.locator("#work-item-branch-heading").focus();
-        await page.keyboard.press("Shift+Tab");
-        assert.equal((await activeElement()).label, "Back to explorer", "Shift+Tab must reach the branch Back control.");
-        await page.keyboard.press("Space");
         await assertStage("explorer");
         await waitForActive(() => document.activeElement?.classList.contains("work-item-tree-row"),
-            "Back to explorer must restore focus to the branch row.");
+            "Back to explorer must restore focus to the selected tree row.");
         assert.equal(await firstRow.evaluate(element => element === document.activeElement), true,
             "Back to explorer must focus the originating explorer row.");
 
@@ -166,8 +148,8 @@ async (page) => {
         assert.equal(await page.locator(".work-items-stage-back:visible").count(), 0,
             "Back controls must be hidden at 1440px.");
         const boxes = await Promise.all(Object.values(panes).map(pane => pane.boundingBox()));
-        assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x && boxes[0].y === boxes[2].y,
-            "The three panes must sit side by side at 1440px.");
+        assert.ok(boxes[0].x < boxes[1].x && boxes[0].y === boxes[1].y,
+            "The explorer and inspector must sit side by side at 1440px.");
         await page.setViewportSize({ width: 390, height: 900 });
         await page.goto(`${origin.origin}/work-items?view=tree`);
         await tree.waitFor();
@@ -191,10 +173,10 @@ async (page) => {
             result: "PASS",
             checks: [
                 "322 work items render in Hierarchy, Board, and Flat List at 390px.",
-                "At 390px, Hierarchy shows one stage at a time and selection advances explorer, branch, and inspector.",
-                "Keyboard-reachable Back controls return to the previous stage and restore focus to the originating row.",
+                "At 390px, Hierarchy shows the explorer or inspector, and selection opens the inspector directly.",
+                "The inspector Back control restores keyboard focus to the selected explorer row.",
                 "A branch and item deep link opens the inspector stage at 390px.",
-                "At 1440px, the explorer, branch, and inspector panes sit side by side without Back controls.",
+                "At 1440px, the explorer and inspector panes sit side by side without Back controls.",
                 "No view creates horizontal page overflow.",
                 "Every intercepted API request is GET-only."
             ]
