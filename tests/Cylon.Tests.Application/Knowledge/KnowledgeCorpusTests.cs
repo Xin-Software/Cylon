@@ -1583,19 +1583,70 @@ public sealed class KnowledgeCorpusTests
                     command.Parameters.AddWithValue("$requested_at", DateTimeOffset.UtcNow.ToString("O"));
                     command.ExecuteNonQuery();
                 }
+
+                command.Parameters.Clear();
+                command.CommandText = """
+                    INSERT INTO knowledge_documents(
+                        id, reference, kind, markdown, metadata, raw_frontmatter, concept_type,
+                        lifecycle, revision, created_at, updated_at, content_hash, owner, embedding_state
+                    )
+                    VALUES (
+                        $id, $reference, 'concept', '# Unrelated', '{}', '', 'guidance',
+                        'stable', 1, $created_at, NULL, $content_hash, 'concept', 'pending'
+                    )
+                    """;
+                for (var index = 0; index < 1024; index++)
+                {
+                    command.Parameters.Clear();
+                    command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
+                    command.Parameters.AddWithValue("$reference", $"concept:unrelated/{index}");
+                    command.Parameters.AddWithValue("$created_at", DateTimeOffset.UtcNow.ToString("O"));
+                    command.Parameters.AddWithValue("$content_hash", $"unrelated-{index}");
+                    command.ExecuteNonQuery();
+                }
             }
 
             commandLog.Commands.Clear();
+            commandLog.ExecutedCommands.Clear();
             var firstRecovery = await jobs.ClaimNextAsync();
             Assert.True(firstRecovery.IsSuccess);
             Assert.Null(firstRecovery.Value);
             Assert.InRange(commandLog.Commands.Count(command =>
                 command.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)), 0, 4);
+            var recoveryDocumentStatements = commandLog.ExecutedCommands
+                .Where(command => command.CommandText.Contains("knowledge_documents", StringComparison.OrdinalIgnoreCase)
+                    && (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                        || command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)))
+                .ToArray();
+            Assert.Equal(2, recoveryDocumentStatements.Length);
+            foreach (var statement in recoveryDocumentStatements)
+            {
+                var plan = ExplainQueryPlan(database.Path, statement);
+                const string aliasMarker = "\"knowledge_documents\" AS \"";
+                var aliasStart = statement.CommandText.IndexOf(aliasMarker, StringComparison.OrdinalIgnoreCase);
+                Assert.True(aliasStart >= 0);
+                aliasStart += aliasMarker.Length;
+                var aliasEnd = statement.CommandText.IndexOf('"', aliasStart);
+                Assert.True(aliasEnd > aliasStart);
+                var documentAlias = statement.CommandText[aliasStart..aliasEnd];
+                Assert.Contains(plan, detail =>
+                    detail.Contains("sqlite_autoindex_knowledge_documents_1", StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(plan, detail =>
+                    string.Equals(detail, $"SCAN {documentAlias}", StringComparison.OrdinalIgnoreCase));
+            }
+            var recoveryJobUpdate = Assert.Single(commandLog.ExecutedCommands, command =>
+                command.CommandText.TrimStart().StartsWith(
+                    "UPDATE \"knowledge_indexing_jobs\"",
+                    StringComparison.OrdinalIgnoreCase));
+            var recoveryJobPlan = ExplainQueryPlan(database.Path, recoveryJobUpdate);
+            Assert.Contains(recoveryJobPlan, detail => detail.Contains("SEARCH", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(recoveryJobPlan, detail => detail.StartsWith("SCAN", StringComparison.OrdinalIgnoreCase));
             Assert.Equal(64, CountIndexingJobs(database.Path, "failed"));
             Assert.Equal(64, CountIndexingJobs(database.Path, "processing"));
             Assert.Equal(64, CountIndexingChanges(database.Path));
 
             commandLog.Commands.Clear();
+            commandLog.ExecutedCommands.Clear();
             var secondRecovery = await jobs.ClaimNextAsync();
             Assert.True(secondRecovery.IsSuccess);
             Assert.Null(secondRecovery.Value);
@@ -2473,6 +2524,21 @@ public sealed class KnowledgeCorpusTests
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
+    private static string[] ExplainQueryPlan(string databasePath, CapturedCommand statement)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"EXPLAIN QUERY PLAN {statement.CommandText}";
+        foreach (var (name, value) in statement.Parameters)
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        using var reader = command.ExecuteReader();
+        var details = new List<string>();
+        while (reader.Read())
+            details.Add(reader.GetString(3));
+        return details.ToArray();
+    }
+
     private static MutationContext CallerContext(
         AttributionKind kind,
         string label,
@@ -2510,14 +2576,37 @@ public sealed class KnowledgeCorpusTests
     private sealed class KnowledgeCommandLog : DbCommandInterceptor
     {
         public List<string> Commands { get; } = [];
+        public List<CapturedCommand> ExecutedCommands { get; } = [];
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
         {
             Commands.Add(command.CommandText);
+            Capture(command);
             return result;
         }
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Capture(command);
+            return result;
+        }
+
+        private void Capture(DbCommand command)
+        {
+            var text = command.CommandText.TrimStart();
+            if (!text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase))
+                return;
+            ExecutedCommands.Add(new CapturedCommand(
+                command.CommandText,
+                command.Parameters.Cast<DbParameter>()
+                    .ToDictionary(parameter => parameter.ParameterName, parameter => parameter.Value)));
+        }
     }
+
+    private sealed record CapturedCommand(string CommandText, IReadOnlyDictionary<string, object?> Parameters);
 
     private sealed class FixedEmbeddingService(float[] vector) : IKnowledgeEmbeddingService
     {

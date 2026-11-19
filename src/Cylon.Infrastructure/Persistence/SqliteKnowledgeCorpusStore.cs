@@ -1129,29 +1129,35 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         using var indexingState = new IndexingTrackingScope(context);
         using var databaseTransaction = context.Database.BeginTransaction();
         var claimTime = Format(DateTimeOffset.UtcNow);
-        var abandonedIds = context.KnowledgeIndexingJobs.AsNoTracking()
+        var abandonedJobs = context.KnowledgeIndexingJobs.AsNoTracking()
             .Where(job => job.State == "processing" && job.Attempts >= 3
                 && job.StartedAt != null
                 && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
                     < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))
             .OrderBy(job => job.RequestedAt)
             .ThenBy(job => job.Id)
-            .Select(job => job.Id)
+            .Select(job => new { job.Id, job.DocumentId })
             .Take(IndexingRecoveryBatchSize)
+            .ToArray();
+        var abandonedIds = abandonedJobs.Select(job => job.Id).ToArray();
+        var abandonedDocumentIds = abandonedJobs
+            .Select(job => job.DocumentId)
+            .Distinct()
             .ToArray();
         if (abandonedIds.Length > 0)
         {
             context.KnowledgeDocuments
-                .Where(document => context.KnowledgeIndexingJobs.Any(job =>
-                    abandonedIds.Contains(job.Id)
-                    && job.DocumentId == document.Id
-                    && job.Revision == document.Revision
-                    && job.ContentHash == document.ContentHash
-                    && job.State == "processing"
-                    && job.Attempts >= 3
-                    && job.StartedAt != null
-                    && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
-                        < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes")))
+                .Where(document => abandonedDocumentIds.Contains(document.Id)
+                    && context.KnowledgeIndexingJobs.Any(job =>
+                        abandonedIds.Contains(job.Id)
+                        && job.DocumentId == document.Id
+                        && job.Revision == document.Revision
+                        && job.ContentHash == document.ContentHash
+                        && job.State == "processing"
+                        && job.Attempts >= 3
+                        && job.StartedAt != null
+                        && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                            < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes")))
                 .ExecuteUpdate(update => update.SetProperty(document => document.EmbeddingState, "failed"));
 
             context.KnowledgeIndexingJobs

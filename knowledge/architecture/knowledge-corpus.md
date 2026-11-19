@@ -168,7 +168,7 @@ Claim attempt guards, revision checks, and atomic vector publication prevent sta
 Vector BLOBs retain the existing `Buffer.BlockCopy` float encoding.
 Model metadata, embedding status, vectors, and indexing change-feed entries publish in one transaction.
 Model failures retry at most three times, and abandoned claims recover after five minutes in batches of at most 64.
-Recovery uses set-based job and document updates with bounded change-feed materialization.
+Recovery uses set-based job updates, primary-key-bounded document updates, and bounded change-feed materialization.
 Claim, publish, and fail calls clear tracked indexing entities on every exit, including rollback paths.
 Literal and keyword search remain available while embeddings are pending or failed.
 
