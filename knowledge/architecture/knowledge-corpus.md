@@ -167,7 +167,9 @@ The worker claims jobs in short SQLite writer transactions, then runs embedding 
 Claim attempt guards, revision checks, and atomic vector publication prevent stale work from changing current status.
 Vector BLOBs retain the existing `Buffer.BlockCopy` float encoding.
 Model metadata, embedding status, vectors, and indexing change-feed entries publish in one transaction.
-Model failures retry at most three times, and abandoned claims recover after five minutes.
+Model failures retry at most three times, and abandoned claims recover after five minutes in batches of at most 64.
+Recovery uses set-based job and document updates with bounded change-feed materialization.
+Claim, publish, and fail calls clear tracked indexing entities on every exit, including rollback paths.
 Literal and keyword search remain available while embeddings are pending or failed.
 
 The target host has `nomic-embed-text:latest` installed with digest `0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f`.

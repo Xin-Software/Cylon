@@ -27,6 +27,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
     private const string PathNeighborCollation = "DOTNET_ORDINAL";
+    private const int IndexingRecoveryBatchSize = 64;
+    private const string AbandonedIndexingError = "Indexing retry limit reached after host interruption.";
 
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
         Guid documentId,
@@ -1124,42 +1126,67 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeIndexingJob?>());
 
         var context = transaction.Context;
+        using var indexingState = new IndexingTrackingScope(context);
         using var databaseTransaction = context.Database.BeginTransaction();
         var claimTime = Format(DateTimeOffset.UtcNow);
-        var abandonedJobs = context.KnowledgeIndexingJobs
+        var abandonedIds = context.KnowledgeIndexingJobs.AsNoTracking()
             .Where(job => job.State == "processing" && job.Attempts >= 3
                 && job.StartedAt != null
                 && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
                     < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))
+            .OrderBy(job => job.RequestedAt)
+            .ThenBy(job => job.Id)
+            .Select(job => job.Id)
+            .Take(IndexingRecoveryBatchSize)
             .ToArray();
-        foreach (var abandoned in abandonedJobs)
+        if (abandonedIds.Length > 0)
         {
-            abandoned.State = "failed";
-            abandoned.Error = "Indexing retry limit reached after host interruption.";
-            abandoned.CompletedAt = claimTime;
-            var document = context.KnowledgeDocuments.AsNoTracking()
-                .Where(item => item.Id == abandoned.DocumentId && item.Revision == abandoned.Revision)
-                .Select(item => new { item.Reference, item.Revision })
-                .SingleOrDefault();
             context.KnowledgeDocuments
-                .Where(item => item.Id == abandoned.DocumentId
-                    && item.Revision == abandoned.Revision
-                    && item.ContentHash == abandoned.ContentHash)
-                .ExecuteUpdate(update => update.SetProperty(item => item.EmbeddingState, "failed"));
-            if (document is not null)
-            {
-                context.KnowledgeChanges.Add(new KnowledgeChangeModel
+                .Where(document => context.KnowledgeIndexingJobs.Any(job =>
+                    abandonedIds.Contains(job.Id)
+                    && job.DocumentId == document.Id
+                    && job.Revision == document.Revision
+                    && job.ContentHash == document.ContentHash
+                    && job.State == "processing"
+                    && job.Attempts >= 3
+                    && job.StartedAt != null
+                    && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                        < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes")))
+                .ExecuteUpdate(update => update.SetProperty(document => document.EmbeddingState, "failed"));
+
+            context.KnowledgeIndexingJobs
+                .Where(job => abandonedIds.Contains(job.Id)
+                    && job.State == "processing"
+                    && job.Attempts >= 3
+                    && job.StartedAt != null
+                    && SqliteDatabaseFunctions.JulianDay(job.StartedAt)
+                        < SqliteDatabaseFunctions.JulianDay("now", "-5 minutes"))
+                .ExecuteUpdate(update => update
+                    .SetProperty(job => job.State, "failed")
+                    .SetProperty(job => job.Error, AbandonedIndexingError)
+                    .SetProperty(job => job.CompletedAt, claimTime));
+
+            var changes = (
+                from job in context.KnowledgeIndexingJobs.AsNoTracking()
+                join document in context.KnowledgeDocuments.AsNoTracking()
+                    on new { job.DocumentId, job.Revision }
+                    equals new { DocumentId = document.Id, document.Revision }
+                where abandonedIds.Contains(job.Id)
+                    && job.State == "failed"
+                    && job.Error == AbandonedIndexingError
+                    && job.CompletedAt == claimTime
+                select new KnowledgeChangeModel
                 {
                     Operation = "index_failed",
                     Reference = document.Reference,
                     Revision = document.Revision,
                     ChangeKind = "indexing",
                     ChangedAt = claimTime
-                });
-            }
-        }
-        if (abandonedJobs.Length > 0)
+                })
+                .ToArray();
+            context.KnowledgeChanges.AddRange(changes);
             context.SaveChanges();
+        }
 
         var candidateId = context.KnowledgeIndexingJobs
             .Where(job => (job.State == "pending" && job.Attempts < 3)
@@ -1279,6 +1306,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var bytes = new byte[vector.Length * sizeof(float)];
         Buffer.BlockCopy(vector, 0, bytes, 0, bytes.Length);
         var context = transaction.Context;
+        using var indexingState = new IndexingTrackingScope(context);
         using var databaseTransaction = context.Database.BeginTransaction();
         var documentId = job.DocumentId.ToString("D");
         var document = context.KnowledgeDocuments.AsNoTracking()
@@ -1381,6 +1409,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(Error.Validation("Indexing jobs cannot fail inside a knowledge write.")
                 .ToFailureResult<Unit>());
         var context = transaction.Context;
+        using var indexingState = new IndexingTrackingScope(context);
         using var databaseTransaction = context.Database.BeginTransaction();
         var at = Format(DateTimeOffset.UtcNow);
         var failedCount = context.KnowledgeIndexingJobs
@@ -2149,6 +2178,31 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private static string Format(DateTimeOffset value) => value.ToString("O", CultureInfo.InvariantCulture);
     private static string? FormatOrNull(DateTimeOffset? value) => value.HasValue ? Format(value.Value) : null;
+
+    private sealed class IndexingTrackingScope : IDisposable
+    {
+        private readonly SqlitePersistenceContext _context;
+
+        public IndexingTrackingScope(SqlitePersistenceContext context)
+        {
+            _context = context;
+            Clear();
+        }
+
+        public void Dispose() => Clear();
+
+        private void Clear()
+        {
+            foreach (var entry in _context.ChangeTracker.Entries()
+                .Where(entry => entry.Entity is KnowledgeIndexingJobModel
+                    or KnowledgeEmbeddingModel
+                    or KnowledgeDocumentModel
+                    or KnowledgeCorpusMetaModel
+                    or KnowledgeChangeModel)
+                .ToArray())
+                entry.State = EntityState.Detached;
+        }
+    }
 
     private sealed record SearchCandidate(
         Guid Id,
