@@ -9,11 +9,10 @@ Write one topic per paragraph.
 
 # Repository knowledge
 
-Read [the knowledge index](knowledge/index.md) before repository work.
-Read the concepts that apply to the task.
-Check their sources against the current code before using their claims.
-Update affected concepts when a change alters their rules or code locations.
-Keep agent knowledge in `knowledge/` and human documentation in `docs/`.
+Use the [Cylon knowledge skill](.agents/skills/cylon/cylon-knowledge/SKILL.md) to retrieve relevant concepts from the Cylon knowledge store.
+Check cited sources against current code before using stored claims.
+Update affected concepts in the Cylon knowledge store when changes alter their rules or code locations.
+Keep human documentation in `docs/`.
 
 # Skills and Cylon records
 
