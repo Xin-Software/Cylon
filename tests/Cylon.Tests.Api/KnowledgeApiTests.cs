@@ -86,6 +86,68 @@ public sealed class KnowledgeApiTests
     }
 
     [Fact]
+    public async Task CreateConcept_WithNullSourceLink_ReturnsBadRequestWithoutCreatingDocument()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = AgentPost(
+            "/api/knowledge/concepts",
+            """
+            {
+              "reference":"concept:api/null-source-create",
+              "markdown":"# Invalid source",
+              "title":"Invalid source",
+              "description":"",
+              "type":"guidance",
+              "sources":[null]
+            }
+            """);
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var missing = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fnull-source-create");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task UpdateConcept_WithNullSourceLink_ReturnsBadRequestWithoutChangingDocument()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var create = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/null-source-update","markdown":"# Original","title":"Original","description":"Before","type":"guidance","tags":["kept"],"sources":[{"resource":"docs/kept.md"}]}"""));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
+        var id = createdJson.RootElement.GetProperty("id").GetGuid();
+
+        using var update = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# Changed","title":"Changed","description":"After","type":"reference","tags":["changed"],"sources":[null]}""",
+            "\"1\"");
+        using var response = await client.SendAsync(update);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var current = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fnull-source-update");
+        Assert.Equal("\"1\"", current.Headers.ETag?.Tag);
+        using var currentJson = await JsonDocument.ParseAsync(await current.Content.ReadAsStreamAsync());
+        var document = currentJson.RootElement;
+        Assert.Equal("# Original", document.GetProperty("markdown").GetString());
+        Assert.Equal("Original", document.GetProperty("title").GetString());
+        Assert.Equal("Before", document.GetProperty("description").GetString());
+        Assert.Equal("guidance", document.GetProperty("type").GetString());
+        Assert.Equal(["kept"], document.GetProperty("tags").EnumerateArray()
+            .Select(tag => tag.GetString()));
+        Assert.Equal("docs/kept.md", Assert.Single(document.GetProperty("sources").EnumerateArray())
+            .GetProperty("resource").GetString());
+    }
+
+    [Fact]
     public async Task ConceptCreateBrowseAndRead_ExposeOriginalContentAndCompleteness()
     {
         using var factory = new ApiFactory();

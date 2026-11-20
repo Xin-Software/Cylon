@@ -24,6 +24,9 @@ public sealed class CreateKnowledgeConceptHandler(
         if (!TryConceptReference(command.Reference, out var reference))
             return Task.FromResult(Error.Validation("A concept reference is required.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (command.Sources.Any(source => source is null))
+            return Task.FromResult(Error.Validation("Knowledge sources must have nonempty resources and unique links.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var creation = KnowledgeDocumentOperations.Create(
             reference,
@@ -77,6 +80,9 @@ public sealed class UpdateKnowledgeConceptHandler(
         {
             if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
                 return Error.Validation("A knowledge write requires valid caller attribution or a legacy actor and UTC time.")
+                    .ToFailureResult<KnowledgeDocumentWriteResponse>();
+            if (command.Sources.Any(source => source is null))
+                return Error.Validation("Knowledge sources must have nonempty resources and unique links.")
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
             var loaded = await corpusStore.LoadForMutationAsync(command.DocumentId, ct);
             if (!loaded.IsSuccessGetValue(out var document))
