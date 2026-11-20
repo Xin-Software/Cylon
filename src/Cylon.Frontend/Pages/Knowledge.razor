@@ -1,6 +1,7 @@
 @page "/knowledge"
 @using Cylon.Application.Contracts.Knowledge
 @using Cylon.Frontend.Api
+@using System.Text.Json
 @inject CylonApiClient Api
 
 <PageTitle>Knowledge | Cylon</PageTitle>
@@ -14,6 +15,75 @@
         @if (_detail is not null)
         {
             <MudText Typo="Typo.caption">Revision @_detail.Revision · @_detail.Kind · @_detail.Lifecycle</MudText>
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudStack Spacing="2">
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Title</MudText>
+                    <MudText Typo="Typo.body1">@_detail.Title</MudText>
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Description</MudText>
+                    <MudText Typo="Typo.body1">@_detail.Description</MudText>
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Type</MudText>
+                    <MudText Typo="Typo.body1">@(_detail.Type ?? "None")</MudText>
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Tags</MudText>
+                    @if (_detail.Tags.Length == 0)
+                    {
+                        <MudText Typo="Typo.body1">None</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body1">@string.Join(", ", _detail.Tags)</MudText>
+                    }
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Sources</MudText>
+                    @if (_detail.Sources.Length == 0)
+                    {
+                        <MudText Typo="Typo.body1">None</MudText>
+                    }
+                    @foreach (var source in _detail.Sources)
+                    {
+                        <MudText Typo="Typo.body2">
+                            @source.Resource
+                            @if (source.Title is not null)
+                            {
+                                <span> · @source.Title</span>
+                            }
+                            @if (source.CitationId is not null)
+                            {
+                                <span> · Citation @source.CitationId</span>
+                            }
+                        </MudText>
+                    }
+                </MudStack>
+            </MudPaper>
+            <MudStack Spacing="2">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h3">Relationships</MudText>
+                @if (_relationshipError is not null)
+                {
+                    <MudAlert Severity="Severity.Error">
+                        @_relationshipError
+                        <MudButton OnClick="RetryRelationshipsAsync">Retry relationships</MudButton>
+                    </MudAlert>
+                }
+                @if (_relationshipsLoading)
+                {
+                    <MudAlert Severity="Severity.Info" aria-busy="true">
+                        Loading relationships.
+                        <MudProgressLinear Indeterminate="true" />
+                    </MudAlert>
+                }
+                else if (_relationshipError is null && _relationships.Length == 0)
+                {
+                    <MudAlert Severity="Severity.Info" role="status">No relationships are available.</MudAlert>
+                }
+                @foreach (var relationship in _relationships)
+                {
+                    <MudText Typo="Typo.body2">
+                        @relationship.FromReference — @relationship.Relation → @relationship.ToReference
+                    </MudText>
+                }
+                @if (_relationshipToken is not null)
+                {
+                    <MudButton Disabled="@_relationshipsLoading" OnClick="MoreRelationshipsAsync">Load more relationships</MudButton>
+                }
+            </MudStack>
             <MudPaper Outlined="true" Class="pa-4">
                 <pre class="knowledge-markdown">@_markdown</pre>
             </MudPaper>
@@ -60,15 +130,20 @@
 
 @code {
     private readonly LatestRequest _loads = new();
+    private readonly LatestRequest _relationshipLoads = new();
     private readonly Stack<string?> _tokens = new();
     private KnowledgeDocumentPage? _page;
     private KnowledgeDocumentReadModel? _detail;
+    private KnowledgeRelationshipReadModel[] _relationships = [];
     private string? _reference;
     private string? _token;
     private string? _detailToken;
+    private string? _relationshipToken;
     private string _markdown = "";
     private bool _loading = true;
+    private bool _relationshipsLoading;
     private string? _error;
+    private string? _relationshipError;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -87,11 +162,13 @@
             else
             {
                 var detail = await Api.GetKnowledgeAsync(_reference, _detailToken);
-                _loads.TryApply(request, () =>
+                var applied = _loads.TryApply(request, () =>
                 {
                     _markdown = _detailToken is null ? detail.Markdown : _markdown + "\n" + detail.Markdown;
                     _detail = detail;
                 });
+                if (applied && _detailToken is null)
+                    await LoadRelationshipsAsync(_reference);
             }
         }
         catch (CylonApiException exception)
@@ -118,12 +195,19 @@
         _detail = null;
         _detailToken = null;
         _markdown = "";
+        _relationshipLoads.Invalidate();
+        _relationships = [];
+        _relationshipToken = null;
+        _relationshipsLoading = false;
+        _relationshipError = null;
         return LoadAsync();
     }
 
     private Task BackAsync()
     {
         _reference = null;
+        _relationshipLoads.Invalidate();
+        _relationshipsLoading = false;
         return LoadAsync();
     }
 
@@ -131,6 +215,53 @@
     {
         _detailToken = _detail?.ContinuationToken;
         return LoadAsync();
+    }
+
+    private Task RetryRelationshipsAsync() =>
+        _reference is null
+            ? Task.CompletedTask
+            : LoadRelationshipsAsync(_reference, _relationshipToken, _relationships.Length > 0);
+
+    private Task MoreRelationshipsAsync() =>
+        _reference is null || _relationshipToken is null
+            ? Task.CompletedTask
+            : LoadRelationshipsAsync(_reference, _relationshipToken, append: true);
+
+    private async Task LoadRelationshipsAsync(string reference, string? continuationToken = null, bool append = false)
+    {
+        var request = _relationshipLoads.Begin();
+        _relationshipsLoading = true;
+        _relationshipError = null;
+        try
+        {
+            var page = await Api.GetKnowledgeRelationshipsAsync(reference, continuationToken);
+            _relationshipLoads.TryApply(request, () =>
+            {
+                _relationships = append ? [.. _relationships, .. page.Items] : page.Items;
+                _relationshipToken = page.ContinuationToken;
+            });
+        }
+        catch (CylonApiException exception)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError =
+                $"{exception.Message} [{exception.Code}]. {exception.Detail} Trace ID: {exception.TraceId}. Retry the relationship query.");
+        }
+        catch (HttpRequestException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The API could not be reached. Please retry the relationship query.");
+        }
+        catch (OperationCanceledException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The relationship query timed out. Please retry.");
+        }
+        catch (JsonException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The API returned an invalid relationship response. Please retry.");
+        }
+        finally
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipsLoading = false);
+        }
     }
 
     private Task NextAsync()

@@ -116,13 +116,23 @@ Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` 
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.
 
-The Knowledge page uses the existing document list and detail APIs.
+The Knowledge page uses the document list and detail APIs.
 Use Previous and Next to browse document pages.
-Select a document to read its Markdown as plain text.
+Select a document to read its title, description, type, tags, sources, and relationships as separate fields.
+The page reads relationships in both directions and shows each relationship's endpoints and relation.
+The Markdown body does not include raw structured frontmatter.
+The page displays the body as escaped plain text.
 Use Load more content when the API returns another content range.
-Loading, empty, and error states provide feedback.
-Use Retry after a failed read.
+Use Load more relationships when the API returns another relationship page.
+Loading, empty, and error states provide feedback for documents and relationships.
+Use Retry after a failed document or relationship read.
 The page does not provide search or mutations.
+
+Run `tests/Cylon.Tests.Frontend/Browser/knowledge-structured-fields.js` through Playwright against a candidate API with a disposable database.
+Create the linked target, structured concept, and isolated concept through the concept API before running the scenario.
+Use the references and field values in the scenario.
+Add the `documents` edge from the structured concept to the linked target.
+The scenario replaces only relationship query responses during the error checks.
 
 The Plans page lists plans by API page.
 Use the status filter to find closed or abandoned plans.
