@@ -1,6 +1,6 @@
 ---
 name: cylon-knowledge
-description: "Use when retrieving Cylon knowledge evidence, tracing source impact, importing approved documents, or updating revision-safe concepts."
+description: "Use when retrieving Cylon knowledge evidence, querying by source or tag, tracing source impact, or updating revision-safe concepts."
 ---
 
 # Use Cylon knowledge
@@ -53,11 +53,15 @@ curl -i --silent --show-error --get "$CYLON_URL/api/knowledge/documents/by-refer
   --data-urlencode "reference=$REFERENCE"
 ```
 
-Detail responses contain `id`, `reference`, `markdown`, `metadata`, `conceptType`, `lifecycle`, and `revision`.
+Detail responses contain `id`, `reference`, `markdown`, `title`, `description`, `type`, `tags`, `sources`, `lifecycle`, and `revision`.
 They also contain `kind`, `contentHash`, timestamps, `isComplete`, `firstLine`, `lastLine`, `continuationToken`, and `indexingState`.
 The ETag contains the selected revision.
 Optional `revision`, `firstLine`, and `lastLine` parameters select historical content or ranges.
 Range continuation tokens bind the document and revision.
+
+Document listing accepts `pathPrefix`, `sourcePath`, and `tag` filters.
+The `sourcePath` and `tag` filters use exact matches and can be combined.
+Source-path filters read source-link tables and do not traverse graph relationships.
 
 Query source impact when a source changes:
 
@@ -69,41 +73,51 @@ curl -i --silent --show-error "$CYLON_URL/api/knowledge/relationships/source-imp
 
 Replace that example reference with an actual source reference.
 The result contains `sourceReference`, `directEvidence`, `downstreamCandidates`, `maxDepth`, `snapshot`, and `isComplete`.
+Direct evidence comes from source-link tables; downstream candidates follow explicit relationship edges.
+The query does not use `derived_from` edges.
 Inspect evidence paths and incomplete-result flags.
 
 ## Concept writes
 
 Choose either repository-file maintenance or API concept maintenance for the affected content.
 Do not silently overwrite one representation with the other.
-Use imports only with permission to migrate the selected bundle.
-Submit `submissionId`, a repository-relative `bundleRoot`, and document `path`/`content` pairs to `POST /api/knowledge/imports`.
-Paths are relative to the bundle root.
-Send the exact UTF-8 Markdown from the selected worktree.
-The server does not read repository files or fetch URLs.
-Inspect the returned preview, conflicts, warnings, fingerprint, and `Location` before applying.
-After approval, send caller attribution to `POST /api/knowledge/imports/{submissionId}/apply`.
-Use an `attribution` object with `kind` set to `human` or `agent`.
-Read `GET /api/knowledge/imports/{submissionId}` after an uncertain response.
-Identical submission retries and committed apply retries are safe.
-Reusing an ID with different input returns 409.
-Stale previews require reconciliation and a new ID.
-Expired previews require a new ID.
-Current-reference conflicts block the entire import; old move aliases cannot overwrite current documents.
-Unresolved references warn without blocking otherwise valid imports.
-The running OpenAPI describes configurable limits and preview expiry.
-Legacy `{}` and confirmation-only submissions are invalid.
-Previously stored Markdown source projections remain read-only through concept writes.
+Knowledge bundle import and export routes do not exist.
+The API does not read repository files or fetch URLs.
+Markdown links, footnotes, and nested paths do not create relationship edges on concept writes.
+Existing graph edges remain readable.
+Moves archive existing incident edges and update current edge references.
+
+The migration from schema version 12 to 13 drops and recreates all Knowledge tables once.
+It deletes existing Knowledge data and does not backfill old metadata or frontmatter.
+Back up the database before the first startup that applies this migration.
+Plans, work items, and other non-Knowledge data remain intact.
 
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
-| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"Reject invalid input.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"relationships":[{"targetId":"<existing-concept-id>","relation":"supports"}],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"Reject invalid input before storage.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts/{id}/relationships` | `{"targetId":"<concept-id>","relation":"supports","attribution":{"kind":"agent"}}` |
+| `DELETE /api/knowledge/concepts/{id}/relationships?targetId=<concept-id>&relation=supports` | `{"attribution":{"kind":"agent"}}` |
 
-Creation returns 201; updates and moves return 200.
-Each returns `id`, `reference`, `revision`, `contentHash`, and a quoted revision ETag.
-Updates and moves require the current quoted ETag in `If-Match`.
+Creation and relationship additions return 201.
+Updates and moves return 200.
+Relationship removals return 204.
+Concept create, update, and move responses return `id`, `reference`, `revision`, and `contentHash`.
+Relationship additions return the persisted edge in the relationship query format.
+The response includes the edge ID, endpoint references, relation, origin, and evidence.
+Each successful write returns its quoted revision in `ETag`.
+Updates, moves, and relationship mutations require the current quoted ETag in `If-Match`.
+Relationship mutations return the new source revision in `ETag`.
+Missing `If-Match` returns 428; stale revisions return 412 with code `stale_knowledge_revision`.
+Creation accepts an optional `relationships` list of `{targetId, relation}` pairs.
+Each target must be an existing concept; duplicate pairs and self-links reject the whole create.
+An unknown target, malformed pair, duplicate pair, or self-link returns 400 without storing the concept.
+Creation stores the concept and its explicit edges atomically at revision one.
+Replace the target placeholder with an existing concept GUID.
+Relationship additions return 400 for invalid links, 404 for missing concepts, and 409 for duplicate edges.
+Relationship removals return 400 for invalid requests and 404 for missing concepts or edges.
 Lifecycle values are `draft`, `stable`, and `deprecated`.
-Updates retain omitted metadata keys.
-Changed Markdown removes top-level `verified` metadata.
 Moves preserve the old reference as an alias.
+Relationship mutations advance only the source concept revision and preserve edge history.
+Concept PUT does not change relationships.

@@ -9,9 +9,8 @@ internal sealed class KnowledgeDocumentModel
     public required string Reference { get; init; }
     public required string Kind { get; init; }
     public required string Markdown { get; init; }
-    public required string Metadata { get; init; }
-    public required string RawFrontmatter { get; init; }
-    public string? ConceptType { get; init; }
+    public required string Title { get; init; }
+    public required string Description { get; init; }
     public required string Lifecycle { get; init; }
     public int Revision { get; init; }
     public required string CreatedAt { get; init; }
@@ -36,9 +35,8 @@ internal sealed class KnowledgeDocumentModelConfiguration : IEntityTypeConfigura
         builder.Property(document => document.Reference).HasColumnName("reference").HasColumnType("TEXT");
         builder.Property(document => document.Kind).HasColumnName("kind").HasColumnType("TEXT");
         builder.Property(document => document.Markdown).HasColumnName("markdown").HasColumnType("TEXT");
-        builder.Property(document => document.Metadata).HasColumnName("metadata").HasColumnType("TEXT");
-        builder.Property(document => document.RawFrontmatter).HasColumnName("raw_frontmatter").HasColumnType("TEXT");
-        builder.Property(document => document.ConceptType).HasColumnName("concept_type").HasColumnType("TEXT");
+        builder.Property(document => document.Title).HasColumnName("title").HasColumnType("TEXT");
+        builder.Property(document => document.Description).HasColumnName("description").HasColumnType("TEXT");
         builder.Property(document => document.Lifecycle).HasColumnName("lifecycle").HasColumnType("TEXT");
         builder.Property(document => document.Revision).HasColumnName("revision").HasColumnType("INTEGER");
         builder.Property(document => document.CreatedAt).HasColumnName("created_at").HasColumnType("TEXT");

@@ -25,8 +25,6 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath)
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
-        services.TryAddSingleton(new KnowledgeImportOptions());
-        services.AddScoped<KnowledgeImportCleanupProcessor>();
         services.AddSingleton(_ => new SqliteDatabase(databasePath));
         services.AddDbContext<SqlitePersistenceContext>((provider, options) =>
         {
@@ -48,11 +46,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();
-        services.AddScoped<IKnowledgeBundleReader, KnowledgeBundleReader>();
         services.AddScoped<SqliteKnowledgeCorpusStore>();
         services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         services.AddScoped<IKnowledgeIndexingJobStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
-        services.AddScoped<IKnowledgeImportStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         return services;
     }
 }

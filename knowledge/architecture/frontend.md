@@ -310,12 +310,15 @@ These viewport and scroll rules do not change Plans or Knowledge page behavior.
 
 # Knowledge
 
-The Knowledge page reads `/api/knowledge/documents` and `/api/knowledge/documents/by-reference`.
+The Knowledge page reads `/api/knowledge/documents`, `/api/knowledge/documents/by-reference`, and `/api/knowledge/relationships/query`.
 List pagination uses opaque continuation tokens and retains previous-page tokens.
 Detail reads display escaped Markdown text without rendering HTML.
+Detail views display title, description, type, tags, sources, and bidirectional relationships as separate fields.
+Relationship pagination uses the query continuation token and retains earlier relationship rows.
 Load more content appends ranges from the document's revision-bound continuation token.
-Generation guards prevent superseded reads from changing content, errors, or loading state.
-Loading, empty, error, and retry states cover document browsing.
+Generation guards prevent superseded document and relationship reads from changing content, errors, or loading state.
+Loading, empty, error, and retry states cover documents and relationships.
+Invalid relationship responses show a retry error without hiding the document body.
 The page does not expose search or mutations.
 
 # Plans

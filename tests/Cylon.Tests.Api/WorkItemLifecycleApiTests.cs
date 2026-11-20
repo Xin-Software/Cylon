@@ -385,7 +385,7 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Fact]
-    public async Task FrozenSchemaV6Fixture_PreservesLegacyHistoryAndSettlesPendingWorkThroughHttp()
+    public async Task FrozenSchemaV6Fixture_ResetsKnowledgeAndPreservesLegacyHistoryThroughHttp()
     {
         using var factory = new ApiFactory();
         await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
@@ -436,20 +436,7 @@ public sealed class WorkItemLifecycleApiTests
         using (var response = await client.GetAsync(
                    "/api/knowledge/documents/by-reference?reference=concept%3Alegacy-migration"))
         {
-            Assert.True(response.StatusCode == HttpStatusCode.OK,
-                await response.Content.ReadAsStringAsync());
-            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            var document = json.RootElement;
-            Assert.Equal(Guid.Parse("60000000-0000-4000-8000-000000000001"),
-                document.GetProperty("id").GetGuid());
-            Assert.Equal("stable", document.GetProperty("lifecycle").GetString());
-            Assert.Equal(2, document.GetProperty("revision").GetInt32());
-            Assert.Equal("legacy-hash", document.GetProperty("contentHash").GetString());
-            Assert.Empty(document.GetProperty("metadata").EnumerateObject());
-            Assert.Equal(DateTimeOffset.Parse("2026-11-06T09:00:00+00:00"),
-                document.GetProperty("createdAt").GetDateTimeOffset());
-            Assert.Equal(DateTimeOffset.Parse("2026-11-06T10:00:00+00:00"),
-                document.GetProperty("updatedAt").GetDateTimeOffset());
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
 
         using (var response = await client.GetAsync($"{Root}/{activeItemId}"))

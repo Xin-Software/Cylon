@@ -110,7 +110,7 @@ public sealed class CallerAuditPersistenceTests : IDisposable
             Assert.True(services.GetRequiredService<IStore<WorkItem, WorkItemId>>().Add(item).IsSuccess);
             // Knowledge business snapshots remain legacy until D8 and P5.
             Assert.True((await services.GetRequiredService<IKnowledgeCorpusStore>()
-                .CreateAsync(document, "legacy-storage-actor", ct)).IsSuccess);
+                .CreateAsync(document, "legacy-storage-actor", [], ct)).IsSuccess);
             var handler = new AuditEventHandler(services.GetRequiredService<IAuditLog>());
             var workAudit = await handler.HandleAsync(
                 new WorkItemCreated(item, context), ct);
@@ -122,7 +122,6 @@ public sealed class CallerAuditPersistenceTests : IDisposable
 
     private ServiceProvider Provider() => new ServiceCollection()
         .AddApplicationFrameworkServices()
-        .AddSingleton(new KnowledgeCorpusOptions(AppContext.BaseDirectory))
         .AddSqlitePersistence(_database.Path)
         .BuildServiceProvider();
 
@@ -132,6 +131,6 @@ public sealed class CallerAuditPersistenceTests : IDisposable
 
     private static KnowledgeDocument NewDocument() => KnowledgeDocument.New(
         new KnowledgeDocumentId(Guid.NewGuid()), KnowledgeReference.Concept("audit-test").Value!,
-        KnowledgeDocumentKind.Concept, "# Audit", null, "note", KnowledgeDocumentLifecycle.Stable,
+        KnowledgeDocumentKind.Concept, "# Audit", "Audit", "", [], [], "note", KnowledgeDocumentLifecycle.Stable,
         1, Now, null).Value!;
 }

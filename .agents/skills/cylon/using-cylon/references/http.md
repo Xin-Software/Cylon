@@ -46,7 +46,9 @@ Use the detail body's `revision` for `expectedRevision`.
 Knowledge updates and moves derive their expected revision from the header, not a JSON field.
 Plan and work mutations return IDs without a new ETag.
 Fetch their details again before the next write.
-Knowledge writes return `id`, `reference`, `revision`, `contentHash`, and a revision ETag.
+Concept create, update, and move return `id`, `reference`, `revision`, `contentHash`, and a revision ETag.
+Relationship additions return the persisted edge and a source revision ETag.
+Relationship removals return no body and include a source revision ETag.
 
 ## Failures and uncertain outcomes
 
@@ -71,10 +73,6 @@ Never blindly repeat a POST after an ambiguous response.
 Use detail reads or paginated lists to identify possible results.
 If you cannot identify the outcome, report uncertainty and stop that operation.
 
-Knowledge bundle imports use durable client-supplied submission IDs.
-Identical submission retries return the same preview; different input under that ID returns 409.
-Read import status by submission ID after an uncertain response.
-Committed apply retries return the original outcome without duplicate effects.
-Stale or expired previews require a new submission ID.
+Knowledge bundle import and export routes do not exist.
 
 Do not bypass failures through SQLite, state files, actor seeding, or unsupported internal interfaces.

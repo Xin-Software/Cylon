@@ -353,7 +353,6 @@ Keep `agreedRevision`, `agreedAt`, and historical `agreedBy` values unchanged.
 
 | Method and route | Classification |
 |---|---|
-| `POST /api/knowledge/imports` | Audited write: import the configured bundle. |
 | `GET /api/knowledge/documents` | Read: list documents. |
 | `GET /api/knowledge/documents/by-reference` | Read: get a document revision or range. |
 | `GET /api/knowledge/documents/by-reference/revisions` | Read: list revision history. |
@@ -367,7 +366,7 @@ Keep `agreedRevision`, `agreedAt`, and historical `agreedBy` values unchanged.
 | `PUT /api/knowledge/concepts/{id}` | Audited write: update a concept. |
 | `POST /api/knowledge/concepts/{id}/move` | Audited write: move a concept. |
 
-Add `attribution` to the root of import and concept mutation request bodies.
+Add `attribution` to the root of concept mutation request bodies.
 Keep each existing search and relationship request body unchanged.
 Keep knowledge revision ETags and existing conditional-write rules.
 Revision history must expose per-revision attribution without replacing each historical `actor` value.

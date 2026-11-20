@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Domain.Knowledge;
 using Xin.Libs.Framework;
@@ -25,26 +24,56 @@ public sealed class CreateKnowledgeConceptHandler(
         if (!TryConceptReference(command.Reference, out var reference))
             return Task.FromResult(Error.Validation("A concept reference is required.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (command.Sources.Any(source => source is null))
+            return Task.FromResult(Error.Validation("Knowledge sources must have nonempty resources and unique links.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var relationships = command.Relationships ?? [];
+        if (!AreValidRelationships(relationships))
+            return Task.FromResult(Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var creation = KnowledgeDocumentOperations.Create(
             reference,
             KnowledgeDocumentKind.Concept,
             command.Markdown,
             context,
+            command.Title,
+            command.Description,
             command.ConceptType,
-            command.Metadata,
+            command.Tags,
+            command.Sources.Select(ToDomainSource).ToArray(),
             (KnowledgeDocumentLifecycle)command.Lifecycle);
         if (!creation.IsSuccessGetValue(out var created))
             return Task.FromResult(creation.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
 
+        var (document, events) = created;
+        if (relationships.Any(relationship => relationship.TargetId == document.Id.Value))
+            return Task.FromResult(Error.Validation("A concept cannot relate to itself.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
         return unitOfWork.ExecuteAsync(async ct =>
         {
-            var (document, events) = created;
-            var result = await corpusStore.CreateAsync(document, context.Actor, ct);
+            var result = await corpusStore.CreateAsync(document, context.Actor, relationships, ct);
             if (result.IsSuccess)
                 eventSink.AddRange(events);
             return result;
         }, cancellationToken);
+    }
+
+    private static bool AreValidRelationships(IReadOnlyList<KnowledgeConceptRelationship>? relationships)
+    {
+        if (relationships is null)
+            return false;
+        var pairs = new HashSet<(Guid TargetId, string Relation)>();
+        foreach (var relationship in relationships)
+        {
+            if (relationship is null
+                || relationship.TargetId == Guid.Empty
+                || string.IsNullOrWhiteSpace(relationship.Relation)
+                || !pairs.Add((relationship.TargetId, relationship.Relation)))
+                return false;
+        }
+        return true;
     }
 
     private static bool TryConceptReference(string value, out KnowledgeReference reference)
@@ -58,6 +87,8 @@ public sealed class CreateKnowledgeConceptHandler(
         return true;
     }
 
+    private static KnowledgeDocumentSource ToDomainSource(KnowledgeSourceLink source) =>
+        new(source.Resource, source.CitationId, source.Title);
 }
 
 public sealed class UpdateKnowledgeConceptHandler(
@@ -74,6 +105,9 @@ public sealed class UpdateKnowledgeConceptHandler(
             if (!KnowledgeCommandContext.TryCreate(command.Context, out var context))
                 return Error.Validation("A knowledge write requires valid caller attribution or a legacy actor and UTC time.")
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
+            if (command.Sources.Any(source => source is null))
+                return Error.Validation("Knowledge sources must have nonempty resources and unique links.")
+                    .ToFailureResult<KnowledgeDocumentWriteResponse>();
             var loaded = await corpusStore.LoadForMutationAsync(command.DocumentId, ct);
             if (!loaded.IsSuccessGetValue(out var document))
                 return loaded.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
@@ -81,11 +115,13 @@ public sealed class UpdateKnowledgeConceptHandler(
                 return Error.NotFound("Knowledge document", command.DocumentId.ToString("D"))
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
 
-            var metadata = MergeMetadata(document.Metadata, command.Metadata);
             var update = document.Update(
                 command.ExpectedRevision,
                 command.Markdown,
-                metadata,
+                command.Title,
+                command.Description,
+                command.Tags,
+                command.Sources.Select(ToDomainSource).ToArray(),
                 command.ConceptType,
                 (KnowledgeDocumentLifecycle)command.Lifecycle,
                 context);
@@ -103,15 +139,8 @@ public sealed class UpdateKnowledgeConceptHandler(
             return saved;
         }, cancellationToken);
 
-    private static Dictionary<string, JsonElement> MergeMetadata(
-        IReadOnlyDictionary<string, JsonElement> current,
-        IReadOnlyDictionary<string, JsonElement> updated)
-    {
-        var merged = current.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        foreach (var (key, value) in updated)
-            merged[key] = value;
-        return merged;
-    }
+    private static KnowledgeDocumentSource ToDomainSource(KnowledgeSourceLink source) =>
+        new(source.Resource, source.CitationId, source.Title);
 }
 
 public sealed class MoveKnowledgeConceptHandler(

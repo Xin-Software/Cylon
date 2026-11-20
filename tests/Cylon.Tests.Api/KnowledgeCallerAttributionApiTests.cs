@@ -25,7 +25,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         var updaterLabel = $"{kind} updater";
         var moverLabel = $"{kind} mover";
         var createBody = $$$"""
-            {"reference":"concept:api/{{{kind}}}-caller-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{creatorLabel}}}"}}
+            {"reference":"concept:api/{{{kind}}}-caller-flow","markdown":"# Original","title":"Original","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{creatorLabel}}}"}}
             """;
 
         using var create = await client.SendAsync(Request(HttpMethod.Post, Concepts, createBody));
@@ -41,7 +41,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var update = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            $$$"""{"markdown":"# Updated","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{updaterLabel}}}"}}""",
+            $$$"""{"markdown":"# Updated","title":"Updated","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{updaterLabel}}}"}}""",
             "\"1\""));
 
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -51,7 +51,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var noOpUpdate = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            $$$"""{"markdown":"# Updated","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{kind}}} no-op"}}""",
+            $$$"""{"markdown":"# Updated","title":"Updated","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}","label":"{{{kind}}} no-op"}}""",
             "\"2\""));
 
         Assert.Equal(HttpStatusCode.OK, noOpUpdate.StatusCode);
@@ -61,14 +61,14 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var staleUpdate = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            $$$"""{"markdown":"# Stale","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}""",
+            $$$"""{"markdown":"# Stale","title":"Stale","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}""",
             "\"1\""));
         await AssertProblemAsync(staleUpdate, HttpStatusCode.PreconditionFailed, "stale_knowledge_revision");
 
         using var missingIfMatch = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            $$$"""{"markdown":"# Missing precondition","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}"""));
+            $$$"""{"markdown":"# Missing precondition","title":"Missing","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}"""));
         await AssertProblemAsync(missingIfMatch, HttpStatusCode.PreconditionRequired, "precondition_required");
 
         using var malformedIfMatch = await client.SendAsync(Request(
@@ -121,7 +121,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var duplicate = await client.SendAsync(Request(
             HttpMethod.Post,
             Concepts,
-            $$$"""{"reference":"concept:api/{{{kind}}}-caller-moved","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}"""));
+            $$$"""{"reference":"concept:api/{{{kind}}}-caller-moved","markdown":"# Duplicate","title":"Duplicate","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"{{{kind}}}"}}"""));
         await AssertProblemAsync(duplicate, HttpStatusCode.Conflict, "knowledge_conflict");
         Assert.Equal(3, (await ReadAuditAsync(factory)).Count);
     }
@@ -139,8 +139,11 @@ public sealed class KnowledgeCallerAttributionApiTests
                     new(
                         "concept:api/legacy-history-attribution",
                         "# Legacy revision",
-                        new Dictionary<string, JsonElement>(),
+                        "Legacy history",
+                        "",
                         "guidance",
+                        [],
+                        [],
                         KnowledgeLifecycle.Stable,
                         new MutationContext(actorId, DateTimeOffset.UtcNow)));
             Assert.True(result.IsSuccess, result.Error?.ToString());
@@ -158,52 +161,6 @@ public sealed class KnowledgeCallerAttributionApiTests
         Assert.Equal("legacy", attribution.GetProperty("source").GetString());
     }
 
-    [Theory]
-    [InlineData("human")]
-    [InlineData("agent")]
-    public async Task SubmittedImport_PersistsCallerAttributionForPreviewAndApply(string kind)
-    {
-        using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
-        var submissionId = Guid.NewGuid();
-        var label = $"{kind} importer";
-        var body = JsonSerializer.Serialize(new
-        {
-            submissionId,
-            bundleRoot = "knowledge",
-            documents = new[] { new { path = "domain/caller-import.md", content = "# Caller import" } },
-            attribution = new { kind, label }
-        });
-
-        using var preview = await client.SendAsync(Request(HttpMethod.Post, "/api/knowledge/imports", body));
-        Assert.Equal(HttpStatusCode.Created, preview.StatusCode);
-        using var previewJson = await JsonDocument.ParseAsync(await preview.Content.ReadAsStreamAsync());
-        Assert.Equal("previewed", previewJson.RootElement.GetProperty("status").GetString());
-        Assert.Empty(await ReadAuditAsync(factory));
-
-        using (var connection = new SqliteConnection($"Data Source={factory.DatabasePath};Mode=ReadOnly"))
-        {
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT submitted_by FROM knowledge_import_provenance WHERE submission_id = $id";
-            command.Parameters.AddWithValue("$id", submissionId.ToString("D"));
-            Assert.Equal(JsonSerializer.Serialize(new { kind, label }), await command.ExecuteScalarAsync());
-        }
-
-        using var missingAttribution = await client.SendAsync(Request(
-            HttpMethod.Post, $"/api/knowledge/imports/{submissionId:D}/apply", "{}"));
-        await AssertProblemAsync(missingAttribution, HttpStatusCode.BadRequest, "invalid_knowledge_request");
-
-        using var apply = await client.SendAsync(Request(
-            HttpMethod.Post,
-            $"/api/knowledge/imports/{submissionId:D}/apply",
-            JsonSerializer.Serialize(new { attribution = new { kind, label } })));
-        Assert.Equal(HttpStatusCode.OK, apply.StatusCode);
-        using var appliedJson = await JsonDocument.ParseAsync(await apply.Content.ReadAsStreamAsync());
-        Assert.Equal("applied", appliedJson.RootElement.GetProperty("status").GetString());
-        AssertCallerAudit(await ReadAuditAsync(factory), kind, label);
-    }
-
     [Fact]
     public async Task ConceptCreate_AllowsAnOmittedCallerLabel()
     {
@@ -213,7 +170,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var create = await client.SendAsync(Request(
             HttpMethod.Post,
             Concepts,
-            """{"reference":"concept:api/label-optional","markdown":"# Label optional","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human"}}"""));
+            """{"reference":"concept:api/label-optional","markdown":"# Label optional","title":"Label optional","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human"}}"""));
 
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var entry = Assert.Single(await ReadAuditAsync(factory));
@@ -222,24 +179,24 @@ public sealed class KnowledgeCallerAttributionApiTests
     }
 
     [Fact]
-    public async Task InvalidAttributionAndLegacyFields_FailBeforeImportOrConceptWrites()
+    public async Task InvalidAttributionAndLegacyFields_FailBeforeConceptWrites()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var invalidBodies = new[]
         {
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":null}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":null}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":7}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":" "}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"Human"}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":null}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":" "}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":3}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human"},"Attribution":{"kind":"agent"}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","Kind":"agent"}}""",
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"first","Label":"second"}}"""
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable"}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":null}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":null}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":7}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":" "}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"Human"}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":null}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":" "}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":3}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human"},"Attribution":{"kind":"agent"}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","Kind":"agent"}}""",
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"first","Label":"second"}}"""
         };
 
         foreach (var body in invalidBodies)
@@ -248,18 +205,10 @@ public sealed class KnowledgeCallerAttributionApiTests
             await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
         }
 
-        using var importWithoutAttribution = await client.SendAsync(
-            Request(HttpMethod.Post, "/api/knowledge/imports", """{"confirm":true}"""));
-        await AssertProblemAsync(importWithoutAttribution, HttpStatusCode.BadRequest, "invalid_attribution");
-
-        using var importWithLegacyField = await client.SendAsync(
-            Request(HttpMethod.Post, "/api/knowledge/imports", """{"attribution":{"kind":"human"},"ActorId":"old"}"""));
-        await AssertProblemAsync(importWithLegacyField, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
-
         using var nestedLegacyField = await client.SendAsync(Request(
             HttpMethod.Post,
             Concepts,
-            """{"reference":"concept:api/invalid","markdown":"# Invalid","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human"},"metadataExtra":{"EXecutorID":"old"}}"""));
+            """{"reference":"concept:api/invalid","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human"},"metadataExtra":{"EXecutorID":"old"}}"""));
         await AssertProblemAsync(nestedLegacyField, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
 
         using var list = await client.GetAsync("/api/knowledge/documents");
@@ -276,7 +225,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var create = await client.SendAsync(Request(
             HttpMethod.Post,
             Concepts,
-            """{"reference":"concept:api/invalid-write","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"creator"}}"""));
+            """{"reference":"concept:api/invalid-write","markdown":"# Original","title":"Original","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"creator"}}"""));
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
         var id = createdJson.RootElement.GetProperty("id").GetGuid();
@@ -285,7 +234,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var invalidUpdate = await client.SendAsync(Request(
             HttpMethod.Put,
             $"{Concepts}/{id:D}",
-            """{"markdown":"# Changed","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":" "}}""",
+            """{"markdown":"# Changed","title":"Changed","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"agent","label":" "}}""",
             "\"1\""));
         await AssertProblemAsync(invalidUpdate, HttpStatusCode.BadRequest, "invalid_attribution");
 
@@ -313,33 +262,21 @@ public sealed class KnowledgeCallerAttributionApiTests
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
-        var importId = Guid.NewGuid();
-        using var import = await client.SendAsync(Request(
+        using var create = await client.SendAsync(Request(
             HttpMethod.Post,
-            "/api/knowledge/imports",
-            JsonSerializer.Serialize(new
-            {
-                submissionId = importId,
-                bundleRoot = "knowledge",
-                documents = new[] { new { path = "domain/query-test.md", content = "# Query test" } },
-                attribution = new { kind = "human", label = "test importer" }
-            })));
-        Assert.Equal(HttpStatusCode.Created, import.StatusCode);
-        using var applyImport = await client.SendAsync(Request(
-            HttpMethod.Post,
-            $"/api/knowledge/imports/{importId:D}/apply",
-            """{"attribution":{"kind":"human","label":"test importer"}}"""));
-        Assert.Equal(HttpStatusCode.OK, applyImport.StatusCode);
+            Concepts,
+            """{"reference":"concept:api/query-test","markdown":"# Query test","title":"Query test","description":"","type":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"test writer"}}"""));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var auditCount = (await ReadAuditAsync(factory)).Count;
 
         var queries = new (string Path, string Body)[]
         {
             ("/api/knowledge/search", """{"text":"_baseVersion","mode":"literal","pageSize":10}"""),
-            ("/api/knowledge/relationships/query", """{"reference":"concept:domain/work-item-versioning","direction":"outgoing"}"""),
-            ("/api/knowledge/relationships/history", """{"reference":"concept:domain/work-item-versioning","direction":"both","pageSize":10}"""),
+            ("/api/knowledge/relationships/query", """{"reference":"concept:api/query-test","direction":"outgoing"}"""),
+            ("/api/knowledge/relationships/history", """{"reference":"concept:api/query-test","direction":"both","pageSize":10}"""),
             ("/api/knowledge/relationships/source-impact", """{"sourceReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","maxDepth":0}"""),
-            ("/api/knowledge/relationships/path", """{"fromReference":"concept:domain/work-item-versioning","toReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","relation":"derived_from"}"""),
-            ("/api/knowledge/relationships/shared-sources", """{"reference":"concept:domain/work-item-versioning","pageSize":10}""")
+            ("/api/knowledge/relationships/path", """{"fromReference":"concept:api/query-test","toReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","relation":"derived_from"}"""),
+            ("/api/knowledge/relationships/shared-sources", """{"reference":"concept:api/query-test","pageSize":10}""")
         };
 
         foreach (var (path, body) in queries)

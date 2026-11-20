@@ -330,7 +330,37 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 11;
         }
-        else if (version != 11)
+        if (version == 11)
+        {
+            ValidateSchema(command, 11);
+            command.CommandText = """
+                DROP TABLE knowledge_import_provenance;
+                DROP TABLE knowledge_import_previews;
+                PRAGMA user_version = 12;
+                """;
+            command.ExecuteNonQuery();
+            version = 12;
+        }
+        if (version == 12)
+        {
+            ValidateSchema(command, 12);
+            command.CommandText = """
+                DROP TABLE knowledge_indexing_jobs;
+                DROP TABLE knowledge_embeddings;
+                DROP TABLE knowledge_source_documents;
+                DROP TABLE knowledge_aliases;
+                DROP TABLE knowledge_revisions;
+                DROP TABLE knowledge_edge_history;
+                DROP TABLE knowledge_edges;
+                DROP TABLE knowledge_changes;
+                DROP TABLE knowledge_corpus_meta;
+                DROP TABLE knowledge_documents_fts;
+                DROP TABLE knowledge_documents;
+                """ + StructuredKnowledgeSchemaSql + "; PRAGMA user_version = 13;";
+            command.ExecuteNonQuery();
+            version = 13;
+        }
+        else if (version != 13)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
@@ -406,12 +436,24 @@ internal sealed class SqliteDatabase
                     "knowledge_documents_fts"
                 ]);
             }
+            if (version >= 13)
+            {
+                tables.AddRange([
+                    "knowledge_types",
+                    "knowledge_tags",
+                    "knowledge_document_tags",
+                    "knowledge_sources",
+                    "knowledge_document_sources",
+                    "knowledge_revision_tags",
+                    "knowledge_revision_sources"
+                ]);
+            }
             if (version >= 5)
                 tables.Add("knowledge_edge_history");
             if (version >= 6 || hasPlansSchema)
                 tables.Add("plans");
         }
-        if (version >= 11)
+        if (version == 11)
             tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
         foreach (var table in tables)
         {
@@ -443,7 +485,7 @@ internal sealed class SqliteDatabase
                 || NormalizeSql(definition) != NormalizeSql(AuditAggregateIndexSql))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid audit aggregate index.");
         }
-        if (version >= 11)
+        if (version == 11)
         {
             command.Parameters.Clear();
             command.CommandText = """
@@ -587,6 +629,101 @@ internal sealed class SqliteDatabase
                 executor_id TEXT NOT NULL REFERENCES work_actors(id),
                 reviewer_id TEXT NOT NULL REFERENCES work_actors(id),
                 payload TEXT NOT NULL
+            )
+            """,
+        "knowledge_documents" when version >= 13 => """
+            CREATE TABLE knowledge_documents (
+                id TEXT PRIMARY KEY NOT NULL,
+                reference TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                lifecycle TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                content_hash TEXT NOT NULL,
+                owner TEXT NOT NULL CHECK (owner IN ('concept', 'source')),
+                embedding_state TEXT NOT NULL
+            )
+            """,
+        "knowledge_revisions" when version >= 13 => """
+            CREATE TABLE knowledge_revisions (
+                document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                reference TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                type TEXT,
+                lifecycle TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                changed_at TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                PRIMARY KEY (document_id, revision)
+            )
+            """,
+        "knowledge_documents_fts" when version >= 13 => """
+            CREATE VIRTUAL TABLE knowledge_documents_fts USING fts5(
+                document_id UNINDEXED, reference, title, description, tags, content
+            )
+            """,
+        "knowledge_types" => """
+            CREATE TABLE knowledge_types (
+                document_id TEXT PRIMARY KEY NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                type TEXT NOT NULL
+            )
+            """,
+        "knowledge_tags" => """
+            CREATE TABLE knowledge_tags (
+                tag TEXT PRIMARY KEY NOT NULL
+            )
+            """,
+        "knowledge_document_tags" => """
+            CREATE TABLE knowledge_document_tags (
+                document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL REFERENCES knowledge_tags(tag) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (document_id, tag)
+            )
+            """,
+        "knowledge_sources" => """
+            CREATE TABLE knowledge_sources (
+                resource TEXT PRIMARY KEY NOT NULL
+            )
+            """,
+        "knowledge_document_sources" => """
+            CREATE TABLE knowledge_document_sources (
+                document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                resource TEXT NOT NULL REFERENCES knowledge_sources(resource) ON DELETE CASCADE,
+                citation_id TEXT,
+                title TEXT,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (document_id, resource)
+            )
+            """,
+        "knowledge_revision_tags" => """
+            CREATE TABLE knowledge_revision_tags (
+                document_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                tag TEXT NOT NULL REFERENCES knowledge_tags(tag) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (document_id, revision, tag),
+                FOREIGN KEY (document_id, revision) REFERENCES knowledge_revisions(document_id, revision) ON DELETE CASCADE
+            )
+            """,
+        "knowledge_revision_sources" => """
+            CREATE TABLE knowledge_revision_sources (
+                document_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                resource TEXT NOT NULL REFERENCES knowledge_sources(resource) ON DELETE CASCADE,
+                citation_id TEXT,
+                title TEXT,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (document_id, revision, resource),
+                FOREIGN KEY (document_id, revision) REFERENCES knowledge_revisions(document_id, revision) ON DELETE CASCADE
             )
             """,
         "knowledge_documents" => """
@@ -863,6 +1000,37 @@ internal sealed class SqliteDatabase
         CREATE INDEX knowledge_jobs_state ON knowledge_indexing_jobs(state, requested_at);
         CREATE INDEX knowledge_changes_reference ON knowledge_changes(reference, sequence);
         """;
+
+    private static readonly string StructuredKnowledgeSchemaSql = string.Join(";\n",
+    new[]
+    {
+        "knowledge_documents",
+        "knowledge_revisions",
+        "knowledge_types",
+        "knowledge_tags",
+        "knowledge_document_tags",
+        "knowledge_sources",
+        "knowledge_document_sources",
+        "knowledge_revision_tags",
+        "knowledge_revision_sources",
+        "knowledge_edges",
+        "knowledge_source_documents",
+        "knowledge_aliases",
+        "knowledge_edge_history",
+        "knowledge_embeddings",
+        "knowledge_indexing_jobs",
+        "knowledge_changes",
+        "knowledge_corpus_meta",
+        "knowledge_documents_fts"
+    }.Select(name => ExpectedTableSql(name, 13))
+    .Concat([
+        "CREATE INDEX knowledge_edges_from ON knowledge_edges(from_ref, relation)",
+        "CREATE INDEX knowledge_edges_to ON knowledge_edges(to_ref, relation)",
+        "CREATE INDEX knowledge_jobs_state ON knowledge_indexing_jobs(state, requested_at)",
+        "CREATE INDEX knowledge_changes_reference ON knowledge_changes(reference, sequence)",
+        "CREATE INDEX knowledge_document_tags_tag ON knowledge_document_tags(tag, document_id)",
+        "CREATE INDEX knowledge_document_sources_resource ON knowledge_document_sources(resource, document_id)"
+    ]));
 
     private static string ExpectedTriggerSql(string name) => name switch
     {

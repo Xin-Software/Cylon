@@ -485,6 +485,13 @@ public sealed class ReviewCommandTests : IDisposable
         _database.RestoreLegacyAuditSchema();
         _database.RestoreLegacyExecutionSchema();
         Sql("""
+            DROP TABLE knowledge_revision_sources;
+            DROP TABLE knowledge_revision_tags;
+            DROP TABLE knowledge_document_sources;
+            DROP TABLE knowledge_document_tags;
+            DROP TABLE knowledge_sources;
+            DROP TABLE knowledge_tags;
+            DROP TABLE knowledge_types;
             DROP TABLE knowledge_documents_fts;
             DROP TABLE knowledge_corpus_meta;
             DROP TABLE knowledge_changes;
@@ -504,7 +511,7 @@ public sealed class ReviewCommandTests : IDisposable
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

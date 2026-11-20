@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Cylon.Domain.Knowledge;
 using Xin.Libs.Results;
 
@@ -11,21 +10,31 @@ public class KnowledgeDocumentTests
         new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero));
 
     [Fact]
-    public void Create_RetainsExactLongMarkdownAndCreatesStableConcept()
+    public void Create_RetainsBodyAndTypedFields()
     {
         var markdown = "# Café 🧭\r\n\r\n" + new string('x', 200_000) + "\n";
+        var tags = new[] { "design", "schema" };
+        var sources = new[] { new KnowledgeDocumentSource("docs/schema.md", "schema-1", "Schema") };
 
         var (document, events) = KnowledgeDocumentOperations.Create(
             KnowledgeReference.Concept("concepts/unfamiliar").ToValueOrThrow(),
             KnowledgeDocumentKind.Concept,
             markdown,
             Context,
-            conceptType: "future-kind")
+            title: "Typed concept",
+            description: "Structured fields",
+            conceptType: "future-kind",
+            tags: tags,
+            sources: sources)
             .ToValueOrThrow();
 
         Assert.NotEqual(Guid.Empty, document.Id.Value);
         Assert.Equal(markdown, document.Markdown);
+        Assert.Equal("Typed concept", document.Title);
+        Assert.Equal("Structured fields", document.Description);
         Assert.Equal("future-kind", document.ConceptType);
+        Assert.Equal(tags, document.Tags);
+        Assert.Equal(sources, document.Sources);
         Assert.Equal(KnowledgeDocumentLifecycle.Stable, document.Lifecycle);
         Assert.Equal(1, document.Revision);
         Assert.Equal(Context.Now, document.CreatedAt);
@@ -34,7 +43,7 @@ public class KnowledgeDocumentTests
     }
 
     [Fact]
-    public void Create_AllowsIndexesAndLogsWithoutConceptTypeOrMetadata()
+    public void Create_AllowsIndexesAndLogsWithoutConceptFields()
     {
         var index = KnowledgeDocumentOperations.Create(
             KnowledgeReference.Index("index").ToValueOrThrow(),
@@ -48,33 +57,55 @@ public class KnowledgeDocumentTests
             Context).ToValueOrThrow().Item1;
 
         Assert.Null(index.ConceptType);
-        Assert.Empty(index.Metadata);
+        Assert.Empty(index.Tags);
+        Assert.Empty(index.Sources);
         Assert.Null(log.ConceptType);
-        Assert.Empty(log.Metadata);
+        Assert.Empty(log.Tags);
+        Assert.Empty(log.Sources);
     }
 
     [Fact]
-    public void Create_CopiesMetadataAndJsonValuesDefensively()
+    public void Create_CopiesTypedListsAndRejectsDuplicateOrEmptyEntries()
     {
-        using var source = JsonDocument.Parse("""{"nested":{"value":"original"}}""");
-        var nested = source.RootElement.Clone();
-        var metadata = new Dictionary<string, JsonElement> { ["future"] = nested };
-        var result = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/metadata").ToValueOrThrow(),
+        var tags = new List<string> { "design" };
+        var sources = new List<KnowledgeDocumentSource>
+        {
+            new("docs/schema.md", "schema-1", "Schema")
+        };
+        var document = KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/typed-copy").ToValueOrThrow(),
             KnowledgeDocumentKind.Concept,
             "Body",
             Context,
-            conceptType: "new-type",
-            metadata: metadata);
-        var document = result.ToValueOrThrow().Item1;
+            title: "Typed copy",
+            conceptType: "guidance",
+            tags: tags,
+            sources: sources).ToValueOrThrow().Item1;
 
-        metadata.Clear();
-        source.Dispose();
+        tags.Add("changed");
+        sources.Clear();
 
-        Assert.Equal("""{"nested":{"value":"original"}}""",
-            document.Metadata["future"].GetRawText());
+        Assert.Equal(["design"], document.Tags);
+        Assert.Equal(new KnowledgeDocumentSource("docs/schema.md", "schema-1", "Schema"),
+            Assert.Single(document.Sources));
         Assert.Throws<NotSupportedException>(() =>
-            ((IDictionary<string, JsonElement>)document.Metadata).Add("changed", default));
+            ((IList<string>)document.Tags).Add("changed"));
+        Assert.True(KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/duplicate-tags").ToValueOrThrow(),
+            KnowledgeDocumentKind.Concept,
+            "Body",
+            Context,
+            conceptType: "guidance",
+            tags: ["duplicate", "duplicate"]).IsFailure);
+        Assert.True(KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/duplicate-sources").ToValueOrThrow(),
+            KnowledgeDocumentKind.Concept,
+            "Body",
+            Context,
+            conceptType: "guidance",
+            sources: [
+                new KnowledgeDocumentSource("docs/same.md", null, null),
+                new KnowledgeDocumentSource("docs/same.md", "other", null)]).IsFailure);
     }
 
     [Fact]
@@ -103,7 +134,10 @@ public class KnowledgeDocumentTests
             KnowledgeReference.RepositorySource("docs/guide.md").ToValueOrThrow(),
             KnowledgeDocumentKind.Source,
             "Read-only source projection",
-            metadata: null,
+            "Guide",
+            "Repository source",
+            [],
+            [],
             conceptType: null,
             KnowledgeDocumentLifecycle.Stable,
             revision: 3,
@@ -117,70 +151,79 @@ public class KnowledgeDocumentTests
     }
 
     [Fact]
-    public void UpdateContent_PreservesUnknownMetadataAndRemovesCurrentVerification()
+    public void Update_ReplacesTypedFieldsAndEmitsPreviousAndCurrentSnapshots()
     {
-        var metadata = Metadata(
-            ("x-future", """{"keep":[1,"two"]}"""),
-            ("verified", """{"by":"process:old-check","at":"2026-11-07T12:00:00Z"}"""));
         var (document, _) = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/evidence").ToValueOrThrow(),
+            KnowledgeReference.Concept("concepts/typed-update").ToValueOrThrow(),
             KnowledgeDocumentKind.Concept,
-            "Old verified content",
+            "Old body",
             Context,
-            conceptType: "unknown-concept",
-            metadata: metadata).ToValueOrThrow();
+            title: "Old title",
+            description: "Old description",
+            conceptType: "guidance",
+            tags: ["old-tag"],
+            sources: [new KnowledgeDocumentSource("docs/old.md", "old", "Old source")]).ToValueOrThrow();
         var changedAt = Context.Now.AddMinutes(1);
 
-        var (updated, events) = KnowledgeDocumentOperations.Update(
-            document, document.Revision, "New content", At(changedAt))
-            .ToValueOrThrow();
+        var (updated, events) = document.Update(
+            document.Revision,
+            "New body",
+            "New title",
+            "New description",
+            ["new-tag"],
+            [new KnowledgeDocumentSource("docs/new.md", "new", "New source")],
+            "reference",
+            KnowledgeDocumentLifecycle.Draft,
+            At(changedAt)).ToValueOrThrow();
         var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
 
         Assert.Equal(2, updated.Revision);
         Assert.Equal(changedAt, updated.UpdatedAt);
-        Assert.Equal("""{"keep":[1,"two"]}""", updated.Metadata["x-future"].GetRawText());
-        Assert.False(updated.Metadata.ContainsKey("verified"));
-        Assert.Equal("Old verified content", change.PreviousMarkdown);
-        Assert.Equal(metadata["verified"].GetRawText(), change.PreviousMetadata["verified"].GetRawText());
-        Assert.Equal("New content", change.Markdown);
+        Assert.Equal("New body", updated.Markdown);
+        Assert.Equal("New title", updated.Title);
+        Assert.Equal("New description", updated.Description);
+        Assert.Equal(["new-tag"], updated.Tags);
+        Assert.Equal("docs/new.md", Assert.Single(updated.Sources).Resource);
+        Assert.Equal("Old body", change.PreviousMarkdown);
+        Assert.Equal("Old title", change.PreviousTitle);
+        Assert.Equal("Old description", change.PreviousDescription);
+        Assert.Equal(["old-tag"], change.PreviousTags);
+        Assert.Equal("docs/old.md", Assert.Single(change.PreviousSources).Resource);
+        Assert.Equal("New title", change.Title);
+        Assert.Equal("New description", change.Description);
         Assert.Equal("process:knowledge-tests", change.Actor);
         Assert.Equal(changedAt, change.OccurredAtUtc);
     }
 
     [Fact]
-    public void UpdateContent_RemovesVerificationFromImportedFrontmatterMetadata()
+    public void Update_WithInvalidTypeOrLinksPreservesState()
     {
-        var metadata = new Dictionary<string, JsonElement>
-        {
-            ["rawFrontmatter"] = JsonSerializer.SerializeToElement(
-                "title: Example\nverified: { by: reviewer }\nx-future: keep")
-        };
-        var (document, _) = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/frontmatter").ToValueOrThrow(),
-            KnowledgeDocumentKind.Concept,
-            "Original",
-            Context,
-            conceptType: "type",
-            metadata: metadata).ToValueOrThrow();
+        var document = NewConcept();
+        var invalidType = document.Update(
+            document.Revision, "Changed", document.Title, document.Description,
+            document.Tags, document.Sources, " ", document.Lifecycle, Context);
+        var invalidTags = document.Update(
+            document.Revision, "Changed", document.Title, document.Description,
+            ["duplicate", "duplicate"], document.Sources, document.ConceptType!, document.Lifecycle, Context);
+        var invalidSources = document.Update(
+            document.Revision, "Changed", document.Title, document.Description,
+            document.Tags,
+            [new KnowledgeDocumentSource("docs/same.md", null, null),
+             new KnowledgeDocumentSource("docs/same.md", null, null)],
+            document.ConceptType!, document.Lifecycle, Context);
 
-        var (_, events) = document.Update(1, "Changed", At(Context.Now.AddMinutes(1)))
-            .ToValueOrThrow();
-
-        var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
-        var frontmatter = change.Metadata["rawFrontmatter"].GetString();
-        Assert.DoesNotContain("verified:", frontmatter, StringComparison.Ordinal);
-        Assert.Contains("x-future: keep", frontmatter);
+        Assert.True(invalidType.IsFailure);
+        Assert.True(invalidTags.IsFailure);
+        Assert.True(invalidSources.IsFailure);
+        Assert.Equal("Original body", document.Markdown);
+        Assert.Equal(1, document.Revision);
+        Assert.Null(document.UpdatedAt);
     }
 
     [Fact]
     public void Move_ChangesReferenceAndCreatesARevisionEvent()
     {
-        var (document, _) = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/old-name").ToValueOrThrow(),
-            KnowledgeDocumentKind.Concept,
-            "Body",
-            Context,
-            conceptType: "type").ToValueOrThrow();
+        var document = NewConcept();
         var movedAt = Context.Now.AddMinutes(1);
 
         var (moved, events) = KnowledgeDocumentOperations.Move(
@@ -194,106 +237,8 @@ public class KnowledgeDocumentTests
         Assert.Equal(2, moved.Revision);
         Assert.Equal(movedAt, moved.UpdatedAt);
         var change = Assert.IsType<KnowledgeDocumentMoved>(Assert.Single(events));
-        Assert.Equal("concept:concepts/old-name", change.PreviousReference.ToString());
+        Assert.Equal("concept:concepts/original", change.PreviousReference.ToString());
         Assert.Equal(moved.Reference, change.Reference);
-    }
-
-    [Fact]
-    public void Update_WithChangedMetadataAndUnchangedContentPreservesVerification()
-    {
-        var originalMetadata = Metadata(("verified", """{"by":"process:check"}"""));
-        var (document, _) = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/meta-update").ToValueOrThrow(),
-            KnowledgeDocumentKind.Concept,
-            "Body",
-            Context,
-            conceptType: "kind",
-            metadata: originalMetadata).ToValueOrThrow();
-
-        var updatedMetadata = Metadata(
-            ("verified", """{"by":"process:check"}"""),
-            ("custom", "\"value\""));
-        var (updated, events) = KnowledgeDocumentOperations.Update(
-            document,
-            document.Revision,
-            document.Markdown,
-            updatedMetadata,
-            document.ConceptType,
-            document.Lifecycle,
-            At(Context.Now.AddMinutes(1))).ToValueOrThrow();
-
-        Assert.Equal("value", updated.Metadata["custom"].GetString());
-        Assert.True(updated.Metadata.ContainsKey("verified"));
-        Assert.Single(events);
-    }
-
-    [Fact]
-    public void Update_WithInvalidTypeOrMetadataPreservesState()
-    {
-        var document = NewConcept();
-        var invalidMetadata = new Dictionary<string, JsonElement> { ["invalid"] = default };
-
-        var invalidType = KnowledgeDocumentOperations.Update(
-            document,
-            document.Revision,
-            "Changed",
-            document.Metadata,
-            " ",
-            document.Lifecycle,
-            Context);
-        var invalidMetadataResult = KnowledgeDocumentOperations.Update(
-            document,
-            document.Revision,
-            "Changed",
-            invalidMetadata,
-            document.ConceptType,
-            document.Lifecycle,
-            Context);
-
-        Assert.True(invalidType.IsFailure);
-        Assert.True(invalidMetadataResult.IsFailure);
-        Assert.Equal("Original body", document.Markdown);
-        Assert.Equal(1, document.Revision);
-        Assert.Null(document.UpdatedAt);
-    }
-
-    [Fact]
-    public void Update_LifecycleChangeIncrementsRevision()
-    {
-        var document = NewConcept();
-
-        var (updated, events) = KnowledgeDocumentOperations.Update(
-            document,
-            document.Revision,
-            document.Markdown,
-            document.Metadata,
-            document.ConceptType,
-            KnowledgeDocumentLifecycle.Draft,
-            Context).ToValueOrThrow();
-
-        Assert.Equal(KnowledgeDocumentLifecycle.Draft, updated.Lifecycle);
-        Assert.Equal(2, updated.Revision);
-        Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(events));
-    }
-
-    [Fact]
-    public void Update_EventMetadataIsImmutable()
-    {
-        var document = KnowledgeDocumentOperations.Create(
-            KnowledgeReference.Concept("concepts/event-copy").ToValueOrThrow(),
-            KnowledgeDocumentKind.Concept,
-            "Original",
-            Context,
-            conceptType: "kind",
-            metadata: Metadata(("x-future", "\"original\""))).ToValueOrThrow().Item1;
-        var change = Assert.IsType<KnowledgeDocumentUpdated>(Assert.Single(
-            KnowledgeDocumentOperations.Update(
-                document, document.Revision, "Changed", At(Context.Now.AddMinutes(1)))
-                .ToValueOrThrow().Item2));
-
-        Assert.Throws<NotSupportedException>(() =>
-            ((IDictionary<string, JsonElement>)change.PreviousMetadata).Add("changed", default));
-        Assert.Equal("original", change.PreviousMetadata["x-future"].GetString());
     }
 
     [Fact]
@@ -317,28 +262,10 @@ public class KnowledgeDocumentTests
 
         var result = KnowledgeDocumentOperations.Update(document, 0, "Changed", Context);
 
-        Assert.True(result.IsFailure);
+        Assert.IsType<ConcurrencyError>(result.Error);
         Assert.Equal("Original body", document.Markdown);
         Assert.Equal(1, document.Revision);
         Assert.Null(document.UpdatedAt);
-    }
-
-    [Fact]
-    public void UpdateAndMove_WithStaleRevisionReportConflictBeforeTimestampValidation()
-    {
-        var document = NewConcept();
-        KnowledgeDocumentOperations.Update(
-            document, 1, "Changed", At(Context.Now.AddMinutes(2))).ToValueOrThrow();
-
-        var update = KnowledgeDocumentOperations.Update(document, 1, "Stale", Context);
-        var move = KnowledgeDocumentOperations.Move(
-            document,
-            1,
-            KnowledgeReference.Concept("concepts/stale-move").ToValueOrThrow(),
-            Context);
-
-        Assert.IsType<ConcurrencyError>(update.Error);
-        Assert.IsType<ConcurrencyError>(move.Error);
     }
 
     [Fact]
@@ -372,8 +299,11 @@ public class KnowledgeDocumentTests
             KnowledgeReference.Concept("concepts/max-revision").ToValueOrThrow(),
             KnowledgeDocumentKind.Concept,
             "Original body",
-            metadata: null,
-            conceptType: "kind",
+            "Max revision",
+            "",
+            [],
+            [],
+            "kind",
             KnowledgeDocumentLifecycle.Stable,
             revision: int.MaxValue,
             createdAt: Context.Now,
@@ -392,21 +322,12 @@ public class KnowledgeDocumentTests
     {
         var reference = KnowledgeReference.Concept("concepts/invalid").ToValueOrThrow();
 
-        Assert.True(KnowledgeDocument.New(
-            new KnowledgeDocumentId(Guid.Empty), reference, KnowledgeDocumentKind.Concept, "Body",
-            null, "kind", KnowledgeDocumentLifecycle.Stable, 1, Context.Now, null).IsFailure);
-        Assert.True(KnowledgeDocument.New(
-            new KnowledgeDocumentId(Guid.NewGuid()), default, KnowledgeDocumentKind.Concept, "Body",
-            null, "kind", KnowledgeDocumentLifecycle.Stable, 1, Context.Now, null).IsFailure);
-        Assert.True(KnowledgeDocument.New(
-            new KnowledgeDocumentId(Guid.NewGuid()), reference, (KnowledgeDocumentKind)0, "Body",
-            null, "kind", KnowledgeDocumentLifecycle.Stable, 1, Context.Now, null).IsFailure);
-        Assert.True(KnowledgeDocument.New(
-            new KnowledgeDocumentId(Guid.NewGuid()), reference, KnowledgeDocumentKind.Concept, "Body",
-            null, "kind", (KnowledgeDocumentLifecycle)0, 1, Context.Now, null).IsFailure);
-        Assert.True(KnowledgeDocument.New(
-            new KnowledgeDocumentId(Guid.NewGuid()), reference, KnowledgeDocumentKind.Concept, "Body",
-            null, "kind", KnowledgeDocumentLifecycle.Stable, 1, Context.Now, Context.Now.AddTicks(-1)).IsFailure);
+        Assert.True(New(Guid.Empty, reference, KnowledgeDocumentKind.Concept, 1, Context.Now, null).IsFailure);
+        Assert.True(New(Guid.NewGuid(), default, KnowledgeDocumentKind.Concept, 1, Context.Now, null).IsFailure);
+        Assert.True(New(Guid.NewGuid(), reference, (KnowledgeDocumentKind)0, 1, Context.Now, null).IsFailure);
+        Assert.True(New(Guid.NewGuid(), reference, KnowledgeDocumentKind.Concept, 1, default, null).IsFailure);
+        Assert.True(New(Guid.NewGuid(), reference, KnowledgeDocumentKind.Concept, 1, Context.Now,
+            Context.Now.AddTicks(-1)).IsFailure);
     }
 
     private static KnowledgeDocument NewConcept() =>
@@ -415,21 +336,18 @@ public class KnowledgeDocumentTests
             KnowledgeDocumentKind.Concept,
             "Original body",
             Context,
+            title: "Original",
             conceptType: "custom").ToValueOrThrow().Item1;
 
+    private static Result<KnowledgeDocument> New(
+        Guid id,
+        KnowledgeReference reference,
+        KnowledgeDocumentKind kind,
+        int revision,
+        DateTimeOffset createdAt,
+        DateTimeOffset? updatedAt) =>
+        KnowledgeDocument.New(new KnowledgeDocumentId(id), reference, kind, "Body", "Title", "",
+            [], [], "kind", KnowledgeDocumentLifecycle.Stable, revision, createdAt, updatedAt);
+
     private static KnowledgeMutationContext At(DateTimeOffset now) => new(Context.Actor, now);
-
-    private static IReadOnlyDictionary<string, JsonElement> Metadata(
-        params (string Key, string Json)[] entries)
-    {
-        var result = new Dictionary<string, JsonElement>();
-
-        foreach (var (key, json) in entries)
-        {
-            using var document = JsonDocument.Parse(json);
-            result.Add(key, document.RootElement.Clone());
-        }
-
-        return result;
-    }
 }

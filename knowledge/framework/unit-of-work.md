@@ -49,7 +49,8 @@ Task<Result<T>> ExecuteAsync<T>(
 Register it with `services.AddSqlitePersistence(databasePath)`.
 The provider rejects blank paths and `:memory:`.
 
-On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades supported schemas transactionally through version 11.
+On first resolution, `SqliteDatabase` initializes empty version 0 files and upgrades supported schemas in a transaction.
+The current schema version is 13.
 It rejects version 0 files with existing tables because they lack metadata.
 Version 1 upgrades without changing item, dependency, or audit rows.
 Version 2 upgrades without changing existing items, dependencies, executions, actors, profiles, or audit rows.
@@ -62,10 +63,14 @@ It restores the existing append-only triggers within the initialization transact
 Version 8 makes execution actor IDs optional and removes their actor foreign key.
 Version 9 makes review executor and reviewer IDs optional and removes their actor foreign keys.
 Version 10 adds the audit aggregate lookup index.
-Version 11 adds submitted-import preview and provenance tables with a provenance document index.
-Plan, execution, review, knowledge revision, audit, and import provenance snapshots now preserve caller attribution.
+Version 11 added submitted-import preview and provenance tables with a provenance document index.
+Version 12 validates the version 11 import schema, then removes its preview and provenance tables.
+Version 13 drops and recreates the Knowledge tables once.
+The migration deletes existing Knowledge data but preserves plans, work items, and other non-Knowledge data.
+Back up the database before the first startup that applies this migration.
+Plan, execution, review, knowledge revision, and audit snapshots preserve caller attribution.
 Legacy records without caller attribution remain readable.
-Databases already at version 11 open unchanged.
+Databases at version 11 or 12 upgrade to version 13 during initialization.
 Unsupported versions fail.
 The initializer compares normalized table, safety trigger, and required index SQL against supported definitions before initialization commits.
 The known definitions include required columns, keys, uniqueness, foreign keys, and `CHECK` constraints.

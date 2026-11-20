@@ -61,8 +61,7 @@ public sealed class KnowledgeEfFeasibilityTests
                 Title = "write probe",
                 Description = "",
                 Tags = "",
-                Content = "zirconium transaction probe",
-                Metadata = "{}"
+                Content = "zirconium transaction probe"
             });
             await context.SaveChangesAsync();
             Assert.Equal(1, await context.Documents.CountAsync(row => row.DocumentId == "write-probe"));
@@ -88,11 +87,11 @@ public sealed class KnowledgeEfFeasibilityTests
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO knowledge_documents_fts
-                (document_id, reference, title, description, tags, content, metadata)
+                (document_id, reference, title, description, tags, content)
             VALUES
-                ('a', 'concept:a', 'a', '', '', 'cobalt cobalt cobalt details', '{}'),
-                ('b', 'concept:b', 'b', '', '', 'cobalt detail', '{}'),
-                ('c', 'concept:c', 'c', '', '', 'cobalt detail', '{}');
+                ('a', 'concept:a', 'a', '', '', 'cobalt cobalt cobalt details'),
+                ('b', 'concept:b', 'b', '', '', 'cobalt detail'),
+                ('c', 'concept:c', 'c', '', '', 'cobalt detail');
             INSERT INTO knowledge_documents_fts(knowledge_documents_fts, rank)
                 VALUES ('rank', 'bm25(0,0,0,0,0,0,0)')
             """;
@@ -137,7 +136,6 @@ public sealed class KnowledgeEfFeasibilityTests
             fts.Property(row => row.Description).HasColumnName("description");
             fts.Property(row => row.Tags).HasColumnName("tags");
             fts.Property(row => row.Content).HasColumnName("content");
-            fts.Property(row => row.Metadata).HasColumnName("metadata");
             fts.Property(row => row.Rank).HasColumnName("rank");
 
             modelBuilder.HasDbFunction(
@@ -155,7 +153,6 @@ public sealed class KnowledgeEfFeasibilityTests
         public string Description { get; set; } = "";
         public string Tags { get; set; } = "";
         public string Content { get; set; } = "";
-        public string Metadata { get; set; } = "";
         public double Rank { get; set; }
     }
 

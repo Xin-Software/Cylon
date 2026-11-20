@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Cylon.Application.Contracts;
 using Xin.Libs.Framework;
 
@@ -14,7 +13,9 @@ public sealed record GetKnowledgeDocumentQuery(
 public sealed record ListKnowledgeDocumentsQuery(
     string? PathPrefix = null,
     int PageSize = 50,
-    string? ContinuationToken = null) : IQuery<KnowledgeDocumentPage>;
+    string? ContinuationToken = null,
+    string? SourcePath = null,
+    string? Tag = null) : IQuery<KnowledgeDocumentPage>;
 
 public sealed record SearchKnowledgeQuery(
     string Text,
@@ -74,7 +75,9 @@ public sealed record KnowledgeSharedSourceReadModel(
     string RelatedReference,
     string EvidenceReference,
     int EvidenceRevision,
-    string Context);
+    string Context,
+    string? CitationId = null,
+    string? Title = null);
 
 public sealed record GetKnowledgeHistoryQuery(string Reference)
     : IQuery<KnowledgeRevisionPage>;
@@ -82,17 +85,24 @@ public sealed record GetKnowledgeHistoryQuery(string Reference)
 public sealed record CreateKnowledgeConceptCommand(
     string Reference,
     string Markdown,
-    Dictionary<string, JsonElement> Metadata,
+    string Title,
+    string Description,
     string ConceptType,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
     KnowledgeLifecycle Lifecycle,
-    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
+    MutationContext Context,
+    KnowledgeConceptRelationship[]? Relationships = null) : ICommand<KnowledgeDocumentWriteResponse>;
 
 public sealed record UpdateKnowledgeConceptCommand(
     Guid DocumentId,
     int ExpectedRevision,
     string Markdown,
-    Dictionary<string, JsonElement> Metadata,
+    string Title,
+    string Description,
     string ConceptType,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
     KnowledgeLifecycle Lifecycle,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
@@ -102,21 +112,30 @@ public sealed record MoveKnowledgeConceptCommand(
     string NewReference,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
-public sealed record KnowledgeImportResponse(
-    int ImportedDocuments,
-    int UpdatedDocuments,
-    int UnchangedDocuments,
-    int Relationships,
-    int UnresolvedRelationships,
-    long Snapshot);
+public sealed record AddKnowledgeConceptRelationshipCommand(
+    Guid DocumentId,
+    int ExpectedRevision,
+    Guid TargetId,
+    string Relation,
+    MutationContext Context) : ICommand<KnowledgeRelationshipReadModel>;
+
+public sealed record RemoveKnowledgeConceptRelationshipCommand(
+    Guid DocumentId,
+    int ExpectedRevision,
+    Guid TargetId,
+    string Relation,
+    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
 public sealed record KnowledgeDocumentReadModel(
     Guid Id,
     string Reference,
     KnowledgeDocumentType Kind,
     string Markdown,
-    JsonElement Metadata,
-    string? ConceptType,
+    string Title,
+    string Description,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
+    string? Type,
     KnowledgeLifecycle Lifecycle,
     int Revision,
     string ContentHash,
@@ -132,7 +151,9 @@ public sealed record KnowledgeDocumentSummary(
     Guid Id,
     string Reference,
     KnowledgeDocumentType Kind,
-    string? ConceptType,
+    string Title,
+    string Description,
+    string? Type,
     KnowledgeLifecycle Lifecycle,
     int Revision,
     string ContentHash,
@@ -206,11 +227,16 @@ public sealed record KnowledgeRelationshipReadModel(
 
 public sealed record KnowledgeSourceImpactResponse(
     string SourceReference,
-    KnowledgeRelationshipReadModel[] DirectEvidence,
+    KnowledgeSourceImpactEvidence[] DirectEvidence,
     KnowledgeSourceImpactCandidate[] DownstreamCandidates,
     int MaxDepth,
     long Snapshot,
     bool IsComplete);
+
+public sealed record KnowledgeSourceImpactEvidence(
+    string Reference,
+    int Revision,
+    KnowledgeSourceLink Source);
 
 public sealed record KnowledgeSourceImpactCandidate(
     string Reference,
@@ -229,6 +255,10 @@ public sealed record KnowledgeRevisionReadModel(
     CallerAttribution Attribution);
 
 public sealed record KnowledgeDocumentWriteResponse(Guid Id, string Reference, int Revision, string ContentHash);
+
+public sealed record KnowledgeSourceLink(string Resource, string? CitationId = null, string? Title = null);
+
+public sealed record KnowledgeConceptRelationship(Guid TargetId, string Relation);
 
 public enum KnowledgeDocumentType
 {

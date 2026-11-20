@@ -8,21 +8,26 @@ Mutation requests also require a root `attribution` object with `kind` set to `h
 Attribution claims are unverified and do not authenticate callers.
 Query-only POST requests require `Origin` but do not require attribution.
 
-## Import and read
+## Browse and read
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/knowledge/imports` | Capture submitted Markdown and return a durable preview. |
-| `GET /api/knowledge/imports/{submissionId}` | Read the durable preview, status, and committed outcome. |
-| `POST /api/knowledge/imports/{submissionId}/apply` | Apply the exact captured preview with caller attribution. |
-| `GET /api/knowledge/documents` | Browse documents with snapshot-bound continuation tokens. |
+| `GET /api/knowledge/documents` | Browse documents with optional exact source-path and tag filters. |
 | `GET /api/knowledge/documents/by-reference` | Read a document or a revision-bound line range. |
 | `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
+
+Knowledge bundle import and export routes do not exist.
+Concept writes do not project Markdown links, footnotes, or nested paths into relationship edges.
+Concept creation can store caller-supplied relationship edges.
+Existing graph edges remain available through the relationship read endpoints.
 
 The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
 `reference` is required.
 `revision`, `firstLine`, `lastLine`, and `continuationToken` are optional.
-The document list endpoint accepts optional `pathPrefix`, `pageSize`, and `continuationToken` query parameters.
+The document list endpoint accepts optional `pathPrefix`, `sourcePath`, `tag`, `pageSize`, and `continuationToken` query parameters.
+`sourcePath` matches the source resource exactly, and `tag` matches the tag exactly.
+The API combines supplied filters and applies them in SQLite before paging.
+Direct source-path lookup reads source-link tables and does not traverse relationship edges.
 `pageSize` defaults to 50.
 The revision list endpoint requires the `reference` query parameter.
 `GET /api/knowledge/documents/by-reference` returns an `ETag` for the selected revision.
@@ -30,117 +35,6 @@ The revision-list endpoint does not return this ETag.
 The response marks whether the returned Markdown is complete.
 Range responses include a continuation token bound to the document ID and revision.
 Pass `continuationToken` to read the next range from the same revision.
-
-### Submit, inspect, and apply
-
-The configured-directory import operation no longer exists.
-Legacy `{}` and `{"confirm":true}` submissions return 400 without corpus changes.
-The replacement accepts this shape:
-
-```json
-{
-  "submissionId": "f67513f6-cf24-4434-b679-3b728982663d",
-  "bundleRoot": "knowledge",
-  "documents": [
-    {
-      "path": "guidelines/validation.md",
-      "content": "---\ntype: Guideline\ntitle: Validation\n---\n# Validation\nReject invalid input.\n"
-    }
-  ],
-  "attribution": {"kind":"agent","label":"knowledge import"}
-}
-```
-
-Generate one submission ID for each intended import.
-Reuse that ID and the same input after an uncertain submission response.
-The endpoint returns 201 and a `Location` status URL, including on identical retries.
-Reusing an ID with different canonical input returns 409.
-IDs and compact outcomes survive API restarts indefinitely.
-
-`bundleRoot` identifies a repository-relative virtual directory.
-Each document path identifies a Markdown file relative to that directory.
-The server reads only submitted content.
-It never reads neighboring files, copies source documents, changes original files, or fetches URLs.
-External URLs and unresolved repository references remain evidence.
-References that escape the virtual repository cause validation errors.
-Bundle-rooted Markdown links, such as `/conventions/testing.md`, remain inside the declared bundle.
-Relative links can identify source references outside the bundle but inside the repository.
-
-The parser preserves exact Markdown, structured YAML, unknown metadata, anchors, original targets, and evidence locations.
-Concept, index, and log references retain their existing namespaces.
-Imported verification metadata records an existing claim, not a new verification.
-Markdown links remain `links_to` relationships rather than semantic assertions.
-
-The fingerprint starts with `v1:` and contains a lowercase SHA-256 digest.
-Its input starts with `cylon-knowledge-bundle-v1` and the normalized root.
-The root normalization removes trailing slashes.
-The encoding then includes each ordinal-sorted path and its exact content.
-Each string uses UTF-8 with an eight-byte, big-endian byte-length prefix.
-Whitespace and line-ending changes therefore change the fingerprint.
-
-The preview contains `submissionId`, `fingerprint`, `bundleRoot`, `status`, `createdAt`, `expiresAt`, `documents`, `warnings`, and `outcome`.
-Document dispositions are `new`, `identical`, `conflict`, or `ignored_alias`.
-Invalid submissions return ProblemDetails instead of a partial preview.
-Warnings identify unresolved targets and their original targets and locations.
-Unresolved references alone do not block application.
-Moved documents keep their aliases, so submitted old paths cannot overwrite their current records.
-A differing record at a current reference blocks the entire apply.
-
-Compare Markdown exactly, including whitespace and line endings.
-Structured metadata comparisons ignore object-key order.
-Document kind, concept type, lifecycle, and projected relationships also participate in equality.
-Relationship equality includes source, canonical target, relation, origin, location, context, anchor, and original target.
-Alias targets resolve to current references while original targets remain unchanged.
-Authored assertions and inferred proposals remain separate from imported links.
-Identical records keep their IDs, revisions, timestamps, indexing jobs, and audit history.
-
-After inspecting the preview, send caller attribution to its `/apply` URL.
-Use `{"attribution":{"kind":"agent","label":"knowledge import"}}` as the apply body.
-Document, metadata, relationship, revision, audit, change-feed, and indexing effects commit in one transaction.
-The server stores relative paths, content hashes, caller claims, bundle roots, and import times separately as provenance.
-Database-owned concepts remain editable when their original files or directories are absent.
-Embedding availability does not affect import success.
-
-| Status | Meaning |
-|---|---|
-| `previewed` | The captured input awaits an explicit apply request. |
-| `applied` | The transaction committed; `outcome` contains its stored counts and snapshot. |
-| `stale` | Corpus content changed after preview creation. Submit a new ID after reconciliation. |
-| `expired` | The preview lifetime ended. A fresh preview requires a new ID. |
-
-Any corpus content change invalidates pending previews, including unrelated changes.
-The server checks documents, metadata, kind, type, lifecycle, aliases, relationships, and the content change feed.
-Indexing-only progress does not invalidate previews.
-Apply checks the snapshot inside the write transaction.
-Committed apply retries return the original outcome without duplicate effects.
-GET returns stale or expired status with 200.
-Apply returns 409 for stale previews or conflicts, 410 for expiry, and 404 for unknown IDs.
-Capacity exhaustion returns 429.
-Invalid paths, YAML, encoding, duplicate references, and exceeded input limits return 400.
-Errors use the existing ProblemDetails format.
-
-### Import limits and cleanup
-
-Configure these values under `Cylon:Knowledge:Imports`.
-Environment variables use double underscores, such as `Cylon__Knowledge__Imports__MaxDocumentBytes`.
-Byte limits measure UTF-8 bytes, not character counts.
-
-| Setting | Default |
-|---|---|
-| `MaxRequestBytes` | 16 MiB, or 16,777,216 bytes |
-| `MaxContentBytes` | 10 MiB, or 10,485,760 bytes |
-| `MaxDocumentBytes` | 1 MiB, or 1,048,576 bytes |
-| `MaxDocuments` | 1,000 |
-| `MaxPathBytes` | 512 bytes per document path and bundle root |
-| `MaxPendingBytes` | 50 MiB, or 52,428,800 captured content bytes per database |
-| `PreviewLifetime` | `1.00:00:00`, or 24 hours |
-
-Capacity checks include all pending previews in the database.
-The server never evicts an unexpired preview to admit another submission.
-A cleanup worker runs at startup and once each minute, independently of embedding workers.
-Import requests also perform expiry cleanup.
-Cleanup removes expired captured content but retains compact status and provenance.
-Applied and stale previews release captured content immediately.
 
 ## Search and relationships
 
@@ -170,31 +64,67 @@ Path traversal accepts a maximum depth from one through eight.
 Path traversal orders neighbors with .NET ordinal comparison and selects equal-neighbor evidence with `Guid.CompareTo`.
 The response reports incomplete results when a traversal limit truncates its search.
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
+It finds shared resources through source-link tables, not `derived_from` edges.
+Results include source and related references, the related document revision, and its citation ID and title.
+The legacy `context` field is empty because source-link records do not contain graph context.
 Relationship responses preserve the supporting evidence reference and revision.
-Anchor-only Markdown links resolve to the current document and retain their anchors.
 Relationship-history pages include the archive time and use snapshot-bound continuation tokens.
-Source-impact queries accept a source reference and `maxDepth` from zero to eight.
-Source-impact responses separate direct evidence from downstream candidates and include each candidate's evidence path.
-They report partial results when traversal reaches its 500-result bound.
+Source-impact queries accept a namespaced source reference and `maxDepth` from zero to eight.
+The API reads `directEvidence` from source-link tables.
+Each direct evidence item includes the concept reference, revision, and source link.
+Downstream candidates follow explicit relationship edges and include each candidate's graph evidence path.
+Source-impact does not use `derived_from` edges for direct evidence or traversal.
+The API reports partial results when direct evidence or downstream candidates exceed 500 items.
 
 ## Concept writes
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/knowledge/concepts` | Create a concept with metadata, lifecycle, and caller attribution. |
+| `POST /api/knowledge/concepts` | Create a concept with typed fields, body Markdown, optional relationships, and caller attribution. |
 | `PUT /api/knowledge/concepts/{id}` | Update a concept with caller attribution at the expected revision. |
 | `POST /api/knowledge/concepts/{id}/move` | Move a concept with caller attribution and preserve its old alias. |
+| `POST /api/knowledge/concepts/{id}/relationships` | Add an explicit relationship to an existing concept. |
+| `DELETE /api/knowledge/concepts/{id}/relationships` | Remove a relationship by target ID and relation. |
 
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
 The API rejects stale revisions with `412 Precondition Failed`.
-Writes store document revisions, change-feed entries, and indexing requests in one SQLite transaction.
+Create and update requests provide `markdown`, `title`, `description`, `type`, `tags`, `sources`, and `attribution`.
+Create requests may also provide `relationships` as `{targetId, relation}` pairs.
+Each target ID must identify an existing concept, and each relation must contain non-whitespace text.
+The API rejects unknown targets, self-links, duplicate pairs, and malformed entries with `400 Bad Request`.
+The create operation stores the concept and its edges atomically at concept revision one.
+Created edges use the `AuthoredAssertion` origin and remain available through graph query, history, and path endpoints.
+Markdown contains the body only; the API does not parse frontmatter.
+Each update replaces the title, description, type, tags, and source links.
+Each source link has a resource and optional citation ID and title.
+Writes store document revisions, typed field snapshots, change-feed entries, and indexing requests in one SQLite transaction.
 They do not require a work item or an available embedding model.
-Changed Markdown removes its top-level `verified` metadata value.
-Updates retain metadata keys that the request omits.
-Moves keep prior references readable and update current relationship projections.
-Later bundle imports ignore old paths that resolve through move aliases.
-Changed links to an old path resolve to the current document reference.
+Moves keep prior references readable and update references on existing graph edges.
+Concept updates do not change relationship edges.
+No concept write creates relationship edges from Markdown, footnotes, or repository paths.
+
+Both relationship mutations require caller attribution and the current quoted source revision in `If-Match`.
+The add request body contains `targetId`, `relation`, and `attribution`.
+The remove request uses `targetId` and `relation` query parameters with attribution in its JSON body.
+Adding returns `201 Created`; removing returns `204 No Content`.
+Both responses include the new source revision in `ETag`.
+Adding returns the persisted edge in the graph query shape.
+The edge includes its stored ID, endpoint references, relation, origin, and evidence revision.
+Its evidence revision is the new source revision in `ETag`.
+Missing `If-Match` returns `428 Precondition Required`.
+Stale revisions return `412` with code `stale_knowledge_revision`.
+Invalid or self-links return `400`; missing concepts or edges return `404`; duplicate edges return `409`.
+Each successful edge mutation increments only the source concept revision.
+The API stores the edge change, history snapshot, revision, change record, and indexing job in one transaction.
+Each mutation refreshes keyword indexing and queues embeddings for the new source revision.
+The target concept revision remains unchanged.
+Concept PUT does not change relationships.
+
+The one-time migration from schema version 12 to 13 drops and recreates the Knowledge tables.
+It deletes existing Knowledge data and does not backfill metadata or frontmatter.
+Back up the database before the first startup that applies this migration.
+Plans, work items, and other non-Knowledge data remain intact.
 
 ## Local indexing
 
@@ -206,12 +136,11 @@ Set `Cylon:Knowledge:EnableEmbeddingWorker` to `false` to disable background ind
 The worker claims revision-bound SQLite jobs and retries failures at most three times.
 A successful job stores the model tag, vector dimensions, and vector in the same transaction that marks the current document indexed.
 A stale job cannot publish a vector for newer document content.
-Import and non-semantic retrieval remain available when the model is unavailable.
+Non-semantic retrieval remains available when the model is unavailable.
 
 ## Current limits
 
 Knowledge concepts and previously stored source projections remain searchable.
-New bundle submissions do not create neighboring source projections.
 Source-code references remain links to repository files, not copied source documents.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
 The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.

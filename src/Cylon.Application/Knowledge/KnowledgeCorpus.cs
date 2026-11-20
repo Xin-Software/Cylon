@@ -4,83 +4,6 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed record KnowledgeCorpusOptions(string BundlePath);
-
-public sealed record KnowledgeImportOptions
-{
-    public int MaxRequestBytes { get; init; } = 16 * 1024 * 1024;
-    public int MaxContentBytes { get; init; } = 10 * 1024 * 1024;
-    public int MaxDocumentBytes { get; init; } = 1024 * 1024;
-    public int MaxDocuments { get; init; } = 1000;
-    public int MaxPathBytes { get; init; } = 512;
-    public long MaxPendingBytes { get; init; } = 50 * 1024 * 1024;
-    public TimeSpan PreviewLifetime { get; init; } = TimeSpan.FromHours(24);
-}
-
-public sealed record ParsedKnowledgeBundle(
-    string BundleRoot,
-    string Fingerprint,
-    long ContentBytes,
-    KnowledgeImportBatch Batch);
-
-public sealed record KnowledgeImportCapacityError() : Error("The pending knowledge import capacity is exhausted.");
-
-public interface IKnowledgeImportStore
-{
-    Task<Result<KnowledgeImportPreview>> PreviewAsync(
-        Guid submissionId, ParsedKnowledgeBundle bundle, DateTimeOffset now,
-        string submittedBy, KnowledgeImportOptions options, CancellationToken cancellationToken);
-
-    Task<Result<KnowledgeImportPreview>> ReadPreviewAsync(
-        Guid submissionId, DateTimeOffset now, CancellationToken cancellationToken);
-
-    Task<Result<KnowledgeImportPreview>> ApplyPreviewAsync(
-        Guid submissionId, KnowledgeMutationContext context, CancellationToken cancellationToken);
-
-    Task<Result<Unit>> CleanupPreviewsAsync(DateTimeOffset now, CancellationToken cancellationToken);
-}
-
-public sealed record KnowledgeImportBatch(
-    KnowledgeImportDocument[] Documents,
-    KnowledgeImportEdge[] Edges);
-
-public sealed record KnowledgeImportDocument(
-    string Reference,
-    string Kind,
-    string Markdown,
-    string MetadataJson,
-    string RawFrontmatter,
-    string? ConceptType,
-    string Lifecycle,
-    string ContentHash,
-    string Title,
-    string Description,
-    string Tags,
-    string Owner = "concept",
-    string? SourcePath = null);
-
-public sealed record KnowledgeImportEdge(
-    string FromReference,
-    string ToReference,
-    string Relation,
-    string Origin,
-    string Context,
-    string? Location,
-    string? Anchor,
-    string? OriginalTarget,
-    bool IsResolved);
-
-public interface IKnowledgeBundleReader
-{
-    Result<ParsedKnowledgeBundle> Parse(KnowledgeBundleSubmission submission, KnowledgeImportOptions options);
-
-    Result<KnowledgeImportEdge[]> ProjectEdges(
-        string bundlePath,
-        KnowledgeImportDocument document,
-        IReadOnlyCollection<string> knownReferences,
-        string? repositoryRoot = null);
-}
-
 public interface IKnowledgeCorpusStore
 {
     Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
@@ -90,12 +13,29 @@ public interface IKnowledgeCorpusStore
     Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
         KnowledgeDocument document,
         string actor,
+        IReadOnlyList<KnowledgeConceptRelationship> relationships,
         CancellationToken cancellationToken = default);
 
     Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
         KnowledgeDocument document,
         int expectedRevision,
         string operation,
+        string actor,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeRelationshipReadModel>> AddRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
+        string actor,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeDocumentWriteResponse>> RemoveRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
         string actor,
         CancellationToken cancellationToken = default);
 
@@ -109,6 +49,8 @@ public interface IKnowledgeCorpusStore
 
     Task<Result<KnowledgeDocumentPage>> ListAsync(
         string? pathPrefix,
+        string? sourcePath,
+        string? tag,
         int pageSize,
         string? continuationToken,
         CancellationToken cancellationToken = default);

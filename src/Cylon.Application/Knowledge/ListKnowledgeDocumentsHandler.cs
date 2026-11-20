@@ -12,6 +12,8 @@ public sealed class ListKnowledgeDocumentsHandler(IKnowledgeCorpusStore corpusSt
         CancellationToken cancellationToken = default) =>
         corpusStore.ListAsync(
             query.PathPrefix,
+            query.SourcePath,
+            query.Tag,
             query.PageSize,
             query.ContinuationToken,
             cancellationToken);

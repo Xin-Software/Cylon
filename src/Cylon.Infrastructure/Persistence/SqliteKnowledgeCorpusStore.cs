@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using Cylon.Application;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
-using Cylon.Application.Auditing;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
 using Cylon.Infrastructure.Persistence.Models;
@@ -17,11 +16,8 @@ using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed partial class SqliteKnowledgeCorpusStore(
-    SqliteTransaction transaction,
-    IKnowledgeBundleReader bundleReader,
-    KnowledgeCorpusOptions corpusOptions,
-    IAuditLog auditLog)
+internal sealed class SqliteKnowledgeCorpusStore(
+    SqliteTransaction transaction)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
     private const string PathNeighborCollation = "DOTNET_ORDINAL";
@@ -56,13 +52,16 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         if (!reference.IsSuccessGetValue(out var parsedReference))
             return Task.FromResult(reference.Error.ToFailureResult<KnowledgeDocument?>());
 
-        var metadata = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.MetadataJson);
         var documentResult = KnowledgeDocument.New(
             new KnowledgeDocumentId(stored.Id),
             parsedReference,
             kind,
             stored.Markdown,
-            metadata,
+            stored.Title,
+            stored.Description,
+            stored.Tags,
+            stored.Sources.Select(source => new KnowledgeDocumentSource(
+                source.Resource, source.CitationId, source.Title)).ToArray(),
             stored.ConceptType,
             Enum.Parse<KnowledgeDocumentLifecycle>(stored.Lifecycle, ignoreCase: true),
             stored.Revision,
@@ -76,6 +75,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     public Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
         KnowledgeDocument document,
         string actor,
+        IReadOnlyList<KnowledgeConceptRelationship> relationships,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -92,20 +92,34 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge document already uses reference '{document.Reference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (!AreValidCreateRelationships(document.Id.Value, relationships))
+            return Task.FromResult(Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
-        var importDocument = ToImportDocument(document);
-        var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
-        if (!projectedEdges.IsSuccessGetValue(out var edges))
-            return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var targetIds = relationships.Select(relationship => relationship.TargetId.ToString("D"))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var targets = transaction.Context.KnowledgeDocuments.AsNoTracking()
+            .Where(target => targetIds.Contains(target.Id)
+                && target.Kind == KnowledgeDocumentKind.Concept.ToString())
+            .Select(target => new { target.Id, target.Reference })
+            .ToArray();
+        if (targets.Length != targetIds.Length)
+            return Task.FromResult(Error.Validation("Every relationship target must be an existing concept.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var targetReferences = targets.ToDictionary(target => target.Id, target => target.Reference, StringComparer.Ordinal);
+
+        var storedDocument = ToStorageDocument(document);
         try
         {
             InsertDocument(
                 document.Id.Value,
-                importDocument,
+                storedDocument,
                 document.Revision,
                 document.CreatedAt,
                 document.UpdatedAt,
-                RequiresEmbedding(importDocument) ? "pending" : "not_applicable");
+                RequiresEmbedding(storedDocument) ? "pending" : "not_applicable");
+            ReplaceCurrentFields(document.Id.Value, storedDocument);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
         {
@@ -115,20 +129,58 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         }
         InsertRevision(
             document.Id.Value,
-            importDocument,
+            storedDocument,
             document.Revision,
             actor,
             document.CreatedAt,
             "created");
         AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
-        QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.CreatedAt);
-        RefreshFts(document.Id.Value, importDocument);
+        QueueIndexingJob(document.Id.Value, document.Revision, storedDocument, document.CreatedAt);
+        RefreshFts(document.Id.Value, storedDocument);
+        if (relationships.Count > 0)
+        {
+            transaction.Context.KnowledgeEdges.AddRange(relationships.Select(relationship =>
+            {
+                var targetId = relationship.TargetId.ToString("D");
+                return new KnowledgeEdgeModel
+                {
+                    Id = GuidFactory.New().ToString("D"),
+                    FromReference = document.Reference.ToString(),
+                    ToReference = targetReferences[targetId],
+                    Relation = relationship.Relation,
+                    Origin = KnowledgeRelationshipOrigin.AuthoredAssertion.ToString(),
+                    EvidenceReference = document.Reference.ToString(),
+                    EvidenceRevision = document.Revision,
+                    Context = "Explicit relationship supplied during concept creation.",
+                    Resolved = true,
+                    CreatedAt = Format(document.CreatedAt)
+                };
+            }));
+            transaction.Context.SaveChanges();
+        }
         transaction.Context.KnowledgeEdges
             .Where(edge => edge.ToReference == document.Reference.ToString())
             .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
-        foreach (var edge in edges)
-            InsertEdge(edge, document.CreatedAt);
-        return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
+        return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
+    }
+
+    private static bool AreValidCreateRelationships(
+        Guid documentId,
+        IReadOnlyList<KnowledgeConceptRelationship>? relationships)
+    {
+        if (relationships is null)
+            return false;
+        var pairs = new HashSet<(Guid TargetId, string Relation)>();
+        foreach (var relationship in relationships)
+        {
+            if (relationship is null
+                || relationship.TargetId == Guid.Empty
+                || relationship.TargetId == documentId
+                || string.IsNullOrWhiteSpace(relationship.Relation)
+                || !pairs.Add((relationship.TargetId, relationship.Relation)))
+                return false;
+        }
+        return true;
     }
 
     public Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
@@ -162,7 +214,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         if (document.Revision != expectedRevision + 1)
             return Task.FromResult(Error.Validation("A knowledge write must increase the revision by one.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
-        if (operation is not ("updated" or "moved"))
+        if (operation is not ("updated" or "moved" or "relationship_added" or "relationship_removed"))
             return Task.FromResult(Error.Validation("The knowledge write operation is invalid.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
@@ -178,10 +230,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     $"A knowledge alias already uses reference '{nextReference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
-        var importDocument = ToImportDocument(document, current.RawFrontmatter);
-        var projectedEdges = ProjectDocumentEdges(importDocument, document.Id.Value);
-        if (!projectedEdges.IsSuccessGetValue(out var edges))
-            return Task.FromResult(projectedEdges.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var storedDocument = ToStorageDocument(document);
         var context = transaction.Context;
         int changedRows;
         try
@@ -191,16 +240,15 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     && item.Revision == expectedRevision)
                 .ExecuteUpdate(update => update
                     .SetProperty(item => item.Reference, nextReference)
-                    .SetProperty(item => item.Markdown, importDocument.Markdown)
-                    .SetProperty(item => item.Metadata, importDocument.MetadataJson)
-                    .SetProperty(item => item.RawFrontmatter, importDocument.RawFrontmatter)
-                    .SetProperty(item => item.ConceptType, importDocument.ConceptType)
-                    .SetProperty(item => item.Lifecycle, importDocument.Lifecycle)
+                    .SetProperty(item => item.Markdown, storedDocument.Markdown)
+                    .SetProperty(item => item.Title, storedDocument.Title)
+                    .SetProperty(item => item.Description, storedDocument.Description)
+                    .SetProperty(item => item.Lifecycle, storedDocument.Lifecycle)
                     .SetProperty(item => item.Revision, document.Revision)
                     .SetProperty(item => item.UpdatedAt, Format(document.UpdatedAt!.Value))
-                    .SetProperty(item => item.ContentHash, importDocument.ContentHash)
+                    .SetProperty(item => item.ContentHash, storedDocument.ContentHash)
                     .SetProperty(item => item.EmbeddingState,
-                        RequiresEmbedding(importDocument) ? "pending" : "not_applicable"));
+                        RequiresEmbedding(storedDocument) ? "pending" : "not_applicable"));
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
         {
@@ -213,12 +261,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     $"Knowledge document revision {expectedRevision} is no longer current.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
-        ArchiveEdges(previousReference, document.UpdatedAt!.Value, includeIncoming: previousReference != nextReference);
-        context.KnowledgeEdges
-            .Where(edge => edge.EvidenceReference == previousReference)
-            .ExecuteDelete();
+        ReplaceCurrentFields(document.Id.Value, storedDocument);
+
         if (!string.Equals(previousReference, nextReference, StringComparison.Ordinal))
         {
+            ArchiveEdges(previousReference, document.UpdatedAt!.Value, includeIncoming: true);
             if (!context.KnowledgeAliases.Any(alias => alias.OldReference == previousReference))
             {
                 context.KnowledgeAliases.Add(new KnowledgeAliasModel
@@ -236,6 +283,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     .SetProperty(edge => edge.EvidenceReference, nextReference)
                     .SetProperty(edge => edge.EvidenceRevision, document.Revision));
             context.KnowledgeEdges
+                .Where(edge => edge.FromReference == previousReference)
+                .ExecuteUpdate(update => update.SetProperty(edge => edge.FromReference, nextReference));
+            context.KnowledgeEdges
                 .Where(edge => edge.ToReference == previousReference)
                 .ExecuteUpdate(update => update.SetProperty(edge => edge.ToReference, nextReference));
             AddChange("moved", previousReference, document.Revision, "reference", document.UpdatedAt.Value);
@@ -243,20 +293,138 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         context.KnowledgeEdges
             .Where(edge => edge.ToReference == nextReference)
             .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
-        foreach (var edge in edges)
-            InsertEdge(edge, document.UpdatedAt.Value);
 
         InsertRevision(
             document.Id.Value,
-            importDocument,
+            storedDocument,
             document.Revision,
             actor,
             document.UpdatedAt!.Value,
             operation);
-        AddChange(operation, nextReference, document.Revision, "content", document.UpdatedAt.Value);
-        QueueIndexingJob(document.Id.Value, document.Revision, importDocument, document.UpdatedAt.Value);
-        RefreshFts(document.Id.Value, importDocument);
-        return Task.FromResult(ToWriteResponse(document, importDocument.ContentHash).ToResult());
+        AddChange(
+            operation,
+            nextReference,
+            document.Revision,
+            operation is "relationship_added" or "relationship_removed" ? "relationship" : "content",
+            document.UpdatedAt.Value);
+        QueueIndexingJob(document.Id.Value, document.Revision, storedDocument, document.UpdatedAt.Value);
+        RefreshFts(document.Id.Value, storedDocument);
+        return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
+    }
+
+    public async Task<Result<KnowledgeRelationshipReadModel>> AddRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
+        if (targetId == Guid.Empty || string.IsNullOrWhiteSpace(relation))
+            return Error.Validation("A relationship requires a target ID and nonempty relation.")
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
+
+        var target = ReadDocument(targetId);
+        if (target is null || target.Kind != KnowledgeDocumentKind.Concept.ToString())
+            return Error.NotFound("Knowledge concept", targetId.ToString("D"))
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
+
+        var sourceReference = document.Reference.ToString();
+        if (transaction.Context.KnowledgeEdges.AsNoTracking().Any(edge =>
+                edge.FromReference == sourceReference
+                && edge.ToReference == target.Reference
+                && edge.Relation == relation))
+            return new BusinessRuleViolationError("The knowledge relationship already exists.")
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
+
+        var saved = await SaveAsync(
+            document,
+            expectedRevision,
+            "relationship_added",
+            actor,
+            cancellationToken);
+        if (!saved.IsSuccess)
+            return saved.Error.ToFailureResult<KnowledgeRelationshipReadModel>();
+
+        var changedAt = document.UpdatedAt!.Value;
+        var edge = new KnowledgeEdgeModel
+        {
+            Id = GuidFactory.New().ToString("D"),
+            FromReference = sourceReference,
+            ToReference = target.Reference,
+            Relation = relation,
+            Origin = KnowledgeRelationshipOrigin.AuthoredAssertion.ToString(),
+            EvidenceReference = sourceReference,
+            EvidenceRevision = document.Revision,
+            Context = "Explicit relationship added through the relationship API.",
+            Resolved = true,
+            CreatedAt = Format(changedAt)
+        };
+        transaction.Context.KnowledgeEdges.Add(edge);
+        transaction.Context.SaveChanges();
+        transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(edge, changedAt));
+        transaction.Context.SaveChanges();
+        return ToRelationshipReadModel(edge).ToResult();
+    }
+
+    public async Task<Result<KnowledgeDocumentWriteResponse>> RemoveRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        if (targetId == Guid.Empty || string.IsNullOrWhiteSpace(relation))
+            return Error.Validation("A relationship requires a target ID and nonempty relation.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var target = ReadDocument(targetId);
+        if (target is null || target.Kind != KnowledgeDocumentKind.Concept.ToString())
+            return Error.NotFound("Knowledge concept", targetId.ToString("D"))
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var sourceReference = document.Reference.ToString();
+        var matches = transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.FromReference == sourceReference
+                && edge.ToReference == target.Reference
+                && edge.Relation == relation)
+            .OrderBy(edge => edge.Id)
+            .Take(2)
+            .ToArray();
+        if (matches.Length == 0)
+            return Error.NotFound("Knowledge relationship", $"{sourceReference} -> {target.Reference} ({relation})")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        if (matches.Length > 1)
+            return new BusinessRuleViolationError("Multiple matching knowledge relationships exist.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var saved = await SaveAsync(
+            document,
+            expectedRevision,
+            "relationship_removed",
+            actor,
+            cancellationToken);
+        if (!saved.IsSuccess)
+            return saved;
+
+        var deleted = transaction.Context.KnowledgeEdges
+            .Where(edge => edge.Id == matches[0].Id)
+            .ExecuteDelete();
+        if (deleted != 1)
+            return new ConcurrencyError("The knowledge relationship is no longer current.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(matches[0], document.UpdatedAt!.Value));
+        transaction.Context.SaveChanges();
+        return saved;
     }
 
     public Task<Result<KnowledgeDocumentReadModel>> GetAsync(
@@ -321,13 +489,15 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var markdown = complete
             ? snapshot.Markdown
             : string.Join('\n', allLines.Skip(first - 1).Take(last - first + 1));
-        var metadata = JsonDocument.Parse(snapshot.MetadataJson).RootElement.Clone();
         var document = new KnowledgeDocumentReadModel(
             snapshot.Id,
             snapshot.Reference,
             Enum.Parse<KnowledgeDocumentType>(snapshot.Kind, ignoreCase: true),
             markdown,
-            metadata,
+            snapshot.Title,
+            snapshot.Description,
+            snapshot.Tags,
+            snapshot.Sources,
             snapshot.ConceptType,
             Enum.Parse<KnowledgeLifecycle>(snapshot.Lifecycle, ignoreCase: true),
             snapshot.Revision,
@@ -346,6 +516,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     public Task<Result<KnowledgeDocumentPage>> ListAsync(
         string? pathPrefix,
+        string? sourcePath,
+        string? tag,
         int pageSize,
         string? continuationToken,
         CancellationToken cancellationToken = default)
@@ -367,23 +539,48 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         }
 
         var prefix = string.IsNullOrWhiteSpace(pathPrefix) ? null : pathPrefix;
+        var exactSourcePath = string.IsNullOrWhiteSpace(sourcePath) ? null : sourcePath;
+        var exactTag = string.IsNullOrWhiteSpace(tag) ? null : tag;
         var documents = transaction.Context.KnowledgeDocuments.AsNoTracking();
         if (prefix is not null)
             documents = documents.Where(document =>
                 document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
-        var rows = documents.OrderBy(document => EF.Functions.Collate(document.Reference, "BINARY"))
+        if (exactSourcePath is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentSources.AsNoTracking().Any(source =>
+                    source.DocumentId == document.Id && source.Resource == exactSourcePath));
+        if (exactTag is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentTags.AsNoTracking().Any(documentTag =>
+                    documentTag.DocumentId == document.Id && documentTag.Tag == exactTag));
+        var rows = (from document in documents
+                    join type in transaction.Context.KnowledgeTypes.AsNoTracking()
+                        on document.Id equals type.DocumentId into types
+                    from type in types.DefaultIfEmpty()
+                    orderby EF.Functions.Collate(document.Reference, "BINARY")
+                    select new
+                    {
+                        document.Id,
+                        document.Reference,
+                        document.Kind,
+                        document.Title,
+                        document.Description,
+                        Type = type == null ? null : type.Type,
+                        document.Lifecycle,
+                        document.Revision,
+                        document.ContentHash,
+                        document.EmbeddingState
+                    })
             .Skip(offset)
             .Take(pageSize + 1)
-            .Select(document => new
-            {
-                document.Id, document.Reference, document.Kind, document.ConceptType,
-                document.Lifecycle, document.Revision, document.ContentHash, document.EmbeddingState
-            }).ToArray();
+            .ToArray();
         var items = rows.Take(pageSize).Select(document => new KnowledgeDocumentSummary(
             Guid.Parse(document.Id),
             document.Reference,
             Enum.Parse<KnowledgeDocumentType>(document.Kind, true),
-            document.ConceptType,
+            document.Title,
+            document.Description,
+            document.Type,
             Enum.Parse<KnowledgeLifecycle>(document.Lifecycle, true),
             document.Revision,
             document.ContentHash,
@@ -465,7 +662,11 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             matched = documents.Where(document =>
                 SqliteDatabaseFunctions.Lower(document.Reference).Contains(SqliteDatabaseFunctions.Lower(query.Text))
                 || SqliteDatabaseFunctions.Lower(document.Markdown).Contains(SqliteDatabaseFunctions.Lower(query.Text))
-                || SqliteDatabaseFunctions.Lower(document.Metadata).Contains(SqliteDatabaseFunctions.Lower(query.Text)));
+                || SqliteDatabaseFunctions.Lower(document.Title).Contains(SqliteDatabaseFunctions.Lower(query.Text))
+                || SqliteDatabaseFunctions.Lower(document.Description).Contains(SqliteDatabaseFunctions.Lower(query.Text))
+                || transaction.Context.KnowledgeDocumentTags.Any(tag =>
+                    tag.DocumentId == document.Id
+                    && SqliteDatabaseFunctions.Lower(tag.Tag).Contains(SqliteDatabaseFunctions.Lower(query.Text))));
             ordered = matched.OrderBy(document => EF.Functions.Collate(document.Reference, "BINARY"));
         }
         else
@@ -484,7 +685,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 Guid.Parse(document.Id), document.Reference,
                 Enum.Parse<KnowledgeDocumentType>(document.Kind, true), document.Markdown,
                 Enum.Parse<KnowledgeLifecycle>(document.Lifecycle, true), document.Revision,
-                document.Owner, document.RawFrontmatter)).ToArray();
+                document.Owner, document.Title)).ToArray();
 
         var results = candidates.Select(candidate =>
         {
@@ -497,7 +698,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return new KnowledgeSearchResult(
                 candidate.Reference,
                 candidate.Kind,
-                ReadTitle(candidate.RawFrontmatter, candidate.Reference),
+                candidate.Title,
                 FindSnippet(candidate.Markdown, query.Text, terms),
                 candidate.Revision,
                 candidate.Lifecycle,
@@ -554,7 +755,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                             select new
                             {
                                 document.Id, document.Reference, document.Kind, document.Markdown,
-                                document.Lifecycle, document.Revision, document.Owner, document.RawFrontmatter,
+                                document.Lifecycle, document.Revision, document.Owner, document.Title,
                                 Vector = embedding == null ? null : embedding.Vector,
                                 Dimensions = embedding == null ? (int?)null : embedding.Dimensions
                             };
@@ -567,7 +768,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             var candidate = new VectorCandidate(
                 id, row.Reference, Enum.Parse<KnowledgeDocumentType>(row.Kind, true), row.Markdown,
                 Enum.Parse<KnowledgeLifecycle>(row.Lifecycle, true), row.Revision, row.Owner,
-                row.RawFrontmatter, row.Vector, row.Dimensions);
+                row.Title, row.Vector, row.Dimensions);
             candidates.Add(id, candidate);
             if (candidate.Vector is null)
                 continue;
@@ -637,7 +838,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return new KnowledgeSearchResult(
                 candidate.Reference,
                 candidate.Kind,
-                ReadTitle(candidate.RawFrontmatter, candidate.Reference),
+                candidate.Title,
                 FindSnippet(candidate.Markdown, query.Text, terms),
                 candidate.Revision,
                 candidate.Lifecycle,
@@ -802,19 +1003,39 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         const int maxResults = 500;
         var snapshot = Snapshot();
         var complete = true;
-        var directEvidence = ReadEdgesToTarget(query.SourceReference, "derived_from", maxResults + 1);
-        if (directEvidence.Count > maxResults)
-        {
-            directEvidence.RemoveRange(maxResults, directEvidence.Count - maxResults);
+        var directSourcePath = query.SourceReference["source:".Length..];
+        var directRows = (
+            from source in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+            join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on source.DocumentId equals document.Id
+            where source.Resource == directSourcePath && document.Kind == "Concept"
+            orderby EF.Functions.Collate(document.Reference, "BINARY")
+            select new
+            {
+                document.Reference,
+                document.Revision,
+                source.Resource,
+                source.CitationId,
+                source.Title
+            })
+            .Take(maxResults + 1)
+            .ToArray();
+        var directEvidence = directRows.Take(maxResults)
+            .Select(item => new KnowledgeSourceImpactEvidence(
+                item.Reference,
+                item.Revision,
+                new KnowledgeSourceLink(item.Resource, item.CitationId, item.Title)))
+            .ToArray();
+        if (directRows.Length > maxResults)
             complete = false;
-        }
-        directEvidence.RemoveAll(edge => !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal));
 
-        var visited = directEvidence.Select(edge => edge.FromReference).ToHashSet(StringComparer.Ordinal);
+        var visited = directEvidence.Select(item => item.Reference).ToHashSet(StringComparer.Ordinal);
         var frontier = directEvidence
-            .GroupBy(edge => edge.FromReference, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => new[] { group.First() }, StringComparer.Ordinal);
+            .Select(item => item.Reference)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(reference => reference, StringComparer.Ordinal)
+            .ToDictionary(reference => reference, _ => Array.Empty<KnowledgeRelationshipReadModel>(),
+                StringComparer.Ordinal);
         var candidates = new List<KnowledgeSourceImpactCandidate>();
         for (var depth = 1; depth <= query.MaxDepth && frontier.Count > 0 && complete; depth++)
         {
@@ -831,6 +1052,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 foreach (var edge in incomingEdges)
                 {
                     if (!edge.IsResolved
+                        || edge.Relation == "derived_from"
                         || !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal)
                         || !visited.Add(edge.FromReference))
                         continue;
@@ -1028,24 +1250,26 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                     .ToFailureResult<KnowledgeSharedSourcePage>());
         }
 
-        var sources = transaction.Context.KnowledgeEdges.AsNoTracking()
-            .Where(edge => edge.FromReference == query.Reference && edge.Relation == "derived_from");
-        var related = transaction.Context.KnowledgeEdges.AsNoTracking()
-            .Where(edge => edge.Relation == "derived_from" && edge.FromReference != query.Reference);
-        var rows = sources.Join(
-                related,
-                source => source.ToReference,
-                edge => edge.ToReference,
-                (source, edge) => new
-                {
-                    SourceReference = source.ToReference,
-                    RelatedReference = edge.FromReference,
-                    edge.EvidenceReference,
-                    edge.EvidenceRevision,
-                    edge.Context
-                })
+        var rows = (
+            from source in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+            join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on source.DocumentId equals document.Id
+            join sharedSource in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+                on source.Resource equals sharedSource.Resource
+            join relatedDocument in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on sharedSource.DocumentId equals relatedDocument.Id
+            where document.Reference == query.Reference && relatedDocument.Id != document.Id
+            select new
+            {
+                SourceResource = source.Resource,
+                RelatedReference = relatedDocument.Reference,
+                EvidenceReference = relatedDocument.Reference,
+                EvidenceRevision = relatedDocument.Revision,
+                sharedSource.CitationId,
+                sharedSource.Title
+            })
             .Distinct()
-            .OrderBy(item => EF.Functions.Collate(item.SourceReference, "BINARY"))
+            .OrderBy(item => EF.Functions.Collate(item.SourceResource, "BINARY"))
             .ThenBy(item => EF.Functions.Collate(item.RelatedReference, "BINARY"))
             .ThenBy(item => EF.Functions.Collate(item.EvidenceReference, "BINARY"))
             .Skip(offset)
@@ -1054,11 +1278,13 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var hasMore = rows.Length > query.PageSize;
         var items = rows.Take(query.PageSize)
             .Select(item => new KnowledgeSharedSourceReadModel(
-                item.SourceReference,
+                $"source:{item.SourceResource}",
                 item.RelatedReference,
                 item.EvidenceReference,
                 item.EvidenceRevision,
-                item.Context))
+                "",
+                item.CitationId,
+                item.Title))
             .ToArray();
         return Task.FromResult(new KnowledgeSharedSourcePage(
             items,
@@ -1180,7 +1406,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             .Where(document => document.Id == claimed.DocumentId
                 && document.Revision == claimed.Revision
                 && document.ContentHash == claimed.ContentHash)
-            .Select(document => new { document.RawFrontmatter, document.Markdown })
+            .Select(document => document.Markdown)
             .SingleOrDefault();
         if (documentContent is null)
         {
@@ -1218,7 +1444,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             claimed.Revision,
             claimed.Attempts,
             claimed.ContentHash,
-            documentContent.RawFrontmatter + "\n" + documentContent.Markdown)));
+            documentContent)));
     }
 
     public Task<Result<Unit>> PublishAsync(
@@ -1402,7 +1628,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private void InsertDocument(
         Guid id,
-        KnowledgeImportDocument document,
+        StoredKnowledgeDocument document,
         int revision,
         DateTimeOffset createdAt,
         DateTimeOffset? updatedAt,
@@ -1415,17 +1641,57 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             Reference = document.Reference,
             Kind = document.Kind,
             Markdown = document.Markdown,
-            Metadata = document.MetadataJson,
-            RawFrontmatter = document.RawFrontmatter,
-            ConceptType = document.ConceptType,
+            Title = document.Title,
+            Description = document.Description,
             Lifecycle = document.Lifecycle,
             Revision = revision,
             CreatedAt = Format(createdAt),
             UpdatedAt = FormatOrNull(updatedAt),
             ContentHash = document.ContentHash,
-            Owner = document.Owner,
+            Owner = "concept",
             EmbeddingState = indexingState
         });
+        context.SaveChanges();
+    }
+
+    private void ReplaceCurrentFields(Guid id, StoredKnowledgeDocument document)
+    {
+        var context = transaction.Context;
+        var documentId = id.ToString("D");
+        context.KnowledgeTypes.Where(item => item.DocumentId == documentId).ExecuteDelete();
+        context.KnowledgeDocumentTags.Where(item => item.DocumentId == documentId).ExecuteDelete();
+        context.KnowledgeDocumentSources.Where(item => item.DocumentId == documentId).ExecuteDelete();
+
+        if (document.ConceptType is { } type)
+            context.KnowledgeTypes.Add(new KnowledgeTypeModel { DocumentId = documentId, Type = type });
+
+        for (var position = 0; position < document.Tags.Length; position++)
+        {
+            var tag = document.Tags[position];
+            context.Database.ExecuteSqlInterpolated(
+                $"INSERT OR IGNORE INTO knowledge_tags(tag) VALUES ({tag})");
+            context.KnowledgeDocumentTags.Add(new KnowledgeDocumentTagModel
+            {
+                DocumentId = documentId,
+                Tag = tag,
+                Position = position
+            });
+        }
+
+        for (var position = 0; position < document.Sources.Length; position++)
+        {
+            var source = document.Sources[position];
+            context.Database.ExecuteSqlInterpolated(
+                $"INSERT OR IGNORE INTO knowledge_sources(resource) VALUES ({source.Resource})");
+            context.KnowledgeDocumentSources.Add(new KnowledgeDocumentSourceModel
+            {
+                DocumentId = documentId,
+                Resource = source.Resource,
+                CitationId = source.CitationId,
+                Title = source.Title,
+                Position = position
+            });
+        }
         context.SaveChanges();
     }
 
@@ -1440,61 +1706,22 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return null;
     }
 
-    private static KnowledgeImportDocument ToImportDocument(KnowledgeDocument document, string? storedFrontmatter = null)
+    private static StoredKnowledgeDocument ToStorageDocument(KnowledgeDocument document)
     {
-        var metadata = document.Metadata.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        var frontmatter = storedFrontmatter ?? (metadata.TryGetValue("rawFrontmatter", out var rawFrontmatterValue)
-            && rawFrontmatterValue.ValueKind == JsonValueKind.String
-                ? rawFrontmatterValue.GetString()!
-                : CreateFrontmatter(metadata, document));
-        var metadataJson = JsonSerializer.Serialize(metadata);
         var contentHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(document.Markdown))).ToLowerInvariant();
-        return new KnowledgeImportDocument(
+        return new StoredKnowledgeDocument(
             document.Reference.ToString(),
             document.Kind.ToString(),
             document.Markdown,
-            metadataJson,
-            frontmatter,
+            document.Title,
+            document.Description,
             document.ConceptType,
             document.Lifecycle.ToString(),
             contentHash,
-            MetadataText(metadata, "title") ?? ReadTitle(frontmatter, document.Reference.ToString()),
-            MetadataText(metadata, "description") ?? ReadFrontmatterScalar(frontmatter, "description") ?? string.Empty,
-            MetadataText(metadata, "tags") ?? ReadFrontmatterScalar(frontmatter, "tags") ?? string.Empty);
-    }
-
-    private static string CreateFrontmatter(
-        IReadOnlyDictionary<string, JsonElement> metadata,
-        KnowledgeDocument document)
-    {
-        var lines = new List<string>();
-        foreach (var (key, value) in metadata.OrderBy(item => item.Key, StringComparer.Ordinal))
-            lines.Add($"{key}: {value.GetRawText()}");
-        if (!metadata.ContainsKey("type") && document.ConceptType is not null)
-            lines.Add($"type: {JsonSerializer.Serialize(document.ConceptType)}");
-        if (!metadata.ContainsKey("lifecycle"))
-            lines.Add($"lifecycle: {document.Lifecycle}");
-        return string.Join('\n', lines);
-    }
-
-    private static string? ReadFrontmatterScalar(string frontmatter, string name)
-    {
-        var match = Regex.Match(frontmatter, $@"(?m)^{Regex.Escape(name)}:\s*(.*?)\s*$");
-        return match.Success ? match.Groups[1].Value.Trim('"') : null;
-    }
-
-    private static string? MetadataText(
-        IReadOnlyDictionary<string, JsonElement> metadata,
-        string key)
-    {
-        if (!metadata.TryGetValue(key, out var value))
-            return null;
-        if (value.ValueKind == JsonValueKind.String)
-            return value.GetString();
-        if (value.ValueKind == JsonValueKind.Array)
-            return string.Join(' ', value.EnumerateArray().Select(item => item.ToString()));
-        return value.ToString();
+            document.Tags.ToArray(),
+            document.Sources.Select(source => new KnowledgeSourceLink(
+                source.Resource, source.CitationId, source.Title)).ToArray());
     }
 
     private static KnowledgeDocumentWriteResponse ToWriteResponse(KnowledgeDocument document, string contentHash) =>
@@ -1502,7 +1729,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
 
     private void InsertRevision(
         Guid id,
-        KnowledgeImportDocument document,
+        StoredKnowledgeDocument document,
         int revision,
         string actor,
         DateTimeOffset changedAt,
@@ -1514,9 +1741,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             Revision = revision,
             Reference = document.Reference,
             Markdown = document.Markdown,
-            Metadata = document.MetadataJson,
-            RawFrontmatter = document.RawFrontmatter,
-            ConceptType = document.ConceptType,
+            Title = document.Title,
+            Description = document.Description,
+            Type = document.ConceptType,
             Lifecycle = document.Lifecycle,
             ContentHash = document.ContentHash,
             Actor = actor,
@@ -1524,31 +1751,25 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             Operation = operation
         });
         transaction.Context.SaveChanges();
-    }
-
-    private KnowledgeImportEdge InsertEdge(KnowledgeImportEdge edge, DateTimeOffset createdAt)
-    {
-        if (ReadAliasDocumentId(edge.ToReference) is { } aliasedDocumentId)
-            edge = edge with { ToReference = ReadReference(aliasedDocumentId), IsResolved = true };
-
-        transaction.Context.KnowledgeEdges.Add(new KnowledgeEdgeModel
-        {
-            Id = GuidFactory.New().ToString("D"),
-            FromReference = edge.FromReference,
-            ToReference = edge.ToReference,
-            Relation = edge.Relation,
-            Origin = edge.Origin,
-            EvidenceReference = edge.FromReference,
-            EvidenceRevision = ReadDocument(edge.FromReference)?.Revision ?? 1,
-            EvidenceLocation = edge.Location,
-            Context = edge.Context,
-            Anchor = edge.Anchor,
-            OriginalTarget = edge.OriginalTarget,
-            Resolved = edge.IsResolved,
-            CreatedAt = Format(createdAt)
-        });
+        transaction.Context.KnowledgeRevisionTags.AddRange(document.Tags.Select((tag, position) =>
+            new KnowledgeRevisionTagModel
+            {
+                DocumentId = id.ToString("D"),
+                Revision = revision,
+                Tag = tag,
+                Position = position
+            }));
+        transaction.Context.KnowledgeRevisionSources.AddRange(document.Sources.Select((source, position) =>
+            new KnowledgeRevisionSourceModel
+            {
+                DocumentId = id.ToString("D"),
+                Revision = revision,
+                Resource = source.Resource,
+                CitationId = source.CitationId,
+                Title = source.Title,
+                Position = position
+            }));
         transaction.Context.SaveChanges();
-        return edge;
     }
 
     private void AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now)
@@ -1567,7 +1788,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
     private void QueueIndexingJob(
         Guid id,
         int revision,
-        KnowledgeImportDocument document,
+        StoredKnowledgeDocument document,
         DateTimeOffset now)
     {
         var context = transaction.Context;
@@ -1593,8 +1814,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         context.SaveChanges();
     }
 
-    private static bool RequiresEmbedding(KnowledgeImportDocument document) =>
-        document.Owner == "source" || document.Kind == "Concept";
+    private static bool RequiresEmbedding(StoredKnowledgeDocument document) =>
+        document.Kind == "Concept";
 
     private IQueryable<KnowledgeDocumentModel> SearchScope(SearchKnowledgeQuery query)
     {
@@ -1603,7 +1824,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             documents = documents.Where(document =>
                 document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
         if (query.ConceptType is { } conceptType)
-            documents = documents.Where(document => document.ConceptType == conceptType);
+            documents = documents.Where(document => transaction.Context.KnowledgeTypes
+                .Any(type => type.DocumentId == document.Id && type.Type == conceptType));
         if (query.Lifecycle is { } lifecycle)
         {
             var value = lifecycle.ToString();
@@ -1658,17 +1880,6 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         return warnings.ToArray();
     }
 
-    private static string ReadTitle(string frontmatter, string reference)
-    {
-        var match = Regex.Match(frontmatter, @"(?m)^title:\s*(.*?)\s*$");
-        if (!match.Success)
-            return reference;
-        var title = match.Groups[1].Value;
-        return title.Length >= 2 && title[0] == '"' && title[^1] == '"'
-            ? title[1..^1]
-            : title;
-    }
-
     private static string? Neighbor(
         KnowledgeRelationshipReadModel edge,
         string current,
@@ -1704,7 +1915,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             + (start + length < markdown.Length ? "…" : string.Empty);
     }
 
-    private void RefreshFts(Guid idValue, KnowledgeImportDocument document)
+    private void RefreshFts(Guid idValue, StoredKnowledgeDocument document)
     {
         var context = transaction.Context;
         var id = idValue.ToString("D");
@@ -1717,9 +1928,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             Reference = document.Reference,
             Title = document.Title,
             Description = document.Description,
-            Tags = document.Tags,
-            Content = document.Markdown,
-            Metadata = document.RawFrontmatter
+            Tags = string.Join(' ', document.Tags),
+            Content = document.Markdown
         });
         context.SaveChanges();
     }
@@ -1906,27 +2116,32 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             if (batch.Length == 0)
                 return;
 
-            context.KnowledgeEdgeHistory.AddRange(batch.Select(item => new KnowledgeEdgeHistoryModel
-            {
-                EdgeId = item.Edge.Id,
-                FromReference = item.Edge.FromReference,
-                ToReference = item.Edge.ToReference,
-                Relation = item.Edge.Relation,
-                Origin = item.Edge.Origin,
-                EvidenceReference = item.Edge.EvidenceReference,
-                EvidenceRevision = item.Edge.EvidenceRevision,
-                EvidenceLocation = item.Edge.EvidenceLocation,
-                Context = item.Edge.Context,
-                Anchor = item.Edge.Anchor,
-                OriginalTarget = item.Edge.OriginalTarget,
-                Resolved = item.Edge.Resolved,
-                CreatedAt = item.Edge.CreatedAt,
-                ArchivedAt = Format(changedAt)
-            }));
+            context.KnowledgeEdgeHistory.AddRange(batch.Select(item => ToHistoryModel(item.Edge, changedAt)));
             context.SaveChanges();
             lastRowId = batch[^1].RowId;
         }
     }
+
+    private static KnowledgeEdgeHistoryModel ToHistoryModel(
+        KnowledgeEdgeModel edge,
+        DateTimeOffset archivedAt) =>
+        new()
+        {
+            EdgeId = edge.Id,
+            FromReference = edge.FromReference,
+            ToReference = edge.ToReference,
+            Relation = edge.Relation,
+            Origin = edge.Origin,
+            EvidenceReference = edge.EvidenceReference,
+            EvidenceRevision = edge.EvidenceRevision,
+            EvidenceLocation = edge.EvidenceLocation,
+            Context = edge.Context,
+            Anchor = edge.Anchor,
+            OriginalTarget = edge.OriginalTarget,
+            Resolved = edge.Resolved,
+            CreatedAt = edge.CreatedAt,
+            ArchivedAt = Format(archivedAt)
+        };
 
     private StoredDocument? ReadRevision(Guid id, int revision)
     {
@@ -1936,20 +2151,76 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                        on item.DocumentId equals document.Id
                    where item.DocumentId == documentId && item.Revision == revision
                    select new { Item = item, Document = document }).FirstOrDefault();
-        return row is null ? null : new StoredDocument(
-            Guid.Parse(row.Document.Id), row.Item.Reference, row.Document.Kind, row.Item.Markdown,
-            row.Item.Metadata, row.Item.RawFrontmatter, row.Item.ConceptType, row.Item.Lifecycle,
-            row.Item.Revision, row.Item.ContentHash,
+        if (row is null)
+            return null;
+        var tags = transaction.Context.KnowledgeRevisionTags.AsNoTracking()
+            .Where(item => item.DocumentId == documentId && item.Revision == revision)
+            .OrderBy(item => item.Position)
+            .Select(item => item.Tag)
+            .ToArray();
+        var sources = transaction.Context.KnowledgeRevisionSources.AsNoTracking()
+            .Where(item => item.DocumentId == documentId && item.Revision == revision)
+            .OrderBy(item => item.Position)
+            .Select(item => new { item.Resource, item.CitationId, item.Title })
+            .ToArray()
+            .Select(item => new KnowledgeSourceLink(item.Resource, item.CitationId, item.Title))
+            .ToArray();
+        return new StoredDocument(
+            Guid.Parse(row.Document.Id),
+            row.Item.Reference,
+            row.Document.Kind,
+            row.Item.Markdown,
+            row.Item.Title,
+            row.Item.Description,
+            tags,
+            sources,
+            row.Item.Type,
+            row.Item.Lifecycle,
+            row.Item.Revision,
+            row.Item.ContentHash,
             DateTimeOffset.Parse(row.Document.CreatedAt, CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(row.Item.ChangedAt, CultureInfo.InvariantCulture), row.Document.EmbeddingState);
+            DateTimeOffset.Parse(row.Item.ChangedAt, CultureInfo.InvariantCulture),
+            row.Document.EmbeddingState);
     }
 
-    private static StoredDocument ToStoredDocument(KnowledgeDocumentModel document) => new(
-        Guid.Parse(document.Id), document.Reference, document.Kind, document.Markdown, document.Metadata,
-        document.RawFrontmatter, document.ConceptType, document.Lifecycle, document.Revision,
-        document.ContentHash, DateTimeOffset.Parse(document.CreatedAt, CultureInfo.InvariantCulture),
-        document.UpdatedAt is null ? null : DateTimeOffset.Parse(document.UpdatedAt, CultureInfo.InvariantCulture),
-        document.EmbeddingState);
+    private StoredDocument ToStoredDocument(KnowledgeDocumentModel document)
+    {
+        var documentId = document.Id;
+        var tags = transaction.Context.KnowledgeDocumentTags.AsNoTracking()
+            .Where(item => item.DocumentId == documentId)
+            .OrderBy(item => item.Position)
+            .Select(item => item.Tag)
+            .ToArray();
+        var sources = transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+            .Where(item => item.DocumentId == documentId)
+            .OrderBy(item => item.Position)
+            .Select(item => new { item.Resource, item.CitationId, item.Title })
+            .ToArray()
+            .Select(item => new KnowledgeSourceLink(item.Resource, item.CitationId, item.Title))
+            .ToArray();
+        var type = transaction.Context.KnowledgeTypes.AsNoTracking()
+            .Where(item => item.DocumentId == documentId)
+            .Select(item => item.Type)
+            .FirstOrDefault();
+        return new StoredDocument(
+            Guid.Parse(documentId),
+            document.Reference,
+            document.Kind,
+            document.Markdown,
+            document.Title,
+            document.Description,
+            tags,
+            sources,
+            type,
+            document.Lifecycle,
+            document.Revision,
+            document.ContentHash,
+            DateTimeOffset.Parse(document.CreatedAt, CultureInfo.InvariantCulture),
+            document.UpdatedAt is null
+                ? null
+                : DateTimeOffset.Parse(document.UpdatedAt, CultureInfo.InvariantCulture),
+            document.EmbeddingState);
+    }
 
     private bool IsValidReference(string reference)
     {
@@ -2130,7 +2401,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         KnowledgeLifecycle Lifecycle,
         int Revision,
         string Owner,
-        string RawFrontmatter);
+        string Title);
 
     private sealed record VectorCandidate(
         Guid Id,
@@ -2140,17 +2411,31 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         KnowledgeLifecycle Lifecycle,
         int Revision,
         string Owner,
-        string RawFrontmatter,
+        string Title,
         byte[]? Vector,
         int? Dimensions);
+
+    private sealed record StoredKnowledgeDocument(
+        string Reference,
+        string Kind,
+        string Markdown,
+        string Title,
+        string Description,
+        string? ConceptType,
+        string Lifecycle,
+        string ContentHash,
+        string[] Tags,
+        KnowledgeSourceLink[] Sources);
 
     private sealed record StoredDocument(
         Guid Id,
         string Reference,
         string Kind,
         string Markdown,
-        string MetadataJson,
-        string RawFrontmatter,
+        string Title,
+        string Description,
+        string[] Tags,
+        KnowledgeSourceLink[] Sources,
         string? ConceptType,
         string Lifecycle,
         int Revision,

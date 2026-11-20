@@ -18,6 +18,13 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<PlanModel> Plans => Set<PlanModel>();
     public DbSet<KnowledgeDocumentModel> KnowledgeDocuments => Set<KnowledgeDocumentModel>();
     public DbSet<KnowledgeRevisionModel> KnowledgeRevisions => Set<KnowledgeRevisionModel>();
+    public DbSet<KnowledgeTypeModel> KnowledgeTypes => Set<KnowledgeTypeModel>();
+    public DbSet<KnowledgeTagModel> KnowledgeTags => Set<KnowledgeTagModel>();
+    public DbSet<KnowledgeDocumentTagModel> KnowledgeDocumentTags => Set<KnowledgeDocumentTagModel>();
+    public DbSet<KnowledgeSourceModel> KnowledgeSources => Set<KnowledgeSourceModel>();
+    public DbSet<KnowledgeDocumentSourceModel> KnowledgeDocumentSources => Set<KnowledgeDocumentSourceModel>();
+    public DbSet<KnowledgeRevisionTagModel> KnowledgeRevisionTags => Set<KnowledgeRevisionTagModel>();
+    public DbSet<KnowledgeRevisionSourceModel> KnowledgeRevisionSources => Set<KnowledgeRevisionSourceModel>();
     public DbSet<KnowledgeAliasModel> KnowledgeAliases => Set<KnowledgeAliasModel>();
     public DbSet<KnowledgeSourceDocumentModel> KnowledgeSourceDocuments => Set<KnowledgeSourceDocumentModel>();
     public DbSet<KnowledgeEdgeModel> KnowledgeEdges => Set<KnowledgeEdgeModel>();
@@ -26,8 +33,6 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<KnowledgeIndexingJobModel> KnowledgeIndexingJobs => Set<KnowledgeIndexingJobModel>();
     public DbSet<KnowledgeEmbeddingModel> KnowledgeEmbeddings => Set<KnowledgeEmbeddingModel>();
     public DbSet<KnowledgeCorpusMetaModel> KnowledgeCorpusMetadata => Set<KnowledgeCorpusMetaModel>();
-    public DbSet<KnowledgeImportPreviewModel> KnowledgeImportPreviews => Set<KnowledgeImportPreviewModel>();
-    public DbSet<KnowledgeImportProvenanceModel> KnowledgeImportProvenance => Set<KnowledgeImportProvenanceModel>();
     public DbSet<KnowledgeFtsModel> KnowledgeFts => Set<KnowledgeFtsModel>();
 
     public IQueryable<KnowledgeFtsModel> SearchKnowledgeFts(string query, string rank) =>
