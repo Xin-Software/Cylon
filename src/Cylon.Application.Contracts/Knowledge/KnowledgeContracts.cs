@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Cylon.Application.Contracts;
 using Xin.Libs.Framework;
 
@@ -82,8 +81,11 @@ public sealed record GetKnowledgeHistoryQuery(string Reference)
 public sealed record CreateKnowledgeConceptCommand(
     string Reference,
     string Markdown,
-    Dictionary<string, JsonElement> Metadata,
+    string Title,
+    string Description,
     string ConceptType,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
     KnowledgeLifecycle Lifecycle,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
@@ -91,8 +93,11 @@ public sealed record UpdateKnowledgeConceptCommand(
     Guid DocumentId,
     int ExpectedRevision,
     string Markdown,
-    Dictionary<string, JsonElement> Metadata,
+    string Title,
+    string Description,
     string ConceptType,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
     KnowledgeLifecycle Lifecycle,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
@@ -107,8 +112,11 @@ public sealed record KnowledgeDocumentReadModel(
     string Reference,
     KnowledgeDocumentType Kind,
     string Markdown,
-    JsonElement Metadata,
-    string? ConceptType,
+    string Title,
+    string Description,
+    string[] Tags,
+    KnowledgeSourceLink[] Sources,
+    string? Type,
     KnowledgeLifecycle Lifecycle,
     int Revision,
     string ContentHash,
@@ -124,7 +132,9 @@ public sealed record KnowledgeDocumentSummary(
     Guid Id,
     string Reference,
     KnowledgeDocumentType Kind,
-    string? ConceptType,
+    string Title,
+    string Description,
+    string? Type,
     KnowledgeLifecycle Lifecycle,
     int Revision,
     string ContentHash,
@@ -221,6 +231,8 @@ public sealed record KnowledgeRevisionReadModel(
     CallerAttribution Attribution);
 
 public sealed record KnowledgeDocumentWriteResponse(Guid Id, string Reference, int Revision, string ContentHash);
+
+public sealed record KnowledgeSourceLink(string Resource, string? CitationId = null, string? Title = null);
 
 public enum KnowledgeDocumentType
 {

@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Cylon.Domain.Knowledge;
@@ -64,7 +62,10 @@ public sealed record KnowledgeDocumentCreated : KnowledgeDomainEvent
     {
         Kind = document.Kind;
         Markdown = document.Markdown;
-        Metadata = CopyMetadata(document.Metadata);
+        Title = document.Title;
+        Description = document.Description;
+        Tags = Array.AsReadOnly(document.Tags.ToArray());
+        Sources = Array.AsReadOnly(document.Sources.ToArray());
         ConceptType = document.ConceptType;
         Lifecycle = document.Lifecycle;
         CreatedAt = document.CreatedAt;
@@ -75,7 +76,10 @@ public sealed record KnowledgeDocumentCreated : KnowledgeDomainEvent
     {
         Kind = document.Kind;
         Markdown = document.Markdown;
-        Metadata = CopyMetadata(document.Metadata);
+        Title = document.Title;
+        Description = document.Description;
+        Tags = Array.AsReadOnly(document.Tags.ToArray());
+        Sources = Array.AsReadOnly(document.Sources.ToArray());
         ConceptType = document.ConceptType;
         Lifecycle = document.Lifecycle;
         CreatedAt = document.CreatedAt;
@@ -83,14 +87,13 @@ public sealed record KnowledgeDocumentCreated : KnowledgeDomainEvent
 
     public KnowledgeDocumentKind Kind { get; }
     public string Markdown { get; }
-    public IReadOnlyDictionary<string, JsonElement> Metadata { get; }
+    public string Title { get; }
+    public string Description { get; }
+    public IReadOnlyList<string> Tags { get; }
+    public IReadOnlyList<KnowledgeDocumentSource> Sources { get; }
     public string? ConceptType { get; }
     public KnowledgeDocumentLifecycle Lifecycle { get; }
     public DateTimeOffset CreatedAt { get; }
-
-    private static ReadOnlyDictionary<string, JsonElement> CopyMetadata(
-        IReadOnlyDictionary<string, JsonElement> metadata) =>
-        KnowledgeMetadata.Copy(metadata).ToValueOrThrow();
 }
 
 public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
@@ -98,7 +101,10 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
     public KnowledgeDocumentUpdated(
         KnowledgeDocument document,
         string previousMarkdown,
-        IReadOnlyDictionary<string, JsonElement> previousMetadata,
+        string previousTitle,
+        string previousDescription,
+        IReadOnlyList<string> previousTags,
+        IReadOnlyList<KnowledgeDocumentSource> previousSources,
         string? previousConceptType,
         KnowledgeDocumentLifecycle previousLifecycle,
         MutationContext context)
@@ -107,8 +113,14 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
         PreviousRevision = document.Revision - 1;
         PreviousMarkdown = previousMarkdown;
         Markdown = document.Markdown;
-        PreviousMetadata = CopyMetadata(previousMetadata);
-        Metadata = CopyMetadata(document.Metadata);
+        PreviousTitle = previousTitle;
+        Title = document.Title;
+        PreviousDescription = previousDescription;
+        Description = document.Description;
+        PreviousTags = Array.AsReadOnly(previousTags.ToArray());
+        Tags = Array.AsReadOnly(document.Tags.ToArray());
+        PreviousSources = Array.AsReadOnly(previousSources.ToArray());
+        Sources = Array.AsReadOnly(document.Sources.ToArray());
         PreviousConceptType = previousConceptType;
         ConceptType = document.ConceptType;
         PreviousLifecycle = previousLifecycle;
@@ -118,7 +130,10 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
     public KnowledgeDocumentUpdated(
         KnowledgeDocument document,
         string previousMarkdown,
-        IReadOnlyDictionary<string, JsonElement> previousMetadata,
+        string previousTitle,
+        string previousDescription,
+        IReadOnlyList<string> previousTags,
+        IReadOnlyList<KnowledgeDocumentSource> previousSources,
         string? previousConceptType,
         KnowledgeDocumentLifecycle previousLifecycle,
         KnowledgeMutationContext context)
@@ -127,8 +142,14 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
         PreviousRevision = document.Revision - 1;
         PreviousMarkdown = previousMarkdown;
         Markdown = document.Markdown;
-        PreviousMetadata = CopyMetadata(previousMetadata);
-        Metadata = CopyMetadata(document.Metadata);
+        PreviousTitle = previousTitle;
+        Title = document.Title;
+        PreviousDescription = previousDescription;
+        Description = document.Description;
+        PreviousTags = Array.AsReadOnly(previousTags.ToArray());
+        Tags = Array.AsReadOnly(document.Tags.ToArray());
+        PreviousSources = Array.AsReadOnly(previousSources.ToArray());
+        Sources = Array.AsReadOnly(document.Sources.ToArray());
         PreviousConceptType = previousConceptType;
         ConceptType = document.ConceptType;
         PreviousLifecycle = previousLifecycle;
@@ -138,16 +159,19 @@ public sealed record KnowledgeDocumentUpdated : KnowledgeDomainEvent
     public int PreviousRevision { get; }
     public string PreviousMarkdown { get; }
     public string Markdown { get; }
-    public IReadOnlyDictionary<string, JsonElement> PreviousMetadata { get; }
-    public IReadOnlyDictionary<string, JsonElement> Metadata { get; }
+    public string PreviousTitle { get; }
+    public string Title { get; }
+    public string PreviousDescription { get; }
+    public string Description { get; }
+    public IReadOnlyList<string> PreviousTags { get; }
+    public IReadOnlyList<string> Tags { get; }
+    public IReadOnlyList<KnowledgeDocumentSource> PreviousSources { get; }
+    public IReadOnlyList<KnowledgeDocumentSource> Sources { get; }
     public string? PreviousConceptType { get; }
     public string? ConceptType { get; }
     public KnowledgeDocumentLifecycle PreviousLifecycle { get; }
     public KnowledgeDocumentLifecycle Lifecycle { get; }
 
-    private static ReadOnlyDictionary<string, JsonElement> CopyMetadata(
-        IReadOnlyDictionary<string, JsonElement> metadata) =>
-        KnowledgeMetadata.Copy(metadata).ToValueOrThrow();
 }
 
 public sealed record KnowledgeDocumentMoved : KnowledgeDomainEvent

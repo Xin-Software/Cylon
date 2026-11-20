@@ -69,7 +69,9 @@ SQLite is the authoritative store for knowledge documents, revisions, relationsh
 It uses WAL mode and a 30-second busy timeout.
 The API has no Knowledge bundle import or export routes.
 Concept writes do not scan repository paths or parse Markdown links, footnotes, or nested paths into relationships.
-Existing source projections and relationship edges remain readable.
+Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
+It preserves plans, work items, and other non-Knowledge data.
+The migration does not backfill old metadata or frontmatter; back up the database before upgrading.
 Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
@@ -93,6 +95,10 @@ Browse snapshots use the greatest generated change sequence, including indexing 
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation, expected revisions, and typed writes through the shared EF context.
 These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
+Documents store body-only Markdown, title, description, lifecycle, and a relational concept type.
+Concept tags and source links use ordered relational tables; source links can include a citation ID and title.
+Revision snapshots preserve these typed fields and links.
+FTS indexes title, description, tags, and Markdown body without frontmatter or metadata fields.
 SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
 Concept writes do not require work records or a running embedding model.
 Moves preserve prior references as aliases.

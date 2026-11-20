@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Data.Common;
+using System.Text.Json;
 using Cylon.Application.Auditing;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
@@ -28,8 +28,11 @@ public sealed class KnowledgeCorpusTests
                 new(
                     "concept:custom/batched-history",
                     "# Original",
-                    [],
+                    "Original",
+                    "",
                     "guidance",
+                    [],
+                    [],
                     KnowledgeLifecycle.Stable,
                     CallerContext(AttributionKind.Human, "original", DateTimeOffset.UtcNow)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -43,8 +46,8 @@ public sealed class KnowledgeCorpusTests
                     SELECT 2 UNION ALL SELECT number + 1 FROM revisions WHERE number < 100
                 )
                 INSERT INTO knowledge_revisions
-                    SELECT document_id, number, reference, markdown, metadata, raw_frontmatter,
-                           concept_type, lifecycle, content_hash, actor, changed_at, operation
+                    SELECT document_id, number, reference, markdown, title, description,
+                           type, lifecycle, content_hash, actor, changed_at, operation
                     FROM knowledge_revisions CROSS JOIN revisions WHERE revision = 1;
                 INSERT INTO audit_entries
                     (entry_id, aggregate_type, aggregate_id, aggregate_version, occurred_at,
@@ -120,8 +123,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/caller-attribution",
                 "# Original",
-                new Dictionary<string, JsonElement>(),
+                "Original",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(kind, label, now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -133,8 +139,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value!.Id,
                 0,
                 "# Stale",
-                new Dictionary<string, JsonElement>(),
+                "Stale",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(kind, label, now.AddSeconds(1))));
         Assert.True(staleUpdate.IsFailure);
@@ -144,8 +153,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value.Id,
                 1,
                 "# Updated",
-                new Dictionary<string, JsonElement>(),
+                "Updated",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(kind, updateLabel, now.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
@@ -233,8 +245,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/invalid-attribution",
                 "# Invalid",
-                new Dictionary<string, JsonElement>(),
+                "Invalid",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 invalidContext));
 
@@ -259,7 +274,7 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task ConceptWrites_PreserveUnknownMetadataHistoryAndOldReferences()
+    public async Task ConceptWrites_ReplaceTypedFieldsPreserveHistoryAndOldReferences()
     {
         using var database = new SqliteTestDatabase();
         using var provider = CreateProvider(database.Path);
@@ -273,12 +288,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/write-lifecycle",
                 "# Original",
-                new Dictionary<string, JsonElement>
-                {
-                    ["customField"] = JsonSerializer.SerializeToElement("keep"),
-                    ["verified"] = JsonSerializer.SerializeToElement(true)
-                },
+                "Original",
+                "Before",
                 "guidance",
+                ["initial"],
+                [new KnowledgeSourceLink("docs/original.md", "old-id", "Original source")],
                 KnowledgeLifecycle.Stable,
                 new MutationContext(actor, now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -288,8 +302,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/write-lifecycle",
                 "# Duplicate",
-                new Dictionary<string, JsonElement>(),
+                "Duplicate",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 new MutationContext(actor, now.AddSeconds(1))));
         Assert.True(duplicate.IsFailure);
@@ -299,11 +316,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value.Id,
                 1,
                 "# Updated",
-                new Dictionary<string, JsonElement>
-                {
-                    ["title"] = JsonSerializer.SerializeToElement("Updated")
-                },
+                "Updated",
+                "After",
                 "guidance",
+                ["replacement"],
+                [new KnowledgeSourceLink("docs/updated.md", "new-id", "Updated source")],
                 KnowledgeLifecycle.Stable,
                 new MutationContext(actor, now.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
@@ -322,9 +339,18 @@ public sealed class KnowledgeCorpusTests
             new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle"));
         Assert.True(current.IsSuccess);
         Assert.Equal("concept:custom/moved-lifecycle", current.Value!.Reference);
-        Assert.True(current.Value.Metadata.TryGetProperty("customField", out var customField));
-        Assert.Equal("keep", customField.GetString());
-        Assert.False(current.Value.Metadata.TryGetProperty("verified", out _));
+        Assert.Equal("Updated", current.Value.Title);
+        Assert.Equal("After", current.Value.Description);
+        Assert.Equal(["replacement"], current.Value.Tags);
+        Assert.Equal("docs/updated.md", Assert.Single(current.Value.Sources).Resource);
+
+        var historical = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle", Revision: 1));
+        Assert.True(historical.IsSuccess);
+        Assert.Equal("Original", historical.Value!.Title);
+        Assert.Equal("Before", historical.Value.Description);
+        Assert.Equal(["initial"], historical.Value.Tags);
+        Assert.Equal("docs/original.md", Assert.Single(historical.Value.Sources).Resource);
 
         var legacyAudits = (await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync())
             .Where(entry => entry.AggregateId == created.Value.Id)
@@ -393,8 +419,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/range-continuation",
                 "# Original\nold-2\nold-3\nold-4\nold-5",
-                new Dictionary<string, JsonElement>(),
+                "Original",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 new MutationContext(Guid.NewGuid(), now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -414,8 +443,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value!.Id,
                 1,
                 "# Updated\nnew-2\nnew-3\nnew-4\nnew-5",
-                new Dictionary<string, JsonElement>(),
+                "Updated",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 new MutationContext(Guid.NewGuid(), now.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
@@ -462,7 +494,7 @@ public sealed class KnowledgeCorpusTests
         foreach (var reference in new[] { "concept:direct", "concept:candidate" })
         {
             var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-                new(reference, "# Concept", [], "guidance", KnowledgeLifecycle.Stable, context));
+                new(reference, "# Concept", "Concept", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
             Assert.True(created.IsSuccess, created.Error?.ToString());
         }
         using (var connection = new SqliteConnection($"Data Source={database.Path}"))
@@ -637,8 +669,11 @@ public sealed class KnowledgeCorpusTests
                 new(
                     "concept:custom/transaction-snapshot",
                     "# Transaction snapshot",
-                    new Dictionary<string, JsonElement>(),
-                    "Guideline",
+                    "Transaction snapshot",
+                    "",
+                    "guidance",
+                    [],
+                    [],
                     KnowledgeLifecycle.Stable,
                     CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow)),
                 cancellationToken);
@@ -666,8 +701,11 @@ public sealed class KnowledgeCorpusTests
         var create = new CreateKnowledgeConceptCommand(
             "concept:custom/rolled-back",
             "# Must roll back",
-            new Dictionary<string, JsonElement>(),
+            "Must roll back",
+            "",
             "guidance",
+            [],
+            [],
             KnowledgeLifecycle.Stable,
             new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow));
 
@@ -743,7 +781,8 @@ public sealed class KnowledgeCorpusTests
                  })
         {
             var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-                new(reference, "# content\r\n", [], "guidance", KnowledgeLifecycle.Stable, context));
+                new(reference, "# content\r\n", "Content", "", "guidance", [], [],
+                    KnowledgeLifecycle.Stable, context));
             Assert.True(created.IsSuccess, created.Error?.ToString());
         }
 
@@ -774,7 +813,8 @@ public sealed class KnowledgeCorpusTests
         Assert.Equal(["concept:page/😀%a"], percent.Value!.Items.Select(x => x.Reference));
 
         var added = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-            new("concept:page/😀_c", "# added", [], "guidance", KnowledgeLifecycle.Stable, context));
+            new("concept:page/😀_c", "# added", "Added", "", "guidance", [], [],
+                KnowledgeLifecycle.Stable, context));
         Assert.True(added.IsSuccess, added.Error?.ToString());
         var stale = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
             new("concept:page/😀_", 2, first.Value.ContinuationToken));
@@ -784,7 +824,7 @@ public sealed class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task LegacySource_ReadsExactDocumentRevisionAliasAndProjection()
+    public async Task SourceRead_PreservesTypedFieldsRevisionAliasAndProjection()
     {
         using var database = new SqliteTestDatabase();
         using var provider = CreateProvider(database.Path);
@@ -792,7 +832,8 @@ public sealed class KnowledgeCorpusTests
         var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
         var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
         var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-            new("concept:legacy/seed", "# legacy needle", [], "guidance", KnowledgeLifecycle.Stable,
+            new("concept:legacy/seed", "# legacy needle", "Legacy seed", "", "guidance", [], [],
+                KnowledgeLifecycle.Stable,
                 new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
 
@@ -803,12 +844,12 @@ public sealed class KnowledgeCorpusTests
             seed.CommandText = """
                 UPDATE knowledge_documents
                 SET reference = 'source:src/legacy.cs', kind = 'source', markdown = $markdown,
-                    metadata = $metadata, raw_frontmatter = $frontmatter, concept_type = NULL,
+                    title = 'Legacy source', description = 'Current source description',
                     updated_at = NULL, owner = 'source', content_hash = 'current-hash'
                 WHERE id = $id;
                 UPDATE knowledge_revisions
-                SET reference = 'source:src/old.cs', markdown = $oldMarkdown, metadata = $metadata,
-                    raw_frontmatter = $frontmatter, concept_type = NULL, content_hash = 'old-hash'
+                SET reference = 'source:src/old.cs', markdown = $oldMarkdown, title = 'Old source',
+                    description = 'Historical source description', type = NULL, content_hash = 'old-hash'
                 WHERE document_id = $id;
                 INSERT INTO knowledge_aliases(old_reference, document_id, created_at)
                 VALUES ('source:src/old.cs', $id, '2020-01-02T03:04:05.0000000+00:00');
@@ -818,8 +859,6 @@ public sealed class KnowledgeCorpusTests
             seed.Parameters.AddWithValue("$id", created.Value!.Id.ToString("D"));
             seed.Parameters.AddWithValue("$markdown", "# legacy needle\r\nα\r\n");
             seed.Parameters.AddWithValue("$oldMarkdown", "# old needle\r\nβ\n");
-            seed.Parameters.AddWithValue("$metadata", "{\"custom\":{\"value\":null},\"text\":\"λ\"}");
-            seed.Parameters.AddWithValue("$frontmatter", "---\r\ntitle: Legacy\r\n---");
             seed.ExecuteNonQuery();
         }
 
@@ -828,9 +867,9 @@ public sealed class KnowledgeCorpusTests
         Assert.True(current.IsSuccess, current.Error?.ToString());
         Assert.Equal("source:src/legacy.cs", current.Value!.Reference);
         Assert.Equal("# legacy needle\r\nα\r\n", current.Value.Markdown);
-        Assert.Equal("λ", current.Value.Metadata.GetProperty("text").GetString());
-        Assert.Equal(JsonValueKind.Null, current.Value.Metadata.GetProperty("custom").GetProperty("value").ValueKind);
-        Assert.Null(current.Value.ConceptType);
+        Assert.Equal("Legacy source", current.Value.Title);
+        Assert.Equal("Current source description", current.Value.Description);
+        Assert.Equal("guidance", current.Value.Type);
         Assert.Null(current.Value.UpdatedAt);
         Assert.Equal("current-hash", current.Value.ContentHash);
 
@@ -839,6 +878,8 @@ public sealed class KnowledgeCorpusTests
         Assert.True(historical.IsSuccess, historical.Error?.ToString());
         Assert.Equal("source:src/old.cs", historical.Value!.Reference);
         Assert.Equal("# old needle\r\nβ\n", historical.Value.Markdown);
+        Assert.Equal("Old source", historical.Value.Title);
+        Assert.Equal("Historical source description", historical.Value.Description);
         Assert.Equal("old-hash", historical.Value.ContentHash);
         var history = await queries.GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(new("source:src/old.cs"));
         Assert.True(history.IsSuccess, history.Error?.ToString());
@@ -1166,8 +1207,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/no-op",
                 "# No-op",
-                new Dictionary<string, JsonElement>(),
+                "No-op",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -1177,8 +1221,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value!.Id,
                 1,
                 "# No-op",
-                new Dictionary<string, JsonElement>(),
+                "No-op",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
@@ -1225,8 +1272,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/audit-rollback",
                 "# Originalterm",
-                new Dictionary<string, JsonElement>(),
+                "Originalterm",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(AttributionKind.Agent, "test", now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -1595,11 +1645,11 @@ public sealed class KnowledgeCorpusTests
                 command.Parameters.Clear();
                 command.CommandText = """
                     INSERT INTO knowledge_documents(
-                        id, reference, kind, markdown, metadata, raw_frontmatter, concept_type,
+                        id, reference, kind, markdown, title, description,
                         lifecycle, revision, created_at, updated_at, content_hash, owner, embedding_state
                     )
                     VALUES (
-                        $id, $reference, 'concept', '# Unrelated', '{}', '', 'guidance',
+                        $id, $reference, 'concept', '# Unrelated', 'Unrelated', '',
                         'stable', 1, $created_at, NULL, $content_hash, 'concept', 'pending'
                     )
                     """;
@@ -1747,7 +1797,7 @@ public sealed class KnowledgeCorpusTests
         foreach (var (name, value) in new Dictionary<string, object>
         {
             ["DocumentId"] = "probe", ["Reference"] = "concept:probe",
-            ["Title"] = "probe", ["Description"] = "", ["Tags"] = "", ["Content"] = "zirconium", ["Metadata"] = "{}"
+            ["Title"] = "probe", ["Description"] = "", ["Tags"] = "", ["Content"] = "zirconium"
         })
             rowType.GetProperty(name)!.SetValue(row, value);
 
@@ -1792,7 +1842,7 @@ public sealed class KnowledgeCorpusTests
         })
         {
             var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-                new(reference, markdown, [], "guidance", lifecycle,
+                new(reference, markdown, reference, "", "guidance", [], [], lifecycle,
                     new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
             Assert.True(created.IsSuccess, created.Error?.ToString());
         }
@@ -1897,7 +1947,7 @@ public sealed class KnowledgeCorpusTests
         foreach (var reference in new[] { binaryFirst, ordinalFirst })
         {
             var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-                new(reference, "# cobalt", [], "guidance", KnowledgeLifecycle.Stable,
+                new(reference, "# cobalt", reference, "", "guidance", [], [], KnowledgeLifecycle.Stable,
                     new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow)));
             Assert.True(result.IsSuccess, result.Error?.ToString());
         }
@@ -1908,7 +1958,7 @@ public sealed class KnowledgeCorpusTests
             command.CommandText = """
                 UPDATE knowledge_documents_fts
                 SET reference = 'same', title = 'same', description = '', tags = '',
-                    content = 'cobalt', metadata = '{}'
+                    content = 'cobalt'
                 """;
             command.ExecuteNonQuery();
         }
@@ -1967,10 +2017,7 @@ public sealed class KnowledgeCorpusTests
             new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow),
             "concept:test/hybrid",
             "# Hybrid search",
-            new Dictionary<string, JsonElement>
-            {
-                ["title"] = JsonSerializer.SerializeToElement("title")
-            });
+            "title");
         var job = (await jobs.ClaimNextAsync()).Value!;
         await jobs.PublishAsync(job, "test-model", [0.25f, 0.75f]);
 
@@ -2232,8 +2279,11 @@ public sealed class KnowledgeCorpusTests
             new(
                 "concept:custom/batched-edges",
                 "# Original",
-                new Dictionary<string, JsonElement>(),
+                "Original",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(AttributionKind.Agent, "test", now)));
         Assert.True(created.IsSuccess, created.Error?.ToString());
@@ -2279,8 +2329,11 @@ public sealed class KnowledgeCorpusTests
                 created.Value!.Id,
                 1,
                 "# Updated",
-                new Dictionary<string, JsonElement>(),
+                "Updated",
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 CallerContext(AttributionKind.Agent, "test", now.AddMinutes(1))));
         Assert.True(updated.IsSuccess, updated.Error?.ToString());
@@ -2320,7 +2373,8 @@ public sealed class KnowledgeCorpusTests
         var now = DateTimeOffset.UtcNow;
         var context = new MutationContext(Guid.NewGuid(), now);
         var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-            new("concept:nested/origin", "# Origin", [], "guidance", KnowledgeLifecycle.Stable, context));
+            new("concept:nested/origin", "# Origin", "Origin", "", "guidance", [], [],
+                KnowledgeLifecycle.Stable, context));
         Assert.True(created.IsSuccess, created.Error?.ToString());
         await SeedConceptAsync(commands, context, "concept:nested/target", "# Target");
         await SeedConceptAsync(commands, context, "concept:linker", "# Linker");
@@ -2587,21 +2641,15 @@ public sealed class KnowledgeCorpusTests
                 continue;
             var reference = $"concept:{relativePath[..^3]}";
             var markdown = await File.ReadAllTextAsync(path);
-            var titleLine = markdown.Split('\n')
-                .FirstOrDefault(line => line.StartsWith("title:", StringComparison.Ordinal));
-            var title = titleLine is null ? null : titleLine["title:".Length..].Trim().Trim('"');
-            var metadata = title is null
-                ? new Dictionary<string, JsonElement>()
-                : new Dictionary<string, JsonElement>
-                {
-                    ["title"] = JsonSerializer.SerializeToElement(title)
-                };
             var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
                 new(
                     reference,
                     markdown,
-                    metadata,
+                    fileName,
+                    "",
                     "guidance",
+                    [],
+                    [],
                     KnowledgeLifecycle.Stable,
                     context));
             Assert.True(result.IsSuccess, result.Error?.ToString());
@@ -2613,14 +2661,19 @@ public sealed class KnowledgeCorpusTests
         MutationContext context,
         string reference,
         string markdown,
-        Dictionary<string, JsonElement>? metadata = null)
+        string title = "")
     {
+        if (string.IsNullOrWhiteSpace(title))
+            title = markdown.Split('\n')[0].TrimStart('#', ' ').Trim();
         var result = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
             new(
                 reference,
                 markdown,
-                metadata ?? [],
+                title,
+                "",
                 "guidance",
+                [],
+                [],
                 KnowledgeLifecycle.Stable,
                 context));
         Assert.True(result.IsSuccess, result.Error?.ToString());

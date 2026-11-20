@@ -126,6 +126,84 @@ internal sealed class SqliteTestDatabase : IDisposable
         transaction.Commit();
     }
 
+    public void RestoreLegacyKnowledgeTables(int version)
+    {
+        using var connection = new SqliteConnection($"Data Source={Path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys = OFF";
+        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DROP TABLE knowledge_revision_sources;
+            DROP TABLE knowledge_revision_tags;
+            DROP TABLE knowledge_document_sources;
+            DROP TABLE knowledge_document_tags;
+            DROP TABLE knowledge_sources;
+            DROP TABLE knowledge_tags;
+            DROP TABLE knowledge_types;
+            DROP TABLE knowledge_documents_fts;
+            DROP TABLE knowledge_revisions;
+            DROP TABLE knowledge_documents;
+            CREATE TABLE knowledge_documents (
+                id TEXT PRIMARY KEY NOT NULL,
+                reference TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                metadata TEXT NOT NULL,
+                raw_frontmatter TEXT NOT NULL,
+                concept_type TEXT,
+                lifecycle TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                content_hash TEXT NOT NULL,
+                owner TEXT NOT NULL CHECK (owner IN ('concept', 'source')),
+                embedding_state TEXT NOT NULL
+            );
+            CREATE TABLE knowledge_revisions (
+                document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                reference TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                metadata TEXT NOT NULL,
+                raw_frontmatter TEXT NOT NULL,
+                concept_type TEXT,
+                lifecycle TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                changed_at TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                PRIMARY KEY (document_id, revision)
+            );
+            CREATE VIRTUAL TABLE knowledge_documents_fts USING fts5(
+                document_id UNINDEXED, reference, title, description, tags, content, metadata
+            );
+            INSERT INTO knowledge_documents
+                (id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, revision,
+                 created_at, updated_at, content_hash, owner, embedding_state)
+            VALUES
+                ('knowledge-1', 'concept:discarded', 'concept', '# Discarded', '{"old":true}', '',
+                 'guidance', 'stable', 1, '2026-01-01', NULL, 'hash-1', 'concept', 'pending');
+            INSERT INTO knowledge_revisions
+                (document_id, revision, reference, markdown, metadata, raw_frontmatter, concept_type, lifecycle,
+                 content_hash, actor, changed_at, operation)
+            VALUES
+                ('knowledge-1', 1, 'concept:discarded', '# Discarded', '{"old":true}', '',
+                 'guidance', 'stable', 'hash-1', 'unknown', '2026-01-01', 'created');
+            """;
+        command.ExecuteNonQuery();
+        if (version == 4)
+        {
+            command.CommandText = "DROP TABLE knowledge_edge_history";
+            command.ExecuteNonQuery();
+        }
+        command.CommandText = $"PRAGMA user_version = {version}";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     public void Dispose()
     {
         foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })

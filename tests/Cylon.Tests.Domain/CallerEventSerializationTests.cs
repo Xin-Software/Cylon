@@ -34,7 +34,7 @@ public sealed class CallerEventSerializationTests
     {
         var reference = KnowledgeReference.Concept("audit-test").Value!;
         var document = KnowledgeDocument.New(new KnowledgeDocumentId(Guid.NewGuid()), reference,
-            KnowledgeDocumentKind.Concept, "# Current", null, "note",
+            KnowledgeDocumentKind.Concept, "# Current", "Current", "", [], [], "note",
             KnowledgeDocumentLifecycle.Stable, 2, Now, null).Value!;
         var legacy = new KnowledgeMutationContext(ActorId.Value.ToString(), Now);
         var previousReference = KnowledgeReference.Concept("previous").Value!;
@@ -42,9 +42,9 @@ public sealed class CallerEventSerializationTests
             new KnowledgeDocumentCreated(document, legacy),
             new KnowledgeDocumentCreated(document, Caller), "Actor");
         AssertOnlyAttributionChanges(
-            new KnowledgeDocumentUpdated(document, "# Before", document.Metadata, "old-note",
+            new KnowledgeDocumentUpdated(document, "# Before", "Before", "", [], [], "old-note",
                 KnowledgeDocumentLifecycle.Draft, legacy),
-            new KnowledgeDocumentUpdated(document, "# Before", document.Metadata, "old-note",
+            new KnowledgeDocumentUpdated(document, "# Before", "Before", "", [], [], "old-note",
                 KnowledgeDocumentLifecycle.Draft, Caller), "Actor");
         AssertOnlyAttributionChanges(
             new KnowledgeDocumentMoved(document, previousReference, legacy),

@@ -13,7 +13,6 @@ internal sealed class KnowledgeFtsModel
     public required string Description { get; set; }
     public required string Tags { get; set; }
     public required string Content { get; set; }
-    public required string Metadata { get; set; }
     public double Rank { get; private set; }
 }
 
@@ -30,7 +29,6 @@ internal sealed class KnowledgeFtsModelConfiguration : IEntityTypeConfiguration<
         builder.Property(row => row.Description).HasColumnName("description");
         builder.Property(row => row.Tags).HasColumnName("tags");
         builder.Property(row => row.Content).HasColumnName("content");
-        builder.Property(row => row.Metadata).HasColumnName("metadata");
         var rank = builder.Property(row => row.Rank).HasColumnName("rank").ValueGeneratedNever();
         rank.Metadata.SetBeforeSaveBehavior(PropertySaveBehavior.Ignore);
         rank.Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);

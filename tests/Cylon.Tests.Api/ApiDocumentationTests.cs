@@ -208,11 +208,13 @@ public sealed class ApiDocumentationTests
             ("/api/knowledge/relationships/shared-sources", "post", [
                 ("reference", "string", true), ("pageSize", "integer", false), ("continuationToken", "string", false)]),
             ("/api/knowledge/concepts", "post", [
-                ("reference", "string", true), ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", false), ("attribution", "object", true)]),
+                ("reference", "string", true), ("markdown", "string", true), ("title", "string", true),
+                ("description", "string", true), ("type", "string", true), ("tags", "array", true),
+                ("sources", "array", true), ("lifecycle", "string", false), ("attribution", "object", true)]),
             ("/api/knowledge/concepts/{id}", "put", [
-                ("markdown", "string", true), ("metadata", "object", true),
-                ("conceptType", "string", true), ("lifecycle", "string", true), ("attribution", "object", true)]),
+                ("markdown", "string", true), ("title", "string", true), ("description", "string", true),
+                ("type", "string", true), ("tags", "array", true), ("sources", "array", true),
+                ("lifecycle", "string", true), ("attribution", "object", true)]),
             ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true), ("attribution", "object", true)])
         };
 
@@ -332,7 +334,7 @@ public sealed class ApiDocumentationTests
         if (path == "/api/knowledge/documents")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/documents/by-reference")
-            return ["id", "reference", "kind", "markdown", "metadata", "conceptType", "lifecycle", "revision",
+            return ["id", "reference", "kind", "markdown", "title", "description", "tags", "sources", "type", "lifecycle", "revision",
                 "contentHash", "createdAt", "updatedAt", "isComplete", "firstLine", "lastLine",
                 "continuationToken", "indexingState"];
         if (path == "/api/knowledge/documents/by-reference/revisions")

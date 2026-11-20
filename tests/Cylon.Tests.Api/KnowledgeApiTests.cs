@@ -8,13 +8,91 @@ namespace Cylon.Tests.Api;
 public sealed class KnowledgeApiTests
 {
     [Fact]
+    public async Task ConceptCreateReadAndUpdate_RoundTripTypedFieldsAndReplaceLinks()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var create = AgentPost(
+            "/api/knowledge/concepts",
+            """
+            {
+              "reference":"concept:api/structured-fields",
+              "markdown":"# Body only",
+              "title":"Structured fields",
+              "description":"A typed description.",
+              "type":"guidance",
+              "tags":["api","schema"],
+              "sources":[{"resource":"docs/source.md","citationId":"source-1","title":"Source title"}],
+              "lifecycle":"stable"
+            }
+            """);
+
+        using var created = await client.SendAsync(create);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal("\"1\"", created.Headers.ETag?.Tag);
+        using var createdJson = await JsonDocument.ParseAsync(await created.Content.ReadAsStreamAsync());
+        var id = createdJson.RootElement.GetProperty("id").GetGuid();
+
+        using var read = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fstructured-fields");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        using var readJson = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        var document = readJson.RootElement;
+        Assert.Equal("# Body only", document.GetProperty("markdown").GetString());
+        Assert.Equal("Structured fields", document.GetProperty("title").GetString());
+        Assert.Equal("A typed description.", document.GetProperty("description").GetString());
+        Assert.Equal("guidance", document.GetProperty("type").GetString());
+        Assert.Equal(["api", "schema"], document.GetProperty("tags").EnumerateArray()
+            .Select(tag => tag.GetString()));
+        var source = Assert.Single(document.GetProperty("sources").EnumerateArray());
+        Assert.Equal("docs/source.md", source.GetProperty("resource").GetString());
+        Assert.Equal("source-1", source.GetProperty("citationId").GetString());
+        Assert.Equal("Source title", source.GetProperty("title").GetString());
+        Assert.False(document.TryGetProperty("metadata", out _));
+        Assert.False(document.TryGetProperty("rawFrontmatter", out _));
+
+        using var update = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """
+            {
+              "markdown":"Updated body",
+              "title":"Updated title",
+              "description":"Updated description.",
+              "type":"reference",
+              "tags":["updated"],
+              "sources":[{"resource":"docs/other.md"}],
+              "lifecycle":"draft"
+            }
+            """,
+            "\"1\"");
+        using var updated = await client.SendAsync(update);
+
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal("\"2\"", updated.Headers.ETag?.Tag);
+        using var updatedRead = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fstructured-fields");
+        using var updatedJson = await JsonDocument.ParseAsync(await updatedRead.Content.ReadAsStreamAsync());
+        var updatedDocument = updatedJson.RootElement;
+        Assert.Equal("Updated body", updatedDocument.GetProperty("markdown").GetString());
+        Assert.Equal("Updated title", updatedDocument.GetProperty("title").GetString());
+        Assert.Equal("Updated description.", updatedDocument.GetProperty("description").GetString());
+        Assert.Equal("reference", updatedDocument.GetProperty("type").GetString());
+        Assert.Equal(["updated"], updatedDocument.GetProperty("tags").EnumerateArray()
+            .Select(tag => tag.GetString()));
+        var updatedSource = Assert.Single(updatedDocument.GetProperty("sources").EnumerateArray());
+        Assert.Equal("docs/other.md", updatedSource.GetProperty("resource").GetString());
+        Assert.Equal(JsonValueKind.Null, updatedSource.GetProperty("citationId").ValueKind);
+    }
+
+    [Fact]
     public async Task ConceptCreateBrowseAndRead_ExposeOriginalContentAndCompleteness()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         using var create = AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/browse","markdown":"# Browse\nThe version changes once per unit of work.","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""");
+            """{"reference":"concept:api/browse","markdown":"# Browse\nThe version changes once per unit of work.","title":"Browse","description":"","type":"guidance","lifecycle":"stable"}""");
 
         using var created = await client.SendAsync(create);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -58,7 +136,7 @@ public sealed class KnowledgeApiTests
         using var client = factory.CreateClient();
         using var create = await client.SendAsync(AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:nested/no-edges","markdown":"# No edges\n[Target](../../../src/nested/Target.cs)\n\n[^source]\n\n[^source]: ../../../src/nested/Source.cs","metadata":{},"conceptType":"guidance","lifecycle":"stable"}"""));
+            """{"reference":"concept:nested/no-edges","markdown":"# No edges\n[Target](../../../src/nested/Target.cs)\n\n[^source]\n\n[^source]: ../../../src/nested/Source.cs","title":"No edges","description":"","type":"guidance","lifecycle":"stable"}"""));
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
         var id = createdJson.RootElement.GetProperty("id").GetGuid();
@@ -73,7 +151,7 @@ public sealed class KnowledgeApiTests
 
         using var update = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Updated\n[Other](../../nested/Other.md)\n\n[^note]\n\n[^note]: ../../src/Other.cs","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Updated\n[Other](../../nested/Other.md)\n\n[^note]\n\n[^note]: ../../src/Other.cs","title":"Updated","description":"","type":"guidance","lifecycle":"stable"}""",
             "\"1\"");
         using var updated = await client.SendAsync(update);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
@@ -94,7 +172,7 @@ public sealed class KnowledgeApiTests
         using var client = factory.CreateClient();
         using var create = await client.SendAsync(AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/write-flow","markdown":"# Original","metadata":{"customField":"keep","verified":true},"conceptType":"guidance","lifecycle":"stable"}"""));
+            """{"reference":"concept:api/write-flow","markdown":"# Original","title":"Original","description":"Initial","type":"guidance","lifecycle":"stable"}"""));
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         Assert.Equal("\"1\"", create.Headers.ETag?.Tag);
         using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
@@ -102,12 +180,12 @@ public sealed class KnowledgeApiTests
 
         using var duplicate = await client.SendAsync(AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/write-flow","markdown":"# Duplicate","metadata":{},"conceptType":"guidance","lifecycle":"stable"}"""));
+            """{"reference":"concept:api/write-flow","markdown":"# Duplicate","title":"Duplicate","description":"","type":"guidance","lifecycle":"stable"}"""));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
 
         using var update = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Updated","metadata":{"title":"Updated"},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Updated","title":"Updated","description":"Changed","type":"guidance","lifecycle":"stable"}""",
             "\"1\"");
         using var updated = await client.SendAsync(update);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
@@ -126,11 +204,12 @@ public sealed class KnowledgeApiTests
         Assert.Equal(HttpStatusCode.OK, oldReference.StatusCode);
         using var oldJson = await JsonDocument.ParseAsync(await oldReference.Content.ReadAsStreamAsync());
         Assert.Equal("concept:api/renamed-flow", oldJson.RootElement.GetProperty("reference").GetString());
-        Assert.False(oldJson.RootElement.GetProperty("metadata").TryGetProperty("verified", out _));
+        Assert.Equal("Updated", oldJson.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Changed", oldJson.RootElement.GetProperty("description").GetString());
 
         using var stale = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Stale","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Stale","title":"Stale","description":"","type":"guidance","lifecycle":"stable"}""",
             "\"2\"");
         using var staleResponse = await client.SendAsync(stale);
         Assert.Equal(HttpStatusCode.PreconditionFailed, staleResponse.StatusCode);
@@ -143,18 +222,18 @@ public sealed class KnowledgeApiTests
         using var client = factory.CreateClient();
         using var create = await client.SendAsync(AgentPost(
             "/api/knowledge/concepts",
-            """{"reference":"concept:api/concurrent-flow","markdown":"# Original","metadata":{},"conceptType":"guidance","lifecycle":"stable"}"""));
+            """{"reference":"concept:api/concurrent-flow","markdown":"# Original","title":"Original","description":"","type":"guidance","lifecycle":"stable"}"""));
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
         var id = createdJson.RootElement.GetProperty("id").GetGuid();
 
         using var first = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# First","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# First","title":"First","description":"","type":"guidance","lifecycle":"stable"}""",
             "\"1\"");
         using var second = AgentPut(
             $"/api/knowledge/concepts/{id:D}",
-            """{"markdown":"# Second","metadata":{},"conceptType":"guidance","lifecycle":"stable"}""",
+            """{"markdown":"# Second","title":"Second","description":"","type":"guidance","lifecycle":"stable"}""",
             "\"1\"");
         var responses = await Task.WhenAll(client.SendAsync(first), client.SendAsync(second));
         var results = await Task.WhenAll(responses.Select(async response =>

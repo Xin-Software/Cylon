@@ -70,19 +70,26 @@ They report partial results when traversal reaches its 500-result bound.
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/knowledge/concepts` | Create a concept with metadata, lifecycle, and caller attribution. |
+| `POST /api/knowledge/concepts` | Create a concept with typed fields, body Markdown, and caller attribution. |
 | `PUT /api/knowledge/concepts/{id}` | Update a concept with caller attribution at the expected revision. |
 | `POST /api/knowledge/concepts/{id}/move` | Move a concept with caller attribution and preserve its old alias. |
 
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
 The API rejects stale revisions with `412 Precondition Failed`.
-Writes store document revisions, change-feed entries, and indexing requests in one SQLite transaction.
+Create and update requests provide `markdown`, `title`, `description`, `type`, `tags`, `sources`, and `attribution`.
+Markdown contains the body only; the API does not parse frontmatter.
+Each update replaces the title, description, type, tags, and source links.
+Each source link has a resource and optional citation ID and title.
+Writes store document revisions, typed field snapshots, change-feed entries, and indexing requests in one SQLite transaction.
 They do not require a work item or an available embedding model.
-Changed Markdown removes its top-level `verified` metadata value.
-Updates retain metadata keys that the request omits.
 Moves keep prior references readable and update references on existing graph edges.
 Concept writes do not create relationship edges from Markdown, footnotes, or repository paths.
+
+Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
+This migration does not backfill old metadata or frontmatter.
+Back up the database before upgrading.
+Plans, work items, and other non-Knowledge data remain intact.
 
 ## Local indexing
 

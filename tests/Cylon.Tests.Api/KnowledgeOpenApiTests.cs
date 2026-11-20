@@ -19,8 +19,8 @@ public sealed class KnowledgeOpenApiTests
         var root = document.RootElement;
         var operations = new (string Path, string Method, string Success, string[] Properties, bool Conditional)[]
         {
-            ($"{Root}/concepts", "post", "201", ["reference", "markdown", "metadata", "conceptType", "lifecycle", "attribution"], false),
-            ($"{Root}/concepts/{{id}}", "put", "200", ["markdown", "metadata", "conceptType", "lifecycle", "attribution"], true),
+            ($"{Root}/concepts", "post", "201", ["reference", "markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], false),
+            ($"{Root}/concepts/{{id}}", "put", "200", ["markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], true),
             ($"{Root}/concepts/{{id}}/move", "post", "200", ["newReference", "attribution"], true)
         };
 

@@ -9,9 +9,9 @@ internal sealed class KnowledgeRevisionModel
     public int Revision { get; init; }
     public required string Reference { get; init; }
     public required string Markdown { get; init; }
-    public required string Metadata { get; init; }
-    public required string RawFrontmatter { get; init; }
-    public string? ConceptType { get; init; }
+    public required string Title { get; init; }
+    public required string Description { get; init; }
+    public string? Type { get; init; }
     public required string Lifecycle { get; init; }
     public required string ContentHash { get; init; }
     public required string Actor { get; init; }
@@ -32,9 +32,9 @@ internal sealed class KnowledgeRevisionModelConfiguration : IEntityTypeConfigura
         builder.Property(revision => revision.Revision).HasColumnName("revision").HasColumnType("INTEGER");
         builder.Property(revision => revision.Reference).HasColumnName("reference").HasColumnType("TEXT");
         builder.Property(revision => revision.Markdown).HasColumnName("markdown").HasColumnType("TEXT");
-        builder.Property(revision => revision.Metadata).HasColumnName("metadata").HasColumnType("TEXT");
-        builder.Property(revision => revision.RawFrontmatter).HasColumnName("raw_frontmatter").HasColumnType("TEXT");
-        builder.Property(revision => revision.ConceptType).HasColumnName("concept_type").HasColumnType("TEXT");
+        builder.Property(revision => revision.Title).HasColumnName("title").HasColumnType("TEXT");
+        builder.Property(revision => revision.Description).HasColumnName("description").HasColumnType("TEXT");
+        builder.Property(revision => revision.Type).HasColumnName("type").HasColumnType("TEXT");
         builder.Property(revision => revision.Lifecycle).HasColumnName("lifecycle").HasColumnType("TEXT");
         builder.Property(revision => revision.ContentHash).HasColumnName("content_hash").HasColumnType("TEXT");
         builder.Property(revision => revision.Actor).HasColumnName("actor").HasColumnType("TEXT");

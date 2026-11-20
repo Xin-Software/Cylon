@@ -1,6 +1,3 @@
-using System.Collections.ObjectModel;
-using System.Text.Json;
-
 namespace Cylon.Domain.Knowledge;
 
 public static class KnowledgeDocumentOperations
@@ -10,8 +7,11 @@ public static class KnowledgeDocumentOperations
         KnowledgeDocumentKind kind,
         string markdown,
         KnowledgeMutationContext context,
+        string? title = null,
+        string description = "",
         string? conceptType = null,
-        IReadOnlyDictionary<string, JsonElement>? metadata = null,
+        IReadOnlyList<string>? tags = null,
+        IReadOnlyList<KnowledgeDocumentSource>? sources = null,
         KnowledgeDocumentLifecycle lifecycle = KnowledgeDocumentLifecycle.Stable)
     {
         var contextError = ValidateContext(context);
@@ -26,7 +26,10 @@ public static class KnowledgeDocumentOperations
             reference,
             kind,
             markdown,
-            metadata,
+            title ?? reference.ToString(),
+            description,
+            tags,
+            sources,
             conceptType,
             lifecycle,
             revision: 1,
@@ -48,7 +51,10 @@ public static class KnowledgeDocumentOperations
             document,
             expectedRevision,
             markdown,
-            document.Metadata,
+            document.Title,
+            document.Description,
+            document.Tags,
+            document.Sources,
             document.ConceptType,
             document.Lifecycle,
             context);
@@ -57,7 +63,10 @@ public static class KnowledgeDocumentOperations
         this KnowledgeDocument document,
         int expectedRevision,
         string markdown,
-        IReadOnlyDictionary<string, JsonElement>? metadata,
+        string title,
+        string description,
+        IReadOnlyList<string>? tags,
+        IReadOnlyList<KnowledgeDocumentSource>? sources,
         string? conceptType,
         KnowledgeDocumentLifecycle lifecycle,
         KnowledgeMutationContext context)
@@ -75,8 +84,8 @@ public static class KnowledgeDocumentOperations
         if (document.Kind == KnowledgeDocumentKind.Source)
             return Error.Validation("Repository source documents are read-only projections.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
-        if (markdown is null)
-            return Error.Validation("Knowledge document Markdown is required.")
+        if (markdown is null || string.IsNullOrWhiteSpace(title) || description is null)
+            return Error.Validation("Knowledge Markdown, title, and description are required.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
         if (!Enum.IsDefined(lifecycle)
             || (document.Kind == KnowledgeDocumentKind.Concept && string.IsNullOrWhiteSpace(conceptType))
@@ -84,14 +93,22 @@ public static class KnowledgeDocumentOperations
             return Error.Validation("A knowledge document lifecycle and type must be valid.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
 
-        var metadataResult = KnowledgeMetadata.Copy(metadata);
-        if (!metadataResult.IsSuccessGetValue(out var nextMetadata))
-            return metadataResult.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
-        if (!string.Equals(markdown, document.Markdown, StringComparison.Ordinal))
-            nextMetadata = WithoutVerification(nextMetadata);
+        var tagsResult = KnowledgeDocument.CopyTags(tags);
+        if (!tagsResult.IsSuccessGetValue(out var nextTags))
+            return tagsResult.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
+        var sourcesResult = KnowledgeDocument.CopySources(sources);
+        if (!sourcesResult.IsSuccessGetValue(out var nextSources))
+            return sourcesResult.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (document.Kind != KnowledgeDocumentKind.Concept
+            && (nextTags.Length > 0 || nextSources.Length > 0))
+            return Error.Validation("Only concept documents can have tags and sources.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
 
         var changed = !string.Equals(markdown, document.Markdown, StringComparison.Ordinal)
-            || !MetadataEquals(nextMetadata, document.Metadata)
+            || !string.Equals(title, document.Title, StringComparison.Ordinal)
+            || !string.Equals(description, document.Description, StringComparison.Ordinal)
+            || !nextTags.SequenceEqual(document.Tags, StringComparer.Ordinal)
+            || !nextSources.SequenceEqual(document.Sources)
             || !string.Equals(conceptType, document.ConceptType, StringComparison.Ordinal)
             || lifecycle != document.Lifecycle;
         if (!changed)
@@ -101,12 +118,18 @@ public static class KnowledgeDocumentOperations
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
 
         var previousMarkdown = document.Markdown;
-        var previousMetadata = document.Metadata;
+        var previousTitle = document.Title;
+        var previousDescription = document.Description;
+        var previousTags = document.Tags.ToArray();
+        var previousSources = document.Sources.ToArray();
         var previousConceptType = document.ConceptType;
         var previousLifecycle = document.Lifecycle;
         document.ApplyUpdate(
             markdown,
-            nextMetadata,
+            title,
+            description,
+            nextTags,
+            nextSources,
             conceptType,
             lifecycle,
             document.Revision + 1,
@@ -117,7 +140,10 @@ public static class KnowledgeDocumentOperations
             new KnowledgeDocumentUpdated(
                 document,
                 previousMarkdown,
-                previousMetadata,
+                previousTitle,
+                previousDescription,
+                previousTags,
+                previousSources,
                 previousConceptType,
                 previousLifecycle,
                 context)
@@ -170,27 +196,4 @@ public static class KnowledgeDocumentOperations
         return null;
     }
 
-    private static ReadOnlyDictionary<string, JsonElement> WithoutVerification(
-        IReadOnlyDictionary<string, JsonElement> metadata)
-    {
-        var copy = metadata
-            .Where(item => !string.Equals(item.Key, "verified", StringComparison.Ordinal))
-            .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        if (copy.TryGetValue("rawFrontmatter", out var rawFrontmatter)
-            && rawFrontmatter.ValueKind == JsonValueKind.String)
-        {
-            var value = rawFrontmatter.GetString()!;
-            var lines = value.Split('\n')
-                .Where(line => !line.TrimStart().StartsWith("verified:", StringComparison.Ordinal));
-            copy["rawFrontmatter"] = JsonSerializer.SerializeToElement(string.Join('\n', lines));
-        }
-        return new ReadOnlyDictionary<string, JsonElement>(copy);
-    }
-
-    private static bool MetadataEquals(
-        IReadOnlyDictionary<string, JsonElement> left,
-        IReadOnlyDictionary<string, JsonElement> right) =>
-        left.Count == right.Count
-        && left.All(item => right.TryGetValue(item.Key, out var value)
-            && string.Equals(item.Value.GetRawText(), value.GetRawText(), StringComparison.Ordinal));
 }

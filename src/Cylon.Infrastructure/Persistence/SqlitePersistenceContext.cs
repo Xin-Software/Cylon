@@ -18,6 +18,13 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<PlanModel> Plans => Set<PlanModel>();
     public DbSet<KnowledgeDocumentModel> KnowledgeDocuments => Set<KnowledgeDocumentModel>();
     public DbSet<KnowledgeRevisionModel> KnowledgeRevisions => Set<KnowledgeRevisionModel>();
+    public DbSet<KnowledgeTypeModel> KnowledgeTypes => Set<KnowledgeTypeModel>();
+    public DbSet<KnowledgeTagModel> KnowledgeTags => Set<KnowledgeTagModel>();
+    public DbSet<KnowledgeDocumentTagModel> KnowledgeDocumentTags => Set<KnowledgeDocumentTagModel>();
+    public DbSet<KnowledgeSourceModel> KnowledgeSources => Set<KnowledgeSourceModel>();
+    public DbSet<KnowledgeDocumentSourceModel> KnowledgeDocumentSources => Set<KnowledgeDocumentSourceModel>();
+    public DbSet<KnowledgeRevisionTagModel> KnowledgeRevisionTags => Set<KnowledgeRevisionTagModel>();
+    public DbSet<KnowledgeRevisionSourceModel> KnowledgeRevisionSources => Set<KnowledgeRevisionSourceModel>();
     public DbSet<KnowledgeAliasModel> KnowledgeAliases => Set<KnowledgeAliasModel>();
     public DbSet<KnowledgeSourceDocumentModel> KnowledgeSourceDocuments => Set<KnowledgeSourceDocumentModel>();
     public DbSet<KnowledgeEdgeModel> KnowledgeEdges => Set<KnowledgeEdgeModel>();

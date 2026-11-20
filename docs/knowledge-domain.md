@@ -42,20 +42,15 @@ Mutation context records an OKF-style actor string and an explicit UTC `DateTime
 It does not depend on work actors, work records, or reviews.
 Knowledge events derive from `Event` through `KnowledgeDomainEvent`.
 
-## Markdown and metadata
+## Markdown and typed fields
 
 The aggregate stores Markdown as an exact string.
-It applies no size limit or content parsing.
-Metadata uses a read-only dictionary of cloned `JsonElement` values.
-This keeps unknown JSON metadata without a fixed taxonomy or caller-owned mutable aliases.
-
-Transport adapters must parse OKF syntax outside the domain.
-They must map `type` and lifecycle fields to `ConceptType` and `Lifecycle`.
-They must pass other metadata through unchanged.
-The domain treats the `verified` metadata key as evidence tied to current content.
-When Markdown changes, the update removes `verified` from current metadata.
-The update event retains the previous content and metadata for historical persistence.
-Metadata-only changes do not clear verification unless the caller removes it.
+It treats the string as the document body and does not parse frontmatter.
+Each document stores a title, description, lifecycle, and optional concept type.
+Concept documents also store ordered tags and source links.
+Source links retain a resource and optional citation ID and title.
+The aggregate exposes tags and sources as read-only collections.
+Updates replace all typed fields, tags, and source links.
 
 ## Relationship evidence and open kinds
 

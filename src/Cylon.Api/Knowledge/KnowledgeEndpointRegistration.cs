@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Api.WorkItems;
@@ -97,7 +96,7 @@ internal static class KnowledgeEndpointRegistration
         group.MapPost("/concepts", (Func<HttpContext, Task<IResult>>)CreateConceptAsync)
             .WithName("CreateKnowledgeConcept")
             .WithSummary("Create a knowledge concept")
-            .WithDescription("Create a concept from its reference, Markdown, concept type, lifecycle, and optional metadata. The response includes the new document location and revision ETag.")
+            .WithDescription("Create a concept from its reference, body-only Markdown, title, description, type, tags, and sources.")
             .Accepts<CreateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
@@ -106,7 +105,7 @@ internal static class KnowledgeEndpointRegistration
         group.MapPut("/concepts/{id:guid}", (Func<Guid, HttpContext, Task<IResult>>)UpdateConceptAsync)
             .WithName("UpdateKnowledgeConcept")
             .WithSummary("Update a knowledge concept")
-            .WithDescription("Update concept Markdown, type, lifecycle, and supplied metadata at the expected document revision. Metadata keys omitted from the request are retained. Send the quoted current revision in If-Match.")
+            .WithDescription("Update body-only Markdown and typed fields. The update replaces the complete tag and source lists.")
             .Accepts<UpdateConceptRequest>("application/json")
             .Produces<KnowledgeDocumentWriteResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
@@ -202,13 +201,17 @@ internal static class KnowledgeEndpointRegistration
         if (auditedRequest.Error is not null)
             return auditedRequest.Error;
         var request = auditedRequest.Body;
-        if (request?.Reference is null || request.Markdown is null || request.ConceptType is null)
-            return KnowledgeApiProblems.FromError(context, Error.Validation("A concept reference, Markdown, and type are required."));
+        if (request?.Reference is null || request.Markdown is null || request.Title is null
+            || request.Description is null || request.Type is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A concept reference, Markdown, title, description, and type are required."));
         var command = new CreateKnowledgeConceptCommand(
             request.Reference,
             request.Markdown,
-            request.Metadata ?? [],
-            request.ConceptType,
+            request.Title,
+            request.Description,
+            request.Type,
+            request.Tags ?? [],
+            request.Sources ?? [],
             request.Lifecycle,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
@@ -231,14 +234,18 @@ internal static class KnowledgeEndpointRegistration
         if (auditedRequest.Error is not null)
             return auditedRequest.Error;
         var request = auditedRequest.Body;
-        if (request?.Markdown is null || request.ConceptType is null)
-            return KnowledgeApiProblems.FromError(context, Error.Validation("Concept Markdown and type are required."));
+        if (request?.Markdown is null || request.Title is null
+            || request.Description is null || request.Type is null)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("Concept Markdown, title, description, and type are required."));
         var command = new UpdateKnowledgeConceptCommand(
             id,
             expectedRevision,
             request.Markdown,
-            request.Metadata ?? [],
-            request.ConceptType,
+            request.Title,
+            request.Description,
+            request.Type,
+            request.Tags ?? [],
+            request.Sources ?? [],
             request.Lifecycle,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
@@ -437,14 +444,20 @@ internal static class KnowledgeEndpointRegistration
     private sealed record CreateConceptRequest(
         string? Reference,
         string? Markdown,
-        Dictionary<string, JsonElement>? Metadata,
-        string? ConceptType,
+        string? Title,
+        string? Description,
+        string? Type,
+        string[]? Tags,
+        KnowledgeSourceLink[]? Sources,
         CallerAttributionRequest Attribution,
         KnowledgeLifecycle Lifecycle = KnowledgeLifecycle.Stable);
     private sealed record UpdateConceptRequest(
         string? Markdown,
-        Dictionary<string, JsonElement>? Metadata,
-        string? ConceptType,
+        string? Title,
+        string? Description,
+        string? Type,
+        string[]? Tags,
+        KnowledgeSourceLink[]? Sources,
         CallerAttributionRequest Attribution,
         KnowledgeLifecycle Lifecycle);
     private sealed record MoveConceptRequest(string? NewReference, CallerAttributionRequest Attribution);

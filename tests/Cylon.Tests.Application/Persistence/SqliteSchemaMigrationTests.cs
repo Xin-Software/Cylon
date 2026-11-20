@@ -22,12 +22,45 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope = provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_revisions'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents_fts'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_types'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_document_tags'"));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_document_sources'"));
         Assert.Equal("wal", Sql("PRAGMA journal_mode")?.ToString());
+    }
+
+    [Fact]
+    public void VersionTwelveUpgrade_ResetsKnowledgeOnceAndPreservesPlansAndWorkItems()
+    {
+        using (var provider = Provider())
+        using (var scope = provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Sql("INSERT INTO plans (id, version, payload) VALUES ('plan-1', 1, '{\"title\":\"Keep\"}')");
+        Sql("INSERT INTO work_items (id, version, payload) VALUES ('item-1', 1, '{\"title\":\"Keep\"}')");
+        _database.RestoreLegacyKnowledgeTables(12);
+
+        using (var upgraded = Provider())
+        using (var scope = upgraded.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_revisions"));
+        Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM plans WHERE id = 'plan-1'"));
+        Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM work_items WHERE id = 'item-1'"));
+
+        using (var reopened = Provider())
+        using (var scope = reopened.CreateScope())
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
+        Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM plans WHERE id = 'plan-1'"));
+        Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM work_items WHERE id = 'item-1'"));
     }
 
     [Fact]
@@ -36,6 +69,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        _database.RestoreLegacyKnowledgeTables(11);
         Sql("""
             CREATE TABLE knowledge_import_previews (
                 submission_id TEXT PRIMARY KEY NOT NULL,
@@ -78,7 +112,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_import_previews'"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_import_provenance'"));
     }
@@ -89,17 +123,10 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        _database.RestoreLegacyKnowledgeTables(4);
         Sql("""
             DROP TABLE IF EXISTS knowledge_import_provenance;
             DROP TABLE IF EXISTS knowledge_import_previews;
-            DROP TABLE knowledge_edge_history;
-            INSERT INTO knowledge_documents
-                (id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, revision,
-                 created_at, updated_at, content_hash, owner, embedding_state)
-            VALUES
-                ('knowledge-1', 'concept:kept', 'concept', '# Kept', '{}', '', 'note', 'active', 1,
-                 '2026-01-01', NULL, 'hash-1', 'concept', 'pending');
-            PRAGMA user_version = 4
             """);
         _database.RestoreLegacyAuditSchema();
         _database.RestoreLegacyExecutionSchema();
@@ -109,9 +136,9 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
-        Assert.Equal("# Kept", Sql("SELECT markdown FROM knowledge_documents WHERE id = 'knowledge-1'"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
     }
 
@@ -121,16 +148,11 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        _database.RestoreLegacyKnowledgeTables(5);
         Sql("""
             DROP TABLE IF EXISTS knowledge_import_provenance;
             DROP TABLE IF EXISTS knowledge_import_previews;
             DROP TABLE plans;
-            INSERT INTO knowledge_documents
-                (id, reference, kind, markdown, metadata, raw_frontmatter, concept_type, lifecycle, revision,
-                 created_at, updated_at, content_hash, owner, embedding_state)
-            VALUES
-                ('knowledge-1', 'concept:kept', 'concept', '# Kept', '{}', '', 'note', 'active', 1,
-                 '2026-01-01', NULL, 'hash-1', 'concept', 'pending');
             INSERT INTO knowledge_edge_history
                 (edge_id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision, context,
                  resolved, created_at, archived_at)
@@ -147,9 +169,9 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
-        Assert.Equal("# Kept", Sql("SELECT markdown FROM knowledge_documents WHERE id = 'knowledge-1'"));
-        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM knowledge_edge_history WHERE edge_id = 'edge-1'"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_edge_history WHERE edge_id = 'edge-1'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
     }
 
@@ -169,7 +191,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
@@ -210,7 +232,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(4L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles', 'plans')"));
     }
 
@@ -415,7 +437,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             .LoadAsync(item.Id)).IsSuccess);
         Assert.Equal(before, Sql("SELECT payload FROM work_items"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM audit_entries"));
-        Assert.Equal(12L, Sql("PRAGMA user_version"));
+        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
@@ -443,6 +465,13 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Sql("""
             DROP TABLE IF EXISTS knowledge_import_provenance;
             DROP TABLE IF EXISTS knowledge_import_previews;
+            DROP TABLE IF EXISTS knowledge_revision_sources;
+            DROP TABLE IF EXISTS knowledge_revision_tags;
+            DROP TABLE IF EXISTS knowledge_document_sources;
+            DROP TABLE IF EXISTS knowledge_document_tags;
+            DROP TABLE IF EXISTS knowledge_sources;
+            DROP TABLE IF EXISTS knowledge_tags;
+            DROP TABLE IF EXISTS knowledge_types;
             DROP TABLE knowledge_edge_history;
             DROP TABLE knowledge_documents_fts;
             DROP TABLE knowledge_indexing_jobs;
@@ -459,4 +488,5 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         _database.RestoreLegacyExecutionSchema();
         _database.RestoreLegacyReviewSchema();
     }
+
 }

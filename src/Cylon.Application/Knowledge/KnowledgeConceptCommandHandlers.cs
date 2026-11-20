@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Domain.Knowledge;
 using Xin.Libs.Framework;
@@ -31,8 +30,11 @@ public sealed class CreateKnowledgeConceptHandler(
             KnowledgeDocumentKind.Concept,
             command.Markdown,
             context,
+            command.Title,
+            command.Description,
             command.ConceptType,
-            command.Metadata,
+            command.Tags,
+            command.Sources.Select(ToDomainSource).ToArray(),
             (KnowledgeDocumentLifecycle)command.Lifecycle);
         if (!creation.IsSuccessGetValue(out var created))
             return Task.FromResult(creation.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
@@ -58,6 +60,8 @@ public sealed class CreateKnowledgeConceptHandler(
         return true;
     }
 
+    private static KnowledgeDocumentSource ToDomainSource(KnowledgeSourceLink source) =>
+        new(source.Resource, source.CitationId, source.Title);
 }
 
 public sealed class UpdateKnowledgeConceptHandler(
@@ -81,11 +85,13 @@ public sealed class UpdateKnowledgeConceptHandler(
                 return Error.NotFound("Knowledge document", command.DocumentId.ToString("D"))
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
 
-            var metadata = MergeMetadata(document.Metadata, command.Metadata);
             var update = document.Update(
                 command.ExpectedRevision,
                 command.Markdown,
-                metadata,
+                command.Title,
+                command.Description,
+                command.Tags,
+                command.Sources.Select(ToDomainSource).ToArray(),
                 command.ConceptType,
                 (KnowledgeDocumentLifecycle)command.Lifecycle,
                 context);
@@ -103,15 +109,8 @@ public sealed class UpdateKnowledgeConceptHandler(
             return saved;
         }, cancellationToken);
 
-    private static Dictionary<string, JsonElement> MergeMetadata(
-        IReadOnlyDictionary<string, JsonElement> current,
-        IReadOnlyDictionary<string, JsonElement> updated)
-    {
-        var merged = current.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        foreach (var (key, value) in updated)
-            merged[key] = value;
-        return merged;
-    }
+    private static KnowledgeDocumentSource ToDomainSource(KnowledgeSourceLink source) =>
+        new(source.Resource, source.CitationId, source.Title);
 }
 
 public sealed class MoveKnowledgeConceptHandler(

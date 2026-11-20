@@ -131,6 +131,6 @@ public sealed class CallerAuditPersistenceTests : IDisposable
 
     private static KnowledgeDocument NewDocument() => KnowledgeDocument.New(
         new KnowledgeDocumentId(Guid.NewGuid()), KnowledgeReference.Concept("audit-test").Value!,
-        KnowledgeDocumentKind.Concept, "# Audit", null, "note", KnowledgeDocumentLifecycle.Stable,
+        KnowledgeDocumentKind.Concept, "# Audit", "Audit", "", [], [], "note", KnowledgeDocumentLifecycle.Stable,
         1, Now, null).Value!;
 }
