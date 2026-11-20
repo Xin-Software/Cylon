@@ -62,7 +62,7 @@ curl -i --silent --show-error --get "$CYLON_URL/api/knowledge/documents/by-refer
   --data-urlencode "reference=$REFERENCE"
 ```
 
-Detail responses contain `id`, `reference`, `markdown`, `metadata`, `conceptType`, `lifecycle`, and `revision`.
+Detail responses contain `id`, `reference`, `markdown`, `title`, `description`, `type`, `tags`, `sources`, `lifecycle`, and `revision`.
 They also contain `kind`, `contentHash`, timestamps, `isComplete`, `firstLine`, `lastLine`, `continuationToken`, and `indexingState`.
 The ETag contains the selected revision.
 Optional `revision`, `firstLine`, and `lastLine` parameters select historical content or ranges.
@@ -92,14 +92,21 @@ Moves archive existing incident edges and update current edge references.
 
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"# Validation\nReject invalid input.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
-| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"# Validation\nReject invalid input before storage.","metadata":{"title":"Validation"},"conceptType":"Guideline","lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"Reject invalid input.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"Reject invalid input before storage.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts/{id}/relationships` | `{"targetId":"<concept-id>","relation":"supports","attribution":{"kind":"agent"}}` |
+| `DELETE /api/knowledge/concepts/{id}/relationships?targetId=<concept-id>&relation=supports` | `{"attribution":{"kind":"agent"}}` |
 
-Creation returns 201; updates and moves return 200.
-Each returns `id`, `reference`, `revision`, `contentHash`, and a quoted revision ETag.
-Updates and moves require the current quoted ETag in `If-Match`.
+Creation and relationship additions return 201.
+Updates and moves return 200.
+Relationship removals return 204.
+Create, update, move, and relationship-add responses return `id`, `reference`, `revision`, and `contentHash`.
+Each successful write returns its quoted revision in `ETag`.
+Updates, moves, and relationship mutations require the current quoted ETag in `If-Match`.
+Relationship mutations return the new source revision in `ETag`.
+Missing `If-Match` returns 428; stale revisions return 412 with code `stale_knowledge_revision`.
 Lifecycle values are `draft`, `stable`, and `deprecated`.
-Updates retain omitted metadata keys.
-Changed Markdown removes top-level `verified` metadata.
 Moves preserve the old reference as an alias.
+Relationship mutations advance only the source concept revision and preserve edge history.
+Concept PUT does not change relationships.

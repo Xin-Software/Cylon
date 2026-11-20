@@ -185,6 +185,49 @@ public static class KnowledgeDocumentOperations
         return (document, events).ToResult();
     }
 
+    public static Result<(KnowledgeDocument, Event[])> ChangeRelationship(
+        this KnowledgeDocument document,
+        int expectedRevision,
+        KnowledgeReference target,
+        string relation,
+        bool added,
+        KnowledgeMutationContext context)
+    {
+        var contextError = ValidateContext(context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (expectedRevision != document.Revision)
+            return new ConcurrencyError(
+                    $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+        contextError = ValidateContext(context, document);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (document.Kind != KnowledgeDocumentKind.Concept
+            || target.Kind != KnowledgeReferenceKind.Concept
+            || !target.IsValid
+            || target == document.Reference
+            || string.IsNullOrWhiteSpace(relation))
+            return Error.Validation("A concept relationship requires a distinct concept target and nonempty relation.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+        if (document.Revision == int.MaxValue)
+            return Error.Validation("The knowledge document revision cannot be increased further.")
+                .ToFailureResult<(KnowledgeDocument, Event[])>();
+
+        document.ApplyUpdate(
+            document.Markdown,
+            document.Title,
+            document.Description,
+            document.Tags.ToArray(),
+            document.Sources.ToArray(),
+            document.ConceptType,
+            document.Lifecycle,
+            document.Revision + 1,
+            context.Now);
+        Event[] events = [new KnowledgeDocumentRelationshipChanged(document, target, relation, added, context)];
+        return (document, events).ToResult();
+    }
+
     private static Error? ValidateContext(
         KnowledgeMutationContext context,
         KnowledgeDocument? document = null)

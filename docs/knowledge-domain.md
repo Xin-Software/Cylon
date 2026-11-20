@@ -60,6 +60,10 @@ Endpoints can reference missing bundle documents, repository sources, or externa
 The domain performs no database existence checks.
 Parallel edges, cycles, and self-links remain valid.
 Each record has its own identity; endpoints do not define uniqueness.
+The relationship mutation API rejects self-links and duplicate endpoint-relation pairs.
+Adding or removing an explicit relationship advances the source concept revision.
+Relationship mutations leave the target concept revision unchanged.
+Relationship mutations record their source revision and caller attribution in document audit history.
 
 `Relation` retains an exact nonempty string, not a closed taxonomy.
 Whitespace-only strings fail validation.

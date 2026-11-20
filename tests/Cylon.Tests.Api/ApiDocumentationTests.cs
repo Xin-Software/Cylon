@@ -129,7 +129,9 @@ public sealed class ApiDocumentationTests
             ("/api/knowledge/documents/by-reference/revisions", "get", "200"),
             ("/api/knowledge/concepts", "post", "201"),
             ("/api/knowledge/concepts/{id}", "put", "200"),
-            ("/api/knowledge/concepts/{id}/move", "post", "200")
+            ("/api/knowledge/concepts/{id}/move", "post", "200"),
+            ("/api/knowledge/concepts/{id}/relationships", "post", "201"),
+            ("/api/knowledge/concepts/{id}/relationships", "delete", "204")
         };
         var actualOperations = paths.EnumerateObject()
             .SelectMany(path => path.Value.EnumerateObject()
@@ -163,6 +165,8 @@ public sealed class ApiDocumentationTests
             }
             else if (successStatus == "410")
                 AssertProblemSchema(operation, "410");
+            else if (successStatus == "204")
+                Assert.False(operation.GetProperty("responses").GetProperty("204").TryGetProperty("content", out _));
             else
                 AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             AssertProblemSchema(operation, "400");
@@ -216,7 +220,10 @@ public sealed class ApiDocumentationTests
                 ("markdown", "string", true), ("title", "string", true), ("description", "string", true),
                 ("type", "string", true), ("tags", "array", true), ("sources", "array", true),
                 ("lifecycle", "string", true), ("attribution", "object", true)]),
-            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true), ("attribution", "object", true)])
+            ("/api/knowledge/concepts/{id}/move", "post", [("newReference", "string", true), ("attribution", "object", true)]),
+            ("/api/knowledge/concepts/{id}/relationships", "post", [
+                ("targetId", "string", true), ("relation", "string", true), ("attribution", "object", true)]),
+            ("/api/knowledge/concepts/{id}/relationships", "delete", [("attribution", "object", true)])
         };
 
         foreach (var (path, method, properties) in bodyProperties)
@@ -234,6 +241,8 @@ public sealed class ApiDocumentationTests
             ("lastLine", "integer", false), ("continuationToken", "string", false));
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents/by-reference/revisions").GetProperty("get"),
             ("reference", "string", true));
+        AssertQueryParameters(paths.GetProperty("/api/knowledge/concepts/{id}/relationships").GetProperty("delete"),
+            ("targetId", "string", true), ("relation", "string", true));
         AssertQueryParameters(paths.GetProperty("/api/work-items").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false),
             ("kind", "string", false), ("parentId", "string", false));
@@ -274,7 +283,9 @@ public sealed class ApiDocumentationTests
             ("/api/knowledge/relationships/shared-sources", "post"),
             ("/api/knowledge/concepts", "post"),
             ("/api/knowledge/concepts/{id}", "put"),
-            ("/api/knowledge/concepts/{id}/move", "post")
+            ("/api/knowledge/concepts/{id}/move", "post"),
+            ("/api/knowledge/concepts/{id}/relationships", "post"),
+            ("/api/knowledge/concepts/{id}/relationships", "delete")
         })
             AssertMutationHeaders(paths, path, method, requiresIfMatch: path.Contains("{id}", StringComparison.Ordinal));
 
@@ -289,6 +300,13 @@ public sealed class ApiDocumentationTests
                 AssertProblemSchema(operation, status);
             AssertResponseHeader(operation, "200", "ETag");
         }
+        var addRelationship = paths.GetProperty("/api/knowledge/concepts/{id}/relationships").GetProperty("post");
+        var removeRelationship = paths.GetProperty("/api/knowledge/concepts/{id}/relationships").GetProperty("delete");
+        foreach (var operation in new[] { addRelationship, removeRelationship })
+            foreach (var status in new[] { "404", "409", "412", "415", "428" })
+                AssertProblemSchema(operation, status);
+        AssertResponseHeader(addRelationship, "201", "ETag");
+        AssertResponseHeader(removeRelationship, "204", "ETag");
 
         foreach (var path in new[]
         {
@@ -457,7 +475,9 @@ public sealed class ApiDocumentationTests
 
     private static void AssertQueryParameters(JsonElement operation, params (string Name, string Type, bool Required)[] expected)
     {
-        var parameters = operation.GetProperty("parameters").EnumerateArray().ToArray();
+        var parameters = operation.GetProperty("parameters").EnumerateArray()
+            .Where(parameter => parameter.GetProperty("in").GetString() == "query")
+            .ToArray();
         Assert.Equal(expected.Length, parameters.Length);
         foreach (var (name, type, required) in expected)
         {

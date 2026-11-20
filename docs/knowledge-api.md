@@ -74,6 +74,8 @@ They report partial results when traversal reaches its 500-result bound.
 | `POST /api/knowledge/concepts` | Create a concept with typed fields, body Markdown, optional relationships, and caller attribution. |
 | `PUT /api/knowledge/concepts/{id}` | Update a concept with caller attribution at the expected revision. |
 | `POST /api/knowledge/concepts/{id}/move` | Move a concept with caller attribution and preserve its old alias. |
+| `POST /api/knowledge/concepts/{id}/relationships` | Add an explicit relationship to an existing concept. |
+| `DELETE /api/knowledge/concepts/{id}/relationships` | Remove a relationship by target ID and relation. |
 
 Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
@@ -92,6 +94,20 @@ They do not require a work item or an available embedding model.
 Moves keep prior references readable and update references on existing graph edges.
 Concept updates do not change relationship edges.
 No concept write creates relationship edges from Markdown, footnotes, or repository paths.
+
+Both relationship mutations require caller attribution and the current quoted source revision in `If-Match`.
+The add request body contains `targetId`, `relation`, and `attribution`.
+The remove request uses `targetId` and `relation` query parameters with attribution in its JSON body.
+Adding returns `201 Created`; removing returns `204 No Content`.
+Both responses include the new source revision in `ETag`.
+Missing `If-Match` returns `428 Precondition Required`.
+Stale revisions return `412` with code `stale_knowledge_revision`.
+Invalid or self-links return `400`; missing concepts or edges return `404`; duplicate edges return `409`.
+Each successful edge mutation increments only the source concept revision.
+The API stores the edge change, history snapshot, revision, change record, and indexing job in one transaction.
+Each mutation refreshes keyword indexing and queues embeddings for the new source revision.
+The target concept revision remains unchanged.
+Concept PUT does not change relationships.
 
 Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
 This migration does not backfill old metadata or frontmatter.

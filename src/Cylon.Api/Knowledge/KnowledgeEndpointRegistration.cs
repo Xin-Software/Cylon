@@ -120,6 +120,27 @@ internal static class KnowledgeEndpointRegistration
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
             .DescribeCallerIfMatch("knowledge revision")
             .DescribeKnowledgeETag("200");
+        group.MapPost("/concepts/{id:guid}/relationships", (Func<Guid, HttpContext, Task<IResult>>)AddConceptRelationshipAsync)
+            .WithName("AddKnowledgeConceptRelationship")
+            .WithSummary("Add a concept relationship")
+            .WithDescription("Add an explicit relationship to an existing concept. Send the quoted current source revision in If-Match.")
+            .Accepts<AddConceptRelationshipRequest>("application/json")
+            .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
+            .DescribeCallerIfMatch("knowledge revision")
+            .DescribeKnowledgeETag("201");
+        group.MapDelete("/concepts/{id:guid}/relationships", (Func<Guid, HttpContext, Task<IResult>>)RemoveConceptRelationshipAsync)
+            .WithName("RemoveKnowledgeConceptRelationship")
+            .WithSummary("Remove a concept relationship")
+            .WithDescription("Remove the relationship that matches the target ID and relation. Send the quoted current source revision in If-Match.")
+            .Accepts<DeleteConceptRelationshipRequest>("application/json")
+            .Produces(StatusCodes.Status204NoContent)
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
+            .DescribeCallerIfMatch("knowledge revision")
+            .DescribeKnowledgeETag("204")
+            .DescribeQueryParameters(
+                StringQueryParameter("targetId", true, "ID of the target concept."),
+                StringQueryParameter("relation", true, "Exact relationship kind to remove."));
         return group;
     }
 
@@ -286,6 +307,67 @@ internal static class KnowledgeEndpointRegistration
             return KnowledgeApiProblems.FromError(context, result.Error);
         context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
         return TypedResults.Ok(result.Value);
+    }
+
+    private static async Task<IResult> AddConceptRelationshipAsync(Guid id, HttpContext context)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedRevision) is { } problem)
+            return problem;
+        if (id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<AddConceptRelationshipRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
+        if (request is null || request.TargetId == Guid.Empty || string.IsNullOrWhiteSpace(request.Relation))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A relationship requires a target ID and nonempty relation."));
+
+        var command = new AddKnowledgeConceptRelationshipCommand(
+            id,
+            expectedRevision,
+            request.TargetId,
+            request.Relation,
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeDocumentWriteResponse>(
+                command,
+                context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        return TypedResults.Json(result.Value, statusCode: StatusCodes.Status201Created);
+    }
+
+    private static async Task<IResult> RemoveConceptRelationshipAsync(Guid id, HttpContext context)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedRevision) is { } problem)
+            return problem;
+        if (id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge document ID is required."));
+        if (!TryQuery(context, "targetId", out var targetText)
+            || !Guid.TryParse(targetText, out var targetId)
+            || targetId == Guid.Empty
+            || !TryQuery(context, "relation", out var relation)
+            || string.IsNullOrWhiteSpace(relation))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A relationship target ID and relation are required."));
+
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<DeleteConceptRelationshipRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var command = new RemoveKnowledgeConceptRelationshipCommand(
+            id,
+            expectedRevision,
+            targetId,
+            relation!,
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<RemoveKnowledgeConceptRelationshipCommand, KnowledgeDocumentWriteResponse>(
+                command,
+                context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        return TypedResults.NoContent();
     }
 
     private static async Task<IResult> ListAsync(HttpContext context)
@@ -462,6 +544,11 @@ internal static class KnowledgeEndpointRegistration
         public CreateConceptRelationshipRequest[]? Relationships { get; init; } = [];
     }
     private sealed record CreateConceptRelationshipRequest(Guid TargetId, string Relation);
+    private sealed record AddConceptRelationshipRequest(
+        Guid TargetId,
+        string Relation,
+        CallerAttributionRequest Attribution);
+    private sealed record DeleteConceptRelationshipRequest(CallerAttributionRequest Attribution);
     private sealed record UpdateConceptRequest(
         string? Markdown,
         string? Title,
