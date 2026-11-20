@@ -577,8 +577,8 @@
         if (IsPrototypeDevelopment && _prototypeVariant is { } variant)
         {
             _planEditor = null;
-            builder.SetKey(selectedPlan.Value.Id);
             builder.OpenComponent<Cylon.Frontend.Components.Prototype.PlanPanelPrototype>(0);
+            builder.SetKey(selectedPlan.Value.Id);
             builder.AddAttribute(1, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Plan), selectedPlan.Value);
             builder.AddAttribute(2, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Variant), variant);
             builder.AddAttribute(3, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Back), OnPlanBack);
@@ -591,8 +591,8 @@
 #if DEBUG
         _planPanelPrototype = null;
 #endif
-        builder.SetKey(selectedPlan.Value.Id);
         builder.OpenComponent<PlanEditor>(0);
+        builder.SetKey(selectedPlan.Value.Id);
         builder.AddAttribute(1, nameof(PlanEditor.InitialPlan), selectedPlan);
         builder.AddAttribute(2, nameof(PlanEditor.OnPlanUpdated), OnPlanUpdated);
         builder.AddAttribute(3, nameof(PlanEditor.Back), OnPlanBack);
