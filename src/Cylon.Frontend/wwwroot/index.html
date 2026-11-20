@@ -20,7 +20,17 @@
 
 <body>
     <div id="app">
-        <p>Loading Cylon…</p>
+        <div class="startup-loading" role="status" aria-label="Loading">
+            <span class="startup-loading-wave" aria-hidden="true">
+                <span>▁</span><span>▃</span><span>▄</span><span>▅</span><span>▆</span><span>▇</span>
+                <span>█</span><span>▇</span><span>▆</span><span>▅</span><span>▄</span><span>▃</span>
+            </span>
+            <span class="startup-loading-label">Loading</span>
+            <span class="startup-loading-wave startup-loading-wave-inverted" aria-hidden="true">
+                <span>▁</span><span>▃</span><span>▄</span><span>▅</span><span>▆</span><span>▇</span>
+                <span>█</span><span>▇</span><span>▆</span><span>▅</span><span>▄</span><span>▃</span>
+            </span>
+        </div>
     </div>
 
     <div id="blazor-error-ui">

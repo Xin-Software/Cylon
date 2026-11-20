@@ -8,6 +8,72 @@
     font-family: "JetBrains Mono", monospace;
 }
 
+.startup-loading {
+    display: flex;
+    min-height: 100vh;
+    min-height: 100dvh;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 1rem;
+    background: #0B0E11;
+    color: #E7E9EB;
+    font-family: "Chakra Petch", sans-serif;
+}
+
+.startup-loading-wave {
+    display: inline-flex;
+    height: 1.2em;
+    align-items: center;
+    font-family: monospace;
+    font-size: clamp(1.25rem, 7vw, 1.75rem);
+    font-weight: 600;
+    letter-spacing: -0.16em;
+}
+
+.startup-loading-wave span {
+    display: inline-block;
+    transform-origin: center bottom;
+    animation: startup-loading-wave-motion 1s ease-in-out infinite;
+    text-shadow: 0 -2px #C93238, 0 2px #C93238;
+}
+
+.startup-loading-wave span:nth-child(2) { animation-delay: -0.92s; }
+.startup-loading-wave span:nth-child(3) { animation-delay: -0.84s; }
+.startup-loading-wave span:nth-child(4) { animation-delay: -0.76s; }
+.startup-loading-wave span:nth-child(5) { animation-delay: -0.68s; }
+.startup-loading-wave span:nth-child(6) { animation-delay: -0.60s; }
+.startup-loading-wave span:nth-child(7) { animation-delay: -0.52s; }
+.startup-loading-wave span:nth-child(8) { animation-delay: -0.44s; }
+.startup-loading-wave span:nth-child(9) { animation-delay: -0.36s; }
+.startup-loading-wave span:nth-child(10) { animation-delay: -0.28s; }
+.startup-loading-wave span:nth-child(11) { animation-delay: -0.20s; }
+.startup-loading-wave span:nth-child(12) { animation-delay: -0.12s; }
+
+.startup-loading-wave-inverted {
+    transform: scaleY(-1);
+}
+
+.startup-loading-label {
+    font-size: clamp(1.25rem, 7vw, 1.75rem);
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    line-height: 1.4;
+    text-transform: uppercase;
+}
+
+@keyframes startup-loading-wave-motion {
+    0%, 100% { transform: scaleY(0.35); opacity: 0.55; }
+    50% { transform: scaleY(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .startup-loading-wave span {
+        animation: none;
+    }
+}
+
 .header-navigation {
     display: flex;
     gap: 0.5rem;
