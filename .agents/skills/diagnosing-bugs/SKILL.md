@@ -36,7 +36,7 @@ Spend disproportionate effort here. **Be aggressive. Be creative. Refuse to give
 
 Adapt the template's steps and verdict to the actual symptom.
 Exit `1` when the symptom occurs and `0` when it does not.
-Exit `2` for invalid input.
+Exit `2` for invalid or aborted input, including EOF at any prompt.
 Do not capture credentials or unredacted sensitive data.
 
 Build the right feedback loop, and the bug is 90% fixed.

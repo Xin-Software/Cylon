@@ -49,15 +49,19 @@ save_public_values() {
     printf 'Skipped file creation.\n'
     return 0
   fi
-  if ! (
-    set -o noclobber
-    umask 077
-    {
-      for (( i=0; i<${#entries[@]}; i+=2 )); do
-        printf '%s=%s\n' "${entries[i]}" "${entries[i+1]}"
-      done
-    } > "$destination"
-  ); then
+  if ! python3 - "$destination" "${entries[@]}" <<'PY'
+import os
+import sys
+
+try:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as output:
+        for index in range(2, len(sys.argv), 2):
+            output.write(f"{sys.argv[index]}={sys.argv[index + 1]}\n")
+except OSError:
+    sys.exit(1)
+PY
+  then
     printf 'Could not create the file; existing files are not overwritten.\n' >&2
     return 1
   fi

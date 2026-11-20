@@ -138,6 +138,12 @@ The wizard template does not capture secrets or update existing files.
 The human uses the approved provider interface for secrets.
 The template prints URLs in instructions instead of opening them automatically.
 These limits prevent unintended writes and secret exposure.
+The template uses Python 3 for atomic, exclusive creation of public-value files.
+Run its shell regression checks with:
+
+```sh
+python3 -m unittest discover -s tests/agent-skills -p 'test_templates.py'
+```
 
 ## Limits
 

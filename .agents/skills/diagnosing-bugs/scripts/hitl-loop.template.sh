@@ -15,20 +15,26 @@
 # `capture` prints its value back to the terminal, where the agent reads it,
 # so capture observations, and leave signing in to the user as a `step`.
 # Replace the example steps and verdict below with the actual symptom.
-# Return 1 when the symptom occurs, 0 when it does not, and 2 for invalid input.
+# Return 1 when the symptom occurs, 0 when it does not, and 2 for invalid or aborted input.
 # Never capture credentials or unredacted sensitive data.
 
 set -euo pipefail
 
 step() {
   printf '\n>>> %s\n' "$1"
-  read -r -p "    [Enter when done] " _
+  if ! read -r -p "    [Enter when done] " _; then
+    printf 'Input ended before the observation was complete.\n' >&2
+    exit 2
+  fi
 }
 
 capture() {
   local var="$1" question="$2" answer
   printf '\n>>> %s\n' "$question"
-  read -r -p "    > " answer
+  if ! read -r -p "    > " answer; then
+    printf 'Input ended before the observation was complete.\n' >&2
+    exit 2
+  fi
   printf -v "$var" '%s' "$answer"
 }
 

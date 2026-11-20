@@ -18,7 +18,7 @@ Do not ask the user to disclose secrets to the agent.
 Use [template.sh](template.sh) as a starting point for the approved procedure.
 Replace its example stages and set the stage count.
 The template supports progress, confirmation, public input, and optional public-value persistence.
-It refuses to overwrite an existing destination.
+Persistence requires Python 3 and creates files atomically without replacing an existing destination.
 It does not capture secrets or update existing configuration.
 For secrets, instruct the human to use the provider's approved interface directly.
 Do not invent secret-handling code or send secret values through the agent.

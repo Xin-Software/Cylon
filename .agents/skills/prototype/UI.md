@@ -56,8 +56,11 @@ Variants must be **structurally different**: different layout, different informa
 ### 3. Wire them together
 
 Create one switcher using the existing UI framework.
-Read `variant` from the URL and render the corresponding variant.
+Read `variant` from the URL and render the corresponding variant only outside production.
 Pass the same data to each variant.
+Exclude the entire prototype path from production, including variants, switcher, route, and query handling.
+For an existing page, render its normal production behavior regardless of the `variant` parameter.
+For a new prototype route, do not register or serve it in production.
 
 For sub-shape A (existing page): keep all the existing data fetching above the switcher; only the rendered subtree changes per variant.
 
@@ -76,7 +79,12 @@ Behaviour:
 - Clicking an arrow updates the URL search parameter through the project's router.
 - Keyboard: `←` and `→` arrow keys also cycle. Don't intercept arrow keys when an `<input>`, `<textarea>`, or `[contenteditable]` is focused.
 - Visually distinct from the page (e.g. high-contrast pill, subtle shadow) so it's obviously not part of the design being evaluated.
-- Keep the switcher out of production builds using the project's environment checks.
+- Keep the entire prototype path out of production using the project's environment checks.
+
+Verify the production build and runtime.
+Check that `?variant=` cannot render a prototype on an existing page.
+Check that a new prototype route is unavailable in production.
+Verify that normal production behavior remains unchanged.
 
 Put the switcher in a single shared component so both sub-shapes can reuse it. Locate it wherever shared UI lives in the project.
 
