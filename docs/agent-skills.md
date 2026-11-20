@@ -1,6 +1,6 @@
 # Local Cylon agent skills
 
-These four repository skills provide portable workflows, not new CLI commands or application features.
+The four Cylon skills provide portable workflows, not new CLI commands or application features.
 They require an installed Cylon tool and its local API.
 They do not require the Cylon source checkout.
 The package is not currently published to a public feed.
@@ -94,6 +94,44 @@ Do not copy `.cylon/`, source files, database files, or API state.
 Merge the short Cylon workflows section from `AGENTS.md` into the target instructions.
 Preserve the target repository's existing instructions.
 Reload skill discovery and repeat the read-only capability check.
+
+## Adapted engineering skills
+
+The repository also includes 16 adapted engineering skills.
+They supplement the four Cylon skills and do not replace their workflows.
+Each adapted skill includes its MIT license.
+The `pr` skill also retains its upstream credits.
+The source is [Matt Pocock's skills repository](https://github.com/mattpocock/skills), revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`.
+The source copyright is 2026 Matt Pocock.
+The skills use C# examples where C# fits and preserve browser-specific guidance where necessary.
+Copy an adapted skill with its license and references.
+Copy linked sibling skills when its workflow uses them.
+These skills target Cylon conventions and may require adaptation in another repository.
+
+The source inventory has these dispositions:
+
+| Source skill | Disposition |
+|---|---|
+| `ask-matt` | Omitted: the router depends on the upstream bundle and duplicates local skill discovery. |
+| `code-review` | Adapted: separate standards and specification reviews follow Cylon independent review. |
+| `codebase-design` | Adapted: depth, seams, dependency categories, and alternative designs remain. |
+| `diagnosing-bugs` | Adapted: the feedback loop, hypotheses, instrumentation, and regression workflow remain. |
+| `domain-modeling` | Adapted: domain terminology and decision guidance use existing knowledge and docs. |
+| `grill-with-docs` | Adapted: focused design questions do not require an external grilling skill. |
+| `implement` | Omitted: its implementation and commit workflow duplicates and conflicts with Cylon delegation and review. |
+| `implement-spec` | Omitted: its tracker and integration workflow conflicts with Cylon execution and review ownership. |
+| `improve-codebase-architecture` | Adapted: candidate exploration, visual reports, and decision analysis remain. |
+| `pr` | Adapted: visual summaries, evidence, merge risk, and original credits remain. |
+| `prototype` | Adapted: logic and UI exploration use repository safeguards and C# conventions. |
+| `research` | Adapted: primary-source investigation follows repository documentation and delegation rules. |
+| `retro` | Adapted: session improvement categories follow local instructions. |
+| `setup-matt-pocock-skills` | Omitted: its tracker and glossary setup would create competing Cylon authorities. |
+| `tdd` | Adapted: behavior-focused tests, seams, mocking, and the red-green loop remain. |
+| `to-spec` | Adapted: specification synthesis records plans through Cylon. |
+| `to-tickets` | Adapted: vertical slices and dependency edges use Cylon work items. |
+| `triage` | Adapted: issue assessment and evidence-based briefs do not require upstream tracker setup. |
+| `wayfinder` | Adapted: decision mapping and frontier work use Cylon records. |
+| `wizard` | Adapted: guided human procedures use explicit permissions and secret safeguards. |
 
 ## Limits
 

@@ -47,6 +47,15 @@ Skills must preserve human agreement boundaries and report unsupported operation
 Copy all four directories together to preserve their relative resources.
 The [local testing guide](../../docs/agent-skills.md) explains adoption and isolated testing.
 
+## Engineering skills
+
+The repository also includes adapted engineering skills under `.agents/skills/`.
+They supplement the four portable Cylon skills.
+They use Cylon for authoritative plans and work records.
+The [skill guide](../../docs/agent-skills.md#adapted-engineering-skills) lists their source and dispositions.
+Each adapted skill includes the source license.
+Copy its linked references and sibling dependencies when adopting it elsewhere.
+
 ## Delegated work-item lifecycle
 
 Handoffs include the agreed plan ID and revision, work-item IDs, criteria, and dependency IDs.
