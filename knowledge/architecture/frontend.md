@@ -289,6 +289,7 @@ Relationship pagination uses the query continuation token and retains earlier re
 Load more content appends ranges from the document's revision-bound continuation token.
 Generation guards prevent superseded document and relationship reads from changing content, errors, or loading state.
 Loading, empty, error, and retry states cover documents and relationships.
+Invalid relationship responses show a retry error without hiding the document body.
 The page does not expose search or mutations.
 
 # Plans

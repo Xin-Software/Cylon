@@ -184,6 +184,34 @@ public sealed class KnowledgeTests
         Assert.False(Field<bool>(page, "_loading"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("""{"items":null,"snapshot":1,"isComplete":true}""")]
+    [InlineData("""{"items":[null],"snapshot":1,"isComplete":true}""")]
+    [InlineData("""{"items":[{}],"snapshot":1,"isComplete":true}""")]
+    public async Task Detail_InvalidRelationshipResponseCanRetryToAValidEmptyPage(string invalidBody)
+    {
+        var relationshipCalls = 0;
+        using var http = Client(request => Task.FromResult(Json(request.Method == HttpMethod.Get
+            ? """{"reference":"a","markdown":"# Body","title":"UI title","tags":[],"sources":[],"revision":1,"isComplete":true}"""
+            : ++relationshipCalls == 1 ? invalidBody : """{"items":[],"snapshot":1,"isComplete":true}""")));
+        var page = Page(http);
+
+        await Invoke(page, "SelectAsync", "a");
+
+        Assert.Contains("invalid relationship response", Field<string>(page, "_relationshipError"));
+        Assert.False(Field<bool>(page, "_relationshipsLoading"));
+        Assert.Equal("# Body", Field<string>(page, "_markdown"));
+
+        await Invoke(page, "RetryRelationshipsAsync");
+
+        Assert.Null(Field<string?>(page, "_relationshipError"));
+        Assert.Empty(Field<KnowledgeRelationshipReadModel[]>(page, "_relationships"));
+    }
+
     private static Knowledge Page(HttpClient http)
     {
         var page = new Knowledge();

@@ -213,8 +213,13 @@ public sealed class CylonApiClient(HttpClient httpClient)
         };
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<KnowledgeRelationshipPage>(JsonOptions, cancellationToken)
-            ?? throw new InvalidOperationException("The API returned an empty relationship response.");
+        var page = await response.Content.ReadFromJsonAsync<KnowledgeRelationshipPage>(JsonOptions, cancellationToken);
+        if (page?.Items is null || page.Items.Any(item => item is null
+            || string.IsNullOrWhiteSpace(item.FromReference)
+            || string.IsNullOrWhiteSpace(item.ToReference)
+            || string.IsNullOrWhiteSpace(item.Relation)))
+            throw new JsonException("The relationship response must contain an array of valid relationship rows.");
+        return page;
     }
 
     private static string ContinuationQuery(string? token) =>

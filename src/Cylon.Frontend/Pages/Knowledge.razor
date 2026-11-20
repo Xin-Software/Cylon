@@ -1,6 +1,7 @@
 @page "/knowledge"
 @using Cylon.Application.Contracts.Knowledge
 @using Cylon.Frontend.Api
+@using System.Text.Json
 @inject CylonApiClient Api
 
 <PageTitle>Knowledge | Cylon</PageTitle>
@@ -252,6 +253,10 @@
         catch (OperationCanceledException)
         {
             _relationshipLoads.TryApply(request, () => _relationshipError = "The relationship query timed out. Please retry.");
+        }
+        catch (JsonException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The API returned an invalid relationship response. Please retry.");
         }
         finally
         {
