@@ -72,9 +72,10 @@ SQLite is the authoritative store for knowledge documents, revisions, relationsh
 It uses WAL mode and a 30-second busy timeout.
 The API has no Knowledge bundle import or export routes.
 Concept writes do not scan repository paths or parse Markdown links, footnotes, or nested paths into relationships.
-Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
+The one-time migration from schema version 12 to 13 drops and recreates the Knowledge tables.
+It deletes existing Knowledge data and does not backfill metadata or frontmatter.
 It preserves plans, work items, and other non-Knowledge data.
-The migration does not backfill old metadata or frontmatter; back up the database before upgrading.
+Back up the database before the first startup that applies this migration.
 Central package versions live in `src/Directory.Packages.props`.
 
 The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.

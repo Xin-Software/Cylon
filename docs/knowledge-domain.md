@@ -7,7 +7,7 @@ It does not parse Markdown, YAML, or transport formats.
 
 `KnowledgeReference` retains the exact value and namespace that the caller supplied.
 Its `ToString()` form uses `concept:`, `source:`, or `external:` prefixes.
-Concept bundle paths do not include `.md`.
+Concept references do not include `.md`.
 Repository source references use relative repository paths.
 External references require an absolute URI.
 The domain does not normalize paths or URI strings.
@@ -55,21 +55,20 @@ Updates replace all typed fields, tags, and source links.
 ## Relationship evidence and open kinds
 
 `KnowledgeRelationship` is an immutable, revisioned snapshot with a stable `KnowledgeRelationshipId` GUID.
+It remains a standalone domain model; current handlers persist graph edges through Infrastructure.
 Its `From` and `To` fields use `KnowledgeReference`.
-Endpoints can reference missing bundle documents, repository sources, or external resources without stored text.
-The domain performs no database existence checks.
-Parallel edges, cycles, and self-links remain valid.
+The domain validates reference values but does not check database existence.
+The domain permits parallel edges, cycles, and self-links.
 Each record has its own identity; endpoints do not define uniqueness.
-The relationship mutation API rejects self-links and duplicate endpoint-relation pairs.
-Adding or removing an explicit relationship advances the source concept revision.
-Relationship mutations leave the target concept revision unchanged.
-Relationship mutations record their source revision and caller attribution in document audit history.
+Current API writes require existing concept endpoints and reject self-links and duplicate target-relation pairs.
+Adding or removing an explicit relationship advances only the source concept revision.
+Relationship mutations record the source revision and caller attribution in document audit history.
 
 `Relation` retains an exact nonempty string, not a closed taxonomy.
 Whitespace-only strings fail validation.
 `KnowledgeRelationshipOrigin` identifies the evidence boundary:
 
-| Origin | Required imported relation |
+| Origin | Domain relation constraint |
 | --- | --- |
 | `MarkdownLink` | `links_to` |
 | `Provenance` | `derived_from` |
@@ -77,22 +76,24 @@ Whitespace-only strings fail validation.
 | `AuthoredAssertion` | Any explicit nonempty relation |
 | `InferredProposal` | Any explicit nonempty relation |
 
-`KnowledgeRelationshipOperations.Create` supplies the required relation when an imported caller omits it.
-It rejects conflicting imported relation kinds.
-A Markdown link cannot establish `depends_on`, `implements`, or another semantic assertion.
-An author can explicitly supply those kinds with supporting evidence and the `AuthoredAssertion` origin.
+`KnowledgeRelationshipOperations.Create` supplies fixed relation names for the three extraction origins.
+It rejects relation names that conflict with those origins.
+The current API creates edges with `AuthoredAssertion` and requires an explicit relation.
+Concept writes do not extract links, provenance, or directory containment from Markdown or source fields.
+A Markdown-link origin cannot establish `depends_on`, `implements`, or another semantic assertion.
+An author can supply those relation names with supporting evidence and `AuthoredAssertion`.
 Changing an origin requires an explicit update; events retain the previous origin and evidence.
-Relation names such as `contradicts` and `custom:explains` remain producer conventions, not OKF standards.
+Relation names such as `contradicts` and `custom:explains` remain producer conventions, not standards.
 
-`KnowledgeEvidence` records a supporting bundle or repository source document, positive document revision, and exact surrounding context.
+`KnowledgeEvidence` records an internal or repository-source document, positive revision, and exact surrounding context.
 It requires a nonempty anchor or a valid `KnowledgeTextLocation`.
 Locations use positive, inclusive first and last line numbers.
 Callers can supply both an anchor and a location.
 Anchors can retain heading identifiers or provenance footnote labels without parsing.
-An optional `OriginalTarget` preserves the exact imported text, including an empty fragment target.
+An optional `OriginalTarget` preserves the exact supplied text, including an empty fragment target.
 No string undergoes trimming, case conversion, or Unicode normalization.
 External resources can be endpoints but cannot supply revisioned document evidence directly.
-Adapters must first project their supporting text into a bundle or repository source document.
+Adapters must first project their supporting text into a concept or repository source document.
 Evidence contains only immutable strings and value objects; it accepts no caller-owned collections.
 
 Proposals remain proposals even when their relation name resembles an authored fact.
@@ -103,6 +104,8 @@ The domain does not authenticate actors or prove that supporting text justifies 
 ## Scoped aliases
 
 `KnowledgeAlias` is an immutable, revisioned snapshot with a stable `KnowledgeAliasId` GUID.
+It remains a standalone domain model; current HTTP writes do not persist scoped alias snapshots.
+The SQLite store creates simple old-reference aliases when concepts move.
 It retains an exact nonempty `Name`, `KnowledgeAliasScope`, target reference, origin, and `KnowledgeEvidence`.
 Its target can be unresolved or external.
 `KnowledgeAliasOrigin` distinguishes `ImportedName`, `AuthoredAssertion`, and `InferredProposal`.
@@ -141,16 +144,15 @@ These events derive directly from `Event`, not the document-specific `KnowledgeD
 They retain historical evidence, original text, actor, and occurrence time for later persistence.
 Event arrays belong to each operation result; snapshots share no mutable evidence with callers.
 Immutable records avoid generic aggregate scaffolding and event snapshots avoid historical evidence loss.
+These relationship and alias events belong to standalone domain operations, not current HTTP writes.
 
-## Remaining application, API, and infrastructure work
+## Application, API, and infrastructure boundaries
 
-Application handlers must verify supporting document revisions against loaded documents before accepting authored writes.
-Persistence must compare expected record revisions and save snapshots with their events atomically.
-Import adapters must extract accurate locations, context, original targets, names, and explicit origins.
-Authentication must establish producer identity and prevent inference processes from claiming human verification.
-Queries must distinguish proposals and return every ambiguous scoped alias candidate without silently choosing one.
-Document moves must update affected mappings and projected edges in one later application transaction.
-Persistence must retain historical evidence when current imported projections change or disappear.
-Transport adapters must define DTOs and serialization outside these domain contracts.
+The application resolves relationship IDs and requires existing concept endpoints for explicit writes.
+The persistence layer stores document revisions, graph-edge history, move aliases, and indexing work transactionally.
+It does not persist the domain's scoped `KnowledgeAlias` snapshots.
+The API requires the current quoted source revision for updates, moves, and relationship mutations.
+The API treats caller attribution as an unverified claim.
+The API does not parse bundle files or derive graph edges from Markdown.
 
 The domain does not implement storage, search, embeddings, graph traversal, exports, authentication, or jobs.

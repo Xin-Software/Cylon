@@ -1,6 +1,6 @@
 ---
 name: cylon-knowledge
-description: "Use when retrieving Cylon knowledge evidence, tracing source impact, or updating revision-safe concepts."
+description: "Use when retrieving Cylon knowledge evidence, querying by source or tag, tracing source impact, or updating revision-safe concepts."
 ---
 
 # Use Cylon knowledge
@@ -68,6 +68,10 @@ The ETag contains the selected revision.
 Optional `revision`, `firstLine`, and `lastLine` parameters select historical content or ranges.
 Range continuation tokens bind the document and revision.
 
+Document listing accepts `pathPrefix`, `sourcePath`, and `tag` filters.
+The `sourcePath` and `tag` filters use exact matches and can be combined.
+Source-path filters read source-link tables and do not traverse graph relationships.
+
 Query source impact when a source changes:
 
 ```sh
@@ -78,6 +82,8 @@ curl -i --silent --show-error "$CYLON_URL/api/knowledge/relationships/source-imp
 
 Replace that example reference with an actual source reference.
 The result contains `sourceReference`, `directEvidence`, `downstreamCandidates`, `maxDepth`, `snapshot`, and `isComplete`.
+Direct evidence comes from source-link tables; downstream candidates follow explicit relationship edges.
+The query does not use `derived_from` edges.
 Inspect evidence paths and incomplete-result flags.
 
 ## Concept writes
@@ -90,9 +96,14 @@ Markdown links, footnotes, and nested paths do not create relationship edges on 
 Existing graph edges remain readable.
 Moves archive existing incident edges and update current edge references.
 
+The migration from schema version 12 to 13 drops and recreates all Knowledge tables once.
+It deletes existing Knowledge data and does not backfill old metadata or frontmatter.
+Back up the database before the first startup that applies this migration.
+Plans, work items, and other non-Knowledge data remain intact.
+
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"Reject invalid input.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"Reject invalid input.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"relationships":[{"targetId":"<existing-concept-id>","relation":"supports"}],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
 | `PUT /api/knowledge/concepts/{id}` | `{"markdown":"Reject invalid input before storage.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/relationships` | `{"targetId":"<concept-id>","relation":"supports","attribution":{"kind":"agent"}}` |
@@ -106,6 +117,13 @@ Each successful write returns its quoted revision in `ETag`.
 Updates, moves, and relationship mutations require the current quoted ETag in `If-Match`.
 Relationship mutations return the new source revision in `ETag`.
 Missing `If-Match` returns 428; stale revisions return 412 with code `stale_knowledge_revision`.
+Creation accepts an optional `relationships` list of `{targetId, relation}` pairs.
+Each target must be an existing concept; duplicate pairs and self-links reject the whole create.
+An unknown target, malformed pair, duplicate pair, or self-link returns 400 without storing the concept.
+Creation stores the concept and its explicit edges atomically at revision one.
+Replace the target placeholder with an existing concept GUID.
+Relationship additions return 400 for invalid links, 404 for missing concepts, and 409 for duplicate edges.
+Relationship removals return 400 for invalid requests and 404 for missing concepts or edges.
 Lifecycle values are `draft`, `stable`, and `deprecated`.
 Moves preserve the old reference as an alias.
 Relationship mutations advance only the source concept revision and preserve edge history.
