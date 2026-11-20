@@ -33,7 +33,7 @@ sources:
     title: Work Items page
   - id: work-item-view-state
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemViewState.cs
-    title: Shared work item filters and URL state
+    title: Multi-select work item filters and URL state
   - id: work-item-view-state-script
     resource: ../../src/Cylon.Frontend/wwwroot/js/workItemViewState.js
     title: Expansion storage and tree row focus
@@ -43,18 +43,21 @@ sources:
   - id: work-item-tree
     resource: ../../src/Cylon.Frontend/WorkItems/WorkItemTree.cs
     title: Client-side work item hierarchy index and traversal
+  - id: work-item-explorer-models
+    resource: ../../src/Cylon.Frontend/WorkItems/WorkItemExplorerModels.cs
+    title: Filtered hierarchy rows and plan groups
   - id: work-item-status-section
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemStatusSection.razor
     title: Collapsible lifecycle sections and cards
   - id: work-item-explorer
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemExplorer.razor
-    title: Hierarchy workspace explorer pane
+    title: Hierarchy explorer and plan selection controls
   - id: work-item-inspector-pane
     resource: ../../src/Cylon.Frontend/Components/WorkItems/WorkItemInspectorPane.razor
-    title: Hierarchy inspector with static tree and dependency lists
+    title: Work item and plan inspectors
   - id: frontend-styles
     resource: ../../src/Cylon.Frontend/wwwroot/css/app.css
-    title: Card hierarchy and interaction styles
+    title: Work Items viewport, panel scrolling, and status dots
   - id: plans-page
     resource: ../../src/Cylon.Frontend/Pages/Plans.razor
     title: Plans page
@@ -136,14 +139,16 @@ Iterative depth-first traversal has no fixed depth limit and visits each ID once
 The pure filter projection keeps direct matches and their complete ancestor paths, marks ancestors as context, and omits unmatched branches.
 The toolbar stores view, status and kind selection sets, search, and selected-item state in the URL.
 The default status selection excludes Done and Cancelled; the default kind selection includes every kind.
-Repeated `status` and `kind` query parameters store selections; an empty parameter stores an explicit empty selection.
+Repeated `status` and `kind` query parameters store selections.
+An empty status or kind parameter stores an explicit empty selection.
 The page reads legacy single-value status and kind parameters.
-The page removes legacy plan-filter parameters and does not apply them.
+The page removes legacy plan-filter parameters and never applies them.
 All views load the complete paginated item collection and apply filters locally.
 Status and kind filters match any selected value, and search combines with both filters using AND.
 An empty status or kind selection produces no matches.
 Board applies status and kind filters to branch roots.
-Plan names group matching items in Hierarchy and Board views; the page has no plan filter.
+Plan names group matching items in Hierarchy and Board views; the toolbar has no plan filter.
+Those views show only groups that contain matching work items, including No plan for matching unlinked items.
 Work-item search matches title, description, and the displayed eight-character ID prefix.
 Hierarchy mode loads unfiltered items so matching descendants keep their ancestor context.
 During search, hierarchy rows expand their matching paths without changing saved per-node expansion choices.
@@ -168,12 +173,18 @@ The explorer groups rows by plan and renders compact ARIA treegrids with tree co
 The connector characters follow visible siblings and ancestor branches, and assistive technology ignores them.
 Connector columns use the monospace character width and align below their parent expanders without inherited letter spacing.
 Treegrids expose row level, sibling position, sibling count, expansion, and selection state.
+Each plan group has a separate expand control and plan-open control.
+Expanding a group does not select or load its plan.
+The plan-open control loads its plan into the shared inspector.
 Arrow Up and Down move between visible rows. Arrow Right expands a branch or enters its first child.
 Arrow Left collapses a branch or moves to its parent. Home and End move to the first and last visible rows.
 Enter or a row click selects the explorer item and opens its inspector.
 The `branch` and `item` URL parameters keep the selected explorer row and inspected item.
 `WorkItemInspectorPane` renders the Hierarchy inspector without tabs; Board and Flat List keep the tabbed `WorkItemPanel`.
-The inspector shows a breadcrumb, title, status, kind, short-ID, and depth chips, and the description.
+The inspector shows a breadcrumb, title, status, kind, short-ID, and depth chips.
+The associated plan appears below the chips and above the description.
+Its link opens that plan in the inspector; an unlinked item shows No plan.
+The description follows the associated plan.
 Its Hierarchy section shows a static tree of the parent or root marker, current item, and direct children.
 Direct child rows show descendant counts and have an Add child toggle.
 The toggle hides `WorkItemChildCreation` with the `hidden` attribute, so drafts survive while it is closed.
@@ -188,6 +199,12 @@ Explorer selection opens the inspector stage.
 Back and close return to the explorer; CSS hides Back at 768 pixels or wider.
 On load, a valid `item` URL parameter opens the inspector stage.
 Inspector close returns keyboard focus to the selected explorer row.
+When the inspector opened a plan from an item, plan Back returns to that item.
+Otherwise, plan Back returns to the explorer.
+The plan inspector embeds the existing `PlanEditor` and shows its title, body, status, revision, version, checklist, progress, and agreement.
+It reuses the plan editor's title, body, checklist, acceptance, completion, abandonment, and reload behavior.
+It preserves ETag checks, expected revisions, terminal restrictions, caller displays, and failed-write safeguards.
+Plan selection changes prompt before discarding unsaved edits.
 `focusStage` in `workItemViewState.js` moves focus only when the focused element left the layout, so wide layouts keep their focus.
 `WorkItemLifecycle.RefreshFromNotificationAsync` renders after its load because the parent calls it outside an event handler.
 Plan groups and tree branches expand independently. The page renders only rows inside expanded groups and branches.
@@ -202,6 +219,8 @@ Parent paths include available ancestors from root to immediate parent, and each
 All view selections persist in the URL.
 Totals show filtered matches and the full unfiltered item count.
 The page distinguishes an empty workspace from filtered-empty results and retains loading, API error, and retry states.
+The single-selection `MudToggleGroup` switches Hierarchy, Board, and Flat List.
+It keeps one view active and retains keyboard selection and URL view state.
 The compact create dialog posts a backlog work item with human caller attribution and reloads the current view.
 If active filters hide the new item, the page clears those filters and reloads so the item appears.
 The board resolves plan titles and groups items under their plans, with unplanned items under `No plan`.
@@ -278,6 +297,16 @@ Successful mutations refresh the board without optimistic status changes.
 They also invalidate and reload the panel's unfiltered related items, so active filters cannot hide new recovery children.
 Accepted writes notify the page even when the lifecycle detail refresh fails.
 Successful manual reloads also notify the page, but initial detail loads do not.
+
+Board keeps plan groups, status sections, child expansion, and item details.
+Flat List keeps its plan column, sorting, item details, and parent-path navigation.
+Both views preserve the shared status, kind, and search filters.
+Work Items layout uses viewport-based height and minimum-height rules scoped to its page container.
+Explorer, Hierarchy inspector, Board columns, Flat List, and item panels scroll inside their own regions.
+The responsive browser scenario checks document overflow against the viewport with a one-pixel tolerance.
+Explorer status dots use fixed 0.45rem width, height, and flex basis.
+The dots retain circular geometry inside narrow and deeply nested rows.
+These viewport and scroll rules do not change Plans or Knowledge page behavior.
 
 # Knowledge
 

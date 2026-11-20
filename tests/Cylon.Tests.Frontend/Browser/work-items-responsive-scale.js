@@ -321,6 +321,19 @@ async (page) => {
                 view: "Board",
                 ...(await assertScrollablePanel(".work-item-board-column", "Board column"))
             });
+            await boardPanel.getByRole("button", {
+                name: `Show details for ${roots[0].title}`,
+                exact: true
+            }).click();
+            const boardInspector = page.locator("#work-item-detail-panel");
+            await boardInspector.waitFor({ state: "visible" });
+            viewportMeasurements.push(await assertDocumentFits("Board with item inspector", viewport.width, viewport.height));
+            panelMeasurements.push({
+                view: "Board item inspector",
+                ...(await assertScrollablePanel("#work-item-detail-panel", "Board item inspector"))
+            });
+            await boardInspector.getByRole("button", { name: "Close work item details", exact: true }).click();
+            await boardInspector.waitFor({ state: "detached" });
 
             const viewGroupForList = page.getByRole("group", { name: "Work item view", exact: true });
             await viewGroupForList.getByRole("checkbox", { name: "Flat List", exact: true }).press("Enter");
@@ -331,6 +344,19 @@ async (page) => {
                 view: "Flat List",
                 ...(await assertScrollablePanel(".work-item-flat-list-scroll", "Flat List"))
             });
+            await page.getByRole("button", {
+                name: `Show details for ${roots[0].title}`,
+                exact: true
+            }).click();
+            const listInspector = page.locator("#work-item-detail-panel");
+            await listInspector.waitFor({ state: "visible" });
+            viewportMeasurements.push(await assertDocumentFits("Flat List with item inspector", viewport.width, viewport.height));
+            panelMeasurements.push({
+                view: "Flat List item inspector",
+                ...(await assertScrollablePanel("#work-item-detail-panel", "Flat List item inspector"))
+            });
+            await listInspector.getByRole("button", { name: "Close work item details", exact: true }).click();
+            await listInspector.waitFor({ state: "detached" });
         }
         return {
             result: "PASS",
@@ -342,8 +368,8 @@ async (page) => {
                 "The inspector Back control restores keyboard focus to the selected explorer row.",
                 "A branch and item deep link opens the inspector stage at 390px.",
                 "At 1440px, the explorer and inspector panes sit side by side without Back controls.",
-                "All three views avoid document overflow at 390x844, 1024x768, 1440x900, and 1440x600.",
-                "Explorer, inspector, board, and flat-list panels contain their own vertical overflow.",
+                "All three views and their open item inspectors avoid document overflow at all four plan viewports.",
+                "Explorer, inspector, board, flat-list, and docked item panels contain their own vertical overflow.",
                 "Deeply nested status dots retain equal 7.2px dimensions.",
                 "Every intercepted API request is GET-only."
             ]

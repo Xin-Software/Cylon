@@ -1,7 +1,7 @@
 # Cylon frontend
 
 The Cylon API serves its Blazor WebAssembly interface from the same loopback origin.
-Open `/` or `/work-items` for the Work Items board.
+Open `/` or `/work-items` for Work Items.
 Open `/plans` to review and edit existing plans.
 Open `/knowledge` to read knowledge documents.
 
@@ -12,8 +12,18 @@ The interface has no left navigation drawer.
 The Work Items page provides Hierarchy, Board, and Flat List views.
 The page header shows the title, a tagline, and the matching and total item counts.
 It also shows the Ready, In Progress, Blocked, and Cancelled counts for all loaded items.
-The toolbar contains search, the status, kind, and plan filters, the view switch, and New work item.
-Search, status, kind, and plan filters apply across all views.
+The toolbar contains search, status and kind multi-select filters, a view switch, and New work item.
+Status and kind filters match any selected value and combine with search using AND.
+The default status selection excludes Done and Cancelled.
+The default kind selection includes every kind.
+An empty status or kind selection returns no matching items.
+The toolbar has no plan filter.
+Legacy single-value status and kind URL values remain readable.
+Repeated status and kind URL values restore multiple selections.
+Empty URL values preserve explicit empty selections.
+The page removes retired plan-filter URL values without filtering results.
+The view switch uses one single-selection MudToggleGroup for Hierarchy, Board, and Flat List.
+Exactly one view remains selected, and the URL retains the selected view.
 The page loads every required API page and shows matching and unfiltered totals.
 The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
 The server sends `work-item-change` events with `{ id, version }` payloads.
@@ -24,9 +34,13 @@ That event has null ID and version fields; the page refreshes authoritative data
 An open item refreshes when its panel has no draft.
 If an open item changes while you edit it, the page shows a changed-elsewhere notice and preserves your draft.
 The Hierarchy view is a workspace with two panes: an explorer and an inspector.
-The left Work Item Explorer groups compact treegrids by plan.
+The Work Item Explorer groups compact treegrids under plans with matching work items.
+It keeps the No plan group for matching unlinked work items.
 Explorer rows show tree connector characters, a folder or leaf icon, a status dot, the title, and a descendant count badge.
 Each connector column aligns below its parent chevron.
+Each plan group has separate controls to expand the group and open its plan.
+Expanding a plan group does not select or load its plan.
+The Open plan control selects the plan and opens its editor in the inspector.
 Search matches titles, descriptions, and displayed short IDs.
 Search expands matching branches without changing saved expansion choices.
 You can collapse a search-expanded branch until the search text changes.
@@ -39,15 +53,19 @@ Use Arrow Left to collapse a branch or move to its parent.
 Use Home and End to move to the first or last visible row.
 Press Enter or select an explorer row to open its inspector directly.
 The URL keeps the selected explorer row and the inspected item, so links and reloads restore them.
-The right inspector pane shows the inspected item in Hierarchy view.
+The right inspector pane shows the inspected item or selected plan in Hierarchy view.
 Its breadcrumb shows All Work Items, the available ancestors, and the item.
 Chips show the status, kind, eight-character short ID, and hierarchy depth.
-The description follows the chips.
+The associated plan appears below the chips and above the description.
+Select the plan link to open its editor in the inspector.
+Items without an associated plan show No plan.
+The description follows the associated plan.
 The Hierarchy section shows a static tree of the parent, current item, and direct children.
 Root items show the current item at the top of the tree.
 Each child row shows a folder or leaf icon, a status dot, and its descendant count.
 Use Add child in the Hierarchy section to open the child creation form.
 The full ancestor path stays in the breadcrumb.
+There is no separate Ancestry section.
 The Dependencies section has separate Depends on and Required by lists.
 Each dependency row shows its status and title, and opens that item.
 The lists show empty and unavailable states.
@@ -63,6 +81,12 @@ Use Back to return to the explorer.
 Focus moves to the inspector, and Back restores focus to the selected explorer row.
 Close or Escape in the inspector stage returns to the explorer.
 A link with a branch and an item opens the inspector stage.
+Plan editor Back returns to the work item or explorer that opened it.
+Plan editor navigation prompts before discarding unsaved changes.
+The plan inspector reuses the full editor for title, body, checklist, acceptance, and lifecycle actions.
+It shows plan status, revision, version, checklist progress, and agreement information.
+It keeps the editor's ETag, revision, reload, failure, and draft safeguards.
+Closed and abandoned plans remain read-only.
 The Board groups branch roots by plan and lifecycle status.
 Active filters select board roots; expanded children keep their own statuses.
 Expand a root to inspect its children and their own lifecycle statuses.
@@ -98,6 +122,15 @@ Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
 The browser returns keyboard focus to the selected item's Show details button when the panel closes.
+Work Items uses viewport-based sizing without changing Plans or Knowledge page sizing.
+The Work Items explorer, inspector, Board columns, Flat List, and item panels scroll independently.
+The layout keeps the document within one CSS pixel of the viewport dimensions.
+Explorer status dots keep a fixed 0.45rem width and height and do not shrink.
+Board keeps plan groups, status sections, child expansion, and item details.
+Flat List keeps its plan column, sorting, item details, and parent-path navigation.
+Both views preserve the shared status, kind, and search filters.
+The Plans page keeps its existing editor and status filter.
+The Knowledge page keeps its existing read-only document browser.
 
 Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Browser/work-item-panel.test.mjs`.
 Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` through Playwright against the worktree's loopback application.
@@ -109,9 +142,14 @@ This read-only scenario mocks API GET requests and verifies deep hierarchy filte
 At 1440 pixels, it also checks direct explorer selection, the static inspector tree, and dependencies.
 Inspector navigation must preserve the selected explorer row.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
-This scenario mocks API reads, rejects non-GET requests, and checks 322 items, keyboard access, and page overflow at 390 pixels across all views.
-It also checks direct Hierarchy selection, Back focus restoration, and a deep link at 390 pixels.
+This scenario mocks API reads, rejects non-GET requests, and checks 344 items, keyboard access, and panel scrolling.
+It checks Hierarchy, Board, Flat List, and open item inspectors at 390x844, 1024x768, 1440x900, and 1440x600.
+Every measured document dimension may exceed its viewport by no more than one CSS pixel.
+It also checks direct Hierarchy selection, Back focus restoration, a deep link, and status-dot geometry.
 At 1440 pixels, it checks the explorer and inspector panes side by side.
+Run `tests/Cylon.Tests.Frontend/Browser/work-items-plan-inspector.js` through Playwright against the worktree's loopback application.
+This scenario mocks all API reads and intercepts the plan title save with a controlled fixture.
+It checks the plan editor's conditional title save and authoritative detail reload without shared-record writes.
 Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` for debounce, reconnect, and overflow-reset checks.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.
