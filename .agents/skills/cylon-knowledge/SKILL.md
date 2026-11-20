@@ -112,7 +112,9 @@ Plans, work items, and other non-Knowledge data remain intact.
 Creation and relationship additions return 201.
 Updates and moves return 200.
 Relationship removals return 204.
-Create, update, move, and relationship-add responses return `id`, `reference`, `revision`, and `contentHash`.
+Concept create, update, and move responses return `id`, `reference`, `revision`, and `contentHash`.
+Relationship additions return the persisted edge in the relationship query format.
+The response includes the edge ID, endpoint references, relation, origin, and evidence.
 Each successful write returns its quoted revision in `ETag`.
 Updates, moves, and relationship mutations require the current quoted ETag in `If-Match`.
 Relationship mutations return the new source revision in `ETag`.

@@ -46,7 +46,9 @@ Use the detail body's `revision` for `expectedRevision`.
 Knowledge updates and moves derive their expected revision from the header, not a JSON field.
 Plan and work mutations return IDs without a new ETag.
 Fetch their details again before the next write.
-Knowledge writes return `id`, `reference`, `revision`, `contentHash`, and a revision ETag.
+Concept create, update, and move return `id`, `reference`, `revision`, `contentHash`, and a revision ETag.
+Relationship additions return the persisted edge and a source revision ETag.
+Relationship removals return no body and include a source revision ETag.
 
 ## Failures and uncertain outcomes
 
