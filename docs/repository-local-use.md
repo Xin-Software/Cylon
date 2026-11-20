@@ -2,7 +2,9 @@
 
 ## Status
 
-The CLI implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
+Use `cylon init`, `cylon start`, `cylon status`, and `cylon stop` to manage the repository-local API.
+Use `cylon work list` while the API runs to list work items.
+Add `--status ready` to list only ready items.
 The `Cylon.Cli` .NET tool package contains the CLI and the published API with its frontend.
 The API exposes optional token-verified readiness and shutdown routes when configured.
 

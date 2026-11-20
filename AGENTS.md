@@ -1,139 +1,60 @@
-# General
+# Communication
 
-Write all responses in ASD-STE100 simplified technical english.
+Write in ASD-STE100 Simplified Technical English.
+Use the active voice.
+Keep sentences to 20 words or fewer.
+Use complete sentences.
+Write one instruction per sentence.
+Write one topic per paragraph.
 
-Rules:
- - Use the active voice.
- - Keep sentences to 20 words or fewer.
- - Do not omit parts of the sentence (e.g. verb, subject, article) to make the text shorter.
- - Write one instruction per sentence.
- - Write only one topic per paragraph.
+# Repository knowledge
 
-
-# Knowledge
-
-Read `knowledge/index.md` before work on this repository.
+Read [the knowledge index](knowledge/index.md) before repository work.
 Read the concepts that apply to the task.
 Check their sources against the current code before using their claims.
-Update affected concepts when your changes alter their rules or code locations.
+Update affected concepts when a change alters their rules or code locations.
 Keep agent knowledge in `knowledge/` and human documentation in `docs/`.
 
-# Cylon workflows
+# Skills and Cylon records
 
-Use `.agents/skills/using-cylon/SKILL.md` when implementation needs plans, work records, or knowledge retrieval.
-Cylon holds the authoritative implementation plan and work records.
-Simple questions do not require Cylon records.
-Follow the selected skill's API discovery, human agreement, and failure rules.
-See `docs/agent-skills.md` for local testing and copying.
+Use [using-cylon](.agents/skills/cylon/using-cylon/SKILL.md) when a task needs Cylon plans, work items, or knowledge retrieval.
+Cylon holds the authoritative implementation plans and work items.
+Answer simple questions directly.
+Follow the Cylon skills for API discovery, agreement, and failure handling.
 
+Choose an engineering skill for design, implementation, diagnosis, verification, or review.
+Choose a productivity skill for communication, decisions, handoffs, learning, or agent guidance.
+See the [skill guide](docs/agent-skills.md) for skill selection, installation, and testing.
 
-# Delegation
+# Plan and implement
 
-For small, isolated implementation tasks, the primary agent may undertake the implementation directly.
+State the objective, assumptions, and observable success criteria before implementation.
+Ask the user to resolve uncertainty that changes the scope or expected behavior.
+For multi-step work, pair each step with a verification check.
+Use the simplest change that meets the agreed criteria.
+Match the existing style and preserve behavior outside the requested scope.
+Remove code made unused by your change.
+Report unrelated dead code separately.
+Run the relevant checks and report any verification gaps.
 
-For all other implementation tasks:
+# Delegate and review
 
-**Separate planning, implementation, and review. Always use isolated agents and worktrees.**
+The primary agent can implement small, isolated changes directly.
+Use a dedicated Git branch and worktree for each implementation agent.
+Arrange independent review for every implementation.
 
-## Coordination
+For other implementation work, the primary agent coordinates planning, implementation, and review.
 
-The primary agent acts as the coordinator.
+1. Agree the plan and acceptance checklist with the user before implementation.
+2. Record the agreed plan and work items in Cylon.
+3. Assign a fresh implementation agent a dedicated Git branch and worktree.
+4. Use [Cylon work management](.agents/skills/cylon/cylon-work-management/SKILL.md#assigned-handoffs-and-execution-ownership) to prepare the handoff and track the execution.
+5. Give the implementer the agreed scope and the context needed for the assignment.
+6. Ask a fresh reviewer to inspect the actual changes and verification evidence.
+7. Integrate the changes after the review passes.
+8. Remove the temporary worktree after integration.
 
-- Discuss requirements and agree on a plan before implementation.
-- Define clear, verifiable success criteria.
-- Record agreed plans and their criteria.
-- Delegate implementation to a subagent with a fresh context.
-- Provide only the approved plan and necessary context.
-- Do not implement code directly.
-
-## Implementation
-
-**Every implementation agent must use its own Git worktree and branch.**
-
-- Create or assign a dedicated worktree before making changes.
-- Never modify the coordinator's working tree.
-- Follow the approved plan and repository instructions.
-- Make minimal changes and run relevant tests.
-- Delegate an independent review to a fresh subagent.
-
-## Review
-
-**Every implementation must pass independent review.**
-
-- Review the actual changes against the original success criteria.
-- Check correctness, completeness, and test results.
-- Do not modify code during review.
-- Report PASS or FAIL with concise findings.
-- On failure, the implementer must correct the issues and request another fresh review.
-- Repeat until the review passes or progress becomes blocked.
-
-## Completion
-
-- Report only the final status, change summary, and verification results to the coordinator.
-- Report blockers when the agent cannot make progress.
-- Integrate changes only after a successful review.
-- Remove temporary worktrees after integration.
-
-## Harness Independence
-
-Use the available delegation tools without assuming a specific agent harness.
-If nested delegation is unavailable, the coordinator must arrange the independent review.
-Never substitute self-review for independent verification.
-
-# Implementation
-
-## 1. Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+The implementer makes focused changes, runs checks, and reports results or blockers to the coordinator.
+The reviewer uses [code-review](.agents/skills/engineering/code-review/SKILL.md) and reports PASS or FAIL without editing the changes.
+On FAIL, the implementer corrects the findings and a fresh reviewer repeats the review.
+If the implementer cannot dispatch a reviewer, the coordinator arranges one.

@@ -38,7 +38,7 @@ The evidence is as follows:
 * `Cylon.Domain` contains work item, actor, and execution aggregates.
 * `Cylon.Application` and `Cylon.Infrastructure` implement work item commands, queries, SQLite persistence, and audit logging.
 * `Cylon.Api` exposes the local work item HTTP API.
-* `Cylon.Cli` exposes only the repository-local `init` command today.
+* `Cylon.Cli` manages the repository-local API and lists work items.[^cli]
 * `Cylon.Application.Contracts` defines public messages, responses, supporting DTOs, context, and independent enums.
 * `docs/` contains the [work item auditing contract](../docs/work-item-auditing.md) and guides for the local API and CLI.
 * `tests/` contains domain, application, API, and CLI test projects.
@@ -63,3 +63,4 @@ Read [solution layout](/architecture/solution-layout.md) for the project graph.[
 
 [^slnx]: Solution file
 [^actors]: AgentProfile source
+[^cli]: Cylon CLI entry point

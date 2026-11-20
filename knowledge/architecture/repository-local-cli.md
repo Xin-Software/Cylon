@@ -1,7 +1,7 @@
 ---
 type: Architecture Pattern
 title: Repository-local CLI
-description: Current repository discovery and database initialization behavior in Cylon.Cli.
+description: Repository discovery, database initialization, API lifecycle, and work item listing in Cylon.Cli.
 tags: [architecture, cli, git, sqlite, local]
 sources:
   - id: program
@@ -10,6 +10,9 @@ sources:
   - id: initializer
     resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
     title: Repository discovery and initialization
+  - id: work-list
+    resource: ../../src/Cylon.Cli/WorkItemLister.cs
+    title: Read-only work item listing
   - id: api-starter
     resource: ../../src/Cylon.Cli/ApiStarter.cs
     title: Detached API startup and state
@@ -44,8 +47,8 @@ sources:
 
 # Implemented commands
 
-`Cylon.Cli` implements `cylon init`, `cylon start`, `cylon status`, and `cylon stop`.
-All four commands reject calls outside a Git working tree.
+`Cylon.Cli` implements `init`, `start`, `status`, `stop`, and `work list`.
+These commands require a Git working tree.
 Git lists the worktrees, and the first listed path supplies the main checkout.
 The CLI checks tracked `.cylon` paths in existing worktrees before initialization.
 
@@ -104,6 +107,11 @@ It removes state only after confirming process exit or a changed process start t
 It preserves state when health, ownership, shutdown, or exit confirmation is uncertain.
 It preserves the shared database when the API stops.
 
+`work list` requires a running repository API.[^work-list]
+It reads every page from the work item list endpoint.
+Use `--status` to filter by a camel-case work item status.
+The command prints an ID, title, and status for each item.
+
 # Tool distribution
 
 `Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the `cylon` command.[^cli-project]
@@ -145,3 +153,4 @@ Multi-user access and OS service management are out of scope.
 
 [^cli-project]: CLI tool package and API companion targets
 [^frontend-project]: Frontend hosted-publish placeholder fix
+[^work-list]: Read-only work item listing

@@ -1,0 +1,22 @@
+---
+name: to-work-items
+description: Break an agreed Cylon plan into verifiable work items with explicit dependencies.
+disable-model-invocation: true
+---
+
+# Turn a plan into work items
+
+1. Read the agreed plan, its acceptance checklist, and the relevant code.
+2. Draft small work items that each deliver and verify a complete behavior.
+3. Map each plan checklist item to the work that produces its evidence.
+4. Give each work item an outcome, verification criteria, and a verification method.
+5. Add a dependency only when one item needs another item's result.
+6. Resolve uncertainties that affect the agreed scope before recording work.
+7. Present the proposed breakdown for agreement when the workflow requires it.
+8. Use [Cylon work management](../../cylon/cylon-work-management/SKILL.md) to record and verify the items.
+9. Report the work item IDs, dependencies, and stored statuses.
+
+For a large mechanical refactor, expand first, migrate in batches, then remove the old path.
+Make migration batches depend on the expansion.
+Make cleanup depend on all migration batches.
+If batches need combined verification, state where that verification occurs.

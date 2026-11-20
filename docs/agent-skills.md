@@ -1,15 +1,57 @@
-# Local Cylon agent skills
+# Cylon agent skills
 
-The four Cylon skills provide portable workflows, not new CLI commands or application features.
-They require an installed Cylon tool and its local API.
-They do not require the Cylon source checkout.
-The package is not currently published to a public feed.
-Arrange installation separately through the [local tool guide](repository-local-use.md).
-Agents must not install packages automatically.
+Use the groups below to find the method or application workflow you need.
+The skill name is the same in each supported agent host.
+
+## Cylon application
+
+These four skills teach agents to use the installed Cylon tool and its local API.
+They form a portable bundle.
+Install Cylon through the [local tool guide](repository-local-use.md).
+
+| Skill | Use |
+|---|---|
+| [using-cylon](../.agents/skills/cylon/using-cylon/SKILL.md) | Discover the local API and select an application workflow. |
+| [cylon-planning](../.agents/skills/cylon/cylon-planning/SKILL.md) | Create and revise plans and record agreement. |
+| [cylon-work-management](../.agents/skills/cylon/cylon-work-management/SKILL.md) | Prepare work items and record executions and reviews. |
+| [cylon-knowledge](../.agents/skills/cylon/cylon-knowledge/SKILL.md) | Retrieve evidence, trace source impact, and maintain the stored corpus. |
+
+## Engineering
+
+These skills teach engineering methods in the Cylon repository.
+They use the application skills for plans, work items, and stored evidence.
+
+| Skill | Use |
+|---|---|
+| [code-review](../.agents/skills/engineering/code-review/SKILL.md) | Review changes against repository rules and agreed requirements. |
+| [codebase-design](../.agents/skills/engineering/codebase-design/SKILL.md) | Design module boundaries and compare interfaces. |
+| [diagnosing-bugs](../.agents/skills/engineering/diagnosing-bugs/SKILL.md) | Reproduce a fault and verify its cause and fix. |
+| [domain-modeling](../.agents/skills/engineering/domain-modeling/SKILL.md) | Test domain language and record durable decisions. |
+| [grill-with-docs](../.agents/skills/engineering/grill-with-docs/SKILL.md) | Test a design against its domain evidence and document decisions. |
+| [improve-codebase-architecture](../.agents/skills/engineering/improve-codebase-architecture/SKILL.md) | Find and assess opportunities to simplify module interfaces. |
+| [prototype](../.agents/skills/engineering/prototype/SKILL.md) | Answer a logic or interface question with disposable code. |
+| [research](../.agents/skills/engineering/research/SKILL.md) | Investigate a question and report source evidence and limits. |
+| [tdd](../.agents/skills/engineering/tdd/SKILL.md) | Develop behavior through failing tests and focused changes. |
+| [to-plan](../.agents/skills/engineering/to-plan/SKILL.md) | Turn a design discussion into a Cylon plan. |
+| [to-work-items](../.agents/skills/engineering/to-work-items/SKILL.md) | Turn an agreed plan into verifiable work items. |
+
+The engineering skills retain their MIT licenses.
+They adapt material from [Matt Pocock's skills repository](https://github.com/mattpocock/skills) at revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`.
+Copy licenses, linked references, and required sibling skills when adopting them elsewhere.
+
+## Productivity
+
+These skills support decisions, communication, handoffs, teaching, and agent guidance.
+See the [productivity catalog](../.agents/skills/productivity/README.md) for the skills and their invocation modes.
+
+Use explicit invocation for `grill-with-docs`, `improve-codebase-architecture`, `to-plan`, and `to-work-items`.
+These skills declare their invocation policy in frontmatter and Codex metadata.
 
 ## Discovery and local testing
 
-Use an agent host that discovers `.agents/skills/<name>/SKILL.md`.
+Use an agent host that discovers skills under `.agents/skills/<group>/<name>/SKILL.md`.
+If the host only reads flat directories, register the grouped skills through its supported discovery settings.
+Keep their relative links intact.
 Reload skill discovery after adding these files.
 Check that the host lists these names:
 
@@ -26,7 +68,7 @@ The API uses a dynamic loopback port.
 Do not hard-code that port in scripts or documentation.
 
 Check the OpenAPI paths, methods, schemas, and responses before every API workflow.
-The shared protocol lists current plan, work, execution, review, knowledge, and actor routes.
+The application skills describe each route family and link to the shared HTTP protocol.
 Audited writes require root caller attribution.
 Query-only knowledge POST requests require matching `Origin` but no attribution.
 Every unsafe `/api` request requires one matching `Origin`.
@@ -58,10 +100,10 @@ Check these cases against the current source contract:
 | Omit or mismatch `Origin` on an unsafe API request | The API returns `400 same_origin_required` or `400 cross_origin_request`. |
 | Create a plan and change its checklist | Creation uses attribution; existing-plan writes use `ETag` and body `expectedRevision`. |
 | Record plan agreement after the user's decision | The API records a caller claim and does not verify human identity. |
-| Create and prepare work | Creation uses attribution; existing-item writes use the current quoted `ETag`. |
+| Create and prepare work | Creation accepts an optional `planId`. Existing-item writes use the current quoted `ETag`. |
 | Start an agent execution | The request supplies runtime values or literal `unknown` for each unavailable field. |
 | Complete and review an execution | Separate caller claims preserve start, completion, and review attribution. |
-| Read execution state after each transition | Start moves to `InProgress`; completion moves to `AwaitingReview`; valid review determines the next status. |
+| Read execution state after each transition | Start moves to `inProgress`; completion moves to `awaitingReview`; valid review determines the next status. |
 | Record unavailable execution metadata | Isolated API tests verify `unknown`/`unknown` and both known/unknown field combinations. |
 | Search knowledge or query relationships | The POST request includes `Origin` and JSON but no attribution. |
 | Import or mutate a knowledge concept | Audited writes use attribution; updates and moves use the current revision `ETag`. |
@@ -70,8 +112,8 @@ Check these cases against the current source contract:
 
 Use an agent caller claim when the agent sends a request.
 Use `human` only when a human caller sends the request.
-Neither value authenticates a person or grants different permissions.
-The user's decision is a workflow precondition, not verified-human authorization.
+Both values record unverified caller claims.
+Get the user's agreement before the workflow records that decision.
 Do not hard-code provider or model metadata.
 Use `Auto` only when the user explicitly approved that supplied value.
 Send `unknown` separately for each unavailable provider or model value.
@@ -83,75 +125,27 @@ dotnet test tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj --filter FullyQualified
 ```
 
 The test uses `ApiFactory` and its isolated SQLite database.
-Do not send mutating examples to the shared API.
 
 ## Copy to another repository
 
-Copy all four directories together, including `using-cylon/references/`.
-Their relative links form one portable bundle.
-Do not copy only one skill directory.
+Copy `.agents/skills/cylon/`, including `using-cylon/references/`, as one bundle.
+Keep the directory layout to preserve its relative links.
 Do not copy `.cylon/`, source files, database files, or API state.
-Merge the short Cylon workflows section from `AGENTS.md` into the target instructions.
+Add the Cylon entry point and record rules from `AGENTS.md` to the target instructions.
 Preserve the target repository's existing instructions.
 Reload skill discovery and repeat the read-only capability check.
 
-## Adapted engineering skills
+## Diagnostic template check
 
-The repository also includes 16 adapted engineering skills.
-They supplement the four Cylon skills and do not replace their workflows.
-Each adapted skill includes its MIT license.
-The `pr` skill also retains its upstream credits.
-The source is [Matt Pocock's skills repository](https://github.com/mattpocock/skills), revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`.
-The source copyright is 2026 Matt Pocock.
-The skills use C# examples where C# fits and preserve browser-specific guidance where necessary.
-Copy an adapted skill with its license and references.
-Copy linked sibling skills when its workflow uses them.
-These skills target Cylon conventions and may require adaptation in another repository.
-User-invoked skills include Codex metadata that disables implicit invocation.
-
-The source inventory has these dispositions:
-
-| Source skill | Disposition |
-|---|---|
-| `ask-matt` | Omitted: the router depends on the upstream bundle and duplicates local skill discovery. |
-| `code-review` | Adapted: separate standards and specification reviews follow Cylon independent review. |
-| `codebase-design` | Adapted: depth, seams, dependency categories, and alternative designs remain. |
-| `diagnosing-bugs` | Adapted: the feedback loop, hypotheses, instrumentation, and regression workflow remain. |
-| `domain-modeling` | Adapted: domain terminology and decision guidance use existing knowledge and docs. |
-| `grill-with-docs` | Adapted: focused design questions do not require an external grilling skill. |
-| `implement` | Omitted: its implementation and commit workflow duplicates and conflicts with Cylon delegation and review. |
-| `implement-spec` | Omitted: its tracker and integration workflow conflicts with Cylon execution and review ownership. |
-| `improve-codebase-architecture` | Adapted: candidate exploration, visual reports, and decision analysis remain. |
-| `pr` | Adapted: visual summaries, evidence, merge risk, and original credits remain. |
-| `prototype` | Adapted: logic and UI exploration use repository safeguards and C# conventions. |
-| `research` | Adapted: primary-source investigation follows repository documentation and delegation rules. |
-| `retro` | Adapted: session improvement categories follow local instructions. |
-| `setup-matt-pocock-skills` | Omitted: its tracker and glossary setup would create competing Cylon authorities. |
-| `tdd` | Adapted: behavior-focused tests, seams, mocking, and the red-green loop remain. |
-| `to-spec` | Adapted: specification synthesis records plans through Cylon. |
-| `to-tickets` | Adapted: vertical slices and dependency edges use Cylon work items. |
-| `triage` | Adapted: issue assessment and evidence-based briefs do not require upstream tracker setup. |
-| `wayfinder` | Adapted: decision mapping and frontier work use Cylon records. |
-| `wizard` | Adapted: its template provides progress, confirmation, public input, and optional new-file persistence. |
-
-The wizard template does not capture secrets or update existing files.
-The human uses the approved provider interface for secrets.
-The template prints URLs in instructions instead of opening them automatically.
-These limits prevent unintended writes and secret exposure.
-The template uses Python 3 for atomic, exclusive creation of public-value files.
-Run its shell regression checks with:
+Run the shell regression check with this command:
 
 ```sh
-python3 -m unittest discover -s tests/agent-skills -p 'test_templates.py'
+python3 -B -m unittest discover -s tests/agent-skills -p 'test_templates.py'
 ```
 
-## Limits
+## Application limits
 
-Cylon is authoritative for implementation plans and work records, not simple questions.
-Agreement records a caller-supplied claim and does not authenticate or verify the caller.
-No actor profile or browser selection supplies identity for new business writes.
-OpenAPI exposes execution and review routes but no direct done-status or `PlanId` route.
-`X-Cylon-Client` is optional and has no effect on attribution or permissions.
-No idempotency keys protect writes.
-Agents must report conflicts, uncertain writes, and blocked operations explicitly.
-Use the running OpenAPI document to check capabilities after upgrades.
+Check the running OpenAPI contract after an upgrade.
+Use `planId` during work item creation to link the item to a plan.
+Review determines the final work item status.
+When a write fails or has an uncertain outcome, follow the shared protocol and report the stored result.
