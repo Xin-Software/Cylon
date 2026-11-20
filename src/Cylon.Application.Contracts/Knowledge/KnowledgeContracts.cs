@@ -13,7 +13,9 @@ public sealed record GetKnowledgeDocumentQuery(
 public sealed record ListKnowledgeDocumentsQuery(
     string? PathPrefix = null,
     int PageSize = 50,
-    string? ContinuationToken = null) : IQuery<KnowledgeDocumentPage>;
+    string? ContinuationToken = null,
+    string? SourcePath = null,
+    string? Tag = null) : IQuery<KnowledgeDocumentPage>;
 
 public sealed record SearchKnowledgeQuery(
     string Text,

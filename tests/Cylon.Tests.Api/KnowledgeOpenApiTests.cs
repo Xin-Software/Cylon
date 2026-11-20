@@ -17,6 +17,13 @@ public sealed class KnowledgeOpenApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         var root = document.RootElement;
+        var documentList = root.GetProperty("paths").GetProperty($"{Root}/documents").GetProperty("get");
+        Assert.Contains(
+            documentList.GetProperty("parameters").EnumerateArray(),
+            parameter => parameter.GetProperty("name").GetString() == "sourcePath");
+        Assert.Contains(
+            documentList.GetProperty("parameters").EnumerateArray(),
+            parameter => parameter.GetProperty("name").GetString() == "tag");
         var operations = new (string Path, string Method, string Success, string[] Properties, bool Conditional)[]
         {
             ($"{Root}/concepts", "post", "201", ["reference", "markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], false),

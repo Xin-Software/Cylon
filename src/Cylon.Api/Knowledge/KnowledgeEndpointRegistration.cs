@@ -18,11 +18,13 @@ internal static class KnowledgeEndpointRegistration
         group.MapGet("/documents", (Delegate)(Func<HttpContext, Task<IResult>>)ListAsync)
             .WithName("ListKnowledgeDocuments")
             .WithSummary("List knowledge documents")
-            .WithDescription("Browse the local corpus by optional path prefix. Use the snapshot-bound continuation token for the next page; pageSize defaults to 50.")
+            .WithDescription("Browse the local corpus by optional path prefix, exact source path, or tag. Use the snapshot-bound continuation token for the next page; pageSize defaults to 50.")
             .Produces<KnowledgeDocumentPage>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status500InternalServerError)
             .DescribeQueryParameters(
                 StringQueryParameter("pathPrefix", false, "Limit results to references under this path prefix."),
+                StringQueryParameter("sourcePath", false, "Limit results to documents that cite this exact source path."),
+                StringQueryParameter("tag", false, "Limit results to documents that have this exact tag."),
                 IntegerQueryParameter("pageSize", false, "Maximum number of documents to return.", 50),
                 StringQueryParameter("continuationToken", false, "Continue from a previous page in the same corpus snapshot."));
         group.MapGet("/documents/by-reference", (Delegate)(Func<HttpContext, Task<IResult>>)GetAsync)
@@ -284,10 +286,17 @@ internal static class KnowledgeEndpointRegistration
     private static async Task<IResult> ListAsync(HttpContext context)
     {
         if (!TryQuery(context, "pathPrefix", out var prefix)
+            || !TryQuery(context, "sourcePath", out var sourcePath)
+            || !TryQuery(context, "tag", out var tag)
             || !TryQuery(context, "continuationToken", out var continuation)
             || !TryInteger(context, "pageSize", 50, out var pageSize))
             return KnowledgeApiProblems.FromError(context, Error.Validation("Knowledge list query parameters are invalid."));
-        var query = new ListKnowledgeDocumentsQuery(prefix, pageSize, continuation);
+        var query = new ListKnowledgeDocumentsQuery(
+            PathPrefix: prefix,
+            PageSize: pageSize,
+            ContinuationToken: continuation,
+            SourcePath: sourcePath,
+            Tag: tag);
         var result = await context.RequestServices.GetRequiredService<IQueryBus>()
             .GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(query, context.RequestAborted);
         return result.IsSuccess

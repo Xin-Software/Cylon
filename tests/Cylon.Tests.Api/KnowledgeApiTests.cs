@@ -8,6 +8,47 @@ namespace Cylon.Tests.Api;
 public sealed class KnowledgeApiTests
 {
     [Fact]
+    public async Task DocumentList_FiltersByExactSourcePathAndTag()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var concepts = new[]
+        {
+            ("concept:api/source-tag-match", "src/Matches.cs", "query-match"),
+            ("concept:api/source-only-match", "src/Matches.cs", "other-tag"),
+            ("concept:api/tag-only-match", "src/Other.cs", "query-match")
+        };
+        foreach (var (reference, sourcePath, tag) in concepts)
+        {
+            using var create = AgentPost(
+                "/api/knowledge/concepts",
+                JsonSerializer.Serialize(new
+                {
+                    reference,
+                    markdown = "# Query filter",
+                    title = "Query filter",
+                    description = "",
+                    type = "guidance",
+                    tags = new[] { tag },
+                    sources = new[] { new { resource = sourcePath } },
+                    lifecycle = "stable"
+                }));
+            using var response = await client.SendAsync(create);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        }
+
+        using var filtered = await client.GetAsync(
+            "/api/knowledge/documents?sourcePath=src%2FMatches.cs&tag=query-match");
+
+        Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);
+        using var filteredJson = await JsonDocument.ParseAsync(await filtered.Content.ReadAsStreamAsync());
+        Assert.Equal(
+            ["concept:api/source-tag-match"],
+            filteredJson.RootElement.GetProperty("items").EnumerateArray()
+                .Select(item => item.GetProperty("reference").GetString()));
+    }
+
+    [Fact]
     public async Task ConceptCreateReadAndUpdate_RoundTripTypedFieldsAndReplaceLinks()
     {
         using var factory = new ApiFactory();

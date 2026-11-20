@@ -339,6 +339,8 @@ internal sealed class SqliteKnowledgeCorpusStore(
 
     public Task<Result<KnowledgeDocumentPage>> ListAsync(
         string? pathPrefix,
+        string? sourcePath,
+        string? tag,
         int pageSize,
         string? continuationToken,
         CancellationToken cancellationToken = default)
@@ -360,10 +362,20 @@ internal sealed class SqliteKnowledgeCorpusStore(
         }
 
         var prefix = string.IsNullOrWhiteSpace(pathPrefix) ? null : pathPrefix;
+        var exactSourcePath = string.IsNullOrWhiteSpace(sourcePath) ? null : sourcePath;
+        var exactTag = string.IsNullOrWhiteSpace(tag) ? null : tag;
         var documents = transaction.Context.KnowledgeDocuments.AsNoTracking();
         if (prefix is not null)
             documents = documents.Where(document =>
                 document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
+        if (exactSourcePath is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentSources.AsNoTracking().Any(source =>
+                    source.DocumentId == document.Id && source.Resource == exactSourcePath));
+        if (exactTag is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentTags.AsNoTracking().Any(documentTag =>
+                    documentTag.DocumentId == document.Id && documentTag.Tag == exactTag));
         var rows = (from document in documents
                     join type in transaction.Context.KnowledgeTypes.AsNoTracking()
                         on document.Id equals type.DocumentId into types

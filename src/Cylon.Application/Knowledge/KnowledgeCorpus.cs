@@ -32,6 +32,8 @@ public interface IKnowledgeCorpusStore
 
     Task<Result<KnowledgeDocumentPage>> ListAsync(
         string? pathPrefix,
+        string? sourcePath,
+        string? tag,
         int pageSize,
         string? continuationToken,
         CancellationToken cancellationToken = default);
