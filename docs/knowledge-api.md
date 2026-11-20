@@ -18,6 +18,7 @@ Query-only POST requests require `Origin` but do not require attribution.
 
 Knowledge bundle import and export routes do not exist.
 Concept writes do not project Markdown links, footnotes, or nested paths into relationship edges.
+Concept creation can store caller-supplied relationship edges.
 Existing graph edges remain available through the relationship read endpoints.
 
 The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
@@ -70,7 +71,7 @@ They report partial results when traversal reaches its 500-result bound.
 
 | Method and path | Purpose |
 |---|---|
-| `POST /api/knowledge/concepts` | Create a concept with typed fields, body Markdown, and caller attribution. |
+| `POST /api/knowledge/concepts` | Create a concept with typed fields, body Markdown, optional relationships, and caller attribution. |
 | `PUT /api/knowledge/concepts/{id}` | Update a concept with caller attribution at the expected revision. |
 | `POST /api/knowledge/concepts/{id}/move` | Move a concept with caller attribution and preserve its old alias. |
 
@@ -78,13 +79,19 @@ Updates and moves require one quoted positive revision in `If-Match`.
 Successful writes return the new revision in `ETag`.
 The API rejects stale revisions with `412 Precondition Failed`.
 Create and update requests provide `markdown`, `title`, `description`, `type`, `tags`, `sources`, and `attribution`.
+Create requests may also provide `relationships` as `{targetId, relation}` pairs.
+Each target ID must identify an existing concept, and each relation must contain non-whitespace text.
+The API rejects unknown targets, self-links, duplicate pairs, and malformed entries with `400 Bad Request`.
+The create operation stores the concept and its edges atomically at concept revision one.
+Created edges use the `AuthoredAssertion` origin and remain available through graph query, history, and path endpoints.
 Markdown contains the body only; the API does not parse frontmatter.
 Each update replaces the title, description, type, tags, and source links.
 Each source link has a resource and optional citation ID and title.
 Writes store document revisions, typed field snapshots, change-feed entries, and indexing requests in one SQLite transaction.
 They do not require a work item or an available embedding model.
 Moves keep prior references readable and update references on existing graph edges.
-Concept writes do not create relationship edges from Markdown, footnotes, or repository paths.
+Concept updates do not change relationship edges.
+No concept write creates relationship edges from Markdown, footnotes, or repository paths.
 
 Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
 This migration does not backfill old metadata or frontmatter.

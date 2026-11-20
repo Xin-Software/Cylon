@@ -204,6 +204,11 @@ internal static class KnowledgeEndpointRegistration
         if (request?.Reference is null || request.Markdown is null || request.Title is null
             || request.Description is null || request.Type is null)
             return KnowledgeApiProblems.FromError(context, Error.Validation("A concept reference, Markdown, title, description, and type are required."));
+        if (request.Relationships is null
+            || request.Relationships.Any(relationship => relationship is null
+                || relationship.TargetId == Guid.Empty
+                || string.IsNullOrWhiteSpace(relationship.Relation)))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("Each relationship requires a target ID and nonempty relation."));
         var command = new CreateKnowledgeConceptCommand(
             request.Reference,
             request.Markdown,
@@ -213,7 +218,9 @@ internal static class KnowledgeEndpointRegistration
             request.Tags ?? [],
             request.Sources ?? [],
             request.Lifecycle,
-            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
+            request.Relationships.Select(relationship =>
+                new KnowledgeConceptRelationship(relationship.TargetId, relationship.Relation)).ToArray());
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
             .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(command, context.RequestAborted);
         if (!result.IsSuccess)
@@ -450,7 +457,11 @@ internal static class KnowledgeEndpointRegistration
         string[]? Tags,
         KnowledgeSourceLink[]? Sources,
         CallerAttributionRequest Attribution,
-        KnowledgeLifecycle Lifecycle = KnowledgeLifecycle.Stable);
+        KnowledgeLifecycle Lifecycle = KnowledgeLifecycle.Stable)
+    {
+        public CreateConceptRelationshipRequest[]? Relationships { get; init; } = [];
+    }
+    private sealed record CreateConceptRelationshipRequest(Guid TargetId, string Relation);
     private sealed record UpdateConceptRequest(
         string? Markdown,
         string? Title,

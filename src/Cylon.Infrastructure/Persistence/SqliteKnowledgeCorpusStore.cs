@@ -75,6 +75,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
     public Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
         KnowledgeDocument document,
         string actor,
+        IReadOnlyList<KnowledgeConceptRelationship> relationships,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -91,6 +92,22 @@ internal sealed class SqliteKnowledgeCorpusStore(
             return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge document already uses reference '{document.Reference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (!AreValidCreateRelationships(document.Id.Value, relationships))
+            return Task.FromResult(Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
+        var targetIds = relationships.Select(relationship => relationship.TargetId.ToString("D"))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var targets = transaction.Context.KnowledgeDocuments.AsNoTracking()
+            .Where(target => targetIds.Contains(target.Id)
+                && target.Kind == KnowledgeDocumentKind.Concept.ToString())
+            .Select(target => new { target.Id, target.Reference })
+            .ToArray();
+        if (targets.Length != targetIds.Length)
+            return Task.FromResult(Error.Validation("Every relationship target must be an existing concept.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var targetReferences = targets.ToDictionary(target => target.Id, target => target.Reference, StringComparer.Ordinal);
 
         var storedDocument = ToStorageDocument(document);
         try
@@ -120,10 +137,50 @@ internal sealed class SqliteKnowledgeCorpusStore(
         AddChange("created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
         QueueIndexingJob(document.Id.Value, document.Revision, storedDocument, document.CreatedAt);
         RefreshFts(document.Id.Value, storedDocument);
+        if (relationships.Count > 0)
+        {
+            transaction.Context.KnowledgeEdges.AddRange(relationships.Select(relationship =>
+            {
+                var targetId = relationship.TargetId.ToString("D");
+                return new KnowledgeEdgeModel
+                {
+                    Id = GuidFactory.New().ToString("D"),
+                    FromReference = document.Reference.ToString(),
+                    ToReference = targetReferences[targetId],
+                    Relation = relationship.Relation,
+                    Origin = KnowledgeRelationshipOrigin.AuthoredAssertion.ToString(),
+                    EvidenceReference = document.Reference.ToString(),
+                    EvidenceRevision = document.Revision,
+                    Context = "Explicit relationship supplied during concept creation.",
+                    Resolved = true,
+                    CreatedAt = Format(document.CreatedAt)
+                };
+            }));
+            transaction.Context.SaveChanges();
+        }
         transaction.Context.KnowledgeEdges
             .Where(edge => edge.ToReference == document.Reference.ToString())
             .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
         return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
+    }
+
+    private static bool AreValidCreateRelationships(
+        Guid documentId,
+        IReadOnlyList<KnowledgeConceptRelationship>? relationships)
+    {
+        if (relationships is null)
+            return false;
+        var pairs = new HashSet<(Guid TargetId, string Relation)>();
+        foreach (var relationship in relationships)
+        {
+            if (relationship is null
+                || relationship.TargetId == Guid.Empty
+                || relationship.TargetId == documentId
+                || string.IsNullOrWhiteSpace(relationship.Relation)
+                || !pairs.Add((relationship.TargetId, relationship.Relation)))
+                return false;
+        }
+        return true;
     }
 
     public Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(

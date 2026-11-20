@@ -210,7 +210,8 @@ public sealed class ApiDocumentationTests
             ("/api/knowledge/concepts", "post", [
                 ("reference", "string", true), ("markdown", "string", true), ("title", "string", true),
                 ("description", "string", true), ("type", "string", true), ("tags", "array", true),
-                ("sources", "array", true), ("lifecycle", "string", false), ("attribution", "object", true)]),
+                ("sources", "array", true), ("relationships", "array", false), ("lifecycle", "string", false),
+                ("attribution", "object", true)]),
             ("/api/knowledge/concepts/{id}", "put", [
                 ("markdown", "string", true), ("title", "string", true), ("description", "string", true),
                 ("type", "string", true), ("tags", "array", true), ("sources", "array", true),

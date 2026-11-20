@@ -87,7 +87,8 @@ public sealed record CreateKnowledgeConceptCommand(
     string[] Tags,
     KnowledgeSourceLink[] Sources,
     KnowledgeLifecycle Lifecycle,
-    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
+    MutationContext Context,
+    KnowledgeConceptRelationship[]? Relationships = null) : ICommand<KnowledgeDocumentWriteResponse>;
 
 public sealed record UpdateKnowledgeConceptCommand(
     Guid DocumentId,
@@ -233,6 +234,8 @@ public sealed record KnowledgeRevisionReadModel(
 public sealed record KnowledgeDocumentWriteResponse(Guid Id, string Reference, int Revision, string ContentHash);
 
 public sealed record KnowledgeSourceLink(string Resource, string? CitationId = null, string? Title = null);
+
+public sealed record KnowledgeConceptRelationship(Guid TargetId, string Relation);
 
 public enum KnowledgeDocumentType
 {

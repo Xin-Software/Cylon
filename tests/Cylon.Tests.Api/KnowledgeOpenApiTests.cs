@@ -19,7 +19,7 @@ public sealed class KnowledgeOpenApiTests
         var root = document.RootElement;
         var operations = new (string Path, string Method, string Success, string[] Properties, bool Conditional)[]
         {
-            ($"{Root}/concepts", "post", "201", ["reference", "markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], false),
+            ($"{Root}/concepts", "post", "201", ["reference", "markdown", "title", "description", "type", "tags", "sources", "relationships", "lifecycle", "attribution"], false),
             ($"{Root}/concepts/{{id}}", "put", "200", ["markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], true),
             ($"{Root}/concepts/{{id}}/move", "post", "200", ["newReference", "attribution"], true)
         };
@@ -73,6 +73,26 @@ public sealed class KnowledgeOpenApiTests
             Assert.True(operation.GetProperty("responses").TryGetProperty("400", out _));
             Assert.True(operation.GetProperty("responses").TryGetProperty("415", out _));
         }
+
+        var createOperation = root.GetProperty("paths").GetProperty($"{Root}/concepts").GetProperty("post");
+        var createSchemaName = createOperation.GetProperty("requestBody").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!
+            .Split('/').Last();
+        var relationshipsSchema = root.GetProperty("components").GetProperty("schemas")
+            .GetProperty(createSchemaName).GetProperty("properties").GetProperty("relationships");
+        var relationshipItem = relationshipsSchema.GetProperty("items");
+        var relationshipSchemaName = relationshipItem.GetProperty("$ref").GetString()!.Split('/').Last();
+        var relationshipSchema = root.GetProperty("components").GetProperty("schemas")
+            .GetProperty(relationshipSchemaName);
+        Assert.Equal(["relation", "targetId"],
+            relationshipSchema.GetProperty("required").EnumerateArray()
+                .Select(property => property.GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal("string",
+            relationshipSchema.GetProperty("properties").GetProperty("targetId").GetProperty("type").GetString());
+        Assert.Equal("uuid",
+            relationshipSchema.GetProperty("properties").GetProperty("targetId").GetProperty("format").GetString());
+        Assert.Equal("string",
+            relationshipSchema.GetProperty("properties").GetProperty("relation").GetProperty("type").GetString());
 
         var queryOperations = new[]
         {

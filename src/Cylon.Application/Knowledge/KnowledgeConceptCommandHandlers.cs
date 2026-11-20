@@ -27,6 +27,10 @@ public sealed class CreateKnowledgeConceptHandler(
         if (command.Sources.Any(source => source is null))
             return Task.FromResult(Error.Validation("Knowledge sources must have nonempty resources and unique links.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var relationships = command.Relationships ?? [];
+        if (!AreValidRelationships(relationships))
+            return Task.FromResult(Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var creation = KnowledgeDocumentOperations.Create(
             reference,
@@ -42,14 +46,34 @@ public sealed class CreateKnowledgeConceptHandler(
         if (!creation.IsSuccessGetValue(out var created))
             return Task.FromResult(creation.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
 
+        var (document, events) = created;
+        if (relationships.Any(relationship => relationship.TargetId == document.Id.Value))
+            return Task.FromResult(Error.Validation("A concept cannot relate to itself.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+
         return unitOfWork.ExecuteAsync(async ct =>
         {
-            var (document, events) = created;
-            var result = await corpusStore.CreateAsync(document, context.Actor, ct);
+            var result = await corpusStore.CreateAsync(document, context.Actor, relationships, ct);
             if (result.IsSuccess)
                 eventSink.AddRange(events);
             return result;
         }, cancellationToken);
+    }
+
+    private static bool AreValidRelationships(IReadOnlyList<KnowledgeConceptRelationship>? relationships)
+    {
+        if (relationships is null)
+            return false;
+        var pairs = new HashSet<(Guid TargetId, string Relation)>();
+        foreach (var relationship in relationships)
+        {
+            if (relationship is null
+                || relationship.TargetId == Guid.Empty
+                || string.IsNullOrWhiteSpace(relationship.Relation)
+                || !pairs.Add((relationship.TargetId, relationship.Relation)))
+                return false;
+        }
+        return true;
     }
 
     private static bool TryConceptReference(string value, out KnowledgeReference reference)

@@ -2,11 +2,172 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Cylon.Application;
+using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Knowledge;
+using Cylon.Domain.Knowledge;
+using Microsoft.Extensions.DependencyInjection;
+using Xin.Libs.Framework;
 
 namespace Cylon.Tests.Api;
 
 public sealed class KnowledgeApiTests
 {
+    [Fact]
+    public async Task ConceptCreate_WithExplicitRelationships_ReturnsTheEdgeAtRevisionOne()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var targetCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/explicit-target","markdown":"# Target","title":"Target","description":"","type":"guidance"}"""));
+        Assert.Equal(HttpStatusCode.Created, targetCreate.StatusCode);
+        using var targetJson = await JsonDocument.ParseAsync(await targetCreate.Content.ReadAsStreamAsync());
+        var targetId = targetJson.RootElement.GetProperty("id").GetGuid();
+
+        using var sourceCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            $$"""{"reference":"concept:api/explicit-source","markdown":"# Source","title":"Source","description":"","type":"guidance","relationships":[{"targetId":"{{targetId:D}}","relation":"supports"}]}"""));
+
+        Assert.Equal(HttpStatusCode.Created, sourceCreate.StatusCode);
+        Assert.Equal("\"1\"", sourceCreate.Headers.ETag?.Tag);
+        using var query = AgentPost(
+            "/api/knowledge/relationships/query",
+            """{"reference":"concept:api/explicit-source","direction":"outgoing"}""");
+        using var relationships = await client.SendAsync(query);
+        Assert.Equal(HttpStatusCode.OK, relationships.StatusCode);
+        using var result = await JsonDocument.ParseAsync(await relationships.Content.ReadAsStreamAsync());
+        var edge = Assert.Single(result.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("concept:api/explicit-source", edge.GetProperty("fromReference").GetString());
+        Assert.Equal("concept:api/explicit-target", edge.GetProperty("toReference").GetString());
+        Assert.Equal("supports", edge.GetProperty("relation").GetString());
+        Assert.Equal("AuthoredAssertion", edge.GetProperty("origin").GetString());
+        Assert.Equal(1, edge.GetProperty("evidenceRevision").GetInt32());
+
+        using var pathQuery = AgentPost(
+            "/api/knowledge/relationships/path",
+            """{"fromReference":"concept:api/explicit-source","toReference":"concept:api/explicit-target","relation":"supports"}""");
+        using var path = await client.SendAsync(pathQuery);
+        Assert.Equal(HttpStatusCode.OK, path.StatusCode);
+        using var pathResult = await JsonDocument.ParseAsync(await path.Content.ReadAsStreamAsync());
+        Assert.Equal(
+            ["concept:api/explicit-source", "concept:api/explicit-target"],
+            pathResult.RootElement.GetProperty("references").EnumerateArray().Select(reference => reference.GetString()));
+
+        using var historyQuery = AgentPost(
+            "/api/knowledge/relationships/history",
+            """{"reference":"concept:api/explicit-source","direction":"outgoing"}""");
+        using var history = await client.SendAsync(historyQuery);
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConceptCreate_WithUnknownRelationshipTarget_RejectsAllWrites()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var targetCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/known-target","markdown":"# Target","title":"Target","description":"","type":"guidance"}"""));
+        Assert.Equal(HttpStatusCode.Created, targetCreate.StatusCode);
+        using var targetJson = await JsonDocument.ParseAsync(await targetCreate.Content.ReadAsStreamAsync());
+        var targetId = targetJson.RootElement.GetProperty("id").GetGuid();
+
+        using var sourceCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            $$"""{"reference":"concept:api/unknown-target-source","markdown":"# Source","title":"Source","description":"","type":"guidance","relationships":[{"targetId":"{{targetId:D}}","relation":"supports"},{"targetId":"00000000-0000-0000-0000-000000000001","relation":"supports"}]}"""));
+
+        Assert.Equal(HttpStatusCode.BadRequest, sourceCreate.StatusCode);
+        using var missing = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Funknown-target-source");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using var query = AgentPost(
+            "/api/knowledge/relationships/query",
+            """{"reference":"concept:api/known-target","direction":"incoming"}""");
+        using var relationships = await client.SendAsync(query);
+        Assert.Equal(HttpStatusCode.OK, relationships.StatusCode);
+        using var result = await JsonDocument.ParseAsync(await relationships.Content.ReadAsStreamAsync());
+        Assert.Empty(result.RootElement.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task ConceptCreate_WithDuplicateRelationshipPair_RejectsWholeCreate()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var targetCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/duplicate-target","markdown":"# Target","title":"Target","description":"","type":"guidance"}"""));
+        Assert.Equal(HttpStatusCode.Created, targetCreate.StatusCode);
+        using var targetJson = await JsonDocument.ParseAsync(await targetCreate.Content.ReadAsStreamAsync());
+        var targetId = targetJson.RootElement.GetProperty("id").GetGuid();
+
+        using var sourceCreate = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            $$"""{"reference":"concept:api/duplicate-source","markdown":"# Source","title":"Source","description":"","type":"guidance","relationships":[{"targetId":"{{targetId:D}}","relation":"supports"},{"targetId":"{{targetId:D}}","relation":"supports"}]}"""));
+
+        Assert.Equal(HttpStatusCode.BadRequest, sourceCreate.StatusCode);
+        using var missing = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fduplicate-source");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConceptCreate_WithSelfRelationship_RejectsWholeCreate()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var document = KnowledgeDocument.New(
+            new KnowledgeDocumentId(id),
+            KnowledgeReference.Concept("api/self-link").Value!,
+            KnowledgeDocumentKind.Concept,
+            "# Self link",
+            "Self link",
+            "",
+            [],
+            [],
+            "guidance",
+            KnowledgeDocumentLifecycle.Stable,
+            1,
+            DateTimeOffset.UtcNow,
+            null).Value!;
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var store = scope.ServiceProvider.GetRequiredService<IKnowledgeCorpusStore>();
+
+        var result = await unitOfWork.ExecuteAsync(cancellationToken =>
+            store.CreateAsync(document, "knowledge API tests", [new KnowledgeConceptRelationship(id, "supports")],
+                cancellationToken));
+
+        Assert.True(result.IsFailure);
+        using var missing = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fself-link");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[null]")]
+    [InlineData("[{}]")]
+    [InlineData("[{\"targetId\":\"not-a-guid\",\"relation\":\"supports\"}]")]
+    [InlineData("[{\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"relation\":\" \"}]")]
+    public async Task ConceptCreate_WithMalformedRelationships_ReturnsBadRequest(string relationships)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = AgentPost(
+            "/api/knowledge/concepts",
+            $$"""{"reference":"concept:api/malformed-relationships","markdown":"# Invalid","title":"Invalid","description":"","type":"guidance","relationships":{{relationships}}}""");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var missing = await client.GetAsync(
+            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fmalformed-relationships");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
     [Fact]
     public async Task ConceptCreateReadAndUpdate_RoundTripTypedFieldsAndReplaceLinks()
     {

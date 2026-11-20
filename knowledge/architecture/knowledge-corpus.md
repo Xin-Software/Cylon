@@ -95,6 +95,10 @@ Browse snapshots use the greatest generated change sequence, including indexing 
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation, expected revisions, and typed writes through the shared EF context.
 These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
+Concept creation accepts optional explicit relationships to existing concepts.
+It rejects malformed entries, unknown targets, self-links, and duplicate target-relation pairs.
+It stores the new edges with the concept at revision one in the same unit of work.
+Graph query, history, and path reads continue to use the relationship tables.
 Documents store body-only Markdown, title, description, lifecycle, and a relational concept type.
 Concept tags and source links use ordered relational tables; source links can include a citation ID and title.
 Revision snapshots preserve these typed fields and links.

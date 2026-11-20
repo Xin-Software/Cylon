@@ -13,6 +13,7 @@ public interface IKnowledgeCorpusStore
     Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
         KnowledgeDocument document,
         string actor,
+        IReadOnlyList<KnowledgeConceptRelationship> relationships,
         CancellationToken cancellationToken = default);
 
     Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
