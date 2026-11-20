@@ -39,16 +39,9 @@
     white-space: nowrap;
 }
 
-.document-reference,
 .technical-value,
 .page-heading {
     overflow-wrap: anywhere;
-}
-
-.knowledge-markdown {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font: inherit;
 }
 
 .work-items-layout {

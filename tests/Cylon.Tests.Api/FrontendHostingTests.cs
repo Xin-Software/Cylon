@@ -10,6 +10,7 @@ public sealed class FrontendHostingTests
     [InlineData("/")]
     [InlineData("/work-items")]
     [InlineData("/plans")]
+    [InlineData("/knowledge")]
     public async Task FrontendRoutes_ReturnTheWebAssemblyShell(string path)
     {
         using var factory = new ApiFactory();
@@ -23,13 +24,15 @@ public sealed class FrontendHostingTests
         Assert.Contains("<div id=\"app\"", html, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task RootRoute_ReturnsTheWebAssemblyShellInProduction()
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/knowledge?document=concept%3Aarchitecture%2Ffrontend")]
+    public async Task FrontendRoutes_ReturnTheWebAssemblyShellInProduction(string path)
     {
         using var factory = new ApiFactory(environment: "Production");
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/");
+        using var response = await client.GetAsync(path);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync();

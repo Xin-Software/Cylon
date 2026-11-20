@@ -115,6 +115,7 @@ try
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
     app.MapFallbackToFile("/plans", "index.html");
+    app.MapFallbackToFile("/knowledge", "index.html");
 
     if (addressFile is null)
     {

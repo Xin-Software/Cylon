@@ -1,0 +1,210 @@
+.knowledge-catalog {
+    --panel: var(--mud-palette-surface);
+    --rule: var(--mud-palette-divider);
+    --muted: var(--mud-palette-text-secondary);
+    --accent: #ff7d82;
+    max-width: 100rem;
+    margin-inline: auto;
+    padding-bottom: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding-bottom: 1rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--rule);
+}
+
+.page-header h1 {
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+    line-height: 1.1;
+}
+
+.text-button {
+    color: var(--accent);
+    font-weight: 600;
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.25rem;
+}
+
+.text-button:disabled {
+    opacity: 0.45;
+}
+
+.text-button:not(:disabled):hover {
+    background: var(--mud-palette-action-default-hover);
+}
+
+:is(a, button, summary):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.entry-reference {
+    display: block;
+    color: var(--muted);
+    font: 0.77rem/1.5 "JetBrains Mono", monospace;
+}
+
+.relationship-link {
+    width: fit-content;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.relationship-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+    padding-block: 0.5rem;
+    font-size: 0.85rem;
+}
+
+.document-heading {
+    padding-bottom: 1.3rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--rule);
+}
+
+.document-heading h2 {
+    margin-block: 0.45rem;
+    font: 700 clamp(1.7rem, 4vw, 3rem)/1.12 "Chakra Petch", sans-serif;
+}
+
+.document-heading p {
+    color: var(--muted);
+}
+
+.document-metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem 1.45rem;
+    margin: 0;
+}
+
+.document-metadata dt {
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+
+.document-metadata dd {
+    margin: 0.2rem 0 0;
+    font-weight: 600;
+}
+
+.document-content .text-button,
+.evidence-content .text-button {
+    margin-top: 0.65rem;
+}
+
+.evidence-content {
+    font-size: 0.85rem;
+}
+
+.evidence-list {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.evidence-list li + li {
+    margin-top: 0.6rem;
+}
+
+.catalog-filter {
+    display: grid;
+    gap: 0.35rem;
+    max-width: 24rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.catalog-filter input {
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.25rem;
+    background: var(--panel);
+    color: inherit;
+    font: inherit;
+}
+
+.catalog-filter input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.catalog-index table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.88rem;
+}
+
+.catalog-index th, .catalog-index td {
+    border-bottom: 1px solid var(--rule);
+    padding: 0.6rem 1rem;
+}
+
+.catalog-index thead {
+    color: var(--muted);
+    background: var(--panel);
+}
+
+.catalog-index tbody tr:hover,
+.catalog-index tbody tr:focus-within {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.catalog-title {
+    color: var(--accent);
+    text-align: left;
+    font-weight: 700;
+}
+
+.catalog-record .document-metadata {
+    padding: 0.9rem 1rem;
+    background: var(--panel);
+    margin-bottom: 1rem;
+}
+
+.catalog-record details {
+    border: 1px solid var(--rule);
+    margin-bottom: 0.65rem;
+}
+
+.catalog-record summary {
+    padding: 0.75rem 1rem;
+    cursor: pointer;
+    background: var(--panel);
+    font-weight: 600;
+}
+
+.catalog-record details > div {
+    padding: 0.85rem 1rem;
+}
+
+@media (max-width: 620px) {
+    .catalog-index th, .catalog-index td {
+        padding: 0.55rem 0.3rem;
+        font-size: 0.72rem;
+    }
+
+    .catalog-index .entry-reference {
+        font-size: 0.67rem;
+    }
+}

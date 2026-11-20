@@ -1,104 +1,192 @@
 @page "/knowledge"
+@using System.Text.Json
 @using Cylon.Application.Contracts.Knowledge
 @using Cylon.Frontend.Api
-@using System.Text.Json
+@using Cylon.Frontend.Components.Knowledge
 @inject CylonApiClient Api
+@inject NavigationManager Navigation
 
 <PageTitle>Knowledge | Cylon</PageTitle>
 
-<MudStack Spacing="3">
-    <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">KNOWLEDGE</MudText>
-    @if (_reference is not null)
-    {
-        <MudButton OnClick="BackAsync" StartIcon="@Icons.Material.Outlined.ArrowBack">Back to documents</MudButton>
-        <MudText Typo="Typo.h6" HtmlTag="h2" Class="document-reference">@_reference</MudText>
-        @if (_detail is not null)
+<div class="knowledge-catalog">
+    <header class="page-header">
+        <h1 class="page-heading">Knowledge</h1>
+        @if (_reference is not null)
         {
-            <MudText Typo="Typo.caption">Revision @_detail.Revision · @_detail.Kind · @_detail.Lifecycle</MudText>
-            <MudPaper Outlined="true" Class="pa-4">
-                <MudStack Spacing="2">
-                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Title</MudText>
-                    <MudText Typo="Typo.body1">@_detail.Title</MudText>
-                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Description</MudText>
-                    <MudText Typo="Typo.body1">@_detail.Description</MudText>
-                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Type</MudText>
-                    <MudText Typo="Typo.body1">@(_detail.Type ?? "None")</MudText>
-                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Tags</MudText>
-                    @if (_detail.Tags.Length == 0)
+            <a class="text-button" href="@DocumentUrl(null)"><span aria-hidden="true">←</span> All documents</a>
+        }
+    </header>
+
+    @if (_reference is null)
+    {
+        <section class="catalog-index" aria-label="Documents">
+            <label class="catalog-filter">
+                <span>Filter by reference</span>
+                <input type="search" placeholder="e.g. architecture/frontend"
+                       @bind="_referenceFilter" @bind:event="oninput" @bind:after="LoadCatalogIndexAsync" />
+            </label>
+
+            @if (HasReferenceFilter && _catalogIndexLoading)
+            {
+                <p role="status">Loading document references.</p>
+            }
+            else if (HasReferenceFilter && _catalogIndexError is not null)
+            {
+                <MudAlert Severity="Severity.Error">
+                    @_catalogIndexError
+                    <MudButton OnClick="LoadCatalogIndexAsync">Retry filter</MudButton>
+                </MudAlert>
+            }
+            else if (!_loading && _error is null && _page is not null)
+            {
+                var rows = CatalogRows;
+                if (rows.Length > 0)
+                {
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Document</th>
+                                <th scope="col">Kind</th>
+                                <th scope="col">Lifecycle</th>
+                                <th scope="col">Revision</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in rows)
+                            {
+                                <tr>
+                                    <th scope="row">
+                                        <a class="catalog-title" href="@DocumentUrl(item.Reference)">@item.Title</a>
+                                        <span class="entry-reference">@item.Reference</span>
+                                    </th>
+                                    <td>@item.Kind</td>
+                                    <td>@item.Lifecycle</td>
+                                    <td>@item.Revision</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                else if (_page.Items.Length == 0 && (_catalogIndex?.Items.Length ?? 0) == 0)
+                {
+                    <p role="status">No knowledge documents are available.</p>
+                }
+                else if (HasReferenceFilter && _catalogIndex is not null)
+                {
+                    <p role="status">No document references match this filter.</p>
+                }
+
+                @if (!HasReferenceFilter)
+                {
+                    <nav class="pagination" aria-label="Document pages">
+                        <button class="text-button" disabled="@(_tokens.Count == 0)" @onclick="PreviousAsync">Previous</button>
+                        <span>Page @(_tokens.Count + 1)</span>
+                        <button class="text-button" disabled="@(_page.ContinuationToken is null)" @onclick="NextAsync">Next</button>
+                    </nav>
+                }
+            }
+        </section>
+    }
+    else if (_detail is { } document)
+    {
+        <article class="catalog-record">
+            <header class="document-heading">
+                <span class="entry-reference">@document.Reference</span>
+                <h2 @ref="_documentHeading" tabindex="-1">@document.Title</h2>
+                <p>@document.Description</p>
+            </header>
+
+            <dl class="document-metadata">
+                <div><dt>Kind</dt><dd>@document.Kind</dd></div>
+                <div><dt>Lifecycle</dt><dd>@document.Lifecycle</dd></div>
+                <div><dt>Revision</dt><dd>@document.Revision</dd></div>
+                <div><dt>Type</dt><dd>@(document.Type ?? "None")</dd></div>
+                <div><dt>Tags</dt><dd>@(document.Tags.Length == 0 ? "None" : string.Join(", ", document.Tags))</dd></div>
+            </dl>
+
+            <details open>
+                <summary>Document content</summary>
+                <div class="document-content">
+                    <KnowledgeMarkdown Text="@_markdown" />
+                    @if (document.ContinuationToken is not null && _error is null)
                     {
-                        <MudText Typo="Typo.body1">None</MudText>
+                        <button class="text-button" disabled="@_loading" @onclick="MoreAsync">Load more content</button>
+                    }
+                </div>
+            </details>
+
+            <details open>
+                <summary>Sources (@document.Sources.Length)</summary>
+                <div class="evidence-content">
+                    @if (document.Sources.Length == 0)
+                    {
+                        <p>None</p>
                     }
                     else
                     {
-                        <MudText Typo="Typo.body1">@string.Join(", ", _detail.Tags)</MudText>
-                    }
-                    <MudText Typo="Typo.subtitle2" HtmlTag="h3">Sources</MudText>
-                    @if (_detail.Sources.Length == 0)
-                    {
-                        <MudText Typo="Typo.body1">None</MudText>
-                    }
-                    @foreach (var source in _detail.Sources)
-                    {
-                        <MudText Typo="Typo.body2">
-                            @source.Resource
-                            @if (source.Title is not null)
+                        <ul class="evidence-list">
+                            @foreach (var source in document.Sources)
                             {
-                                <span> · @source.Title</span>
+                                <li>
+                                    <strong>@(source.Title ?? source.Resource)</strong>
+                                    @if (source.Title is not null)
+                                    {
+                                        <span class="entry-reference">@source.Resource</span>
+                                    }
+                                    @if (source.CitationId is not null)
+                                    {
+                                        <span class="entry-reference">Citation @source.CitationId</span>
+                                    }
+                                </li>
                             }
-                            @if (source.CitationId is not null)
-                            {
-                                <span> · Citation @source.CitationId</span>
-                            }
-                        </MudText>
+                        </ul>
                     }
-                </MudStack>
-            </MudPaper>
-            <MudStack Spacing="2">
-                <MudText Typo="Typo.subtitle1" HtmlTag="h3">Relationships</MudText>
-                @if (_relationshipError is not null)
-                {
-                    <MudAlert Severity="Severity.Error">
-                        @_relationshipError
-                        <MudButton OnClick="RetryRelationshipsAsync">Retry relationships</MudButton>
-                    </MudAlert>
-                }
-                @if (_relationshipsLoading)
-                {
-                    <MudAlert Severity="Severity.Info" aria-busy="true">
-                        Loading relationships.
-                        <MudProgressLinear Indeterminate="true" />
-                    </MudAlert>
-                }
-                else if (_relationshipError is null && _relationships.Length == 0)
-                {
-                    <MudAlert Severity="Severity.Info" role="status">No relationships are available.</MudAlert>
-                }
-                @foreach (var relationship in _relationships)
-                {
-                    <MudText Typo="Typo.body2">
-                        @relationship.FromReference — @relationship.Relation → @relationship.ToReference
-                    </MudText>
-                }
-                @if (_relationshipToken is not null)
-                {
-                    <MudButton Disabled="@_relationshipsLoading" OnClick="MoreRelationshipsAsync">Load more relationships</MudButton>
-                }
-            </MudStack>
-            <MudPaper Outlined="true" Class="pa-4">
-                <pre class="knowledge-markdown">@_markdown</pre>
-            </MudPaper>
-            @if (_detail.ContinuationToken is not null && _error is null)
-            {
-                <MudButton Disabled="@_loading" OnClick="MoreAsync">Load more content</MudButton>
-            }
-        }
+                </div>
+            </details>
+
+            <details open>
+                <summary>Relationships</summary>
+                <div class="evidence-content">
+                    @if (_relationshipError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error">
+                            @_relationshipError
+                            <MudButton OnClick="RetryRelationshipsAsync">Retry relationships</MudButton>
+                        </MudAlert>
+                    }
+                    @if (_relationshipsLoading)
+                    {
+                        <p role="status" aria-busy="true">Loading relationships.</p>
+                    }
+                    else if (_relationshipError is null && _relationships.Length == 0)
+                    {
+                        <p role="status">No relationships are available.</p>
+                    }
+                    @if (_relationships.Length > 0)
+                    {
+                        <ul class="evidence-list">
+                            @foreach (var relationship in _relationships)
+                            {
+                                <li>
+                                    @RelationshipReference(relationship.FromReference, canOpen: true)
+                                    <strong>@relationship.Relation →</strong>
+                                    @RelationshipReference(relationship.ToReference, relationship.IsResolved)
+                                </li>
+                            }
+                        </ul>
+                    }
+                    @if (_relationshipToken is not null && _relationshipError is null)
+                    {
+                        <button class="text-button" disabled="@_relationshipsLoading" @onclick="MoreRelationshipsAsync">Load more relationships</button>
+                    }
+                </div>
+            </details>
+        </article>
     }
+
     @if (_loading)
     {
-        <MudAlert Severity="Severity.Info" aria-busy="true">
-            Loading knowledge.
-            <MudProgressLinear Indeterminate="true" />
-        </MudAlert>
+        <MudAlert Severity="Severity.Info" aria-busy="true">Loading knowledge.</MudAlert>
     }
     else if (_error is not null)
     {
@@ -107,28 +195,20 @@
             <MudButton OnClick="LoadAsync">Retry</MudButton>
         </MudAlert>
     }
-    else if (_reference is null && _page is not null)
-    {
-        @if (_page.Items.Length == 0)
-        {
-            <MudAlert Severity="Severity.Info" role="status">No knowledge documents are available.</MudAlert>
-        }
-        @foreach (var document in _page.Items)
-        {
-            <MudPaper Outlined="true" Class="pa-3">
-                <MudButton Class="document-reference" OnClick="@(() => SelectAsync(document.Reference))">@document.Reference</MudButton>
-                <MudText Typo="Typo.caption">Revision @document.Revision · @document.Kind · @document.Lifecycle</MudText>
-            </MudPaper>
-        }
-        <MudStack Row="true" AlignItems="AlignItems.Center">
-            <MudButton Disabled="@(_tokens.Count == 0)" OnClick="PreviousAsync">Previous</MudButton>
-            <MudText Typo="Typo.body2">Page @(_tokens.Count + 1)</MudText>
-            <MudButton Disabled="@(_page.ContinuationToken is null)" OnClick="NextAsync">Next</MudButton>
-        </MudStack>
-    }
-</MudStack>
+</div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "document")]
+    private string? SelectedDocument { get; set; }
+
+    private string _referenceFilter = "";
+    private KnowledgeDocumentPage? _catalogIndex;
+    private bool _catalogIndexLoading;
+    private string? _catalogIndexError;
+    private bool _initialized;
+    private ElementReference _documentHeading;
+    private string? _focusedDocument;
+
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _relationshipLoads = new();
     private readonly Stack<string?> _tokens = new();
@@ -145,19 +225,110 @@
     private string? _error;
     private string? _relationshipError;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private bool HasReferenceFilter => !string.IsNullOrWhiteSpace(_referenceFilter);
+
+    private KnowledgeDocumentSummary[] CatalogRows
+    {
+        get
+        {
+            if (!HasReferenceFilter)
+                return _page?.Items ?? [];
+
+            var filter = _referenceFilter.Trim();
+            return _catalogIndex?.Items
+                .Where(item => item.Reference.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                .ToArray() ?? [];
+        }
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        var reference = string.IsNullOrWhiteSpace(SelectedDocument) ? null : SelectedDocument;
+        if (_initialized && reference == _reference)
+            return Task.CompletedTask;
+
+        _initialized = true;
+        return reference is null ? BackAsync() : SelectAsync(reference);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var reference = _detail?.Reference;
+        if (reference == _focusedDocument)
+            return;
+
+        _focusedDocument = reference;
+        if (reference is not null)
+            await _documentHeading.FocusAsync();
+    }
+
+    private string DocumentUrl(string? reference) =>
+        Navigation.GetUriWithQueryParameter("document", reference);
+
+    private RenderFragment RelationshipReference(string reference, bool canOpen) => @<text>
+        @if (canOpen && reference != _reference && reference != _detail?.Reference)
+        {
+            <a class="entry-reference relationship-link" href="@DocumentUrl(reference)">@reference</a>
+        }
+        else
+        {
+            <span class="entry-reference">@reference</span>
+        }
+    </text>;
+
+    private async Task LoadCatalogIndexAsync()
+    {
+        if (!HasReferenceFilter || _catalogIndexLoading || _catalogIndex is not null)
+            return;
+
+        _catalogIndexLoading = true;
+        _catalogIndexError = null;
+        try
+        {
+            var page = await Api.ListKnowledgeAsync();
+            var documents = new List<KnowledgeDocumentSummary>(page.Items);
+            while (page.ContinuationToken is { } token)
+            {
+                page = await Api.ListKnowledgeAsync(token);
+                documents.AddRange(page.Items);
+            }
+
+            if (_page?.Snapshot > page.Snapshot)
+            {
+                _catalogIndexError = "The document list changed. Retry the filter.";
+                return;
+            }
+
+            _catalogIndex = new KnowledgeDocumentPage(documents.ToArray(), page.Snapshot, ContinuationToken: null);
+        }
+        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+            or OperationCanceledException or JsonException)
+        {
+            _catalogIndexError = "The document references could not be loaded.";
+        }
+        finally
+        {
+            _catalogIndexLoading = false;
+        }
+    }
 
     private async Task LoadAsync()
     {
         var request = _loads.Begin();
         _loading = true;
         _error = null;
+        var refreshFilter = false;
         try
         {
             if (_reference is null)
             {
                 var page = await Api.ListKnowledgeAsync(_token);
-                _loads.TryApply(request, () => _page = page);
+                refreshFilter = _loads.TryApply(request, () =>
+                {
+                    if (_page?.Snapshot != page.Snapshot && _catalogIndex?.Snapshot != page.Snapshot)
+                        _catalogIndex = null;
+                    _page = page;
+                });
             }
             else
             {
@@ -187,6 +358,9 @@
         {
             _loads.TryApply(request, () => _loading = false);
         }
+
+        if (refreshFilter && _catalogIndexError is null)
+            await LoadCatalogIndexAsync();
     }
 
     private Task SelectAsync(string reference)
@@ -206,6 +380,7 @@
     private Task BackAsync()
     {
         _reference = null;
+        _detail = null;
         _relationshipLoads.Invalidate();
         _relationshipsLoading = false;
         return LoadAsync();

@@ -99,7 +99,10 @@ sources:
     title: Work item panel focus lifecycle
   - id: knowledge-page
     resource: ../../src/Cylon.Frontend/Pages/Knowledge.razor
-    title: Read-only Knowledge page
+    title: Read-only Knowledge Catalog
+  - id: knowledge-markdown
+    resource: ../../src/Cylon.Frontend/Components/Knowledge/KnowledgeMarkdown.razor
+    title: Knowledge Markdown renderer
 ---
 
 # Hosting and shell
@@ -310,16 +313,25 @@ These viewport and scroll rules do not change Plans or Knowledge page behavior.
 
 # Knowledge
 
+The host serves `/knowledge` in every environment.
+The Catalog lists knowledge documents in a table.
 The Knowledge page reads `/api/knowledge/documents`, `/api/knowledge/documents/by-reference`, and `/api/knowledge/relationships/query`.
 List pagination uses opaque continuation tokens and retains previous-page tokens.
-Detail reads display escaped Markdown text without rendering HTML.
+The reference filter matches case-insensitive substrings across all document pages.
+The filter index uses one corpus snapshot and rejects results older than the latest observed list.
+The `document` query parameter selects a document and supports direct links and browser history.
+A new document selection moves focus to its heading.
 Detail views display title, description, type, tags, sources, and bidirectional relationships as separate fields.
+Links on incoming and outgoing relationships open other known documents.
+The current document and unresolved targets remain plain text.
 Relationship pagination uses the query continuation token and retains earlier relationship rows.
 Load more content appends ranges from the document's revision-bound continuation token.
+The Markdown renderer formats the accumulated body and escapes raw HTML.
+The renderer permits relative links and the HTTP, HTTPS, and mailto schemes.
 Generation guards prevent superseded document and relationship reads from changing content, errors, or loading state.
 Loading, empty, error, and retry states cover documents and relationships.
-Invalid relationship responses show a retry error without hiding the document body.
-The page does not expose search or mutations.
+Invalid relationship responses show a retry error while the body stays visible.
+The Knowledge Catalog provides read-only browsing.
 
 # Plans
 
