@@ -196,6 +196,27 @@ public sealed class CylonApiClient(HttpClient httpClient)
         GetAsync<KnowledgeDocumentReadModel>(
             $"api/knowledge/documents/by-reference?reference={Uri.EscapeDataString(reference)}{ContinuationQuery(continuationToken)}", cancellationToken);
 
+    public async Task<KnowledgeRelationshipPage> GetKnowledgeRelationshipsAsync(
+        string reference,
+        string? continuationToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/knowledge/relationships/query")
+        {
+            Content = JsonContent.Create(
+                new GetKnowledgeRelationshipsQuery(
+                    reference,
+                    KnowledgeRelationshipDirection.Both,
+                    PageSize: 50,
+                    ContinuationToken: continuationToken),
+                options: JsonOptions)
+        };
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<KnowledgeRelationshipPage>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty relationship response.");
+    }
+
     private static string ContinuationQuery(string? token) =>
         token is null ? "" : $"&continuationToken={Uri.EscapeDataString(token)}";
 

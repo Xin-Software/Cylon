@@ -116,12 +116,16 @@ Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` 
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.
 
-The Knowledge page uses the existing document list and detail APIs.
+The Knowledge page uses the document list and detail APIs.
 Use Previous and Next to browse document pages.
-Select a document to read its Markdown as plain text.
+Select a document to read its title, description, type, tags, sources, and relationships as separate fields.
+The page reads relationships in both directions and shows each relationship's endpoints and relation.
+The Markdown body does not include raw structured frontmatter.
+The page displays the body as escaped plain text.
 Use Load more content when the API returns another content range.
-Loading, empty, and error states provide feedback.
-Use Retry after a failed read.
+Use Load more relationships when the API returns another relationship page.
+Loading, empty, and error states provide feedback for documents and relationships.
+Use Retry after a failed document or relationship read.
 The page does not provide search or mutations.
 
 The Plans page lists plans by API page.

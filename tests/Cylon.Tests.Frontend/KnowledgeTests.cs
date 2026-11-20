@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Pages;
 using Cylon.Application.Contracts.Knowledge;
@@ -33,6 +34,65 @@ public sealed class KnowledgeTests
         var result = await new CylonApiClient(http).GetKnowledgeAsync("a/b &c", "next+");
         Assert.Equal("# Safe text", result.Markdown);
         Assert.True(result.IsComplete);
+    }
+
+    [Fact]
+    public async Task Relationships_UsesBidirectionalQueryAndContinuationToken()
+    {
+        using var http = Client(async request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/api/knowledge/relationships/query", request.RequestUri!.AbsolutePath);
+            using var body = await JsonDocument.ParseAsync(await request.Content!.ReadAsStreamAsync());
+            Assert.Equal("a", body.RootElement.GetProperty("reference").GetString());
+            Assert.Equal("both", body.RootElement.GetProperty("direction").GetString());
+            Assert.Equal(50, body.RootElement.GetProperty("pageSize").GetInt32());
+            Assert.Equal("next+", body.RootElement.GetProperty("continuationToken").GetString());
+            Assert.False(body.RootElement.TryGetProperty("attribution", out _));
+            return Json("""{"items":[{"id":"00000000-0000-0000-0000-000000000001","fromReference":"a","toReference":"b","relation":"supports","origin":"explicit","evidenceReference":"a","evidenceRevision":1,"context":"","isResolved":true}],"snapshot":1,"isComplete":true,"continuationToken":null}""");
+        });
+
+        var result = await new CylonApiClient(http).GetKnowledgeRelationshipsAsync("a", "next+");
+
+        Assert.Single(result.Items);
+        Assert.Equal("supports", result.Items[0].Relation);
+    }
+
+    [Fact]
+    public async Task Detail_SelectLoadsStructuredFieldsAndRelationships()
+    {
+        using var http = Client(request => request.Method == HttpMethod.Get
+            ? Task.FromResult(Json("""{"id":"00000000-0000-0000-0000-000000000001","reference":"architecture/ui","kind":"concept","markdown":"# Body","title":"UI title","description":"UI description","tags":["frontend"],"sources":[{"resource":"src/ui.cs","citationId":"line-2","title":"UI source"}],"type":"Architecture","lifecycle":"stable","revision":1,"contentHash":"hash","createdAt":"2026-11-20T00:00:00Z","isComplete":true,"firstLine":1,"lastLine":1,"indexingState":"indexed"}"""))
+            : Task.FromResult(Json("""{"items":[{"id":"00000000-0000-0000-0000-000000000002","fromReference":"architecture/ui","toReference":"architecture/frontend","relation":"supports","origin":"explicit","evidenceReference":"architecture/ui","evidenceRevision":1,"context":"","isResolved":true}],"snapshot":1,"isComplete":true,"continuationToken":null}""")));
+        var page = Page(http);
+
+        await Invoke(page, "SelectAsync", "architecture/ui");
+
+        var detail = Field<KnowledgeDocumentReadModel>(page, "_detail");
+        Assert.Equal("UI title", detail.Title);
+        Assert.Equal("UI description", detail.Description);
+        Assert.Equal(new[] { "frontend" }, detail.Tags);
+        Assert.Equal("src/ui.cs", Assert.Single(detail.Sources).Resource);
+        Assert.Equal("supports", Assert.Single(Field<KnowledgeRelationshipReadModel[]>(page, "_relationships")).Relation);
+    }
+
+    [Fact]
+    public async Task Detail_RelationshipFailureKeepsDocumentAndShowsRetryError()
+    {
+        using var http = Client(request => request.Method == HttpMethod.Get
+            ? Task.FromResult(Json("""{"reference":"architecture/ui","markdown":"# Body","title":"UI title","description":"UI description","tags":[],"sources":[],"type":null,"revision":1,"isComplete":true,"indexingState":"indexed"}"""))
+            : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StringContent("""{"title":"Relationship read failed","code":"relationship_missing","detail":"The relationship query failed."}""", Encoding.UTF8, "application/problem+json")
+            }));
+        var page = Page(http);
+
+        await Invoke(page, "SelectAsync", "architecture/ui");
+
+        Assert.Equal("UI title", Field<KnowledgeDocumentReadModel>(page, "_detail").Title);
+        Assert.Contains("relationship_missing", Field<string>(page, "_relationshipError"));
+        Assert.False(Field<bool>(page, "_relationshipsLoading"));
+        Assert.False(Field<bool>(page, "_loading"));
     }
 
     [Fact]
@@ -90,12 +150,14 @@ public sealed class KnowledgeTests
     public async Task Detail_FailedContinuationPreservesContentAndRetryAppendsOnce()
     {
         var calls = 0;
-        using var http = Client(_ => ++calls switch
-        {
-            1 => Task.FromResult(Json("""{"reference":"a","markdown":"First","revision":2,"isComplete":false,"continuationToken":"more"}""")),
-            2 => Task.FromException<HttpResponseMessage>(new TaskCanceledException()),
-            _ => Task.FromResult(Json("""{"reference":"a","markdown":"Last","revision":2,"isComplete":true}"""))
-        });
+        using var http = Client(request => request.RequestUri!.AbsolutePath.EndsWith("/by-reference")
+            ? ++calls switch
+            {
+                1 => Task.FromResult(Json("""{"reference":"a","markdown":"First","revision":2,"isComplete":false,"continuationToken":"more"}""")),
+                2 => Task.FromException<HttpResponseMessage>(new TaskCanceledException()),
+                _ => Task.FromResult(Json("""{"reference":"a","markdown":"Last","revision":2,"isComplete":true}"""))
+            }
+            : Task.FromResult(Json("""{"items":[],"snapshot":1,"isComplete":true,"continuationToken":null}""")));
         var page = Page(http);
         await Invoke(page, "SelectAsync", "a");
         await Invoke(page, "MoreAsync");
