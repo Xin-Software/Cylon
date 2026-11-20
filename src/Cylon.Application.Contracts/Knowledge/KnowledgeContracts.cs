@@ -117,7 +117,7 @@ public sealed record AddKnowledgeConceptRelationshipCommand(
     int ExpectedRevision,
     Guid TargetId,
     string Relation,
-    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
+    MutationContext Context) : ICommand<KnowledgeRelationshipReadModel>;
 
 public sealed record RemoveKnowledgeConceptRelationshipCommand(
     Guid DocumentId,

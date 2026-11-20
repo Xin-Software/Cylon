@@ -23,6 +23,14 @@ public sealed class KnowledgeRelationshipMutationApiTests
 
         Assert.Equal(HttpStatusCode.Created, addResponse.StatusCode);
         Assert.Equal("\"2\"", addResponse.Headers.ETag?.Tag);
+        using var addedEdge = await JsonDocument.ParseAsync(await addResponse.Content.ReadAsStreamAsync());
+        var returnedEdge = addedEdge.RootElement;
+        Assert.Equal(source.Reference, returnedEdge.GetProperty("fromReference").GetString());
+        Assert.Equal(target.Reference, returnedEdge.GetProperty("toReference").GetString());
+        Assert.Equal("supports", returnedEdge.GetProperty("relation").GetString());
+        Assert.Equal(2, returnedEdge.GetProperty("evidenceRevision").GetInt32());
+        var persistedEdge = Assert.Single(await GetRelationshipsAsync(client, source.Reference));
+        Assert.Equal(returnedEdge.GetProperty("id").GetGuid(), persistedEdge.GetProperty("id").GetGuid());
         Assert.Equal(2, await GetRevisionAsync(client, source.Reference));
         Assert.Equal(1, await GetRevisionAsync(client, target.Reference));
         var revisionOperations = await GetRevisionOperationsAsync(client, source.Reference);
@@ -202,6 +210,11 @@ public sealed class KnowledgeRelationshipMutationApiTests
         Assert.Equal("No Content", remove.GetProperty("responses").GetProperty("204").GetProperty("description").GetString());
         Assert.True(add.GetProperty("responses").GetProperty("201").GetProperty("headers").TryGetProperty("ETag", out _));
         Assert.True(remove.GetProperty("responses").GetProperty("204").GetProperty("headers").TryGetProperty("ETag", out _));
+        var addResponseSchema = add.GetProperty("responses").GetProperty("201").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+        Assert.Equal(
+            "KnowledgeRelationshipReadModel",
+            addResponseSchema.GetProperty("$ref").GetString()!.Split('/').Last());
 
         foreach (var operation in new[] { add, remove })
             Assert.Contains(operation.GetProperty("parameters").EnumerateArray(), parameter =>

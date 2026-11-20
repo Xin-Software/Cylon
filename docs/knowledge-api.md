@@ -109,6 +109,9 @@ The add request body contains `targetId`, `relation`, and `attribution`.
 The remove request uses `targetId` and `relation` query parameters with attribution in its JSON body.
 Adding returns `201 Created`; removing returns `204 No Content`.
 Both responses include the new source revision in `ETag`.
+Adding returns the persisted edge in the graph query shape.
+The edge includes its stored ID, endpoint references, relation, origin, and evidence revision.
+Its evidence revision is the new source revision in `ETag`.
 Missing `If-Match` returns `428 Precondition Required`.
 Stale revisions return `412` with code `stale_knowledge_revision`.
 Invalid or self-links return `400`; missing concepts or edges return `404`; duplicate edges return `409`.

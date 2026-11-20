@@ -369,6 +369,9 @@ public sealed class ApiDocumentationTests
             return ["sourceReference", "directEvidence", "downstreamCandidates", "maxDepth", "snapshot", "isComplete"];
         if (path == "/api/knowledge/relationships/path")
             return ["references", "edges", "maxDepth", "snapshot", "isComplete"];
+        if (path == "/api/knowledge/concepts/{id}/relationships" && method == "post")
+            return ["id", "fromReference", "toReference", "relation", "origin", "evidenceReference",
+                "evidenceRevision", "evidenceLocation", "context", "anchor", "originalTarget", "isResolved"];
         if (path.StartsWith("/api/knowledge/concepts", StringComparison.Ordinal))
             return ["id", "reference", "revision", "contentHash"];
         throw new InvalidOperationException($"No success response fields are defined for {method} {path}.");

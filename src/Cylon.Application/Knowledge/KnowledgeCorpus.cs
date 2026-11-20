@@ -23,7 +23,7 @@ public interface IKnowledgeCorpusStore
         string actor,
         CancellationToken cancellationToken = default);
 
-    Task<Result<KnowledgeDocumentWriteResponse>> AddRelationshipAsync(
+    Task<Result<KnowledgeRelationshipReadModel>> AddRelationshipAsync(
         KnowledgeDocument document,
         int expectedRevision,
         Guid targetId,

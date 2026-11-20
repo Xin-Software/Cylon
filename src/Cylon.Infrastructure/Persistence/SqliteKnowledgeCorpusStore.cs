@@ -312,7 +312,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
     }
 
-    public async Task<Result<KnowledgeDocumentWriteResponse>> AddRelationshipAsync(
+    public async Task<Result<KnowledgeRelationshipReadModel>> AddRelationshipAsync(
         KnowledgeDocument document,
         int expectedRevision,
         Guid targetId,
@@ -323,15 +323,15 @@ internal sealed class SqliteKnowledgeCorpusStore(
         cancellationToken.ThrowIfCancellationRequested();
         if (!transaction.IsActive)
             return Error.Validation("Knowledge writes require an active unit of work.")
-                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
         if (targetId == Guid.Empty || string.IsNullOrWhiteSpace(relation))
             return Error.Validation("A relationship requires a target ID and nonempty relation.")
-                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
 
         var target = ReadDocument(targetId);
         if (target is null || target.Kind != KnowledgeDocumentKind.Concept.ToString())
             return Error.NotFound("Knowledge concept", targetId.ToString("D"))
-                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
 
         var sourceReference = document.Reference.ToString();
         if (transaction.Context.KnowledgeEdges.AsNoTracking().Any(edge =>
@@ -339,7 +339,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 && edge.ToReference == target.Reference
                 && edge.Relation == relation))
             return new BusinessRuleViolationError("The knowledge relationship already exists.")
-                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+                .ToFailureResult<KnowledgeRelationshipReadModel>();
 
         var saved = await SaveAsync(
             document,
@@ -348,7 +348,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
             actor,
             cancellationToken);
         if (!saved.IsSuccess)
-            return saved;
+            return saved.Error.ToFailureResult<KnowledgeRelationshipReadModel>();
 
         var changedAt = document.UpdatedAt!.Value;
         var edge = new KnowledgeEdgeModel
@@ -368,7 +368,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         transaction.Context.SaveChanges();
         transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(edge, changedAt));
         transaction.Context.SaveChanges();
-        return saved;
+        return ToRelationshipReadModel(edge).ToResult();
     }
 
     public async Task<Result<KnowledgeDocumentWriteResponse>> RemoveRelationshipAsync(

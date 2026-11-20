@@ -125,9 +125,9 @@ internal static class KnowledgeEndpointRegistration
         group.MapPost("/concepts/{id:guid}/relationships", (Func<Guid, HttpContext, Task<IResult>>)AddConceptRelationshipAsync)
             .WithName("AddKnowledgeConceptRelationship")
             .WithSummary("Add a concept relationship")
-            .WithDescription("Add an explicit relationship to an existing concept. Send the quoted current source revision in If-Match.")
+            .WithDescription("Add an explicit relationship to an existing concept and return the persisted edge. Send the quoted current source revision in If-Match.")
             .Accepts<AddConceptRelationshipRequest>("application/json")
-            .Produces<KnowledgeDocumentWriteResponse>(StatusCodes.Status201Created)
+            .Produces<KnowledgeRelationshipReadModel>(StatusCodes.Status201Created)
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
             .DescribeCallerIfMatch("knowledge revision")
             .DescribeKnowledgeETag("201");
@@ -331,12 +331,12 @@ internal static class KnowledgeEndpointRegistration
             request.Relation,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!));
         var result = await context.RequestServices.GetRequiredService<ICommandBus>()
-            .SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeDocumentWriteResponse>(
+            .SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeRelationshipReadModel>(
                 command,
                 context.RequestAborted);
         if (!result.IsSuccess)
             return KnowledgeApiProblems.FromError(context, result.Error);
-        context.Response.Headers.ETag = $"\"{result.Value!.Revision}\"";
+        context.Response.Headers.ETag = $"\"{result.Value!.EvidenceRevision}\"";
         return TypedResults.Json(result.Value, statusCode: StatusCodes.Status201Created);
     }
 

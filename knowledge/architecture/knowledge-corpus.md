@@ -101,6 +101,7 @@ Read APIs expose incomplete content explicitly.
 Concept create, update, move, and relationship commands use domain validation, expected revisions, and typed writes through the shared EF context.
 These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
 Explicit relationship mutations advance only the source concept revision and preserve the target revision.
+An added edge response returns the persisted graph edge, and its evidence revision sets the response ETag.
 Each relationship mutation records an edge-history snapshot and a document audit event.
 Each mutation queues indexing for the new source revision and refreshes its unchanged FTS fields.
 Concept creation accepts optional explicit relationships to existing concepts.
