@@ -14,6 +14,9 @@
 #
 # `capture` prints its value back to the terminal, where the agent reads it,
 # so capture observations, and leave signing in to the user as a `step`.
+# Replace the example steps and verdict below with the actual symptom.
+# Return 1 when the symptom occurs, 0 when it does not, and 2 for invalid input.
+# Never capture credentials or unredacted sensitive data.
 
 set -euo pipefail
 
@@ -42,3 +45,9 @@ capture ERROR_MSG "Paste the error message (or 'none'):"
 printf '\n--- Captured ---\n'
 printf 'ERRORED=%s\n' "$ERRORED"
 printf 'ERROR_MSG=%s\n' "$ERROR_MSG"
+
+case "$ERRORED" in
+  y|Y|yes|YES) exit 1 ;;
+  n|N|no|NO) exit 0 ;;
+  *) printf 'Invalid response; enter y or n.\n' >&2; exit 2 ;;
+esac

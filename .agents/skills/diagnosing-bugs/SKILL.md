@@ -34,6 +34,11 @@ Spend disproportionate effort here. **Be aggressive. Be creative. Refuse to give
 9. **Differential loop.** Run the same input through old-version vs new-version (or two configs) and diff outputs.
 10. **HITL bash script.** Last resort. If a human must click, drive _them_ with `scripts/hitl-loop.template.sh` so the loop is still structured. Captured output feeds back to you.
 
+Adapt the template's steps and verdict to the actual symptom.
+Exit `1` when the symptom occurs and `0` when it does not.
+Exit `2` for invalid input.
+Do not capture credentials or unredacted sensitive data.
+
 Build the right feedback loop, and the bug is 90% fixed.
 
 ### Tighten the loop

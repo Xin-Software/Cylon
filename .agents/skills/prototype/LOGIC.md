@@ -58,7 +58,8 @@ Send them the file, or open it for them. They'll click through the walkthroughs 
 ### 5. Capture the answer and the prototype
 
 Once the prototype answers its question, capture the answer as [SKILL](SKILL.md) describes.
-Implement the validated behavior in the real module.
+Implement the validated behavior only when the user approves production work.
+Follow the required Cylon planning, execution, and independent review workflows.
 Keep the HTML shell out of production.
 
 ## Anti-patterns

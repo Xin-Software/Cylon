@@ -107,6 +107,7 @@ The skills use C# examples where C# fits and preserve browser-specific guidance 
 Copy an adapted skill with its license and references.
 Copy linked sibling skills when its workflow uses them.
 These skills target Cylon conventions and may require adaptation in another repository.
+User-invoked skills include Codex metadata that disables implicit invocation.
 
 The source inventory has these dispositions:
 
@@ -131,7 +132,12 @@ The source inventory has these dispositions:
 | `to-tickets` | Adapted: vertical slices and dependency edges use Cylon work items. |
 | `triage` | Adapted: issue assessment and evidence-based briefs do not require upstream tracker setup. |
 | `wayfinder` | Adapted: decision mapping and frontier work use Cylon records. |
-| `wizard` | Adapted: guided human procedures use explicit permissions and secret safeguards. |
+| `wizard` | Adapted: its template provides progress, confirmation, public input, and optional new-file persistence. |
+
+The wizard template does not capture secrets or update existing files.
+The human uses the approved provider interface for secrets.
+The template prints URLs in instructions instead of opening them automatically.
+These limits prevent unintended writes and secret exposure.
 
 ## Limits
 

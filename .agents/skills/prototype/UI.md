@@ -87,10 +87,12 @@ Surface the URL (and the `?variant=` keys). The user will flip through whenever 
 ### 6. Capture the answer and clean up
 
 Once a variant has won, capture the answer and follow [SKILL](SKILL.md).
-Implement the winner to production standards and remove the prototype variants from production:
+Do not implement the winner in production without user approval.
+Follow the required Cylon planning, execution, and independent review workflows.
+For approved production work, implement the winner to production standards:
 
-- **Sub-shape A**: fold the winner into the existing page; drop the losing variants and the switcher from main.
-- **Sub-shape B**: promote the winning variant to a real route; drop the throwaway route and the switcher from main.
+- **Sub-shape A**: implement the chosen design in the existing page; remove the prototype variants and switcher.
+- **Sub-shape B**: implement a real route with the chosen design; remove the throwaway route and switcher.
 
 Preserve the variants separately only when the user requests them.
 
@@ -99,4 +101,4 @@ Preserve the variants separately only when the user requests them.
 - **Variants that differ only in colour or copy.** That's a tweak, not a prototype. Real variants disagree about structure.
 - **Sharing too much code between variants.** A shared `<Header>` is fine; a shared `<Layout>` defeats the point. Each variant should be free to throw out the layout.
 - **Wiring variants to real mutations.** Read-only prototypes are fine. If a variant needs to mutate, point it at a stub: the question is "what should this look like", not "does the backend work".
-- **Promoting the prototype directly to production.** Implement the validated design to production standards.
+- **Promoting the prototype directly to production.** For approved work, implement the validated design to production standards.

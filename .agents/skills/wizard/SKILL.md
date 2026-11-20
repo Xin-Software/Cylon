@@ -15,8 +15,16 @@ Use accurate, current instructions for each external interface.
 Do not invent dashboard paths.
 Do not ask the user to disclose secrets to the agent.
 
+Use [template.sh](template.sh) as a starting point for the approved procedure.
+Replace its example stages and set the stage count.
+The template supports progress, confirmation, public input, and optional public-value persistence.
+It refuses to overwrite an existing destination.
+It does not capture secrets or update existing configuration.
+For secrets, instruct the human to use the provider's approved interface directly.
+Do not invent secret-handling code or send secret values through the agent.
+
 Make each stage display progress and one focused instruction.
-Use hidden input for secrets and avoid printing or logging values.
+Do not print or log secret values.
 Ask before irreversible actions.
 Write only to the destinations the user approved.
 Avoid overwriting existing configuration without confirmation.

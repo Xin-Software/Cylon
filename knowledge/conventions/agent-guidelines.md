@@ -55,6 +55,7 @@ They use Cylon for authoritative plans and work records.
 The [skill guide](../../docs/agent-skills.md#adapted-engineering-skills) lists their source and dispositions.
 Each adapted skill includes the source license.
 Copy its linked references and sibling dependencies when adopting it elsewhere.
+User-invoked adapted skills retain Codex metadata that disables implicit invocation.
 
 ## Delegated work-item lifecycle
 
