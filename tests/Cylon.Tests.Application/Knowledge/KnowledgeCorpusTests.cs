@@ -2525,6 +2525,172 @@ public sealed class KnowledgeCorpusTests
         Assert.Equal("", shared.Context);
     }
 
+    [Fact]
+    public async Task ReviewQueue_PrioritizesUnreviewedConceptsAndInvalidatesOldPages()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var context = CallerContext(AttributionKind.Agent, "reviewer", DateTimeOffset.UtcNow);
+        var first = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:custom/review-a", "# A", "A", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        var second = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:custom/review-b", "# B", "B", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        Assert.True(second.IsSuccess, second.Error?.ToString());
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO knowledge_documents
+                    (id, reference, kind, markdown, title, description, lifecycle, revision, created_at,
+                     updated_at, content_hash, owner, embedding_state)
+                VALUES
+                    ($sourceId, 'source:src/review-source.cs', 'Source', '', 'Source', '', 'Stable', 1,
+                     '2026-01-01T00:00:00.0000000+00:00', NULL, 'source-hash', 'source', 'not_applicable'),
+                    ($indexId, 'concept:review-index', 'Index', '', 'Index', '', 'Stable', 1,
+                     '2026-01-01T00:00:00.0000000+00:00', NULL, 'index-hash', 'concept', 'not_applicable')
+                """;
+            command.Parameters.AddWithValue("$sourceId", Guid.NewGuid().ToString("D"));
+            command.Parameters.AddWithValue("$indexId", Guid.NewGuid().ToString("D"));
+            command.ExecuteNonQuery();
+        }
+
+        var before = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new("concept:custom/review-a"));
+        Assert.True(before.IsSuccess, before.Error?.ToString());
+        var beforeSnapshot = ReadKnowledgeSnapshots(database.Path);
+        var page = await queries.GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(
+            new(PageSize: 1));
+        Assert.True(page.IsSuccess, page.Error?.ToString());
+        Assert.Equal("concept:custom/review-a", Assert.Single(page.Value!.Items).Reference);
+        Assert.NotNull(page.Value.ContinuationToken);
+
+        var reviewTime = DateTimeOffset.UtcNow.AddMinutes(1);
+        var reviewed = await commands.SendAsync<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>(
+            new(first.Value!.Id, 1, KnowledgeReviewOutcome.Accurate, "Current code supports this concept.",
+                [new KnowledgeReviewFinding("The claim", "supported", "src/Current.cs:12")],
+                CallerContext(AttributionKind.Agent, "reviewer", reviewTime)));
+        Assert.True(reviewed.IsSuccess, reviewed.Error?.ToString());
+        Assert.Equal(1, reviewed.Value!.ReviewedRevision);
+        Assert.Equal(AttributionKind.Agent, reviewed.Value.Attribution.Kind);
+        var after = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new("concept:custom/review-a"));
+        Assert.True(after.IsSuccess, after.Error?.ToString());
+        Assert.Equal(before.Value!.Revision, after.Value!.Revision);
+        Assert.Equal(before.Value.ContentHash, after.Value.ContentHash);
+        Assert.Equal(before.Value.UpdatedAt, after.Value.UpdatedAt);
+        var afterSnapshot = ReadKnowledgeSnapshots(database.Path);
+        Assert.True(afterSnapshot.Browse > beforeSnapshot.Browse);
+        Assert.Equal(beforeSnapshot.Content, afterSnapshot.Content);
+
+        var stalePage = await queries.GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(
+            new(PageSize: 1, ContinuationToken: page.Value.ContinuationToken));
+        Assert.True(stalePage.IsFailure);
+
+        var queue = await queries.GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(new(PageSize: 10));
+        Assert.True(queue.IsSuccess, queue.Error?.ToString());
+        Assert.Equal(["concept:custom/review-b", "concept:custom/review-a"],
+            queue.Value!.Items.Select(item => item.Reference));
+        Assert.False(queue.Value.Items[0].IsOutdated);
+        Assert.Equal(KnowledgeReviewOutcome.Accurate, queue.Value.Items[1].LastOutcome);
+        Assert.Equal("src/Current.cs:12", Assert.Single(queue.Value.Items[1].LastFindings).Evidence);
+
+        var reviewedSecond = await commands.SendAsync<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>(
+            new(second.Value!.Id, 1, KnowledgeReviewOutcome.Accurate, "Current code supports this concept.",
+                [new KnowledgeReviewFinding("The claim", "supported", "src/Current.cs:20")],
+                CallerContext(AttributionKind.Agent, "reviewer", reviewTime.AddMinutes(1))));
+        Assert.True(reviewedSecond.IsSuccess, reviewedSecond.Error?.ToString());
+        var oldest = await queries.GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(new(PageSize: 10));
+        Assert.True(oldest.IsSuccess, oldest.Error?.ToString());
+        Assert.Equal(["concept:custom/review-a", "concept:custom/review-b"],
+            oldest.Value!.Items.Select(item => item.Reference));
+        Assert.Equal(KnowledgeReviewOutcome.Accurate, oldest.Value.Items[1].LastOutcome);
+        Assert.Equal("src/Current.cs:20", Assert.Single(oldest.Value.Items[1].LastFindings).Evidence);
+    }
+
+    [Fact]
+    public async Task ReviewWrite_RejectsStaleRevisionAndQueueMarksEditedContentOutdated()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var context = CallerContext(AttributionKind.Human, "reviewer", DateTimeOffset.UtcNow);
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:custom/review-stale", "# Original", "Original", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        var stale = await commands.SendAsync<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>(
+            new(created.Value!.Id, 0, KnowledgeReviewOutcome.Accurate, "Stale review.", [], context));
+        Assert.True(stale.IsFailure);
+        var valid = await commands.SendAsync<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>(
+            new(created.Value.Id, 1, KnowledgeReviewOutcome.NeedsFollowUp, "One claim needs more evidence.",
+                [new KnowledgeReviewFinding("An unresolved claim", "uncertain", "src/Current.cs")], context));
+        Assert.True(valid.IsSuccess, valid.Error?.ToString());
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(created.Value.Id, 1, "# Updated", "Updated", "", "guidance", [], [], KnowledgeLifecycle.Stable,
+                CallerContext(AttributionKind.Agent, "editor", DateTimeOffset.UtcNow.AddMinutes(1))));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+
+        var queue = await queries.GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(new(PageSize: 10));
+        Assert.True(queue.IsSuccess, queue.Error?.ToString());
+        var outdated = Assert.Single(queue.Value!.Items, item => item.Reference == "concept:custom/review-stale");
+        Assert.Equal(2, outdated.Revision);
+        Assert.Equal(1, outdated.LastReviewedRevision);
+        Assert.True(outdated.IsOutdated);
+        Assert.Equal(KnowledgeReviewOutcome.NeedsFollowUp, outdated.LastOutcome);
+        Assert.Equal("uncertain", Assert.Single(outdated.LastFindings).Assessment);
+    }
+
+    [Fact]
+    public async Task ReviewMigration_FromVersionThirteenPreservesKnowledgeRows()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var context = CallerContext(AttributionKind.Agent, "migration-test", DateTimeOffset.UtcNow);
+        var first = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:custom/migration-a", "# A", "A", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        var second = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:custom/migration-b", "# B", "B", "", "guidance", [], [], KnowledgeLifecycle.Stable, context,
+                [new KnowledgeConceptRelationship(first.Value!.Id, "supports")]));
+        Assert.True(second.IsSuccess, second.Error?.ToString());
+
+        using (var connection = new SqliteConnection($"Data Source={database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE knowledge_reviews; PRAGMA user_version = 13;";
+            command.ExecuteNonQuery();
+        }
+        SqliteDatabaseInitializer.Initialize(database.Path);
+
+        using var verify = new SqliteConnection($"Data Source={database.Path};Pooling=False");
+        verify.Open();
+        using var check = verify.CreateCommand();
+        check.CommandText = """
+            SELECT (SELECT COUNT(*) FROM knowledge_documents),
+                   (SELECT COUNT(*) FROM knowledge_revisions),
+                   (SELECT COUNT(*) FROM knowledge_edges),
+                   (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_reviews'),
+                   (SELECT user_version FROM pragma_user_version)
+            """;
+        using var reader = check.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(2, reader.GetInt32(0));
+        Assert.Equal(2, reader.GetInt32(1));
+        Assert.Equal(1, reader.GetInt32(2));
+        Assert.Equal(1, reader.GetInt32(3));
+        Assert.Equal(14, reader.GetInt32(4));
+    }
+
     private static Guid ReadDocumentId(string databasePath, string reference)
     {
         using var connection = new SqliteConnection($"Data Source={databasePath}");
@@ -2542,7 +2708,7 @@ public sealed class KnowledgeCorpusTests
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT COALESCE(MAX(sequence), 0),
-                   COALESCE(MAX(CASE WHEN change_kind <> 'indexing' THEN sequence END), 0)
+                   COALESCE(MAX(CASE WHEN change_kind NOT IN ('indexing', 'review') THEN sequence END), 0)
             FROM knowledge_changes
             """;
         using var reader = command.ExecuteReader();

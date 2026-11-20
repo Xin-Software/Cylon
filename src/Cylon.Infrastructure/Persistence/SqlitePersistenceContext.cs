@@ -33,6 +33,7 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<KnowledgeIndexingJobModel> KnowledgeIndexingJobs => Set<KnowledgeIndexingJobModel>();
     public DbSet<KnowledgeEmbeddingModel> KnowledgeEmbeddings => Set<KnowledgeEmbeddingModel>();
     public DbSet<KnowledgeCorpusMetaModel> KnowledgeCorpusMetadata => Set<KnowledgeCorpusMetaModel>();
+    public DbSet<KnowledgeReviewModel> KnowledgeReviews => Set<KnowledgeReviewModel>();
     public DbSet<KnowledgeFtsModel> KnowledgeFts => Set<KnowledgeFtsModel>();
 
     public IQueryable<KnowledgeFtsModel> SearchKnowledgeFts(string query, string rank) =>

@@ -360,7 +360,19 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 13;
         }
-        else if (version != 13)
+        if (version == 13)
+        {
+            ValidateSchema(command, 13);
+            command.CommandText = ExpectedTableSql("knowledge_reviews", 14) + ";"
+                + "CREATE INDEX knowledge_reviews_document_sequence ON knowledge_reviews(document_id, change_sequence);"
+                + ExpectedTriggerSql("knowledge_reviews_no_update") + ";"
+                + ExpectedTriggerSql("knowledge_reviews_no_delete") + ";"
+                + ExpectedTriggerSql("knowledge_reviews_no_replace") + ";"
+                + "PRAGMA user_version = 14;";
+            command.ExecuteNonQuery();
+            version = 14;
+        }
+        else if (version != 14)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
@@ -455,6 +467,15 @@ internal sealed class SqliteDatabase
         }
         if (version == 11)
             tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
+        if (version >= 14)
+        {
+            tables.Add("knowledge_reviews");
+            triggers.AddRange([
+                ("knowledge_reviews", "knowledge_reviews_no_update"),
+                ("knowledge_reviews", "knowledge_reviews_no_delete"),
+                ("knowledge_reviews", "knowledge_reviews_no_replace")
+            ]);
+        }
         foreach (var table in tables)
         {
             command.Parameters.Clear();
@@ -867,6 +888,20 @@ internal sealed class SqliteDatabase
                 payload TEXT NOT NULL
             )
             """,
+        "knowledge_reviews" when version >= 14 => """
+            CREATE TABLE knowledge_reviews (
+                change_sequence INTEGER PRIMARY KEY NOT NULL REFERENCES knowledge_changes(sequence),
+                id TEXT NOT NULL UNIQUE,
+                document_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+                reviewed_revision INTEGER NOT NULL CHECK (reviewed_revision > 0),
+                reviewed_at TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK (outcome IN ('accurate', 'updated', 'needsFollowUp')),
+                summary TEXT NOT NULL,
+                findings TEXT NOT NULL CHECK (json_valid(findings)),
+                attribution_kind TEXT NOT NULL CHECK (attribution_kind IN ('human', 'agent')),
+                attribution_label TEXT
+            )
+            """,
         _ => throw new InvalidOperationException($"Unknown table: {name}.")
     };
 
@@ -1074,6 +1109,19 @@ internal sealed class SqliteDatabase
             CREATE TRIGGER reviews_no_replace BEFORE INSERT ON work_reviews
             WHEN EXISTS (SELECT 1 FROM work_reviews WHERE id = NEW.id OR execution_id = NEW.execution_id)
             BEGIN SELECT RAISE(ABORT, 'Reviews cannot be replaced'); END
+            """,
+        "knowledge_reviews_no_update" => """
+            CREATE TRIGGER knowledge_reviews_no_update BEFORE UPDATE ON knowledge_reviews
+            BEGIN SELECT RAISE(ABORT, 'Knowledge reviews are immutable'); END
+            """,
+        "knowledge_reviews_no_delete" => """
+            CREATE TRIGGER knowledge_reviews_no_delete BEFORE DELETE ON knowledge_reviews
+            BEGIN SELECT RAISE(ABORT, 'Knowledge reviews are immutable'); END
+            """,
+        "knowledge_reviews_no_replace" => """
+            CREATE TRIGGER knowledge_reviews_no_replace BEFORE INSERT ON knowledge_reviews
+            WHEN EXISTS (SELECT 1 FROM knowledge_reviews WHERE id = NEW.id OR change_sequence = NEW.change_sequence)
+            BEGIN SELECT RAISE(ABORT, 'Knowledge reviews cannot be replaced'); END
             """,
         _ => throw new InvalidOperationException($"Unknown safety trigger: {name}.")
     };

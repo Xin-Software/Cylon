@@ -27,6 +27,15 @@ internal static class KnowledgeEndpointRegistration
                 StringQueryParameter("tag", false, "Limit results to documents that have this exact tag."),
                 IntegerQueryParameter("pageSize", false, "Maximum number of documents to return.", 50),
                 StringQueryParameter("continuationToken", false, "Continue from a previous page in the same corpus snapshot."));
+        group.MapGet("/reviews/queue", (Delegate)(Func<HttpContext, Task<IResult>>)ReviewQueueAsync)
+            .WithName("ListKnowledgeReviewQueue")
+            .WithSummary("List concepts for review")
+            .WithDescription("List concepts from oldest review to newest. Never-reviewed concepts appear first. The continuation token binds to the corpus snapshot and page size.")
+            .Produces<KnowledgeReviewQueuePage>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict, StatusCodes.Status500InternalServerError)
+            .DescribeQueryParameters(
+                IntegerQueryParameter("pageSize", false, "Maximum number of concepts to return.", 50),
+                StringQueryParameter("continuationToken", false, "Continue from a previous review queue snapshot."));
         group.MapGet("/documents/by-reference", (Delegate)(Func<HttpContext, Task<IResult>>)GetAsync)
             .WithName("GetKnowledgeDocument")
             .WithSummary("Read a knowledge document")
@@ -104,6 +113,15 @@ internal static class KnowledgeEndpointRegistration
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)
             .DescribeCallerAttribution()
             .DescribeKnowledgeETag("201", includeLocation: true);
+        group.MapPost("/concepts/{id:guid}/reviews", (Func<Guid, HttpContext, Task<IResult>>)RecordReviewAsync)
+            .WithName("RecordKnowledgeReview")
+            .WithSummary("Record a concept review")
+            .WithDescription("Record findings for the current concept revision without changing its content revision. Send its quoted revision in If-Match.")
+            .Accepts<RecordKnowledgeReviewRequest>("application/json")
+            .Produces<KnowledgeReviewRecord>()
+            .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status412PreconditionFailed, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status428PreconditionRequired, StatusCodes.Status500InternalServerError)
+            .DescribeCallerIfMatch("knowledge revision")
+            .DescribeKnowledgeETag("200");
         group.MapPut("/concepts/{id:guid}", (Func<Guid, HttpContext, Task<IResult>>)UpdateConceptAsync)
             .WithName("UpdateKnowledgeConcept")
             .WithSummary("Update a knowledge concept")
@@ -393,6 +411,52 @@ internal static class KnowledgeEndpointRegistration
             : KnowledgeApiProblems.FromError(context, result.Error);
     }
 
+    private static async Task<IResult> ReviewQueueAsync(HttpContext context)
+    {
+        if (!TryQuery(context, "continuationToken", out var continuation)
+            || !TryInteger(context, "pageSize", 50, out var pageSize))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("Knowledge review queue query parameters are invalid."));
+        var result = await context.RequestServices.GetRequiredService<IQueryBus>()
+            .GetAsync<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>(
+                new ListKnowledgeReviewQueueQuery(pageSize, continuation),
+                context.RequestAborted);
+        return result.IsSuccess
+            ? TypedResults.Ok(result.Value)
+            : KnowledgeApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> RecordReviewAsync(Guid id, HttpContext context)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedRevision) is { } problem)
+            return problem;
+        if (id == Guid.Empty)
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A knowledge concept ID is required."));
+        var auditedRequest = await WorkItemEndpointSupport.ReadAuditedRequestAsync<RecordKnowledgeReviewRequest>(context);
+        if (auditedRequest.Error is not null)
+            return auditedRequest.Error;
+        var request = auditedRequest.Body;
+        if (request is null
+            || !Enum.IsDefined(request.Outcome)
+            || string.IsNullOrWhiteSpace(request.Summary)
+            || request.Findings is null
+            || request.Findings.Any(finding => finding is null))
+            return KnowledgeApiProblems.FromError(context, Error.Validation("A review requires an outcome, summary, and findings array."));
+        var result = await context.RequestServices.GetRequiredService<ICommandBus>()
+            .SendAsync<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>(
+                new RecordKnowledgeReviewCommand(
+                    id,
+                    expectedRevision,
+                    request.Outcome,
+                    request.Summary,
+                    request.Findings,
+                    WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!)),
+                context.RequestAborted);
+        if (!result.IsSuccess)
+            return KnowledgeApiProblems.FromError(context, result.Error);
+        context.Response.Headers.ETag = $"\"{result.Value!.ReviewedRevision}\"";
+        return TypedResults.Ok(result.Value);
+    }
+
     private static async Task<IResult> GetAsync(HttpContext context)
     {
         if (!TryQuery(context, "reference", out var reference)
@@ -568,4 +632,9 @@ internal static class KnowledgeEndpointRegistration
         CallerAttributionRequest Attribution,
         KnowledgeLifecycle Lifecycle);
     private sealed record MoveConceptRequest(string? NewReference, CallerAttributionRequest Attribution);
+    private sealed record RecordKnowledgeReviewRequest(
+        KnowledgeReviewOutcome Outcome,
+        string? Summary,
+        KnowledgeReviewFinding[]? Findings,
+        CallerAttributionRequest Attribution);
 }

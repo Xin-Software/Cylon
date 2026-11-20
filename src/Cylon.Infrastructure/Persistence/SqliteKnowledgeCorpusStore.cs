@@ -24,6 +24,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
     private const int IndexingRecoveryBatchSize = 64;
     private const int EdgeHistoryArchiveBatchSize = 64;
     private const string AbandonedIndexingError = "Indexing retry limit reached after host interruption.";
+    private static readonly JsonSerializerOptions ReviewJsonOptions = new(JsonSerializerDefaults.Web);
 
     public Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
         Guid documentId,
@@ -587,6 +588,153 @@ internal sealed class SqliteKnowledgeCorpusStore(
             document.EmbeddingState)).ToArray();
         var next = rows.Length > pageSize ? EncodeContinuation(snapshot, offset + items.Length) : null;
         return Task.FromResult(new KnowledgeDocumentPage(items, snapshot, next).ToResult());
+    }
+
+    public Task<Result<KnowledgeReviewQueuePage>> ListReviewQueueAsync(
+        int pageSize,
+        string? continuationToken,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pageSize is < 1 or > 200)
+            return Task.FromResult(Error.Validation("Knowledge review page size must be between 1 and 200.")
+                .ToFailureResult<KnowledgeReviewQueuePage>());
+
+        var snapshot = Snapshot();
+        var offset = 0;
+        var fingerprint = ReviewQueueFingerprint(pageSize);
+        if (continuationToken is not null)
+        {
+            if (!TryDecodeFingerprintContinuation(continuationToken, out var tokenSnapshot, out offset, out var tokenFingerprint)
+                || tokenFingerprint != fingerprint)
+                return Task.FromResult(Error.Validation("The knowledge review continuation token is invalid.")
+                    .ToFailureResult<KnowledgeReviewQueuePage>());
+            if (tokenSnapshot != snapshot)
+                return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during review queue enumeration.")
+                    .ToFailureResult<KnowledgeReviewQueuePage>());
+        }
+
+        var context = transaction.Context;
+        var latestSequences = context.KnowledgeReviews.AsNoTracking()
+            .Where(review => review.ChangeSequence <= snapshot)
+            .GroupBy(review => review.DocumentId)
+            .Select(group => new
+            {
+                DocumentId = group.Key,
+                ChangeSequence = group.Max(review => review.ChangeSequence)
+            });
+        var rows = (from document in context.KnowledgeDocuments.AsNoTracking()
+                    where document.Kind == KnowledgeDocumentType.Concept.ToString()
+                        && document.Owner == "concept"
+                    join latest in latestSequences on document.Id equals latest.DocumentId into latestGroup
+                    from latest in latestGroup.DefaultIfEmpty()
+                    join review in context.KnowledgeReviews.AsNoTracking()
+                        on latest.ChangeSequence equals review.ChangeSequence into reviewGroup
+                    from review in reviewGroup.DefaultIfEmpty()
+                    orderby review == null ? 0
+                        : review.ReviewedRevision != document.Revision || review.Outcome == "needsFollowUp" ? 1 : 2,
+                        review == null ? null : review.ReviewedAt,
+                        EF.Functions.Collate(document.Reference, "BINARY"),
+                        EF.Functions.Collate(document.Id, "BINARY")
+                    select new
+                    {
+                        document.Id,
+                        document.Reference,
+                        document.Title,
+                        document.Revision,
+                        ReviewId = review == null ? null : review.Id,
+                        ReviewedRevision = review == null ? (int?)null : review.ReviewedRevision,
+                        ReviewedAt = review == null ? null : review.ReviewedAt,
+                        Outcome = review == null ? null : review.Outcome,
+                        Summary = review == null ? null : review.Summary,
+                        Findings = review == null ? null : review.Findings
+                    })
+            .Skip(offset)
+            .Take(pageSize + 1)
+            .ToArray();
+        if (Snapshot() != snapshot)
+            return Task.FromResult(new ConcurrencyError("The knowledge corpus changed during review queue enumeration.")
+                .ToFailureResult<KnowledgeReviewQueuePage>());
+
+        var items = rows.Take(pageSize).Select(row => new KnowledgeReviewQueueItem(
+            Guid.Parse(row.Id),
+            row.Reference,
+            row.Title,
+            row.Revision,
+            row.ReviewedRevision,
+            row.ReviewedAt is null ? null : DateTimeOffset.Parse(row.ReviewedAt, CultureInfo.InvariantCulture),
+            row.Outcome is null ? null : ParseReviewOutcome(row.Outcome),
+            row.Summary,
+            row.Findings is null ? [] : DeserializeReviewFindings(row.Findings),
+            row.ReviewedRevision.HasValue && row.ReviewedRevision.Value != row.Revision)).ToArray();
+        var next = rows.Length > pageSize
+            ? EncodeFingerprintContinuation(snapshot, offset + items.Length, fingerprint)
+            : null;
+        return Task.FromResult(new KnowledgeReviewQueuePage(items, snapshot, next).ToResult());
+    }
+
+    public Task<Result<KnowledgeReviewRecord>> RecordReviewAsync(
+        RecordKnowledgeReviewCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Task.FromResult(Error.Validation("Knowledge reviews require an active unit of work.")
+                .ToFailureResult<KnowledgeReviewRecord>());
+        var documentId = command.DocumentId.ToString("D");
+        var guardedRows = transaction.Context.KnowledgeDocuments
+            .Where(item => item.Id == documentId
+                && item.Kind == KnowledgeDocumentType.Concept.ToString()
+                && item.Owner == "concept"
+                && item.Revision == command.ExpectedRevision)
+            .ExecuteUpdate(update => update.SetProperty(item => item.Revision, item => item.Revision));
+        if (guardedRows != 1)
+        {
+            var exists = transaction.Context.KnowledgeDocuments.AsNoTracking()
+                .Any(item => item.Id == documentId
+                    && item.Kind == KnowledgeDocumentType.Concept.ToString()
+                    && item.Owner == "concept");
+            if (!exists)
+                return Task.FromResult(Error.NotFound("Knowledge concept", command.DocumentId.ToString("D"))
+                    .ToFailureResult<KnowledgeReviewRecord>());
+            return Task.FromResult(new ConcurrencyError(
+                    $"Knowledge document revision {command.ExpectedRevision} is no longer current.")
+                .ToFailureResult<KnowledgeReviewRecord>());
+        }
+        var document = transaction.Context.KnowledgeDocuments.AsNoTracking()
+            .FirstOrDefault(item => item.Id == documentId);
+        if (document is null)
+            return Task.FromResult(Error.NotFound("Knowledge concept", command.DocumentId.ToString("D"))
+                .ToFailureResult<KnowledgeReviewRecord>());
+
+        var attribution = command.Context.Attribution!;
+        var outcome = FormatReviewOutcome(command.Outcome);
+        var changeSequence = AddChange("reviewed", document.Reference, document.Revision, "review", command.Context.Now);
+        var review = new KnowledgeReviewModel
+        {
+            ChangeSequence = changeSequence,
+            Id = GuidFactory.New().ToString("D"),
+            DocumentId = documentId,
+            ReviewedRevision = document.Revision,
+            ReviewedAt = Format(command.Context.Now),
+            Outcome = outcome,
+            Summary = command.Summary,
+            Findings = JsonSerializer.Serialize(command.Findings, ReviewJsonOptions),
+            AttributionKind = attribution.Kind.ToString().ToLowerInvariant(),
+            AttributionLabel = attribution.Label
+        };
+        transaction.Context.KnowledgeReviews.Add(review);
+        transaction.Context.SaveChanges();
+        return Task.FromResult(new KnowledgeReviewRecord(
+            Guid.Parse(review.Id),
+            command.DocumentId,
+            document.Reference,
+            review.ReviewedRevision,
+            command.Context.Now,
+            command.Outcome,
+            review.Summary,
+            command.Findings,
+            attribution).ToResult());
     }
 
     public Task<Result<KnowledgeSearchResponse>> SearchAsync(
@@ -1772,17 +1920,19 @@ internal sealed class SqliteKnowledgeCorpusStore(
         transaction.Context.SaveChanges();
     }
 
-    private void AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now)
+    private long AddChange(string operation, string reference, int? revision, string kind, DateTimeOffset now)
     {
-        transaction.Context.KnowledgeChanges.Add(new KnowledgeChangeModel
+        var change = new KnowledgeChangeModel
         {
             Operation = operation,
             Reference = reference,
             Revision = revision,
             ChangeKind = kind,
             ChangedAt = Format(now)
-        });
+        };
+        transaction.Context.KnowledgeChanges.Add(change);
         transaction.Context.SaveChanges();
+        return change.Sequence;
     }
 
     private void QueueIndexingJob(
@@ -2263,6 +2413,28 @@ internal sealed class SqliteKnowledgeCorpusStore(
 
     private static string EncodeFingerprintContinuation(long snapshot, int offset, string fingerprint) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{snapshot}:{offset}:{fingerprint}"));
+
+    private static string ReviewQueueFingerprint(int pageSize) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"knowledge-review-queue:v1:{pageSize}")));
+
+    private static string FormatReviewOutcome(KnowledgeReviewOutcome outcome) => outcome switch
+    {
+        KnowledgeReviewOutcome.Accurate => "accurate",
+        KnowledgeReviewOutcome.Updated => "updated",
+        KnowledgeReviewOutcome.NeedsFollowUp => "needsFollowUp",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+    };
+
+    private static KnowledgeReviewOutcome ParseReviewOutcome(string outcome) => outcome switch
+    {
+        "accurate" => KnowledgeReviewOutcome.Accurate,
+        "updated" => KnowledgeReviewOutcome.Updated,
+        "needsFollowUp" => KnowledgeReviewOutcome.NeedsFollowUp,
+        _ => throw new InvalidOperationException($"Unknown knowledge review outcome: {outcome}.")
+    };
+
+    private static KnowledgeReviewFinding[] DeserializeReviewFindings(string findings) =>
+        JsonSerializer.Deserialize<KnowledgeReviewFinding[]>(findings, ReviewJsonOptions) ?? [];
 
     private static string SearchFingerprint(SearchKnowledgeQuery query, string model)
     {

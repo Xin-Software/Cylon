@@ -15,6 +15,7 @@ Install Cylon through the [local tool guide](repository-local-use.md).
 | [cylon-planning](../.agents/skills/cylon/cylon-planning/SKILL.md) | Create and revise plans and record agreement. |
 | [cylon-work-management](../.agents/skills/cylon/cylon-work-management/SKILL.md) | Prepare work items and record executions and reviews. |
 | [cylon-knowledge](../.agents/skills/cylon/cylon-knowledge/SKILL.md) | Retrieve evidence, trace source impact, and maintain the stored corpus. |
+| [knowledge-review](../.agents/skills/cylon/knowledge-review/SKILL.md) | Review the oldest concepts against current code and record findings. |
 
 ## Engineering
 
