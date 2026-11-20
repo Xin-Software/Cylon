@@ -42,7 +42,6 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-    var knowledgePath = builder.Configuration["Cylon:Knowledge:CorpusPath"] ?? Path.GetFullPath("knowledge");
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
         UriKind.Absolute);
@@ -55,9 +54,6 @@ try
             allowIntegerValues: false));
     });
     builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-    builder.Services.AddSingleton(new KnowledgeCorpusOptions(knowledgePath));
-    builder.Services.AddSingleton(provider => provider.GetRequiredService<IConfiguration>()
-        .GetSection("Cylon:Knowledge:Imports").Get<KnowledgeImportOptions>() ?? new KnowledgeImportOptions());
     builder.Services.AddHttpClient("KnowledgeEmbedding");
     builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
         new OllamaKnowledgeEmbeddingService(
@@ -75,7 +71,6 @@ try
     builder.Services.AddSingleton<WorkItemChangesBroadcaster>();
     builder.Services.AddKeyedScoped<IEventHandler, WorkItemChangesEventHandler>(typeof(WorkDomainEvent));
     builder.Services.AddScoped<KnowledgeIndexingProcessor>();
-    builder.Services.AddHostedService<KnowledgeImportCleanupBackgroundService>();
     if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
         builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
     builder.Services.AddOpenApi("v1", options =>

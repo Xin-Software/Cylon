@@ -102,14 +102,6 @@ public sealed record MoveKnowledgeConceptCommand(
     string NewReference,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
-public sealed record KnowledgeImportResponse(
-    int ImportedDocuments,
-    int UpdatedDocuments,
-    int UnchangedDocuments,
-    int Relationships,
-    int UnresolvedRelationships,
-    long Snapshot);
-
 public sealed record KnowledgeDocumentReadModel(
     Guid Id,
     string Reference,

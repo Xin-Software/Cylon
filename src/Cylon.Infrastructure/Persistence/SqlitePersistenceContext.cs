@@ -26,8 +26,6 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<KnowledgeIndexingJobModel> KnowledgeIndexingJobs => Set<KnowledgeIndexingJobModel>();
     public DbSet<KnowledgeEmbeddingModel> KnowledgeEmbeddings => Set<KnowledgeEmbeddingModel>();
     public DbSet<KnowledgeCorpusMetaModel> KnowledgeCorpusMetadata => Set<KnowledgeCorpusMetaModel>();
-    public DbSet<KnowledgeImportPreviewModel> KnowledgeImportPreviews => Set<KnowledgeImportPreviewModel>();
-    public DbSet<KnowledgeImportProvenanceModel> KnowledgeImportProvenance => Set<KnowledgeImportProvenanceModel>();
     public DbSet<KnowledgeFtsModel> KnowledgeFts => Set<KnowledgeFtsModel>();
 
     public IQueryable<KnowledgeFtsModel> SearchKnowledgeFts(string query, string rank) =>

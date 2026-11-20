@@ -40,7 +40,7 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         SqliteDatabaseInitializer.Initialize(_database.Path);
         SqliteDatabaseInitializer.Initialize(_database.Path);
 
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
+        Assert.Equal(12L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("""
             SELECT COUNT(*) FROM sqlite_master
             WHERE type = 'index' AND name = 'audit_entries_aggregate_sequence'
@@ -117,7 +117,7 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Sql("DROP TABLE work_executions_attribution_upgrade");
         SqliteDatabaseInitializer.Initialize(_database.Path);
 
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
+        Assert.Equal(12L, Sql("PRAGMA user_version"));
         Assert.Equal(historyBefore, ReadHistory());
         Assert.Equal("legacy-knowledge-actor:unresolved", Sql("""
             SELECT actor FROM knowledge_revisions
@@ -165,14 +165,14 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
         Sql("DROP TABLE audit_entries_aggregate_sequence");
         SqliteDatabaseInitializer.Initialize(_database.Path);
         SqliteDatabaseInitializer.Initialize(_database.Path);
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
+        Assert.Equal(12L, Sql("PRAGMA user_version"));
         Assert.Equal(historyBefore, ReadHistory());
     }
 
     [Theory]
     [InlineData("DROP INDEX audit_entries_aggregate_sequence")]
     [InlineData("DROP INDEX audit_entries_aggregate_sequence; CREATE INDEX audit_entries_aggregate_sequence ON audit_entries(sequence)")]
-    public void VersionEleven_RejectsMissingOrIncorrectAuditLookupIndex(string corruption)
+    public void VersionTwelve_RejectsMissingOrIncorrectAuditLookupIndex(string corruption)
     {
         LoadFixture();
         SqliteDatabaseInitializer.Initialize(_database.Path);
@@ -182,48 +182,7 @@ public sealed class ExecutionAttributionMigrationTests : IDisposable
 
         Assert.Throws<InvalidOperationException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
 
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
-        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
-        Assert.Equal(historyBefore, ReadHistory());
-    }
-
-    [Theory]
-    [InlineData("DROP TABLE knowledge_import_previews")]
-    [InlineData("DROP TABLE knowledge_import_provenance")]
-    [InlineData("DROP TABLE knowledge_import_previews; CREATE TABLE knowledge_import_previews (submission_id TEXT)")]
-    [InlineData("DROP TABLE knowledge_import_provenance; CREATE TABLE knowledge_import_provenance (document_id TEXT)")]
-    [InlineData("DROP INDEX knowledge_import_provenance_document")]
-    [InlineData("DROP INDEX knowledge_import_provenance_document; CREATE INDEX knowledge_import_provenance_document ON knowledge_import_provenance(submission_id, reference)")]
-    public void VersionEleven_RejectsMissingOrIncorrectImportSchema(string corruption)
-    {
-        LoadFixture();
-        SqliteDatabaseInitializer.Initialize(_database.Path);
-        Sql(corruption);
-        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
-        var historyBefore = ReadHistory();
-
-        Assert.Throws<InvalidOperationException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
-
-        Assert.Equal(11L, Sql("PRAGMA user_version"));
-        Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
-        Assert.Equal(historyBefore, ReadHistory());
-    }
-
-    [Theory]
-    [InlineData("DROP TABLE knowledge_import_previews; CREATE TABLE knowledge_import_previews (submission_id TEXT)")]
-    [InlineData("DROP TABLE knowledge_import_provenance; CREATE TABLE knowledge_import_provenance (document_id TEXT)")]
-    public void VersionTen_RejectsMalformedImportTablesWithoutAdvancing(string corruption)
-    {
-        LoadFixture();
-        SqliteDatabaseInitializer.Initialize(_database.Path);
-        Sql(corruption);
-        Sql("PRAGMA user_version = 10");
-        var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
-        var historyBefore = ReadHistory();
-
-        Assert.Throws<InvalidOperationException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
-
-        Assert.Equal(10L, Sql("PRAGMA user_version"));
+        Assert.Equal(12L, Sql("PRAGMA user_version"));
         Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
         Assert.Equal(historyBefore, ReadHistory());
     }

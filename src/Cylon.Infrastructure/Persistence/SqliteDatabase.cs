@@ -330,7 +330,18 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 11;
         }
-        else if (version != 11)
+        if (version == 11)
+        {
+            ValidateSchema(command, 11);
+            command.CommandText = """
+                DROP TABLE knowledge_import_provenance;
+                DROP TABLE knowledge_import_previews;
+                PRAGMA user_version = 12;
+                """;
+            command.ExecuteNonQuery();
+            version = 12;
+        }
+        else if (version != 12)
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
@@ -411,7 +422,7 @@ internal sealed class SqliteDatabase
             if (version >= 6 || hasPlansSchema)
                 tables.Add("plans");
         }
-        if (version >= 11)
+        if (version == 11)
             tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
         foreach (var table in tables)
         {
@@ -443,7 +454,7 @@ internal sealed class SqliteDatabase
                 || NormalizeSql(definition) != NormalizeSql(AuditAggregateIndexSql))
                 throw new InvalidOperationException($"SQLite schema version {version} has an invalid audit aggregate index.");
         }
-        if (version >= 11)
+        if (version == 11)
         {
             command.Parameters.Clear();
             command.CommandText = """

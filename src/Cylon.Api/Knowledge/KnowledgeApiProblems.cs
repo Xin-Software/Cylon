@@ -1,5 +1,4 @@
 using Cylon.Api.WorkItems;
-using Cylon.Application.Knowledge;
 using Xin.Libs.Results;
 
 namespace Cylon.Api.Knowledge;
@@ -9,9 +8,6 @@ internal static class KnowledgeApiProblems
     public static IResult FromError(HttpContext context, Error? error) =>
         error switch
         {
-            KnowledgeImportCapacityError => Create(
-                context, StatusCodes.Status429TooManyRequests, "knowledge_import_capacity",
-                "The pending knowledge import capacity is exhausted."),
             ValidationError validation => Create(
                 context, StatusCodes.Status400BadRequest, "invalid_knowledge_request",
                 "The knowledge request is invalid.", validation.Message),

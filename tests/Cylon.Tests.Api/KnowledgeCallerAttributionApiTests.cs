@@ -158,52 +158,6 @@ public sealed class KnowledgeCallerAttributionApiTests
         Assert.Equal("legacy", attribution.GetProperty("source").GetString());
     }
 
-    [Theory]
-    [InlineData("human")]
-    [InlineData("agent")]
-    public async Task SubmittedImport_PersistsCallerAttributionForPreviewAndApply(string kind)
-    {
-        using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
-        var submissionId = Guid.NewGuid();
-        var label = $"{kind} importer";
-        var body = JsonSerializer.Serialize(new
-        {
-            submissionId,
-            bundleRoot = "knowledge",
-            documents = new[] { new { path = "domain/caller-import.md", content = "# Caller import" } },
-            attribution = new { kind, label }
-        });
-
-        using var preview = await client.SendAsync(Request(HttpMethod.Post, "/api/knowledge/imports", body));
-        Assert.Equal(HttpStatusCode.Created, preview.StatusCode);
-        using var previewJson = await JsonDocument.ParseAsync(await preview.Content.ReadAsStreamAsync());
-        Assert.Equal("previewed", previewJson.RootElement.GetProperty("status").GetString());
-        Assert.Empty(await ReadAuditAsync(factory));
-
-        using (var connection = new SqliteConnection($"Data Source={factory.DatabasePath};Mode=ReadOnly"))
-        {
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT submitted_by FROM knowledge_import_provenance WHERE submission_id = $id";
-            command.Parameters.AddWithValue("$id", submissionId.ToString("D"));
-            Assert.Equal(JsonSerializer.Serialize(new { kind, label }), await command.ExecuteScalarAsync());
-        }
-
-        using var missingAttribution = await client.SendAsync(Request(
-            HttpMethod.Post, $"/api/knowledge/imports/{submissionId:D}/apply", "{}"));
-        await AssertProblemAsync(missingAttribution, HttpStatusCode.BadRequest, "invalid_knowledge_request");
-
-        using var apply = await client.SendAsync(Request(
-            HttpMethod.Post,
-            $"/api/knowledge/imports/{submissionId:D}/apply",
-            JsonSerializer.Serialize(new { attribution = new { kind, label } })));
-        Assert.Equal(HttpStatusCode.OK, apply.StatusCode);
-        using var appliedJson = await JsonDocument.ParseAsync(await apply.Content.ReadAsStreamAsync());
-        Assert.Equal("applied", appliedJson.RootElement.GetProperty("status").GetString());
-        AssertCallerAudit(await ReadAuditAsync(factory), kind, label);
-    }
-
     [Fact]
     public async Task ConceptCreate_AllowsAnOmittedCallerLabel()
     {
@@ -222,7 +176,7 @@ public sealed class KnowledgeCallerAttributionApiTests
     }
 
     [Fact]
-    public async Task InvalidAttributionAndLegacyFields_FailBeforeImportOrConceptWrites()
+    public async Task InvalidAttributionAndLegacyFields_FailBeforeConceptWrites()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -247,14 +201,6 @@ public sealed class KnowledgeCallerAttributionApiTests
             using var response = await client.SendAsync(Request(HttpMethod.Post, Concepts, body));
             await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_attribution");
         }
-
-        using var importWithoutAttribution = await client.SendAsync(
-            Request(HttpMethod.Post, "/api/knowledge/imports", """{"confirm":true}"""));
-        await AssertProblemAsync(importWithoutAttribution, HttpStatusCode.BadRequest, "invalid_attribution");
-
-        using var importWithLegacyField = await client.SendAsync(
-            Request(HttpMethod.Post, "/api/knowledge/imports", """{"attribution":{"kind":"human"},"ActorId":"old"}"""));
-        await AssertProblemAsync(importWithLegacyField, HttpStatusCode.BadRequest, "legacy_attribution_not_supported");
 
         using var nestedLegacyField = await client.SendAsync(Request(
             HttpMethod.Post,
@@ -313,33 +259,21 @@ public sealed class KnowledgeCallerAttributionApiTests
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
-        var importId = Guid.NewGuid();
-        using var import = await client.SendAsync(Request(
+        using var create = await client.SendAsync(Request(
             HttpMethod.Post,
-            "/api/knowledge/imports",
-            JsonSerializer.Serialize(new
-            {
-                submissionId = importId,
-                bundleRoot = "knowledge",
-                documents = new[] { new { path = "domain/query-test.md", content = "# Query test" } },
-                attribution = new { kind = "human", label = "test importer" }
-            })));
-        Assert.Equal(HttpStatusCode.Created, import.StatusCode);
-        using var applyImport = await client.SendAsync(Request(
-            HttpMethod.Post,
-            $"/api/knowledge/imports/{importId:D}/apply",
-            """{"attribution":{"kind":"human","label":"test importer"}}"""));
-        Assert.Equal(HttpStatusCode.OK, applyImport.StatusCode);
+            Concepts,
+            """{"reference":"concept:api/query-test","markdown":"# Query test","metadata":{},"conceptType":"guidance","lifecycle":"stable","attribution":{"kind":"human","label":"test writer"}}"""));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var auditCount = (await ReadAuditAsync(factory)).Count;
 
         var queries = new (string Path, string Body)[]
         {
             ("/api/knowledge/search", """{"text":"_baseVersion","mode":"literal","pageSize":10}"""),
-            ("/api/knowledge/relationships/query", """{"reference":"concept:domain/work-item-versioning","direction":"outgoing"}"""),
-            ("/api/knowledge/relationships/history", """{"reference":"concept:domain/work-item-versioning","direction":"both","pageSize":10}"""),
+            ("/api/knowledge/relationships/query", """{"reference":"concept:api/query-test","direction":"outgoing"}"""),
+            ("/api/knowledge/relationships/history", """{"reference":"concept:api/query-test","direction":"both","pageSize":10}"""),
             ("/api/knowledge/relationships/source-impact", """{"sourceReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","maxDepth":0}"""),
-            ("/api/knowledge/relationships/path", """{"fromReference":"concept:domain/work-item-versioning","toReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","relation":"derived_from"}"""),
-            ("/api/knowledge/relationships/shared-sources", """{"reference":"concept:domain/work-item-versioning","pageSize":10}""")
+            ("/api/knowledge/relationships/path", """{"fromReference":"concept:api/query-test","toReference":"source:src/Cylon.Domain/WorkItems/WorkItem.cs","relation":"derived_from"}"""),
+            ("/api/knowledge/relationships/shared-sources", """{"reference":"concept:api/query-test","pageSize":10}""")
         };
 
         foreach (var (path, body) in queries)

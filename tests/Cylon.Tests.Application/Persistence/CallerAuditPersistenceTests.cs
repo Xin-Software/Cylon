@@ -122,7 +122,6 @@ public sealed class CallerAuditPersistenceTests : IDisposable
 
     private ServiceProvider Provider() => new ServiceCollection()
         .AddApplicationFrameworkServices()
-        .AddSingleton(new KnowledgeCorpusOptions(AppContext.BaseDirectory))
         .AddSqlitePersistence(_database.Path)
         .BuildServiceProvider();
 

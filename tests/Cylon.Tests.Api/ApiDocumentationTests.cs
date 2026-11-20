@@ -65,6 +65,9 @@ public sealed class ApiDocumentationTests
         Assert.True(paths.TryGetProperty("/api/work-items", out _));
         Assert.True(paths.TryGetProperty("/api/plans", out _));
         Assert.True(paths.TryGetProperty("/api/knowledge/documents", out _));
+        Assert.DoesNotContain(paths.EnumerateObject(), path =>
+            path.Name.StartsWith("/api/knowledge/imports", StringComparison.Ordinal)
+            || path.Name.StartsWith("/api/knowledge/exports", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -115,9 +118,6 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/withdrawal", "post", "200"),
             ("/api/plans/{id}/close", "post", "200"),
             ("/api/plans/{id}/abandon", "post", "200"),
-            ("/api/knowledge/imports", "post", "201"),
-            ("/api/knowledge/imports/{submissionId}", "get", "200"),
-            ("/api/knowledge/imports/{submissionId}/apply", "post", "200"),
             ("/api/knowledge/documents", "get", "200"),
             ("/api/knowledge/documents/by-reference", "get", "200"),
             ("/api/knowledge/search", "post", "200"),
@@ -190,10 +190,6 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/withdrawal", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/close", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/abandon", "post", [("expectedRevision", "integer", true), ("attribution", "object", true)]),
-            ("/api/knowledge/imports", "post", [
-                ("submissionId", "string", true), ("bundleRoot", "string", true), ("documents", "array", true),
-                ("attribution", "object", true)]),
-            ("/api/knowledge/imports/{submissionId}/apply", "post", [("attribution", "object", true)]),
             ("/api/knowledge/search", "post", [
                 ("text", "string", true), ("mode", "string", false), ("pathPrefix", "string", false),
                 ("conceptType", "string", false), ("lifecycle", "string", false), ("pageSize", "integer", false),
@@ -267,8 +263,6 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/withdrawal", "post"),
             ("/api/plans/{id}/close", "post"),
             ("/api/plans/{id}/abandon", "post"),
-            ("/api/knowledge/imports", "post"),
-            ("/api/knowledge/imports/{submissionId}/apply", "post"),
             ("/api/knowledge/search", "post"),
             ("/api/knowledge/relationships/query", "post"),
             ("/api/knowledge/relationships/history", "post"),
@@ -335,9 +329,6 @@ public sealed class ApiDocumentationTests
                 "agreedBy", "agreementAttribution", "agreedAt", "createdAt", "updatedAt"];
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
-        if (path.StartsWith("/api/knowledge/imports", StringComparison.Ordinal))
-            return ["submissionId", "fingerprint", "bundleRoot", "status", "createdAt", "expiresAt",
-                "documents", "warnings", "outcome"];
         if (path == "/api/knowledge/documents")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/documents/by-reference")

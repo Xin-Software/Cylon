@@ -71,10 +71,6 @@ Never blindly repeat a POST after an ambiguous response.
 Use detail reads or paginated lists to identify possible results.
 If you cannot identify the outcome, report uncertainty and stop that operation.
 
-Knowledge bundle imports use durable client-supplied submission IDs.
-Identical submission retries return the same preview; different input under that ID returns 409.
-Read import status by submission ID after an uncertain response.
-Committed apply retries return the original outcome without duplicate effects.
-Stale or expired previews require a new submission ID.
+Knowledge bundle import and export routes do not exist.
 
 Do not bypass failures through SQLite, state files, actor seeding, or unsupported internal interfaces.

@@ -1,6 +1,6 @@
 ---
 name: cylon-knowledge
-description: "Use when retrieving Cylon knowledge evidence, tracing source impact, importing approved documents, or updating revision-safe concepts."
+description: "Use when retrieving Cylon knowledge evidence, tracing source impact, or updating revision-safe concepts."
 ---
 
 # Use Cylon knowledge
@@ -84,24 +84,11 @@ Inspect evidence paths and incomplete-result flags.
 
 Choose either repository-file maintenance or API concept maintenance for the affected content.
 Do not silently overwrite one representation with the other.
-Use imports only with permission to migrate the selected bundle.
-Submit `submissionId`, a repository-relative `bundleRoot`, and document `path`/`content` pairs to `POST /api/knowledge/imports`.
-Paths are relative to the bundle root.
-Send the exact UTF-8 Markdown from the selected worktree.
-The server does not read repository files or fetch URLs.
-Inspect the returned preview, conflicts, warnings, fingerprint, and `Location` before applying.
-After approval, send caller attribution to `POST /api/knowledge/imports/{submissionId}/apply`.
-Use an `attribution` object with `kind` set to `human` or `agent`.
-Read `GET /api/knowledge/imports/{submissionId}` after an uncertain response.
-Identical submission retries and committed apply retries are safe.
-Reusing an ID with different input returns 409.
-Stale previews require reconciliation and a new ID.
-Expired previews require a new ID.
-Current-reference conflicts block the entire import; old move aliases cannot overwrite current documents.
-Unresolved references warn without blocking otherwise valid imports.
-The running OpenAPI describes configurable limits and preview expiry.
-Legacy `{}` and confirmation-only submissions are invalid.
-Previously stored Markdown source projections remain read-only through concept writes.
+Knowledge bundle import and export routes do not exist.
+The API does not read repository files or fetch URLs.
+Markdown links, footnotes, and nested paths do not create relationship edges on concept writes.
+Existing graph edges remain readable.
+Moves archive existing incident edges and update current edge references.
 
 | Operation | JSON body |
 |---|---|
