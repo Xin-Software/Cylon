@@ -67,7 +67,7 @@ internal static class KnowledgeEndpointRegistration
         group.MapPost("/relationships/source-impact", (Delegate)(Func<HttpContext, Task<IResult>>)SourceImpactAsync)
             .WithName("GetKnowledgeSourceImpact")
             .WithSummary("Trace source impact")
-            .WithDescription("Find direct relationship evidence for a source and bounded downstream review candidates. MaxDepth accepts values from zero through eight.")
+            .WithDescription("Read direct source-link evidence and bounded downstream review candidates from explicit relationships. MaxDepth accepts values from zero through eight.")
             .Accepts<GetKnowledgeSourceImpactQuery>("application/json")
             .Produces<KnowledgeSourceImpactResponse>()
             .DescribeErrors(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status415UnsupportedMediaType, StatusCodes.Status500InternalServerError)

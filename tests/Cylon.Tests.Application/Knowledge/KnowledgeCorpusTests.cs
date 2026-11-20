@@ -491,12 +491,21 @@ public sealed class KnowledgeCorpusTests
         var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
         var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
         var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
-        foreach (var reference in new[] { "concept:direct", "concept:candidate" })
-        {
-            var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
-                new(reference, "# Concept", "Concept", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
-            Assert.True(created.IsSuccess, created.Error?.ToString());
-        }
+        var direct = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:direct",
+                "# Concept",
+                "Concept",
+                "",
+                "guidance",
+                [],
+                [new KnowledgeSourceLink("src/Example.cs", "example-id", "Example.cs")],
+                KnowledgeLifecycle.Stable,
+                context));
+        var candidateCreated = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:candidate", "# Candidate", "Candidate", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(direct.IsSuccess, direct.Error?.ToString());
+        Assert.True(candidateCreated.IsSuccess, candidateCreated.Error?.ToString());
         using (var connection = new SqliteConnection($"Data Source={database.Path}"))
         {
             connection.Open();
@@ -506,13 +515,10 @@ public sealed class KnowledgeCorpusTests
                     id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
                     evidence_location, context, anchor, original_target, resolved, created_at)
                 VALUES
-                    ($candidate_edge, 'concept:candidate', 'concept:direct', 'derived_from',
-                     'markdown', 'concept:candidate', 1, NULL, 'Direct', NULL, NULL, 1, $created_at),
-                    ($source_edge, 'concept:direct', 'source:src/Example.cs', 'derived_from',
-                     'markdown', 'concept:direct', 1, NULL, 'Example.cs', NULL, NULL, 1, $created_at)
+                    ($candidate_edge, 'concept:candidate', 'concept:direct', 'documents',
+                     'manual', 'concept:candidate', 1, NULL, 'Direct', NULL, NULL, 1, $created_at)
                 """;
             seed.Parameters.AddWithValue("$candidate_edge", Guid.NewGuid().ToString("D"));
-            seed.Parameters.AddWithValue("$source_edge", Guid.NewGuid().ToString("D"));
             seed.Parameters.AddWithValue("$created_at", context.Now.ToString("O"));
             seed.ExecuteNonQuery();
         }
@@ -525,23 +531,26 @@ public sealed class KnowledgeCorpusTests
             && edge.IsResolved);
         var outgoing = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
             new GetKnowledgeRelationshipsQuery("concept:direct"));
-        Assert.Contains(
-            outgoing.Value!.Items,
-            edge => edge.ToReference == "source:src/Example.cs" && edge.Relation == "derived_from");
+        Assert.Empty(outgoing.Value!.Items);
 
         var impact = await queries.GetAsync<GetKnowledgeSourceImpactQuery, KnowledgeSourceImpactResponse>(
             new GetKnowledgeSourceImpactQuery("source:src/Example.cs", MaxDepth: 1));
 
         Assert.True(impact.IsSuccess, impact.Error?.ToString());
-        Assert.Equal("concept:direct", Assert.Single(impact.Value!.DirectEvidence).FromReference);
+        var directEvidence = Assert.Single(impact.Value!.DirectEvidence);
+        Assert.Equal("concept:direct", directEvidence.Reference);
+        Assert.Equal(1, directEvidence.Revision);
+        Assert.Equal("src/Example.cs", directEvidence.Source.Resource);
+        Assert.Equal("example-id", directEvidence.Source.CitationId);
+        Assert.Equal("Example.cs", directEvidence.Source.Title);
         var candidate = Assert.Single(impact.Value.DownstreamCandidates);
         Assert.Equal("concept:candidate", candidate.Reference);
         Assert.Equal(1, candidate.Depth);
         Assert.Equal(
-            ["concept:candidate", "concept:direct"],
+            ["concept:candidate"],
             candidate.EvidencePath.Select(edge => edge.FromReference));
         Assert.Equal(
-            ["concept:direct", "source:src/Example.cs"],
+            ["concept:direct"],
             candidate.EvidencePath.Select(edge => edge.ToReference));
         Assert.True(impact.Value.IsComplete);
     }
@@ -2203,18 +2212,22 @@ public sealed class KnowledgeCorpusTests
             connection.Open();
             using var seed = connection.CreateCommand();
             seed.CommandText = """
-                WITH RECURSIVE edges(number) AS (
-                    SELECT 0 UNION ALL SELECT number + 1 FROM edges WHERE number < 500
+                INSERT INTO knowledge_sources(resource) VALUES ('src/Example.cs');
+                WITH RECURSIVE documents(number) AS (
+                    SELECT 0 UNION ALL SELECT number + 1 FROM documents WHERE number < 500
                 )
-                INSERT INTO knowledge_edges(
-                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                    evidence_location, context, anchor, original_target, resolved, created_at
+                INSERT INTO knowledge_documents(
+                    id, reference, kind, markdown, title, description, lifecycle, revision,
+                    created_at, updated_at, content_hash, owner, embedding_state
                 )
-                SELECT printf('%08d-0000-0000-0001-000000000000', number),
-                       printf('concept:impact/%03d', number), 'source:src/Example.cs',
-                       'derived_from', 'markdown', printf('concept:impact/%03d', number),
-                       1, NULL, '', NULL, NULL, 1, '2026-01-01'
-                FROM edges
+                SELECT printf('00000000-0000-0000-0000-%012d', number),
+                       printf('concept:impact/%03d', number), 'Concept', '', 'Impact',
+                       '', 'Stable', 1, '2026-01-01', NULL, 'hash', 'concept', 'not_applicable'
+                FROM documents;
+                INSERT INTO knowledge_document_sources(document_id, resource, citation_id, title, position)
+                SELECT id, 'src/Example.cs', NULL, NULL, 0
+                FROM knowledge_documents
+                WHERE reference LIKE 'concept:impact/%'
                 """;
             seed.ExecuteNonQuery();
         }
@@ -2472,38 +2485,44 @@ public sealed class KnowledgeCorpusTests
         var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
         var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
         var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
-        await SeedConceptAsync(commands, context, "concept:domain/work-item-versioning", "# Versioning");
-        await SeedConceptAsync(commands, context, "concept:domain/work-item", "# Work item");
-        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
-        {
-            connection.Open();
-            using var seed = connection.CreateCommand();
-            seed.CommandText = """
-                INSERT INTO knowledge_edges(
-                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                    evidence_location, context, anchor, original_target, resolved, created_at)
-                VALUES
-                    ($first, 'concept:domain/work-item-versioning',
-                     'source:src/Cylon.Domain/WorkItems/WorkItem.cs', 'derived_from',
-                     'manual', 'concept:domain/work-item-versioning', 1, NULL, '', NULL, NULL, 1, $created_at),
-                    ($second, 'concept:domain/work-item',
-                     'source:src/Cylon.Domain/WorkItems/WorkItem.cs', 'derived_from',
-                     'manual', 'concept:domain/work-item', 1, NULL, '', NULL, NULL, 1, $created_at)
-                """;
-            seed.Parameters.AddWithValue("$first", Guid.NewGuid().ToString("D"));
-            seed.Parameters.AddWithValue("$second", Guid.NewGuid().ToString("D"));
-            seed.Parameters.AddWithValue("$created_at", context.Now.ToString("O"));
-            seed.ExecuteNonQuery();
-        }
+        var source = "src/Cylon.Domain/WorkItems/WorkItem.cs";
+        var first = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:domain/work-item-versioning",
+                "# Versioning",
+                "Versioning",
+                "",
+                "guidance",
+                [],
+                [new KnowledgeSourceLink(source, "first-citation", "Versioning source")],
+                KnowledgeLifecycle.Stable,
+                context));
+        var second = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(
+                "concept:domain/work-item",
+                "# Work item",
+                "Work item",
+                "",
+                "guidance",
+                [],
+                [new KnowledgeSourceLink(source, "related-citation", "Related work item")],
+                KnowledgeLifecycle.Stable,
+                context));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        Assert.True(second.IsSuccess, second.Error?.ToString());
 
         var related = await queries.GetAsync<GetKnowledgeSharedSourcesQuery, KnowledgeSharedSourcePage>(
             new GetKnowledgeSharedSourcesQuery("concept:domain/work-item-versioning"));
 
         Assert.True(related.IsSuccess);
-        Assert.Contains(
-            related.Value!.Items,
-            item => item.SourceReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
-                && item.RelatedReference == "concept:domain/work-item");
+        var shared = Assert.Single(related.Value!.Items);
+        Assert.Equal("source:src/Cylon.Domain/WorkItems/WorkItem.cs", shared.SourceReference);
+        Assert.Equal("concept:domain/work-item", shared.RelatedReference);
+        Assert.Equal("concept:domain/work-item", shared.EvidenceReference);
+        Assert.Equal(1, shared.EvidenceRevision);
+        Assert.Equal("related-citation", shared.CitationId);
+        Assert.Equal("Related work item", shared.Title);
+        Assert.Equal("", shared.Context);
     }
 
     private static Guid ReadDocumentId(string databasePath, string reference)

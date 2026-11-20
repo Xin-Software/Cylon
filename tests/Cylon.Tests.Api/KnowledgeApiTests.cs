@@ -37,6 +37,17 @@ public sealed class KnowledgeApiTests
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         }
 
+        using var bySource = await client.GetAsync(
+            "/api/knowledge/documents?sourcePath=src%2FMatches.cs");
+        Assert.Equal(HttpStatusCode.OK, bySource.StatusCode);
+        using var bySourceJson = await JsonDocument.ParseAsync(await bySource.Content.ReadAsStreamAsync());
+        Assert.Equal(2, bySourceJson.RootElement.GetProperty("items").GetArrayLength());
+
+        using var byTag = await client.GetAsync("/api/knowledge/documents?tag=query-match");
+        Assert.Equal(HttpStatusCode.OK, byTag.StatusCode);
+        using var byTagJson = await JsonDocument.ParseAsync(await byTag.Content.ReadAsStreamAsync());
+        Assert.Equal(2, byTagJson.RootElement.GetProperty("items").GetArrayLength());
+
         using var filtered = await client.GetAsync(
             "/api/knowledge/documents?sourcePath=src%2FMatches.cs&tag=query-match");
 
