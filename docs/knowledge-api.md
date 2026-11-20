@@ -12,7 +12,7 @@ Query-only POST requests require `Origin` but do not require attribution.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/knowledge/documents` | Browse documents with snapshot-bound continuation tokens. |
+| `GET /api/knowledge/documents` | Browse documents with optional exact source-path and tag filters. |
 | `GET /api/knowledge/documents/by-reference` | Read a document or a revision-bound line range. |
 | `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
 
@@ -24,7 +24,10 @@ Existing graph edges remain available through the relationship read endpoints.
 The document read endpoint accepts `reference`, `revision`, `firstLine`, and `lastLine`.
 `reference` is required.
 `revision`, `firstLine`, `lastLine`, and `continuationToken` are optional.
-The document list endpoint accepts optional `pathPrefix`, `pageSize`, and `continuationToken` query parameters.
+The document list endpoint accepts optional `pathPrefix`, `sourcePath`, `tag`, `pageSize`, and `continuationToken` query parameters.
+`sourcePath` matches the source resource exactly, and `tag` matches the tag exactly.
+The API combines supplied filters and applies them in SQLite before paging.
+Direct source-path lookup reads source-link tables and does not traverse relationship edges.
 `pageSize` defaults to 50.
 The revision list endpoint requires the `reference` query parameter.
 `GET /api/knowledge/documents/by-reference` returns an `ETag` for the selected revision.
@@ -61,11 +64,17 @@ Path traversal accepts a maximum depth from one through eight.
 Path traversal orders neighbors with .NET ordinal comparison and selects equal-neighbor evidence with `Guid.CompareTo`.
 The response reports incomplete results when a traversal limit truncates its search.
 The shared-source query accepts `reference`, `pageSize`, and `continuationToken`.
+It finds shared resources through source-link tables, not `derived_from` edges.
+Results include source and related references, the related document revision, and its citation ID and title.
+The legacy `context` field is empty because source-link records do not contain graph context.
 Relationship responses preserve the supporting evidence reference and revision.
 Relationship-history pages include the archive time and use snapshot-bound continuation tokens.
-Source-impact queries accept a source reference and `maxDepth` from zero to eight.
-Source-impact responses separate direct evidence from downstream candidates and include each candidate's evidence path.
-They report partial results when traversal reaches its 500-result bound.
+Source-impact queries accept a namespaced source reference and `maxDepth` from zero to eight.
+The API reads `directEvidence` from source-link tables.
+Each direct evidence item includes the concept reference, revision, and source link.
+Downstream candidates follow explicit relationship edges and include each candidate's graph evidence path.
+Source-impact does not use `derived_from` edges for direct evidence or traversal.
+The API reports partial results when direct evidence or downstream candidates exceed 500 items.
 
 ## Concept writes
 

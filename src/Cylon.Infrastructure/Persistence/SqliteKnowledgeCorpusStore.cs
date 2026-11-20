@@ -396,6 +396,8 @@ internal sealed class SqliteKnowledgeCorpusStore(
 
     public Task<Result<KnowledgeDocumentPage>> ListAsync(
         string? pathPrefix,
+        string? sourcePath,
+        string? tag,
         int pageSize,
         string? continuationToken,
         CancellationToken cancellationToken = default)
@@ -417,10 +419,20 @@ internal sealed class SqliteKnowledgeCorpusStore(
         }
 
         var prefix = string.IsNullOrWhiteSpace(pathPrefix) ? null : pathPrefix;
+        var exactSourcePath = string.IsNullOrWhiteSpace(sourcePath) ? null : sourcePath;
+        var exactTag = string.IsNullOrWhiteSpace(tag) ? null : tag;
         var documents = transaction.Context.KnowledgeDocuments.AsNoTracking();
         if (prefix is not null)
             documents = documents.Where(document =>
                 document.Reference.Substring(0, SqliteDatabaseFunctions.Length(prefix)) == prefix);
+        if (exactSourcePath is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentSources.AsNoTracking().Any(source =>
+                    source.DocumentId == document.Id && source.Resource == exactSourcePath));
+        if (exactTag is not null)
+            documents = documents.Where(document =>
+                transaction.Context.KnowledgeDocumentTags.AsNoTracking().Any(documentTag =>
+                    documentTag.DocumentId == document.Id && documentTag.Tag == exactTag));
         var rows = (from document in documents
                     join type in transaction.Context.KnowledgeTypes.AsNoTracking()
                         on document.Id equals type.DocumentId into types
@@ -871,19 +883,39 @@ internal sealed class SqliteKnowledgeCorpusStore(
         const int maxResults = 500;
         var snapshot = Snapshot();
         var complete = true;
-        var directEvidence = ReadEdgesToTarget(query.SourceReference, "derived_from", maxResults + 1);
-        if (directEvidence.Count > maxResults)
-        {
-            directEvidence.RemoveRange(maxResults, directEvidence.Count - maxResults);
+        var directSourcePath = query.SourceReference["source:".Length..];
+        var directRows = (
+            from source in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+            join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on source.DocumentId equals document.Id
+            where source.Resource == directSourcePath && document.Kind == "Concept"
+            orderby EF.Functions.Collate(document.Reference, "BINARY")
+            select new
+            {
+                document.Reference,
+                document.Revision,
+                source.Resource,
+                source.CitationId,
+                source.Title
+            })
+            .Take(maxResults + 1)
+            .ToArray();
+        var directEvidence = directRows.Take(maxResults)
+            .Select(item => new KnowledgeSourceImpactEvidence(
+                item.Reference,
+                item.Revision,
+                new KnowledgeSourceLink(item.Resource, item.CitationId, item.Title)))
+            .ToArray();
+        if (directRows.Length > maxResults)
             complete = false;
-        }
-        directEvidence.RemoveAll(edge => !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal));
 
-        var visited = directEvidence.Select(edge => edge.FromReference).ToHashSet(StringComparer.Ordinal);
+        var visited = directEvidence.Select(item => item.Reference).ToHashSet(StringComparer.Ordinal);
         var frontier = directEvidence
-            .GroupBy(edge => edge.FromReference, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => new[] { group.First() }, StringComparer.Ordinal);
+            .Select(item => item.Reference)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(reference => reference, StringComparer.Ordinal)
+            .ToDictionary(reference => reference, _ => Array.Empty<KnowledgeRelationshipReadModel>(),
+                StringComparer.Ordinal);
         var candidates = new List<KnowledgeSourceImpactCandidate>();
         for (var depth = 1; depth <= query.MaxDepth && frontier.Count > 0 && complete; depth++)
         {
@@ -900,6 +932,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 foreach (var edge in incomingEdges)
                 {
                     if (!edge.IsResolved
+                        || edge.Relation == "derived_from"
                         || !edge.FromReference.StartsWith("concept:", StringComparison.Ordinal)
                         || !visited.Add(edge.FromReference))
                         continue;
@@ -1097,24 +1130,26 @@ internal sealed class SqliteKnowledgeCorpusStore(
                     .ToFailureResult<KnowledgeSharedSourcePage>());
         }
 
-        var sources = transaction.Context.KnowledgeEdges.AsNoTracking()
-            .Where(edge => edge.FromReference == query.Reference && edge.Relation == "derived_from");
-        var related = transaction.Context.KnowledgeEdges.AsNoTracking()
-            .Where(edge => edge.Relation == "derived_from" && edge.FromReference != query.Reference);
-        var rows = sources.Join(
-                related,
-                source => source.ToReference,
-                edge => edge.ToReference,
-                (source, edge) => new
-                {
-                    SourceReference = source.ToReference,
-                    RelatedReference = edge.FromReference,
-                    edge.EvidenceReference,
-                    edge.EvidenceRevision,
-                    edge.Context
-                })
+        var rows = (
+            from source in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+            join document in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on source.DocumentId equals document.Id
+            join sharedSource in transaction.Context.KnowledgeDocumentSources.AsNoTracking()
+                on source.Resource equals sharedSource.Resource
+            join relatedDocument in transaction.Context.KnowledgeDocuments.AsNoTracking()
+                on sharedSource.DocumentId equals relatedDocument.Id
+            where document.Reference == query.Reference && relatedDocument.Id != document.Id
+            select new
+            {
+                SourceResource = source.Resource,
+                RelatedReference = relatedDocument.Reference,
+                EvidenceReference = relatedDocument.Reference,
+                EvidenceRevision = relatedDocument.Revision,
+                sharedSource.CitationId,
+                sharedSource.Title
+            })
             .Distinct()
-            .OrderBy(item => EF.Functions.Collate(item.SourceReference, "BINARY"))
+            .OrderBy(item => EF.Functions.Collate(item.SourceResource, "BINARY"))
             .ThenBy(item => EF.Functions.Collate(item.RelatedReference, "BINARY"))
             .ThenBy(item => EF.Functions.Collate(item.EvidenceReference, "BINARY"))
             .Skip(offset)
@@ -1123,11 +1158,13 @@ internal sealed class SqliteKnowledgeCorpusStore(
         var hasMore = rows.Length > query.PageSize;
         var items = rows.Take(query.PageSize)
             .Select(item => new KnowledgeSharedSourceReadModel(
-                item.SourceReference,
+                $"source:{item.SourceResource}",
                 item.RelatedReference,
                 item.EvidenceReference,
                 item.EvidenceRevision,
-                item.Context))
+                "",
+                item.CitationId,
+                item.Title))
             .ToArray();
         return Task.FromResult(new KnowledgeSharedSourcePage(
             items,

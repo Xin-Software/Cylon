@@ -13,7 +13,9 @@ public sealed record GetKnowledgeDocumentQuery(
 public sealed record ListKnowledgeDocumentsQuery(
     string? PathPrefix = null,
     int PageSize = 50,
-    string? ContinuationToken = null) : IQuery<KnowledgeDocumentPage>;
+    string? ContinuationToken = null,
+    string? SourcePath = null,
+    string? Tag = null) : IQuery<KnowledgeDocumentPage>;
 
 public sealed record SearchKnowledgeQuery(
     string Text,
@@ -73,7 +75,9 @@ public sealed record KnowledgeSharedSourceReadModel(
     string RelatedReference,
     string EvidenceReference,
     int EvidenceRevision,
-    string Context);
+    string Context,
+    string? CitationId = null,
+    string? Title = null);
 
 public sealed record GetKnowledgeHistoryQuery(string Reference)
     : IQuery<KnowledgeRevisionPage>;
@@ -209,11 +213,16 @@ public sealed record KnowledgeRelationshipReadModel(
 
 public sealed record KnowledgeSourceImpactResponse(
     string SourceReference,
-    KnowledgeRelationshipReadModel[] DirectEvidence,
+    KnowledgeSourceImpactEvidence[] DirectEvidence,
     KnowledgeSourceImpactCandidate[] DownstreamCandidates,
     int MaxDepth,
     long Snapshot,
     bool IsComplete);
+
+public sealed record KnowledgeSourceImpactEvidence(
+    string Reference,
+    int Revision,
+    KnowledgeSourceLink Source);
 
 public sealed record KnowledgeSourceImpactCandidate(
     string Reference,

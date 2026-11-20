@@ -84,13 +84,14 @@ Semantic and hybrid ranking retain their existing scoped vector scan and .NET or
 Search diagnostics count current embeddings and report indexing and source warnings.
 Document, revision, alias, legacy source, relationship edge, edge-history, and change-sequence reads use the shared EF Core context.
 The SQLite initializer remains responsible for the schema.
-Document listing applies prefix filtering, binary ordering, and paging in SQLite.
+Document listing applies prefix, exact source-path and tag filtering, binary ordering, and paging in SQLite.
 Relationship lists preserve evidence locations, references, revisions, direction, binary ordering, and paging in SQLite.
 Path traversal uses server-side adjacency queries, .NET ordinal neighbor ordering, and `Guid.CompareTo` evidence ties.
 It respects the caller-provided maximum depth of eight.
-Source-impact traversal stops after eight levels or 500 candidates.
+Source-impact queries read direct evidence from source-link tables and follow explicit graph edges for downstream candidates.
+They exclude retired `derived_from` edges and report incomplete results when depth or 500-item bounds truncate results.
 Both traversal APIs report incomplete results when their limits truncate a search.
-Shared-source queries preserve server-side joins, distinct results, binary ordering, and paging without embeddings.
+Shared-source queries use source-link tables and preserve server-side joins, distinct results, binary ordering, and paging without embeddings.
 Browse snapshots use the greatest generated change sequence, including indexing changes.
 Read APIs expose incomplete content explicitly.
 Concept create, update, and move commands use domain validation, expected revisions, and typed writes through the shared EF context.
@@ -109,7 +110,6 @@ Moves preserve prior references as aliases.
 Moves archive existing incident edges and update current edge references.
 Historical document reads resolve through those aliases.
 Historical relationship snapshots are queryable by reference and direction.
-Source-impact queries return direct source evidence and bounded downstream paths.
 
 # Local semantic retrieval
 

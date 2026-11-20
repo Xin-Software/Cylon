@@ -228,7 +228,8 @@ public sealed class ApiDocumentationTests
                 .GetProperty("schema"), properties, $"{method} {path}");
         }
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents").GetProperty("get"),
-            ("pathPrefix", "string", false), ("pageSize", "integer", false), ("continuationToken", "string", false));
+            ("pathPrefix", "string", false), ("sourcePath", "string", false), ("tag", "string", false),
+            ("pageSize", "integer", false), ("continuationToken", "string", false));
         AssertQueryParameters(paths.GetProperty("/api/knowledge/documents/by-reference").GetProperty("get"),
             ("reference", "string", true), ("revision", "integer", false), ("firstLine", "integer", false),
             ("lastLine", "integer", false), ("continuationToken", "string", false));
