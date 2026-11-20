@@ -210,6 +210,115 @@ public sealed class InitCommandTests
     }
 
     [Fact]
+    public void Init_FromNestedDirectory_InstallsPortableSkillsAndPreservesLocalEdits()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var workingDirectory = Directory.CreateDirectory(Path.Combine(repository, "nested")).FullName;
+            var skillsDirectory = Path.Combine(workingDirectory, ".agents", "skills", "cylon");
+
+            var first = RunCli(workingDirectory);
+
+            Assert.True(first.ExitCode == 0, first.Error);
+            Assert.Contains(skillsDirectory, first.Output);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
+            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents", "skills", "engineering")));
+            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents", "skills", "productivity")));
+            foreach (var name in new[] { "cylon-knowledge", "cylon-planning", "cylon-work-management", "using-cylon" })
+            {
+                var contents = File.ReadAllText(Path.Combine(skillsDirectory, name, "SKILL.md"));
+                Assert.Contains($"name: {name}", contents);
+            }
+
+            var skill = Path.Combine(skillsDirectory, "using-cylon", "SKILL.md");
+            var reference = Path.Combine(skillsDirectory, "using-cylon", "references", "http.md");
+            var originalReference = File.ReadAllBytes(reference);
+            File.WriteAllText(skill, "Local edit");
+            File.Delete(reference);
+
+            var second = RunCli(workingDirectory);
+
+            Assert.True(second.ExitCode == 0, second.Error);
+            Assert.Equal("Local edit", File.ReadAllText(skill));
+            Assert.Equal(originalReference, File.ReadAllBytes(reference));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Init_WithExtraSkills_InstallsBothGroupsAndPreservesLocalEdits()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var workingDirectory = Directory.CreateDirectory(Path.Combine(repository, "nested")).FullName;
+            var skillsDirectory = Path.Combine(workingDirectory, ".agents", "skills");
+            var engineering = Path.Combine(skillsDirectory, "engineering");
+            var productivity = Path.Combine(skillsDirectory, "productivity");
+
+            var first = RunCli(workingDirectory, "--with-extra-skills");
+
+            Assert.True(first.ExitCode == 0, first.Error);
+            Assert.Contains(engineering, first.Output);
+            Assert.Contains(productivity, first.Output);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
+            Assert.True(File.Exists(Path.Combine(skillsDirectory, "cylon", "using-cylon", "SKILL.md")));
+            Assert.True(File.Exists(Path.Combine(engineering, "prototype", "LICENSE")));
+            Assert.True(File.Exists(Path.Combine(engineering, "prototype", "UI.md")));
+            var skill = Path.Combine(engineering, "prototype", "SKILL.md");
+            var metadata = Path.Combine(productivity, "writing-for-agents", "agents", "openai.yaml");
+            Assert.True(File.Exists(Path.Combine(productivity, "writing-for-agents", "SKILL.md")));
+            var originalMetadata = File.ReadAllBytes(metadata);
+            File.WriteAllText(skill, "Local edit");
+            File.Delete(metadata);
+
+            var second = RunCli(workingDirectory, "--with-extra-skills");
+
+            Assert.True(second.ExitCode == 0, second.Error);
+            Assert.Equal("Local edit", File.ReadAllText(skill));
+            Assert.Equal(originalMetadata, File.ReadAllBytes(metadata));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Init_WithLinkedSkillDirectory_ReportsFailureWithoutWritingThroughLink()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        CreateRepository(repository);
+        try
+        {
+            var externalDirectory = Directory.CreateDirectory(Path.Combine(testDirectory, "external")).FullName;
+            Directory.CreateSymbolicLink(Path.Combine(repository, ".agents"), externalDirectory);
+
+            var result = RunCli(repository);
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("is a link", result.Error);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(externalDirectory));
+        }
+        finally
+        {
+            Directory.Delete(testDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Init_FromLinkedWorktree_UsesMainCheckoutDatabase()
     {
         var testDirectory = CreateTestDirectory();
@@ -225,6 +334,8 @@ public sealed class InitCommandTests
             Assert.Equal(0, result.ExitCode);
             Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
+            Assert.True(File.Exists(Path.Combine(linkedWorktree, ".agents", "skills", "cylon", "using-cylon", "SKILL.md")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
             Assert.Contains(Path.Combine(repository, ".cylon", "work-items.sqlite"), result.Output);
         }
         finally
@@ -581,11 +692,11 @@ public sealed class InitCommandTests
         RunGit(path, "commit", "--allow-empty", "--quiet", "-m", "initial commit");
     }
 
-    private static (int ExitCode, string Output, string Error) RunCli(string workingDirectory)
+    private static (int ExitCode, string Output, string Error) RunCli(string workingDirectory, params string[] options)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var exitCode = Program.Execute(["init"], workingDirectory, output, error);
+        var exitCode = Program.Execute(["init", ..options], workingDirectory, output, error);
         return (exitCode, output.ToString(), error.ToString());
     }
 

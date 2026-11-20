@@ -10,6 +10,9 @@ sources:
   - id: initializer
     resource: ../../src/Cylon.Cli/RepositoryInitializer.cs
     title: Repository discovery and initialization
+  - id: skill-installer
+    resource: ../../src/Cylon.Cli/SkillInstaller.cs
+    title: Portable skill installation
   - id: work-list
     resource: ../../src/Cylon.Cli/WorkItemLister.cs
     title: Read-only work item listing
@@ -65,6 +68,10 @@ It rejects invalid or unsupported schemas without replacing the database.
 
 `init` creates or validates the shared database without creating or selecting actors.
 Repeated initialization preserves existing actors, audit history, and repository configuration.
+`init` copies the bundled portable skills to `.agents/skills/cylon/` in the current directory.
+`init --with-extra-skills` also copies the engineering and productivity bundles under `.agents/skills/`.
+It adds missing files and preserves existing files.
+The skill installer rejects links in destination directory paths below the current directory.
 
 `start` resolves the same database path from linked worktrees.
 It does not read or pass the legacy repository configuration to the API.
@@ -117,6 +124,7 @@ The command prints an ID, title, and status for each item.
 `Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the `cylon` command.[^cli-project]
 The package is framework-dependent and RID-agnostic under `tools/net10.0/any/`.
 It requires the .NET 10 runtime with ASP.NET Core.
+The CLI project copies the Cylon, engineering, and productivity skill bundles to `skills/` in build and publish outputs.
 The `PublishApiCompanion` target runs after the CLI `Publish` target.
 It publishes `Cylon.Api` into `api/` in the CLI publish folder without an apphost.
 Tool packing globs the publish folder, so the package contains `tools/net10.0/any/api/`.

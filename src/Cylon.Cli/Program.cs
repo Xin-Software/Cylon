@@ -9,11 +9,14 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
+        var withExtraSkills = args is ["init", "--with-extra-skills"];
+        var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isWorkList && (args.Length != 1 || args[0] is not ("init" or "start" or "status" or "stop")))
+        if (!isInit && !isWorkList && (args.Length != 1 || args[0] is not ("start" or "status" or "stop")))
         {
-            error.WriteLine("Usage: cylon init|start|status|stop");
+            error.WriteLine("Usage: cylon init [--with-extra-skills]");
+            error.WriteLine("       cylon start|status|stop");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;
@@ -36,10 +39,13 @@ internal static class Program
                 return 0;
             }
 
-            if (args[0] == "init")
+            if (isInit)
             {
                 var databasePath = RepositoryInitializer.Initialize(workingDirectory);
+                var skillsPaths = SkillInstaller.Install(workingDirectory, withExtraSkills);
                 output.WriteLine($"Cylon database is ready at '{databasePath}'.");
+                foreach (var skillsPath in skillsPaths)
+                    output.WriteLine($"Cylon skills are available at '{skillsPath}'.");
                 return 0;
             }
 

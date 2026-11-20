@@ -128,9 +128,10 @@ The test uses `ApiFactory` and its isolated SQLite database.
 
 ## Copy to another repository
 
-Copy `.agents/skills/cylon/`, including `using-cylon/references/`, as one bundle.
-Keep the directory layout to preserve its relative links.
-Do not copy `.cylon/`, source files, database files, or API state.
+Run `cylon init` from the target worktree root.
+The command initializes the local database and installs the portable Cylon skills with their references.
+It adds missing files under `.agents/skills/cylon/` and preserves existing files.
+Use `cylon init --with-extra-skills` to also copy `.agents/skills/engineering/` and `.agents/skills/productivity/`.
 Add the Cylon entry point and record rules from `AGENTS.md` to the target instructions.
 Preserve the target repository's existing instructions.
 Reload skill discovery and repeat the read-only capability check.

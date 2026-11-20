@@ -8,7 +8,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>cylon</ToolCommandName>
     <PackageId>Cylon.Cli</PackageId>
-    <Version>0.17.0</Version>
+    <Version>0.18.0</Version>
     <Authors>Cylon contributors</Authors>
     <Description>Repository-local Cylon CLI. It manages one shared work-item database and local API for each Git repository. Requires the .NET 10 runtime with ASP.NET Core.</Description>
     <PackageTags>cylon;cli;git;work-items</PackageTags>
@@ -17,6 +17,15 @@
   <ItemGroup>
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
     <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <Content Include="../../.agents/skills/cylon/**/*"
+      Link="skills/cylon/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    <Content Include="../../.agents/skills/engineering/**/*"
+      Link="skills/engineering/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    <Content Include="../../.agents/skills/productivity/**/*"
+      Link="skills/productivity/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
   </ItemGroup>
 
   <Target Name="CopyApiCompanion" AfterTargets="Build">

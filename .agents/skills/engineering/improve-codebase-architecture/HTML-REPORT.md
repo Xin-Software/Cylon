@@ -1,6 +1,6 @@
 # Architecture report format
 
-Write one static HTML file at a permitted location.
+Write one static HTML file in a `.tmp/` folder at the root of the repository. Create the folder if necessary.
 Use local CSS and inline SVG without external scripts or network dependencies.
 Escape untrusted text and attributes.
 Use accessible labels for diagrams.

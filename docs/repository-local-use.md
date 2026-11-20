@@ -129,6 +129,11 @@ cylon stop
 
 `cylon init` resolves the main checkout from the current directory or linked worktree.
 It creates or validates the repository's shared database.
+It installs the bundled Cylon skills and their references under `.agents/skills/cylon/` in the current directory.
+Use `cylon init --with-extra-skills` to also install the engineering and productivity skill groups under `.agents/skills/`.
+Run `cylon init` from your worktree root to install skills at that root.
+Repeated runs add missing skill files and preserve existing files.
+The skill installation reports an error if a destination directory is a symbolic link or junction.
 Repeated initialization preserves existing work and audit history.
 The command reports an incompatible or invalid database rather than replacing it.
 Initialization does not create, select, or report an actor.
