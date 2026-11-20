@@ -522,6 +522,59 @@ public sealed class KnowledgeApiTests
             response.Dispose();
     }
 
+    [Fact]
+    public async Task ReviewEndpoints_ListConceptsAndRecordRevisionBoundFindings()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var create = await client.SendAsync(AgentPost(
+            "/api/knowledge/concepts",
+            """{"reference":"concept:api/review-endpoint","markdown":"# Review me","title":"Review me","description":"","type":"guidance"}"""));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        using var createdJson = await JsonDocument.ParseAsync(await create.Content.ReadAsStreamAsync());
+        var id = createdJson.RootElement.GetProperty("id").GetGuid();
+
+        using var queueResponse = await client.GetAsync("/api/knowledge/reviews/queue?pageSize=10");
+        Assert.Equal(HttpStatusCode.OK, queueResponse.StatusCode);
+        using var queueJson = await JsonDocument.ParseAsync(await queueResponse.Content.ReadAsStreamAsync());
+        var item = Assert.Single(queueJson.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("concept:api/review-endpoint", item.GetProperty("reference").GetString());
+        Assert.True(item.GetProperty("lastReviewedAt").ValueKind is JsonValueKind.Null);
+
+        using var missingPrecondition = AgentPost(
+            $"/api/knowledge/concepts/{id:D}/reviews",
+            """{"outcome":"accurate","summary":"Code supports this concept.","findings":[]}""");
+        using var missingResponse = await client.SendAsync(missingPrecondition);
+        Assert.Equal((HttpStatusCode)428, missingResponse.StatusCode);
+
+        using var review = AgentPost(
+            $"/api/knowledge/concepts/{id:D}/reviews",
+            """{"outcome":"accurate","summary":"Code supports this concept.","findings":[]}""");
+        review.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
+        using var reviewResponse = await client.SendAsync(review);
+        Assert.Equal(HttpStatusCode.OK, reviewResponse.StatusCode);
+        Assert.Equal("\"1\"", reviewResponse.Headers.ETag?.Tag);
+        using var reviewJson = await JsonDocument.ParseAsync(await reviewResponse.Content.ReadAsStreamAsync());
+        Assert.Equal(1, reviewJson.RootElement.GetProperty("reviewedRevision").GetInt32());
+        Assert.Equal("accurate", reviewJson.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("agent", reviewJson.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
+        Assert.NotEqual(Guid.Empty, reviewJson.RootElement.GetProperty("id").GetGuid());
+
+        using var update = AgentPut(
+            $"/api/knowledge/concepts/{id:D}",
+            """{"markdown":"# Revised","title":"Revised","description":"","type":"guidance","lifecycle":"stable"}""",
+            "\"1\"");
+        using var updateResponse = await client.SendAsync(update);
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+
+        using var staleReview = AgentPost(
+            $"/api/knowledge/concepts/{id:D}/reviews",
+            """{"outcome":"accurate","summary":"Stale review.","findings":[]}""");
+        staleReview.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
+        using var staleResponse = await client.SendAsync(staleReview);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, staleResponse.StatusCode);
+    }
+
     private static string AddAttribution(string body)
     {
         var root = JsonNode.Parse(body)!.AsObject();

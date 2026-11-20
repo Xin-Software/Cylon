@@ -155,4 +155,16 @@ The API requires the current quoted source revision for updates, moves, and rela
 The API treats caller attribution as an unverified claim.
 The API does not parse bundle files or derive graph edges from Markdown.
 
+## Concept review history
+
+Concept review records are immutable entries in a separate persistence table.
+Each record captures the concept revision, UTC review time, outcome, summary, findings, and caller attribution.
+A review does not change the concept revision, content hash, or `UpdatedAt` value.
+The review table links each entry to a browse change sequence.
+Review changes invalidate browse continuation tokens but do not change the content snapshot.
+The review queue reads concepts only and reports whether the latest entry covers the current revision.
+Never-reviewed concepts appear first, followed by outdated or unresolved reviews, then current reviews.
+The caller must provide the current quoted content revision when recording a review.
+The API stores caller attribution as a claim and does not authenticate the caller.
+
 The domain does not implement storage, search, embeddings, graph traversal, exports, authentication, or jobs.

@@ -17,6 +17,55 @@ public sealed record ListKnowledgeDocumentsQuery(
     string? SourcePath = null,
     string? Tag = null) : IQuery<KnowledgeDocumentPage>;
 
+public sealed record ListKnowledgeReviewQueueQuery(
+    int PageSize = 50,
+    string? ContinuationToken = null) : IQuery<KnowledgeReviewQueuePage>;
+
+public sealed record RecordKnowledgeReviewCommand(
+    Guid DocumentId,
+    int ExpectedRevision,
+    KnowledgeReviewOutcome Outcome,
+    string Summary,
+    KnowledgeReviewFinding[] Findings,
+    MutationContext Context) : ICommand<KnowledgeReviewRecord>;
+
+public enum KnowledgeReviewOutcome
+{
+    Accurate = 10,
+    Updated = 20,
+    NeedsFollowUp = 30
+}
+
+public sealed record KnowledgeReviewFinding(string Claim, string Assessment, string Evidence);
+
+public sealed record KnowledgeReviewQueuePage(
+    KnowledgeReviewQueueItem[] Items,
+    long Snapshot,
+    string? ContinuationToken);
+
+public sealed record KnowledgeReviewQueueItem(
+    Guid Id,
+    string Reference,
+    string Title,
+    int Revision,
+    int? LastReviewedRevision,
+    DateTimeOffset? LastReviewedAt,
+    KnowledgeReviewOutcome? LastOutcome,
+    string? LastSummary,
+    KnowledgeReviewFinding[] LastFindings,
+    bool IsOutdated);
+
+public sealed record KnowledgeReviewRecord(
+    Guid Id,
+    Guid DocumentId,
+    string Reference,
+    int ReviewedRevision,
+    DateTimeOffset ReviewedAt,
+    KnowledgeReviewOutcome Outcome,
+    string Summary,
+    KnowledgeReviewFinding[] Findings,
+    CallerAttribution Attribution);
+
 public sealed record SearchKnowledgeQuery(
     string Text,
     KnowledgeSearchMode Mode = KnowledgeSearchMode.Keyword,

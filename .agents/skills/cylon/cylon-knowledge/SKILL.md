@@ -94,6 +94,7 @@ The migration from schema version 12 to 13 drops and recreates all Knowledge tab
 It deletes existing Knowledge data and does not backfill old metadata or frontmatter.
 Back up the database before the first startup that applies this migration.
 Plans, work items, and other non-Knowledge data remain intact.
+The migration from schema version 13 to 14 adds review history without rebuilding Knowledge tables.
 
 | Operation | JSON body |
 |---|---|

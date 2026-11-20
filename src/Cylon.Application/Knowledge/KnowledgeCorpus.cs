@@ -55,6 +55,15 @@ public interface IKnowledgeCorpusStore
         string? continuationToken,
         CancellationToken cancellationToken = default);
 
+    Task<Result<KnowledgeReviewQueuePage>> ListReviewQueueAsync(
+        int pageSize,
+        string? continuationToken,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<KnowledgeReviewRecord>> RecordReviewAsync(
+        RecordKnowledgeReviewCommand command,
+        CancellationToken cancellationToken = default);
+
     Task<Result<KnowledgeSearchResponse>> SearchAsync(
         SearchKnowledgeQuery query,
         float[]? queryVector = null,

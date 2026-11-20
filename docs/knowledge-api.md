@@ -13,6 +13,7 @@ Query-only POST requests require `Origin` but do not require attribution.
 | Method and path | Purpose |
 |---|---|
 | `GET /api/knowledge/documents` | Browse documents with optional exact source-path and tag filters. |
+| `GET /api/knowledge/reviews/queue` | Browse concepts ordered by review priority and review date. |
 | `GET /api/knowledge/documents/by-reference` | Read a document or a revision-bound line range. |
 | `GET /api/knowledge/documents/by-reference/revisions` | List stored revisions for a document. |
 
@@ -76,6 +77,35 @@ Downstream candidates follow explicit relationship edges and include each candid
 Source-impact does not use `derived_from` edges for direct evidence or traversal.
 The API reports partial results when direct evidence or downstream candidates exceed 500 items.
 
+## Concept review history
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/knowledge/reviews/queue` | List concepts for periodic review. |
+| `POST /api/knowledge/concepts/{id}/reviews` | Record an immutable review for the current concept revision. |
+
+The review queue accepts `pageSize` and `continuationToken` query parameters.
+`pageSize` defaults to 50 and accepts values from one through 200.
+Never-reviewed concepts appear first.
+Outdated revisions and unresolved reviews follow, ordered before current reviews.
+The queue uses review time, binary reference order, and document ID as stable tie-breakers.
+The continuation token binds the page size and corpus snapshot.
+Review writes change the browse snapshot but do not change the content snapshot.
+The queue returns the latest review time, revision, outcome, summary, and findings for each concept.
+It also reports whether the latest review covers the current content revision.
+
+The review write accepts `outcome`, `summary`, `findings`, and root caller `attribution`.
+Outcomes are `accurate`, `updated`, and `needsFollowUp`.
+Each finding contains `claim`, `assessment`, and `evidence` text.
+Assessments are producer-supplied text and are not validated as factual conclusions.
+The write requires the current quoted content revision in `If-Match`.
+Stale revisions return `412 Precondition Failed` with code `stale_knowledge_revision`.
+Each successful write adds an immutable review record and a browse change sequence.
+The record stores the reviewed revision, UTC time, outcome, summary, findings, and caller attribution.
+The write does not change document content, content revision, `UpdatedAt`, or content hash.
+The response returns the persisted review and keeps the same content revision in `ETag`.
+Every review adds a history row, including reviews with no findings.
+
 ## Concept writes
 
 | Method and path | Purpose |
@@ -125,6 +155,7 @@ The one-time migration from schema version 12 to 13 drops and recreates the Know
 It deletes existing Knowledge data and does not backfill metadata or frontmatter.
 Back up the database before the first startup that applies this migration.
 Plans, work items, and other non-Knowledge data remain intact.
+The migration from schema version 13 to 14 adds the review table without rebuilding existing Knowledge tables.
 
 ## Local indexing
 

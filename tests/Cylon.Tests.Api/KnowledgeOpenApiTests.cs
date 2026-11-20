@@ -17,6 +17,9 @@ public sealed class KnowledgeOpenApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         var root = document.RootElement;
+        var reviewQueue = root.GetProperty("paths").GetProperty($"{Root}/reviews/queue").GetProperty("get");
+        Assert.Contains(reviewQueue.GetProperty("parameters").EnumerateArray(), parameter =>
+            parameter.GetProperty("name").GetString() == "continuationToken");
         var documentList = root.GetProperty("paths").GetProperty($"{Root}/documents").GetProperty("get");
         Assert.Contains(
             documentList.GetProperty("parameters").EnumerateArray(),
@@ -28,7 +31,8 @@ public sealed class KnowledgeOpenApiTests
         {
             ($"{Root}/concepts", "post", "201", ["reference", "markdown", "title", "description", "type", "tags", "sources", "relationships", "lifecycle", "attribution"], false),
             ($"{Root}/concepts/{{id}}", "put", "200", ["markdown", "title", "description", "type", "tags", "sources", "lifecycle", "attribution"], true),
-            ($"{Root}/concepts/{{id}}/move", "post", "200", ["newReference", "attribution"], true)
+            ($"{Root}/concepts/{{id}}/move", "post", "200", ["newReference", "attribution"], true),
+            ($"{Root}/concepts/{{id}}/reviews", "post", "200", ["outcome", "summary", "findings", "attribution"], true)
         };
 
         foreach (var (path, method, success, properties, conditional) in operations)
