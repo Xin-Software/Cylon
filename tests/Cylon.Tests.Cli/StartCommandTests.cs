@@ -145,15 +145,17 @@ public sealed class StartCommandTests
     }
 
     [Fact]
-    public async Task Start_RepeatedCalls_ReusesSameHealthyProcess()
+    public async Task Start_ReusesHealthyApiWhenProcessIdIsUnavailable()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
+        ApiState? originalState = null;
         try
         {
             var firstResult = RunCli(repository);
             var firstState = ReadState(repository);
+            originalState = firstState;
             await AssertHealthyAsync(firstState);
             if (OperatingSystem.IsLinux())
             {
@@ -164,18 +166,22 @@ public sealed class StartCommandTests
 
             using (var process = Process.GetProcessById(firstState.ProcessId))
                 Assert.Equal(firstState.ProcessStartTime, GetProcessStartTime(process));
+            WriteState(repository, firstState with { ProcessId = int.MaxValue }, firstState.Address);
             var secondResult = RunCli(repository);
             var secondState = ReadState(repository);
 
             Assert.True(firstResult.ExitCode == 0, firstResult.Error);
             Assert.True(secondResult.ExitCode == 0, secondResult.Error);
-            Assert.Equal(firstState.ProcessId, secondState.ProcessId);
+            Assert.Equal(int.MaxValue, secondState.ProcessId);
             Assert.Equal(firstState.ProcessStartTime, secondState.ProcessStartTime);
             Assert.Equal(firstState.Address, secondState.Address);
             await AssertHealthyAsync(secondState);
         }
         finally
         {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                WriteState(repository, originalState, originalState.Address);
+
             await StopApiIfOwnedAsync(repository);
             Directory.Delete(testDirectory, recursive: true);
         }
@@ -408,7 +414,7 @@ public sealed class StartCommandTests
             Assert.Equal(0, initResult.ExitCode);
             Assert.Equal(0, statusResult.ExitCode);
             Assert.Contains("initialized", statusResult.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("not running", statusResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("no API instance is registered", statusResult.Output, StringComparison.OrdinalIgnoreCase);
             Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
         }
         finally
@@ -423,10 +429,13 @@ public sealed class StartCommandTests
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
+        ApiState? originalState = null;
         try
         {
             var startResult = RunCli(repository);
             var state = ReadState(repository);
+            originalState = state;
+            WriteState(repository, state with { ProcessId = int.MaxValue }, state.Address);
             var statusResult = RunCli(repository, command: "status");
 
             Assert.Equal(0, startResult.ExitCode);
@@ -436,13 +445,16 @@ public sealed class StartCommandTests
         }
         finally
         {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                WriteState(repository, originalState, originalState.Address);
+
             await StopApiIfOwnedAsync(repository);
             Directory.Delete(testDirectory, recursive: true);
         }
     }
 
     [Fact]
-    public async Task Status_ExitedApi_ClearsStaleState()
+    public async Task Status_ExitedApi_PreservesStateWhenHealthFails()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -455,9 +467,9 @@ public sealed class StartCommandTests
 
             var statusResult = RunCli(repository, command: "status");
 
-            Assert.Equal(0, statusResult.ExitCode);
-            Assert.Contains("not running", statusResult.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.NotEqual(0, statusResult.ExitCode);
+            Assert.Contains("health", statusResult.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(GetStatePath(repository)));
         }
         finally
         {
@@ -826,7 +838,10 @@ public sealed class StartCommandTests
             root.GetProperty("processId").GetInt32(),
             root.GetProperty("processStartTime").GetString()!,
             root.GetProperty("address").GetString()!,
-            root.GetProperty("controlToken").GetString()!);
+            root.GetProperty("controlToken").GetString()!,
+            root.TryGetProperty("processNamespace", out var processNamespace)
+                ? processNamespace.GetString()
+                : null);
     }
 
     private static void WritePendingState(
@@ -841,7 +856,8 @@ public sealed class StartCommandTests
             processStartTime = state.ProcessStartTime,
             address,
             controlToken = state.ControlToken,
-            startupAddressFile
+            startupAddressFile,
+            processNamespace = state.ProcessNamespace
         }));
     }
 
@@ -851,7 +867,8 @@ public sealed class StartCommandTests
             processId = state.ProcessId,
             processStartTime = state.ProcessStartTime,
             address,
-            controlToken = state.ControlToken
+            controlToken = state.ControlToken,
+            processNamespace = state.ProcessNamespace
         }));
 
     private static string GetChangedProcessStartTime(string processStartTime)
@@ -1088,5 +1105,6 @@ public sealed class StartCommandTests
         int ProcessId,
         string ProcessStartTime,
         string Address,
-        string ControlToken);
+        string ControlToken,
+        string? ProcessNamespace = null);
 }

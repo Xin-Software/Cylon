@@ -32,27 +32,26 @@ internal static class ApiStarter
         var existingState = ReadStateIfPresent(statePath);
         if (existingState is not null)
         {
-            if (IsSameLiveProcess(existingState))
-            {
-                if (existingState.Address is null)
-                {
-                    var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath);
-                    if (recoveredAddress is not null)
-                        return recoveredAddress;
-                }
-                else
-                {
-                    if (!IsHealthy(existingState))
-                        throw new ApiStartException(
-                            "A Cylon API process is still running but failed token-verified health. Refusing to start another API.");
+            if (existingState.Address is not null && IsHealthy(existingState))
+                return existingState.Address;
 
-                    return existingState.Address;
-                }
-            }
-            else
+            if (existingState.Address is null)
             {
-                DeleteState(statePath);
+                var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath);
+                if (recoveredAddress is not null)
+                    return recoveredAddress;
             }
+
+            var processStatus = GetProcessStatus(existingState);
+            if (processStatus is not ProcessStatus.Exited)
+            {
+                var detail = processStatus is ProcessStatus.Running
+                    ? "The Cylon API process is still running but failed token-verified health."
+                    : "The Cylon API state exists, but this process cannot confirm that its API has stopped.";
+                throw new ApiStartException($"{detail} Preserving state and refusing to start another API.");
+            }
+
+            DeleteState(statePath);
         }
 
         return LaunchApi(databasePath, stateDirectory, statePath);
@@ -74,31 +73,36 @@ internal static class ApiStarter
         if (state is null)
             return null;
 
-        if (!IsSameLiveProcess(state))
+        var address = state.Address;
+        if (address is null && state.StartupAddressFile is not null)
         {
-            DeleteState(statePath);
-            return null;
-        }
-
-        if (!IsHealthy(state))
-        {
-            if (!IsSameLiveProcess(state))
+            var addressPath = Path.Combine(stateDirectory, state.StartupAddressFile);
+            if (File.Exists(addressPath))
             {
-                DeleteState(statePath);
-                return null;
+                try
+                {
+                    address = File.ReadAllText(addressPath).Trim();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    throw new ApiStartException($"Could not read the Cylon API recovery address: {exception.Message}");
+                }
+
+                if (!IsValidAddress(address))
+                    throw new ApiStartException("The Cylon API recovery file contains an invalid loopback address.");
             }
+        }
 
+        if (address is null)
             throw new ApiStartException(
-                "A Cylon API process is still running but failed token-verified health.");
-        }
+                "The Cylon API state has no published address. Its state was preserved because health cannot be checked.");
 
-        if (!IsSameLiveProcess(state))
-        {
-            DeleteState(statePath);
-            return null;
-        }
+        var healthState = state with { Address = address };
+        if (!IsHealthy(healthState))
+            throw new ApiStartException(
+                "The Cylon API health check failed. Its state was preserved because the API may be unreachable.");
 
-        return state.Address;
+        return address;
     }
 
     public static bool Stop(string workingDirectory)
@@ -289,6 +293,57 @@ internal static class ApiStarter
         }
     }
 
+    private static ProcessStatus GetProcessStatus(ApiState state)
+    {
+        var currentNamespace = GetProcessNamespace();
+        if (currentNamespace is null
+            || (state.ProcessNamespace is null && !OperatingSystem.IsWindows())
+            || (state.ProcessNamespace is not null
+                && !string.Equals(currentNamespace, state.ProcessNamespace, StringComparison.Ordinal)))
+            return ProcessStatus.Unverifiable;
+
+        try
+        {
+            using var process = Process.GetProcessById(state.ProcessId);
+            if (process.HasExited)
+                return ProcessStatus.Exited;
+
+            var processStartTime = GetProcessStartTime(process);
+            if (processStartTime is null)
+                return ProcessStatus.Unverifiable;
+
+            return string.Equals(processStartTime, state.ProcessStartTime, StringComparison.Ordinal)
+                ? ProcessStatus.Running
+                : ProcessStatus.Exited;
+        }
+        catch (ArgumentException)
+        {
+            return ProcessStatus.Exited;
+        }
+        catch (Exception exception) when (exception is IOException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return ProcessStatus.Unverifiable;
+        }
+    }
+
+    private static string? GetProcessNamespace()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                return new FileInfo("/proc/self/ns/pid").LinkTarget;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return OperatingSystem.IsWindows() ? "windows" : null;
+    }
+
     private static string LaunchApi(string databasePath, string stateDirectory, string statePath)
     {
         var apiAssembly = Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll");
@@ -343,7 +398,8 @@ internal static class ApiStarter
                         ?? throw new InvalidOperationException("The Cylon API process exited before its identity was recorded."),
                     null,
                     controlToken,
-                    Path.GetFileName(addressFile));
+                    Path.GetFileName(addressFile),
+                    GetProcessNamespace());
             }
             catch (Exception exception) when (exception is InvalidOperationException
                 or System.ComponentModel.Win32Exception or IOException)
@@ -410,12 +466,6 @@ internal static class ApiStarter
         var deadline = DateTime.UtcNow + StartupTimeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (!IsSameLiveProcess(state))
-            {
-                DeleteState(statePath);
-                return null;
-            }
-
             if (File.Exists(addressFile))
             {
                 string address;
@@ -432,28 +482,33 @@ internal static class ApiStarter
                     throw new ApiStartException("The Cylon API recovery file contains an invalid loopback address.");
 
                 var recoveredState = state with { Address = address, StartupAddressFile = null };
-                try
+                if (IsHealthy(recoveredState))
                 {
-                    WriteState(statePath, recoveredState);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    throw new ApiStartException($"Could not publish the recovered Cylon API address: {exception.Message}");
-                }
+                    try
+                    {
+                        WriteState(statePath, recoveredState);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        throw new ApiStartException($"Could not publish the recovered Cylon API address: {exception.Message}");
+                    }
 
-                if (!IsHealthy(recoveredState))
-                    throw new ApiStartException(
-                        "A Cylon API process is still running but failed token-verified health. Refusing to start another API.");
+                    TryDeleteFile(addressFile);
+                    return address;
+                }
+            }
 
-                TryDeleteFile(addressFile);
-                return address;
+            if (GetProcessStatus(state) is ProcessStatus.Exited)
+            {
+                DeleteState(statePath);
+                return null;
             }
 
             Thread.Sleep(50);
         }
 
         throw new ApiStartException(
-            "A Cylon API process is still running without a published address. Refusing to start another API.");
+            "The Cylon API startup state could not be verified. Its state was preserved; refusing to start another API.");
     }
 
     private static string WaitForAddress(Process process, string addressFile, Task<string> outputTask, Task<string> errorTask)
@@ -818,7 +873,15 @@ internal static class ApiStarter
         string ProcessStartTime,
         string? Address,
         string ControlToken,
-        string? StartupAddressFile = null);
+        string? StartupAddressFile = null,
+        string? ProcessNamespace = null);
+
+    private enum ProcessStatus
+    {
+        Running,
+        Exited,
+        Unverifiable
+    }
 }
 
 internal sealed class ApiStartException(string message) : Exception(message);

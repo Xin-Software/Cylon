@@ -7,7 +7,8 @@ description: Test-driven development. Use when the user wants to build features 
 
 TDD is the red → green loop. This skill is the reference that makes that loop produce tests worth keeping: what a good test is, where tests go, the anti-patterns, and the rules of the loop. Every section applies on every cycle: consult them before and during the loop, not after.
 
-Read relevant concepts through `knowledge/index.md`, check their sources, and respect relevant decisions.
+Read relevant concepts through the [Cylon knowledge skill](../../cylon/cylon-knowledge/SKILL.md).
+Check their sources against current code, and respect relevant decisions.
 
 ## What a good test is
 

@@ -12,7 +12,7 @@ This command is _informed_ by the project's domain model and built on a shared d
 
 - Read [codebase-design](../codebase-design/SKILL.md) for the architecture vocabulary and principles.
 - Use the project's existing domain knowledge and decisions to name seams and avoid re-litigating decisions.
-- In Cylon, start with `knowledge/index.md` and check cited sources against current code.
+- In Cylon, use the [Cylon knowledge skill](../../cylon/cylon-knowledge/SKILL.md) and check cited sources against current code.
 
 ## Process
 

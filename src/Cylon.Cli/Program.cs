@@ -53,7 +53,7 @@ internal static class Program
             {
                 var statusAddress = ApiStarter.Status(workingDirectory);
                 output.WriteLine(statusAddress is null
-                    ? "Cylon repository is initialized; API is not running."
+                    ? "Cylon repository is initialized; no API instance is registered."
                     : $"Cylon repository is initialized; API is running at '{statusAddress}'.");
                 return 0;
             }

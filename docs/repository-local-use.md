@@ -148,12 +148,14 @@ The CLI discovers the address through a startup file.
 It reports success only after token-protected health succeeds.
 The Linux API process creates a new session before it binds.
 The Windows API process starts without a console window.
-The `.cylon/api-state.json` file records the PID, process start time, address, and random control token.
+The `.cylon/api-state.json` file records the PID, process start time, process namespace, address, and random control token.
 Pending state records the startup filename so a later start can recover a live API's published address.
 An exclusive file lock serializes concurrent start commands.
-The CLI reuses a live API only after token-protected health succeeds.
-It removes stale state only after the process exits or its start time changes.
-If a live API fails health checks, the CLI reports an error and does not start another API.
+The CLI reuses an API when its token-protected health check succeeds.
+`cylon status` does not inspect process IDs or remove state.
+It preserves state when health cannot be checked.
+`cylon start` removes state only when process identity is verifiable in the recorded process namespace and the process has exited.
+It preserves unverifiable state and refuses to start another API.
 The control token manages lifecycle only. It does not authenticate work-item callers.
 
 ## Legacy actor compatibility
@@ -180,13 +182,12 @@ The CLI leaves existing actor selections in `config.json` unchanged.
 `cylon init` does not provision or select actors.
 No CLI command bootstraps an actor.
 
-`cylon status` reports whether the repository is initialized and whether its API is running.
-It reports the API address only after process identity and token-protected health checks pass.
+`cylon status` reports whether the repository is initialized and whether its recorded API passes token-protected health.
+It does not inspect process IDs or remove API state.
 If the repository is not initialized, the command reports an error without creating a database.
-If the API is stopped, the command succeeds and reports that it is not running.
-If a live process fails ownership or health checks, the command reports an error and preserves state.
-The command removes stale state only after confirming process exit or a changed process start time.
-It shares the start lock while it reads or cleans up API state.
+If no API state exists, the command reports that no API instance is registered.
+If the health check fails, the command reports an error and preserves state because the API may be unreachable.
+It shares the start lock while it reads API state.
 
 `cylon stop` reports an error if the repository is not initialized.
 If the API is already stopped, the command succeeds and preserves the database.
