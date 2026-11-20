@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import time
 import unittest
 import uuid
 
@@ -91,21 +92,44 @@ class WizardTemplateTests(unittest.TestCase):
 
     def test_competing_creations_have_one_winner(self):
         destination = self.directory / "concurrent"
+        gate = self.directory / "release"
+        values = ("first", "second")
+        ready = [self.directory / f"ready-{value}" for value in values]
         command = [
-            "bash", "-c", 'source "$1"; save_public_values "$2" NAME "$3"',
+            "timeout", "--kill-after=1s", "5s", "bash", "-c",
+            'source "$1"; : > "$4"; while [[ ! -e "$5" ]]; do sleep 0.01; done; '
+            'save_public_values "$2" NAME "$3"',
             "wizard-test", str(WIZARD), str(destination),
         ]
         processes = [
             subprocess.Popen(
-                command + [value], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                command + [value, str(marker), str(gate)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True,
             )
-            for value in ("first", "second")
+            for value, marker in zip(values, ready)
         ]
-        for process in processes:
-            process.communicate(input="y\ny\n", timeout=3)
-        self.assertEqual([0, 1], sorted(p.returncode for p in processes))
-        self.assertIn(destination.read_text(), ["NAME=first\n", "NAME=second\n"])
+        try:
+            for process in processes:
+                process.stdin.write("y\ny\n")
+                process.stdin.close()
+                process.stdin = None
+            deadline = time.monotonic() + 3
+            while not all(marker.exists() for marker in ready) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(all(marker.exists() for marker in ready), "Both processes must reach the barrier")
+            self.assertFalse(destination.exists())
+            gate.touch()
+            for process in processes:
+                process.communicate(timeout=7)
+            self.assertEqual([0, 1], sorted(p.returncode for p in processes))
+            winner = values[next(index for index, p in enumerate(processes) if p.returncode == 0)]
+            self.assertEqual(f"NAME={winner}\n", destination.read_text())
+        finally:
+            gate.touch(exist_ok=True)
+            for process in processes:
+                if process.poll() is None:
+                    process.communicate(timeout=7)
 
 
 if __name__ == "__main__":
