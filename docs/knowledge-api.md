@@ -118,9 +118,9 @@ Each mutation refreshes keyword indexing and queues embeddings for the new sourc
 The target concept revision remains unchanged.
 Concept PUT does not change relationships.
 
-Schema version 13 replaces the Knowledge tables and clears existing Knowledge data.
-This migration does not backfill old metadata or frontmatter.
-Back up the database before upgrading.
+The one-time migration from schema version 12 to 13 drops and recreates the Knowledge tables.
+It deletes existing Knowledge data and does not backfill metadata or frontmatter.
+Back up the database before the first startup that applies this migration.
 Plans, work items, and other non-Knowledge data remain intact.
 
 ## Local indexing
