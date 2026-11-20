@@ -214,7 +214,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         if (document.Revision != expectedRevision + 1)
             return Task.FromResult(Error.Validation("A knowledge write must increase the revision by one.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
-        if (operation is not ("updated" or "moved"))
+        if (operation is not ("updated" or "moved" or "relationship_added" or "relationship_removed"))
             return Task.FromResult(Error.Validation("The knowledge write operation is invalid.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
@@ -301,10 +301,130 @@ internal sealed class SqliteKnowledgeCorpusStore(
             actor,
             document.UpdatedAt!.Value,
             operation);
-        AddChange(operation, nextReference, document.Revision, "content", document.UpdatedAt.Value);
+        AddChange(
+            operation,
+            nextReference,
+            document.Revision,
+            operation is "relationship_added" or "relationship_removed" ? "relationship" : "content",
+            document.UpdatedAt.Value);
         QueueIndexingJob(document.Id.Value, document.Revision, storedDocument, document.UpdatedAt.Value);
         RefreshFts(document.Id.Value, storedDocument);
         return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
+    }
+
+    public async Task<Result<KnowledgeDocumentWriteResponse>> AddRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        if (targetId == Guid.Empty || string.IsNullOrWhiteSpace(relation))
+            return Error.Validation("A relationship requires a target ID and nonempty relation.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var target = ReadDocument(targetId);
+        if (target is null || target.Kind != KnowledgeDocumentKind.Concept.ToString())
+            return Error.NotFound("Knowledge concept", targetId.ToString("D"))
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var sourceReference = document.Reference.ToString();
+        if (transaction.Context.KnowledgeEdges.AsNoTracking().Any(edge =>
+                edge.FromReference == sourceReference
+                && edge.ToReference == target.Reference
+                && edge.Relation == relation))
+            return new BusinessRuleViolationError("The knowledge relationship already exists.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var saved = await SaveAsync(
+            document,
+            expectedRevision,
+            "relationship_added",
+            actor,
+            cancellationToken);
+        if (!saved.IsSuccess)
+            return saved;
+
+        var changedAt = document.UpdatedAt!.Value;
+        var edge = new KnowledgeEdgeModel
+        {
+            Id = GuidFactory.New().ToString("D"),
+            FromReference = sourceReference,
+            ToReference = target.Reference,
+            Relation = relation,
+            Origin = KnowledgeRelationshipOrigin.AuthoredAssertion.ToString(),
+            EvidenceReference = sourceReference,
+            EvidenceRevision = document.Revision,
+            Context = "Explicit relationship added through the relationship API.",
+            Resolved = true,
+            CreatedAt = Format(changedAt)
+        };
+        transaction.Context.KnowledgeEdges.Add(edge);
+        transaction.Context.SaveChanges();
+        transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(edge, changedAt));
+        transaction.Context.SaveChanges();
+        return saved;
+    }
+
+    public async Task<Result<KnowledgeDocumentWriteResponse>> RemoveRelationshipAsync(
+        KnowledgeDocument document,
+        int expectedRevision,
+        Guid targetId,
+        string relation,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!transaction.IsActive)
+            return Error.Validation("Knowledge writes require an active unit of work.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        if (targetId == Guid.Empty || string.IsNullOrWhiteSpace(relation))
+            return Error.Validation("A relationship requires a target ID and nonempty relation.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var target = ReadDocument(targetId);
+        if (target is null || target.Kind != KnowledgeDocumentKind.Concept.ToString())
+            return Error.NotFound("Knowledge concept", targetId.ToString("D"))
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var sourceReference = document.Reference.ToString();
+        var matches = transaction.Context.KnowledgeEdges.AsNoTracking()
+            .Where(edge => edge.FromReference == sourceReference
+                && edge.ToReference == target.Reference
+                && edge.Relation == relation)
+            .OrderBy(edge => edge.Id)
+            .Take(2)
+            .ToArray();
+        if (matches.Length == 0)
+            return Error.NotFound("Knowledge relationship", $"{sourceReference} -> {target.Reference} ({relation})")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        if (matches.Length > 1)
+            return new BusinessRuleViolationError("Multiple matching knowledge relationships exist.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+        var saved = await SaveAsync(
+            document,
+            expectedRevision,
+            "relationship_removed",
+            actor,
+            cancellationToken);
+        if (!saved.IsSuccess)
+            return saved;
+
+        var deleted = transaction.Context.KnowledgeEdges
+            .Where(edge => edge.Id == matches[0].Id)
+            .ExecuteDelete();
+        if (deleted != 1)
+            return new ConcurrencyError("The knowledge relationship is no longer current.")
+                .ToFailureResult<KnowledgeDocumentWriteResponse>();
+        transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(matches[0], document.UpdatedAt!.Value));
+        transaction.Context.SaveChanges();
+        return saved;
     }
 
     public Task<Result<KnowledgeDocumentReadModel>> GetAsync(
@@ -1996,27 +2116,32 @@ internal sealed class SqliteKnowledgeCorpusStore(
             if (batch.Length == 0)
                 return;
 
-            context.KnowledgeEdgeHistory.AddRange(batch.Select(item => new KnowledgeEdgeHistoryModel
-            {
-                EdgeId = item.Edge.Id,
-                FromReference = item.Edge.FromReference,
-                ToReference = item.Edge.ToReference,
-                Relation = item.Edge.Relation,
-                Origin = item.Edge.Origin,
-                EvidenceReference = item.Edge.EvidenceReference,
-                EvidenceRevision = item.Edge.EvidenceRevision,
-                EvidenceLocation = item.Edge.EvidenceLocation,
-                Context = item.Edge.Context,
-                Anchor = item.Edge.Anchor,
-                OriginalTarget = item.Edge.OriginalTarget,
-                Resolved = item.Edge.Resolved,
-                CreatedAt = item.Edge.CreatedAt,
-                ArchivedAt = Format(changedAt)
-            }));
+            context.KnowledgeEdgeHistory.AddRange(batch.Select(item => ToHistoryModel(item.Edge, changedAt)));
             context.SaveChanges();
             lastRowId = batch[^1].RowId;
         }
     }
+
+    private static KnowledgeEdgeHistoryModel ToHistoryModel(
+        KnowledgeEdgeModel edge,
+        DateTimeOffset archivedAt) =>
+        new()
+        {
+            EdgeId = edge.Id,
+            FromReference = edge.FromReference,
+            ToReference = edge.ToReference,
+            Relation = edge.Relation,
+            Origin = edge.Origin,
+            EvidenceReference = edge.EvidenceReference,
+            EvidenceRevision = edge.EvidenceRevision,
+            EvidenceLocation = edge.EvidenceLocation,
+            Context = edge.Context,
+            Anchor = edge.Anchor,
+            OriginalTarget = edge.OriginalTarget,
+            Resolved = edge.Resolved,
+            CreatedAt = edge.CreatedAt,
+            ArchivedAt = Format(archivedAt)
+        };
 
     private StoredDocument? ReadRevision(Guid id, int revision)
     {

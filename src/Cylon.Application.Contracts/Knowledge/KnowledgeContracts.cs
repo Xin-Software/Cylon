@@ -112,6 +112,20 @@ public sealed record MoveKnowledgeConceptCommand(
     string NewReference,
     MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
 
+public sealed record AddKnowledgeConceptRelationshipCommand(
+    Guid DocumentId,
+    int ExpectedRevision,
+    Guid TargetId,
+    string Relation,
+    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
+
+public sealed record RemoveKnowledgeConceptRelationshipCommand(
+    Guid DocumentId,
+    int ExpectedRevision,
+    Guid TargetId,
+    string Relation,
+    MutationContext Context) : ICommand<KnowledgeDocumentWriteResponse>;
+
 public sealed record KnowledgeDocumentReadModel(
     Guid Id,
     string Reference,

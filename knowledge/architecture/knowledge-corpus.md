@@ -40,6 +40,9 @@ sources:
   - id: commands
     resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.cs
     title: Knowledge concept command handlers
+  - id: relationship-commands
+    resource: ../../src/Cylon.Application/Knowledge/KnowledgeConceptRelationshipCommandHandler.cs
+    title: Explicit relationship mutation handler
   - id: domain
     resource: ../../src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.cs
     title: Knowledge document mutations
@@ -94,8 +97,11 @@ Both traversal APIs report incomplete results when their limits truncate a searc
 Shared-source queries use source-link tables and preserve server-side joins, distinct results, binary ordering, and paging without embeddings.
 Browse snapshots use the greatest generated change sequence, including indexing changes.
 Read APIs expose incomplete content explicitly.
-Concept create, update, and move commands use domain validation, expected revisions, and typed writes through the shared EF context.
+Concept create, update, move, and relationship commands use domain validation, expected revisions, and typed writes through the shared EF context.
 These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
+Explicit relationship mutations advance only the source concept revision and preserve the target revision.
+Each relationship mutation records an edge-history snapshot and a document audit event.
+Each mutation queues indexing for the new source revision and refreshes its unchanged FTS fields.
 Concept creation accepts optional explicit relationships to existing concepts.
 It rejects malformed entries, unknown targets, self-links, and duplicate target-relation pairs.
 It stores the new edges with the concept at revision one in the same unit of work.

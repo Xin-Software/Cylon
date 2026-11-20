@@ -197,6 +197,28 @@ public sealed record KnowledgeDocumentMoved : KnowledgeDomainEvent
     public KnowledgeReference PreviousReference { get; }
 }
 
+public sealed record KnowledgeDocumentRelationshipChanged : KnowledgeDomainEvent
+{
+    public KnowledgeDocumentRelationshipChanged(
+        KnowledgeDocument document,
+        KnowledgeReference target,
+        string relation,
+        bool added,
+        KnowledgeMutationContext context)
+        : base(document.Id, document.Reference, context, document.Revision)
+    {
+        PreviousRevision = document.Revision - 1;
+        Target = target;
+        Relation = relation;
+        Operation = added ? "relationship_added" : "relationship_removed";
+    }
+
+    public int PreviousRevision { get; }
+    public KnowledgeReference Target { get; }
+    public string Relation { get; }
+    public string Operation { get; }
+}
+
 public sealed record KnowledgeDocumentImported : KnowledgeDomainEvent
 {
     public KnowledgeDocumentImported(
