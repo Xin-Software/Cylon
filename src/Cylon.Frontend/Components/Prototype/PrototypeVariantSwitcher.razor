@@ -1,0 +1,67 @@
+@using Microsoft.JSInterop
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<nav class="prototype-switcher" aria-label="Prototype variant switcher">
+    <button type="button" aria-label="Previous variant" @onclick="() => Cycle(-1)">←</button>
+    <span aria-live="polite">@Variant (@VariantName)</span>
+    <button type="button" aria-label="Next variant" @onclick="() => Cycle(1)">→</button>
+</nav>
+
+@code {
+    private static readonly string[] Variants = ["A", "B", "C"];
+    private DotNetObjectReference<PrototypeVariantSwitcher>? _reference;
+    private IJSObjectReference? _module;
+
+    [Parameter, EditorRequired]
+    public string Variant { get; set; } = "A";
+
+    private string VariantName => Variant switch
+    {
+        "A" => "Document",
+        "B" => "Navigator",
+        _ => "Workbench"
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Prototype/PrototypeVariantSwitcher.razor.js");
+        _reference = DotNetObjectReference.Create(this);
+        await _module.InvokeVoidAsync("watchArrows", _reference);
+    }
+
+    [JSInvokable]
+    public Task CycleFromKeyboardAsync(int direction)
+    {
+        Cycle(direction);
+        return Task.CompletedTask;
+    }
+
+    private void Cycle(int direction)
+    {
+        var currentIndex = Array.IndexOf(Variants, Variant);
+        var next = Variants[(currentIndex + direction + Variants.Length) % Variants.Length];
+        var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
+        var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(parts => !Uri.UnescapeDataString(parts[0]).Equals("variant", StringComparison.OrdinalIgnoreCase))
+            .Select(parts => string.Join("=", parts));
+        var queryString = string.Join("&", query.Append($"variant={next}"));
+        var target = $"{uri.GetLeftPart(UriPartial.Path)}?{queryString}{uri.Fragment}";
+        Navigation.NavigateTo(target, replace: true);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("stopWatchingArrows");
+            await _module.DisposeAsync();
+        }
+        _reference?.Dispose();
+    }
+}

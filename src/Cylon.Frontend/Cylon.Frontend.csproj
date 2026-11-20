@@ -17,6 +17,13 @@
     <ProjectReference Include="../Cylon.Application.Contracts/Cylon.Application.Contracts.csproj" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <Content Remove="Components/Prototype/**/*.razor" />
+    <Content Remove="Components/Prototype/**/*.razor.js" />
+    <None Remove="Components/Prototype/**/*.razor.js" />
+    <None Remove="Components/Prototype/**/*.razor.css" />
+  </ItemGroup>
+
   <!-- Hosted publish loads the build manifest, which hides the source HTML from the publish placeholder step. -->
   <Target Name="CaptureHtmlAssetsForHostedPublish" AfterTargets="ResolveProjectStaticWebAssets">
     <ItemGroup>
