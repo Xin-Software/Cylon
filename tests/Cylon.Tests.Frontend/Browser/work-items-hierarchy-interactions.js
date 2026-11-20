@@ -299,6 +299,7 @@ async (page) => {
         assert.equal(await board.locator(".work-item-board-entry").count(), 2,
             "Board expansion must reveal direct children without duplicating descendants.");
 
+        await viewControls.Board.focus();
         await page.keyboard.press("Tab");
         assert.equal(await viewControls["Flat List"].evaluate(element => element === document.activeElement),
             true, "Keyboard focus must move from Board to Flat List.");

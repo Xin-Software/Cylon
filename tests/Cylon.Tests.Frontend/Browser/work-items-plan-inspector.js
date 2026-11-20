@@ -98,7 +98,7 @@ async (page) => {
     try {
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(`${origin}/work-items?view=tree`);
-        await page.getByRole("treegrid", { name: "Plan inspector fixture plan work item hierarchy" }).waitFor();
+        await page.getByRole("treegrid", { name: "Plan inspector fixture work item hierarchy" }).waitFor();
         await page.getByRole("button", { name: "Open plan Plan inspector fixture", exact: true }).click();
 
         const inspector = page.getByRole("complementary", { name: "Plan editor" });

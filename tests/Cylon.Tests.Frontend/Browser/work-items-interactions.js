@@ -76,6 +76,7 @@ async (page) => {
         await panel.waitFor({ state: "visible" });
         await panel.getByText(item.id, { exact: true }).waitFor();
         await panel.getByRole("heading", { name: item.title, exact: true }).waitFor();
+        await page.waitForFunction(() => document.activeElement?.id === "work-item-detail-panel");
         await page.keyboard.press("Escape");
         await panel.waitFor({ state: "detached" });
     };
