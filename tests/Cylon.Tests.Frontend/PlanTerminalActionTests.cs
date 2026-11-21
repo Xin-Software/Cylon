@@ -6,7 +6,6 @@ using System.Text.Json.Serialization;
 using Cylon.Application.Contracts.Plans;
 using Cylon.Frontend.Api;
 using Cylon.Frontend.Components.Plans;
-using Cylon.Frontend.Pages;
 
 namespace Cylon.Tests.Frontend;
 
@@ -125,42 +124,12 @@ public sealed class PlanTerminalActionTests
     [InlineData(PlanStatus.Abandoned, "Abandoned")]
     [InlineData(PlanStatus.Draft, "Draft")]
     [InlineData(PlanStatus.Agreed, "Agreed")]
-    public void ClosedStatus_IsDisplayedAsCompletedInPlanListAndEditor(PlanStatus status, string label)
+    public void ClosedStatus_IsDisplayedAsCompletedInPlanEditor(PlanStatus status, string label)
     {
-        foreach (var componentType in new[] { typeof(Plans), typeof(PlanEditor) })
-        {
-            var statusLabel = componentType.GetMethod(
-                "StatusLabel", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var statusLabel = typeof(PlanEditor).GetMethod(
+            "StatusLabel", BindingFlags.NonPublic | BindingFlags.Static)!;
 
-            Assert.Equal(label, statusLabel.Invoke(null, [status]));
-        }
-    }
-
-    [Fact]
-    public async Task PlansPage_WithPlanQueryParameterOpensThatPlan()
-    {
-        var requests = new List<string>();
-        using var http = CreateHttp(request =>
-        {
-            requests.Add(request.RequestUri!.AbsolutePath);
-            if (request.RequestUri.AbsolutePath == $"/api/plans/{PlanId:D}")
-                return Task.FromResult(PlanResponse(Plan(PlanStatus.Agreed)));
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = JsonContent.Create(new ApiPage<PlanReadModel>(1, 25, 0, 1, []))
-            });
-        });
-        var page = new Plans { RequestedPlanId = PlanId };
-        typeof(Plans).GetProperty("Api", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(page, new CylonApiClient(http));
-
-        await (Task)typeof(Plans).GetMethod("OnInitializedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(page, null)!;
-
-        Assert.Contains($"/api/plans/{PlanId:D}", requests);
-        var selected = (Versioned<PlanReadModel>?)typeof(Plans)
-            .GetField("_selectedPlan", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
-        Assert.Equal(PlanId, selected?.Value.Id);
+        Assert.Equal(label, statusLabel.Invoke(null, [status]));
     }
 
     private static PlanReadModel Plan(PlanStatus status) => new(

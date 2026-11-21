@@ -236,8 +236,9 @@ async (page) => {
         page.on("dialog", planNavigationDialog);
         const planInspector = page.getByRole("complementary", { name: "Plan editor" });
         await page.getByRole("button", { name: "Open plan Deep hierarchy fixture" }).click();
-        await planInspector.getByRole("heading", { name: "PLAN CONTENT", exact: true }).waitFor();
+        await planInspector.getByRole("tab", { name: "Content" }).waitFor();
         assert.equal(planDetailReads, 1, "Selecting a plan must load its full detail.");
+        await planInspector.getByRole("button", { name: "Edit", exact: true }).click();
         await planInspector.getByRole("textbox", { name: "Title" }).fill("Unsaved plan title");
         await page.getByRole("button", { name: "Collapse Deep hierarchy fixture group" }).click();
         await page.getByRole("button", { name: "Expand Deep hierarchy fixture group" }).click();
@@ -262,7 +263,7 @@ async (page) => {
         assert.ok(associatedPlanPrecedesDescription,
             "The associated plan must appear before the work item description.");
         await workItemInspector.getByRole("button", { name: "Open plan Deep hierarchy fixture" }).click();
-        await planInspector.getByRole("heading", { name: "PLAN CONTENT", exact: true }).waitFor();
+        await planInspector.getByRole("tab", { name: "Content" }).waitFor();
         await planInspector.getByRole("button", { name: "Back to work item" }).click();
         await workItemInspector.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
         page.off("dialog", planNavigationDialog);

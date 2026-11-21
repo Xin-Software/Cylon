@@ -1,0 +1,240 @@
+.plan-editor {
+    display: grid;
+    gap: 0.75rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.plan-editor-back,
+.plan-editor-edit-button,
+.plan-editor-secondary-button {
+    width: fit-content;
+    border: 0;
+    padding: 0.35rem 0.55rem;
+    color: var(--mud-palette-primary);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
+.plan-editor-back {
+    justify-self: start;
+    padding-inline: 0;
+}
+
+.plan-editor-header {
+    min-width: 0;
+}
+
+.plan-editor-header h1 {
+    margin: 0;
+    font-size: 1.45rem;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.plan-editor-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.35rem;
+    min-width: 0;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.55rem;
+    padding: 0.6rem 0.4rem;
+}
+
+.plan-editor-summary > div {
+    display: grid;
+    align-content: start;
+    gap: 0.3rem;
+    min-width: 0;
+    padding-inline: 0.4rem;
+}
+
+.plan-editor-summary > div + div {
+    border-left: 1px solid var(--mud-palette-lines-default);
+}
+
+.plan-editor-summary-label,
+.plan-editor-content-toolbar {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+.plan-editor-summary strong {
+    min-width: 0;
+    font-size: 0.76rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.plan-editor-status-agreed {
+    color: var(--mud-palette-success);
+}
+
+.plan-editor-status-closed {
+    color: var(--mud-palette-info);
+}
+
+.plan-editor-status-abandoned {
+    color: var(--mud-palette-warning);
+}
+
+.plan-editor-tabs {
+    display: flex;
+    min-width: 0;
+    margin-top: 0.4rem;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.plan-editor-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.6rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 0.5rem 0.65rem;
+    color: var(--mud-palette-text-secondary);
+    background: transparent;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+}
+
+.plan-editor-tab[aria-selected="true"] {
+    border-bottom-color: var(--mud-palette-primary);
+    color: var(--mud-palette-primary);
+}
+
+.plan-editor-tab:focus-visible,
+.plan-editor-back:focus-visible,
+.plan-editor-edit-button:focus-visible,
+.plan-editor-secondary-button:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 2px;
+}
+
+.plan-editor-tab-panel {
+    display: grid;
+    gap: 0.8rem;
+    min-width: 0;
+    padding-block: 0.25rem 1rem;
+}
+
+.plan-editor-tab-panel[hidden] {
+    display: none;
+}
+
+.plan-editor-content-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.plan-editor-edit-button,
+.plan-editor-secondary-button {
+    flex: 0 0 auto;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.35rem;
+    padding: 0.3rem 0.6rem;
+    color: var(--mud-palette-primary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.plan-editor-edit-button:hover,
+.plan-editor-secondary-button:hover {
+    background: color-mix(in srgb, var(--mud-palette-primary) 10%, transparent);
+}
+
+.plan-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.plan-editor-action-section {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    border-top: 1px solid var(--mud-palette-lines-default);
+    padding-top: 0.75rem;
+}
+
+.plan-editor-action-section h2 {
+    margin: 0;
+    font-family: "Chakra Petch", sans-serif;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.plan-editor-action-section p,
+.plan-editor-note,
+.plan-editor-technical-note {
+    margin: 0;
+}
+
+.plan-editor-note,
+.plan-editor-technical-note {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.75rem;
+}
+
+.plan-editor ::deep .mud-grid,
+.plan-editor ::deep .mud-stack,
+.plan-editor ::deep .mud-paper,
+.plan-editor ::deep .mud-input-control {
+    min-width: 0;
+}
+
+.plan-editor ::deep .mud-grid {
+    width: 100%;
+    margin: 0;
+}
+
+.plan-editor ::deep .mud-stack-row {
+    flex-wrap: wrap;
+}
+
+.plan-editor ::deep .mud-stack-row > .mud-input-control {
+    flex: 1 1 8rem;
+}
+
+.plan-editor ::deep .mud-input-control {
+    max-width: 100%;
+}
+
+.plan-editor ::deep .catalog-markdown {
+    max-width: none;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.plan-editor ::deep .catalog-markdown pre,
+.plan-editor ::deep .catalog-markdown table {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.plan-editor ::deep .catalog-markdown img {
+    max-width: 100%;
+}
+
+@media (max-width: 400px) {
+    .plan-editor-summary {
+        grid-template-columns: 1fr;
+    }
+
+    .plan-editor-summary > div + div {
+        border-top: 1px solid var(--mud-palette-lines-default);
+        border-left: 0;
+        padding-top: 0.45rem;
+    }
+}

@@ -102,8 +102,50 @@ async (page) => {
         await page.getByRole("button", { name: "Open plan Plan inspector fixture", exact: true }).click();
 
         const inspector = page.getByRole("complementary", { name: "Plan editor" });
-        await inspector.getByRole("heading", { name: "PLAN CONTENT", exact: true }).waitFor();
+        await inspector.getByRole("heading", { name: "Plan inspector fixture", exact: true }).waitFor();
+        const contentTab = inspector.getByRole("tab", { name: "Content" });
+        const checklistTab = inspector.getByRole("tab", { name: "Checklist" });
+        await contentTab.waitFor();
+        await checklistTab.waitFor();
+        assert.equal(await inspector.locator('[role="tab"]').count(), 2,
+            "Both plan tabs must remain in the DOM.");
+        assert.equal(await inspector.locator('[role="tabpanel"]').count(), 2,
+            "Both controlled panels must remain in the DOM.");
+        for (const tab of [contentTab, checklistTab]) {
+            const controlledId = await tab.getAttribute("aria-controls");
+            assert.ok(await inspector.locator(`#${controlledId}`).count(),
+                "Each tab must control an existing panel.");
+        }
+        const contentPanel = inspector.locator(`#${await contentTab.getAttribute("aria-controls")}`);
+        const checklistPanel = inspector.locator(`#${await checklistTab.getAttribute("aria-controls")}`);
+        assert.equal(await contentPanel.isVisible(), true, "The selected panel must be visible.");
+        assert.equal(await checklistPanel.isVisible(), false, "The inactive panel must be hidden.");
+
+        await contentTab.focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(await checklistTab.getAttribute("aria-selected"), "true",
+            "Arrow Right must select the next tab.");
+        assert.equal(await page.evaluate(() => document.activeElement.id), await checklistTab.getAttribute("id"),
+            "Arrow Right must move focus to the selected tab.");
+        assert.equal(await contentPanel.isVisible(), false, "Arrow Right must hide the prior panel.");
+        assert.equal(await checklistPanel.isVisible(), true, "Arrow Right must show the selected panel.");
+        await page.keyboard.press("Home");
+        assert.equal(await contentTab.getAttribute("aria-selected"), "true",
+            "Home must select the first tab.");
+        assert.equal(await page.evaluate(() => document.activeElement.id), await contentTab.getAttribute("id"),
+            "Home must move focus to the first tab.");
+        await page.keyboard.press("End");
+        assert.equal(await checklistTab.getAttribute("aria-selected"), "true",
+            "End must select the last tab.");
+        assert.equal(await page.evaluate(() => document.activeElement.id), await checklistTab.getAttribute("id"),
+            "End must move focus to the last tab.");
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(await contentTab.getAttribute("aria-selected"), "true",
+            "Arrow Left must select the previous tab.");
+        assert.equal(await page.evaluate(() => document.activeElement.id), await contentTab.getAttribute("id"),
+            "Arrow Left must move focus to the selected tab.");
         assert.equal(planDetailReads, 1, "Plan selection must load its authoritative detail.");
+        await inspector.getByRole("button", { name: "Edit", exact: true }).click();
         await inspector.getByRole("textbox", { name: "Title", exact: true })
             .fill("Updated plan inspector fixture");
         await inspector.getByRole("button", { name: "Save title", exact: true }).click();
@@ -111,6 +153,24 @@ async (page) => {
         await inspector.getByRole("status").getByText(/Changes saved/).waitFor();
         assert.equal(planDetailReads, 2, "A successful edit must reload authoritative plan detail.");
         assert.equal(mutations.length, 1, "The browser must send one controlled mock edit.");
+
+        await inspector.getByRole("tab", { name: "Checklist" }).click();
+        await inspector.getByRole("tabpanel").getByText(/ACCEPTANCE · 0 OF 0/).waitFor();
+        await inspector.evaluate(element => {
+            if (element.scrollWidth > element.clientWidth + 1)
+                throw new Error("Plan inspector content overflows its container.");
+        });
+        await page.evaluate(() => {
+            if (document.documentElement.scrollWidth > window.innerWidth + 1)
+                throw new Error("The page overflows at a wide viewport.");
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await inspector.evaluate(element => {
+            if (element.scrollWidth > element.clientWidth + 1)
+                throw new Error("Plan inspector content overflows at a narrow viewport.");
+            if (document.documentElement.scrollWidth > window.innerWidth + 1)
+                throw new Error("The page overflows at a narrow viewport.");
+        });
 
         return {
             result: "PASS",
@@ -120,6 +180,7 @@ async (page) => {
                 "Selecting a plan loads the plan inspector using a mocked GET.",
                 "The title editor sends its conditional write only to the controlled fixture.",
                 "The plan editor reloads the updated revision after the mocked write.",
+                "Content and Checklist use keyboard accessible tabs, and plan content stays within the panel.",
                 "No browser request reaches a shared repository write endpoint."
             ]
         };

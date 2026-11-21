@@ -1,45 +1,43 @@
 @using System.Net
 @using Cylon.Application.Contracts.Plans
 @using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Knowledge
 @using Cylon.Frontend.Components
 @using Microsoft.JSInterop
 @inject CylonApiClient Api
 @inject IJSRuntime JS
 
-<MudStack Spacing="3">
-    <MudButton Variant="Variant.Text"
-               Color="Color.Inherit"
-               StartIcon="@Icons.Material.Outlined.ArrowBack"
-               Disabled="@_saving"
-               OnClick="NavigateBackAsync">
-        @BackLabel
-    </MudButton>
+<div class="plan-editor">
+    <button type="button"
+            class="plan-editor-back"
+            disabled="@_saving"
+            @onclick="NavigateBackAsync">
+        <span aria-hidden="true">‹</span> @BackLabel
+    </button>
 
-    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-        <MudStack Spacing="2">
-            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">@_plan.Title</MudText>
-                <MudChip T="string" Size="Size.Small" Color="@StatusColor(_plan.Status)" Variant="Variant.Outlined">
-                    @StatusLabel(_plan.Status)
-                </MudChip>
-            </MudStack>
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
-                <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    REVISION <span class="technical-value">@_plan.Revision</span>
-                </MudText>
-                <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    VERSION <span class="technical-value">@_plan.Version</span>
-                </MudText>
-                <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    CHECKLIST <span class="technical-value">@CheckedCount / @_plan.Checklist.Length</span>
-                </MudText>
-            </MudStack>
-            @if (_plan.Checklist.Length > 0)
-            {
-                <MudProgressLinear Value="@Progress" Color="Color.Success" aria-label="Checklist progress" />
-            }
-        </MudStack>
-    </MudPaper>
+    <header class="plan-editor-header">
+        <h1 class="page-heading">@_plan.Title</h1>
+    </header>
+
+    <section class="plan-editor-summary" aria-label="Plan summary">
+        <div>
+            <span class="plan-editor-summary-label">STATUS</span>
+            <strong class="plan-editor-status plan-editor-status-@_plan.Status.ToString().ToLowerInvariant()">@StatusLabel(_plan.Status)</strong>
+        </div>
+        <div>
+            <span class="plan-editor-summary-label">ACCEPTANCE</span>
+            <strong>@AgreementLabel</strong>
+        </div>
+        <div>
+            <span class="plan-editor-summary-label">CHECKLIST</span>
+            <strong>@CheckedCount / @_plan.Checklist.Length</strong>
+        </div>
+    </section>
+
+    @if (_plan.Checklist.Length > 0)
+    {
+        <MudProgressLinear Value="@Progress" Color="Color.Success" aria-label="Checklist progress" />
+    }
 
     @if (_error is not null)
     {
@@ -58,107 +56,164 @@
         <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" role="status">@_success</MudAlert>
     }
 
-    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">PLAN ACCEPTANCE</MudText>
-        @if (_plan.AgreedRevision is not null)
-        {
-            <MudText Typo="Typo.body2">
-                Accepted revision @_plan.AgreedRevision at @_plan.AgreedAt?.ToString("u").
-            </MudText>
-            @if (_plan.AgreementAttribution is not null)
-            {
-                <AttributionClaim Attribution="@_plan.AgreementAttribution" />
-            }
-            @if (_plan.AgreedBy is not null)
-            {
-                <MudText Typo="Typo.caption" Class="technical-value">
-                    Legacy agreement actor ID claim: @_plan.AgreedBy
-                </MudText>
-            }
-            @if (AgreementOutdated)
-            {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    The acceptance is outdated. It does not cover the current saved revision.
-                </MudAlert>
-            }
-        }
-        else
-        {
-            <MudText Typo="Typo.body2">This plan has no recorded acceptance.</MudText>
-        }
-        @if (HasUnsavedDrafts)
-        {
-            <MudText Typo="Typo.body2">Save or discard all drafts before accepting this plan.</MudText>
-        }
-        <MudText Typo="Typo.caption" Color="Color.Secondary">
-            Acceptance records the caller's supplied claim. It does not verify identity or authorize the decision.
-        </MudText>
-        <MudButton Color="Color.Primary" Variant="Variant.Outlined" Disabled="@(!CanAccept)" OnClick="AcceptPlanAsync">
-            Accept plan
-        </MudButton>
-    </MudPaper>
+    <div class="plan-editor-tabs" role="tablist" aria-label="Plan sections">
+        <button type="button"
+                id="plan-@_plan.Id-content-tab"
+                class="plan-editor-tab"
+                role="tab"
+                aria-selected="@(_activeTab == "content" ? "true" : "false")"
+                aria-controls="plan-@_plan.Id-content-panel"
+                tabindex="@(_activeTab == "content" ? 0 : -1)"
+                @onkeydown="HandleContentTabKeyDown"
+                @onclick="SelectContentTab"
+                @ref="_contentTabReference">
+            Content
+        </button>
+        <button type="button"
+                id="plan-@_plan.Id-checklist-tab"
+                class="plan-editor-tab"
+                role="tab"
+                aria-selected="@(_activeTab == "checklist" ? "true" : "false")"
+                aria-controls="plan-@_plan.Id-checklist-panel"
+                tabindex="@(_activeTab == "checklist" ? 0 : -1)"
+                @onkeydown="HandleChecklistTabKeyDown"
+                @onclick="SelectChecklistTab"
+                @ref="_checklistTabReference">
+            Checklist
+        </button>
+    </div>
 
-    @if (!IsTerminal)
-    {
-        <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">PLAN LIFECYCLE</MudText>
-            <MudStack Row="true" Spacing="2">
-                <MudButton Color="Color.Success"
-                           Variant="Variant.Outlined"
-                           Disabled="@(!CanChangeStatus)"
-                           OnClick="CompletePlanAsync">
-                    Complete plan
+    <section id="plan-@_plan.Id-content-panel"
+             class="plan-editor-tab-panel"
+             role="tabpanel"
+             aria-labelledby="plan-@_plan.Id-content-tab"
+             tabindex="0"
+             hidden="@(_activeTab != "content")">
+            <div class="plan-editor-content-toolbar">
+                <span>CONTENT · REVISION @_plan.Revision · VERSION @_plan.Version</span>
+                @if (!_contentEditing && CanEdit)
+                {
+                    <button type="button" class="plan-editor-edit-button" @onclick="BeginContentEdit">
+                        Edit
+                    </button>
+                }
+            </div>
+
+            @if (_contentEditing)
+            {
+                <PlanContentEditor TitleDraft="@_titleDraft"
+                                   TitleDraftChanged="SetTitleDraft"
+                                   BodyDraft="@_bodyDraft"
+                                   BodyDraftChanged="SetBodyDraft"
+                                   CanEdit="@CanEdit"
+                                   Busy="@_saving"
+                                   TitleDirty="@(_titleDraft != _plan.Title)"
+                                   BodyDirty="@(_bodyDraft != _plan.Body)"
+                                   SaveTitle="SaveTitleAsync"
+                                   SaveBody="SaveBodyAsync" />
+                <div class="plan-editor-actions">
+                    <button type="button"
+                            class="plan-editor-secondary-button"
+                            disabled="@_saving"
+                            @onclick="CancelContentEdit">
+                        Discard changes
+                    </button>
+                </div>
+            }
+            else
+            {
+                @if (IsTerminal)
+                {
+                    <p class="plan-editor-note">Closed and abandoned plans are read-only.</p>
+                }
+                <KnowledgeMarkdown Text="@_plan.Body" />
+            }
+
+            <section class="plan-editor-action-section" aria-labelledby="plan-acceptance-heading">
+                <h2 id="plan-acceptance-heading">PLAN ACCEPTANCE</h2>
+                @if (_plan.AgreedRevision is not null)
+                {
+                    <p>Accepted revision @_plan.AgreedRevision at @_plan.AgreedAt?.ToString("u").</p>
+                    @if (_plan.AgreementAttribution is not null)
+                    {
+                        <AttributionClaim Attribution="@_plan.AgreementAttribution" />
+                    }
+                    @if (_plan.AgreedBy is not null)
+                    {
+                        <p class="plan-editor-technical-note">Legacy agreement actor ID claim: @_plan.AgreedBy</p>
+                    }
+                    @if (AgreementOutdated)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                            The acceptance is outdated. It does not cover the current saved revision.
+                        </MudAlert>
+                    }
+                }
+                else
+                {
+                    <p>This plan has no recorded acceptance.</p>
+                }
+                @if (HasUnsavedDrafts)
+                {
+                    <p>Save or discard all drafts before accepting this plan.</p>
+                }
+                <p class="plan-editor-note">
+                    Acceptance records the caller's supplied claim. It does not verify identity or authorize the decision.
+                </p>
+                <MudButton Color="Color.Primary" Variant="Variant.Outlined" Disabled="@(!CanAccept)" OnClick="AcceptPlanAsync">
+                    Accept plan
                 </MudButton>
-                <MudButton Color="Color.Warning"
-                           Variant="Variant.Outlined"
-                           Disabled="@(!CanChangeStatus)"
-                           OnClick="AbandonPlanAsync">
-                    Abandon plan
-                </MudButton>
-            </MudStack>
-            @if (HasUnsavedDrafts)
+            </section>
+
+            @if (!IsTerminal)
             {
-                <MudText Typo="Typo.body2">Save or discard all drafts before completing or abandoning this plan.</MudText>
+                <section class="plan-editor-action-section" aria-labelledby="plan-lifecycle-heading">
+                    <h2 id="plan-lifecycle-heading">PLAN LIFECYCLE</h2>
+                    <div class="plan-editor-actions">
+                        <MudButton Color="Color.Success"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@(!CanChangeStatus)"
+                                   OnClick="CompletePlanAsync">
+                            Complete plan
+                        </MudButton>
+                        <MudButton Color="Color.Warning"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@(!CanChangeStatus)"
+                                   OnClick="AbandonPlanAsync">
+                            Abandon plan
+                        </MudButton>
+                    </div>
+                    @if (HasUnsavedDrafts)
+                    {
+                        <p>Save or discard all drafts before completing or abandoning this plan.</p>
+                    }
+                </section>
             }
-        </MudPaper>
-    }
+    </section>
 
-    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-        <MudText Typo="Typo.h6" Class="page-heading">PLAN CONTENT</MudText>
-        @if (IsTerminal)
-        {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">
-                Closed and abandoned plans are read-only.
-            </MudText>
-        }
-        <PlanContentEditor TitleDraft="@_titleDraft"
-                           TitleDraftChanged="SetTitleDraft"
-                           BodyDraft="@_bodyDraft"
-                           BodyDraftChanged="SetBodyDraft"
-                           CanEdit="@CanEdit"
-                           Busy="@_saving"
-                           TitleDirty="@(_titleDraft != _plan.Title)"
-                           BodyDirty="@(_bodyDraft != _plan.Body)"
-                           SaveTitle="SaveTitleAsync"
-                           SaveBody="SaveBodyAsync" />
-    </MudPaper>
-
-    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-        <MudText Typo="Typo.h6" Class="page-heading">CHECKLIST</MudText>
-        <PlanChecklistEditor Plan="@_plan"
-                             Drafts="@_checklistDrafts"
-                             NewItemDraft="@_newChecklistDraft"
-                             NewItemDraftChanged="SetNewChecklistDraft"
-                             CanEdit="@CanEdit"
-                             Busy="@_saving"
-                             Add="AddChecklistItemAsync"
-                             DraftChanged="SetChecklistDraft"
-                             SaveText="SaveChecklistItemAsync"
-                             Remove="RemoveChecklistItemAsync"
-                             SetChecked="SetPlanChecklistItemCheckedAsync"
-                             Move="MoveChecklistItemAsync" />
-    </MudPaper>
-</MudStack>
+    <section id="plan-@_plan.Id-checklist-panel"
+             class="plan-editor-tab-panel"
+             role="tabpanel"
+             aria-labelledby="plan-@_plan.Id-checklist-tab"
+             tabindex="0"
+             hidden="@(_activeTab != "checklist")">
+            <div class="plan-editor-content-toolbar">
+                <span>ACCEPTANCE · @CheckedCount OF @_plan.Checklist.Length</span>
+            </div>
+            <PlanChecklistEditor Plan="@_plan"
+                                 Drafts="@_checklistDrafts"
+                                 NewItemDraft="@_newChecklistDraft"
+                                 NewItemDraftChanged="SetNewChecklistDraft"
+                                 CanEdit="@CanEdit"
+                                 Busy="@_saving"
+                                 Add="AddChecklistItemAsync"
+                                 DraftChanged="SetChecklistDraft"
+                                 SaveText="SaveChecklistItemAsync"
+                                 Remove="RemoveChecklistItemAsync"
+                                 SetChecked="SetPlanChecklistItemCheckedAsync"
+                                 Move="MoveChecklistItemAsync" />
+    </section>
+</div>
 
 @code {
     [Parameter, EditorRequired]
@@ -183,6 +238,10 @@
     private string _newChecklistDraft = "";
     private readonly Dictionary<Guid, string> _checklistDrafts = [];
     private bool _saving;
+    private bool _contentEditing;
+    private string _activeTab = "content";
+    private ElementReference _contentTabReference;
+    private ElementReference _checklistTabReference;
     private bool _conflict;
     private bool _refreshRequired;
     private string? _error;
@@ -200,6 +259,44 @@
     private bool AgreementOutdated => _plan.AgreedRevision is not null && _plan.AgreedRevision != _plan.Revision;
     private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
     private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
+    private string AgreementLabel => _plan.AgreedRevision is null
+        ? "Not accepted"
+        : AgreementOutdated
+            ? $"Outdated · rev {_plan.AgreedRevision}"
+            : $"Accepted · rev {_plan.AgreedRevision}";
+
+    private void SelectContentTab() => _activeTab = "content";
+
+    private void SelectChecklistTab() => _activeTab = "checklist";
+
+    private Task HandleContentTabKeyDown(KeyboardEventArgs args) => HandleTabKeyDown("content", args);
+
+    private Task HandleChecklistTabKeyDown(KeyboardEventArgs args) => HandleTabKeyDown("checklist", args);
+
+    private async Task HandleTabKeyDown(string activeTab, KeyboardEventArgs args)
+    {
+        var targetTab = PlanEditorTabNavigation.TargetFor(activeTab, args.Key);
+        if (targetTab is null)
+            return;
+
+        _activeTab = targetTab;
+        var targetReference = targetTab == "content" ? _contentTabReference : _checklistTabReference;
+        await targetReference.FocusAsync(preventScroll: true);
+    }
+
+    private void BeginContentEdit()
+    {
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _contentEditing = true;
+    }
+
+    private void CancelContentEdit()
+    {
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _contentEditing = false;
+    }
 
     private Task SetTitleDraft(string value)
     {
@@ -499,11 +596,4 @@
         _ => status.ToString()
     };
 
-    private static Color StatusColor(PlanStatus status) => status switch
-    {
-        PlanStatus.Agreed => Color.Success,
-        PlanStatus.Closed => Color.Info,
-        PlanStatus.Abandoned => Color.Warning,
-        _ => Color.Primary
-    };
 }

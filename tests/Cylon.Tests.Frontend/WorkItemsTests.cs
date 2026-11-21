@@ -330,7 +330,7 @@ public sealed class WorkItemsTests
         html = await board.InvokeAsync("SelectPlanAsync", planId);
 
         Assert.Equal(1, planDetailReads);
-        Assert.Contains("PLAN CONTENT", Inspector(html));
+        Assert.Contains("CONTENT · REVISION", Inspector(html));
         Assert.Contains("PLAN ACCEPTANCE", Inspector(html));
         Assert.Contains("CHECKLIST", Inspector(html));
         Assert.Contains("Plan body", Inspector(html));
@@ -389,6 +389,7 @@ public sealed class WorkItemsTests
             sessionStorage: storage);
         await board.RenderAsync();
         await board.SelectPlanAsync(planId);
+        board.SetPlanEditorField("_contentEditing", true);
         board.SetPlanEditorField("_titleDraft", "Unsaved plan title");
 
         var html = await board.InvokeAsync("SelectExplorerItem", item);
@@ -432,6 +433,7 @@ public sealed class WorkItemsTests
             sessionStorage: storage);
         await board.RenderAsync();
         await board.SelectPlanAsync(firstPlanId);
+        board.SetPlanEditorField("_contentEditing", true);
         board.SetPlanEditorField("_bodyDraft", "Unsaved plan body");
 
         var html = await board.SelectPlanAsync(secondPlanId);
@@ -2605,6 +2607,8 @@ public sealed class WorkItemsTests
             services.AddMudServices();
             services.AddSingleton<IJSRuntime>(new FakeJavaScript(_sessionStorage));
             services.AddSingleton<NavigationManager>(Navigation);
+            services.AddSingleton<Microsoft.AspNetCore.Components.WebAssembly.Hosting.IWebAssemblyHostEnvironment>(
+                new TestWebAssemblyHostEnvironment());
             services.AddSingleton(State);
             services.AddSingleton<IComponentActivator>(_activator);
             services.AddSingleton(new CylonApiClient(new HttpClient(new Handler(request =>
@@ -2861,6 +2865,13 @@ public sealed class WorkItemsTests
             await _renderer.DisposeAsync();
             await _provider.DisposeAsync();
         }
+
+        private sealed class TestWebAssemblyHostEnvironment :
+            Microsoft.AspNetCore.Components.WebAssembly.Hosting.IWebAssemblyHostEnvironment
+        {
+            public string Environment => "Development";
+            public string BaseAddress => "http://localhost/";
+        }
     }
 
     private sealed class Activator : IComponentActivator
@@ -2966,6 +2977,7 @@ public sealed class WorkItemsTests
 
             return ValueTask.FromResult((TValue)(object)new FakeJavaScriptModule(storage));
         }
+
     }
 
     private sealed class FakeJavaScriptModule(FakeSessionStorage storage) : IJSObjectReference

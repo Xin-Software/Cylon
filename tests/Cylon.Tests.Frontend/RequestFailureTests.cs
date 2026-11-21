@@ -19,10 +19,6 @@ public sealed class RequestFailureTests
     [Theory]
     [InlineData("work-items", false)]
     [InlineData("work-items", true)]
-    [InlineData("plans", false)]
-    [InlineData("plans", true)]
-    [InlineData("detail", false)]
-    [InlineData("detail", true)]
     public async Task Read_Timeout_ShowsRetryableErrorAndClearsLoading(string page, bool taskCanceled)
     {
         using var http = CreateHttp(_ => Task.FromException<HttpResponseMessage>(Timeout(taskCanceled)));
@@ -37,8 +33,6 @@ public sealed class RequestFailureTests
 
     [Theory]
     [InlineData("work-items")]
-    [InlineData("plans")]
-    [InlineData("detail")]
     public async Task Read_StaleTimeout_CannotReplaceCurrentErrorOrClearCurrentLoading(string page)
     {
         var staleResponse = new TaskCompletionSource<HttpResponseMessage>();
@@ -177,20 +171,13 @@ public sealed class RequestFailureTests
     private static (object Component, string Method, string Error, string Loading) CreatePage(
         string page, HttpClient http)
     {
-        object component = page == "work-items" ? new WorkItems() : new Plans();
+        var component = new WorkItems();
         SetProperty(component, "Api", new CylonApiClient(http));
-        if (page == "work-items")
-            SetProperty(component, "ViewState", new WorkItemViewState());
-        return page switch
-        {
-            "work-items" => (component, "LoadAsync", "_error", "_loading"),
-            "plans" => (component, "LoadPageAsync", "_listError", "_loading"),
-            _ => (component, "SelectPlanAsync", "_detailError", "_detailLoading")
-        };
+        SetProperty(component, "ViewState", new WorkItemViewState());
+        return (component, "LoadAsync", "_error", "_loading");
     }
 
-    private static Task LoadAsync(object component, string method, string page) =>
-        page == "detail" ? InvokeAsync(component, method, PlanId) : InvokeAsync(component, method);
+    private static Task LoadAsync(object component, string method, string page) => InvokeAsync(component, method);
 
     private static PlanReadModel Plan() => new(
         PlanId, "Original title", "Original body", [new(ItemId, "Original item", false)],

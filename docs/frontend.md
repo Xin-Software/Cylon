@@ -2,10 +2,9 @@
 
 The Cylon API serves its Blazor WebAssembly interface from the same loopback origin.
 Open `/` or `/work-items` for Work Items.
-Open `/plans` to review and edit existing plans.
 Open `/knowledge` to read knowledge documents.
 
-The header provides Plans, Work Items, and Knowledge icon links.
+The header provides Work Items and Knowledge icon links.
 Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
@@ -84,7 +83,12 @@ A link with a branch and an item opens the inspector stage.
 Plan editor Back returns to the work item or explorer that opened it.
 Plan editor navigation prompts before discarding unsaved changes.
 The plan inspector reuses the full editor for title, body, checklist, acceptance, and lifecycle actions.
-It shows plan status, revision, version, checklist progress, and agreement information.
+It uses a compact status, acceptance, and checklist summary with Content and Checklist tabs.
+Both tab panels stay in the document, and the inactive panel is hidden.
+Only the selected tab appears in the Tab order. Use Left and Right arrows or Home and End to move between tabs.
+Content opens as rendered Markdown. Select Edit to change the title or body.
+Checklist shows acceptance items, progress, and checklist editing controls.
+It shows plan revision, version, and agreement information.
 It keeps the editor's ETag, revision, reload, failure, and draft safeguards.
 Closed and abandoned plans remain read-only.
 The Board groups branch roots by plan and lifecycle status.
@@ -122,14 +126,13 @@ Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
 The browser returns keyboard focus to the selected item's Show details button when the panel closes.
-Work Items uses viewport-based sizing without changing Plans or Knowledge page sizing.
+Work Items uses viewport-based sizing without changing Knowledge page sizing.
 The Work Items explorer, inspector, Board columns, Flat List, and item panels scroll independently.
 The layout keeps the document within one CSS pixel of the viewport dimensions.
 Explorer status dots keep a fixed 0.45rem width and height and do not shrink.
 Board keeps plan groups, status sections, child expansion, and item details.
 Flat List keeps its plan column, sorting, item details, and parent-path navigation.
 Both views preserve the shared status, kind, and search filters.
-The Plans page keeps its existing editor and status filter.
 The Knowledge page keeps its existing read-only document browser.
 
 Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Browser/work-item-panel.test.mjs`.
@@ -149,7 +152,7 @@ It also checks direct Hierarchy selection, Back focus restoration, a deep link, 
 At 1440 pixels, it checks the explorer and inspector panes side by side.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-plan-inspector.js` through Playwright against the worktree's loopback application.
 This scenario mocks all API reads and intercepts the plan title save with a controlled fixture.
-It checks the plan editor's conditional title save and authoritative detail reload without shared-record writes.
+It checks the plan tabs, conditional title save, authoritative detail reload, and panel overflow without shared-record writes.
 Run `node --test tests/Cylon.Tests.Frontend/Browser/work-item-changes.test.mjs` for debounce, reconnect, and overflow-reset checks.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-live-updates.js` through Playwright against the worktree's loopback application.
 This read-only scenario checks safe detail refresh, overflow resets, notification debounce, draft preservation, and reconnect refresh.
@@ -173,18 +176,11 @@ Use the references and field values in the scenario.
 Add the `documents` edge from the structured concept to the linked target.
 The scenario uses controlled responses to verify cross-page filtering, safe Markdown rendering, and relationship error recovery.
 
-The Plans page lists plans by API page.
-Use the status filter to find closed or abandoned plans.
-Select a plan to view its revision, status, and checklist progress.
-Save the title and body separately.
-Add, edit, remove, reorder, and check checklist items.
-Closed and abandoned plans remain read-only.
-
 A user must approve the current saved revision before selecting Accept plan.
 Save or discard title, body, checklist, and new-item drafts before acceptance.
 Acceptance sends `{"attribution":{"kind":"human"}}` as an unverified caller claim and does not select or register an actor.
 Acceptance uses the agreement endpoint, the quoted ETag, and the saved revision.
-The page shows caller attribution when present and any historical actor ID as a legacy claim, with time and revision.
+The inspector shows caller attribution when present and any historical actor ID as a legacy claim, with time and revision.
 The claim does not verify identity or authorize the decision.
 Content edits can make an agreement outdated.
 Review the changed plan before accepting its current revision again.
