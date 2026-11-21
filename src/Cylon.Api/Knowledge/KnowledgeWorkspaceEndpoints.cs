@@ -34,6 +34,11 @@ internal static class KnowledgeWorkspaceEndpoints
                 var workspace = registry.Resolve(id);
                 if (workspace is null)
                     return KnowledgeApiProblems.Create(context, 404, "unknown_workspace", "The knowledge workspace is unknown.");
+                if (context.RequestServices.GetRequiredService<KnowledgeWorkspaceAccess>().NeedsCutover())
+                    return KnowledgeApiProblems.Create(context, 409, "knowledge_cutover_required",
+                        "Migrate, commit and verify the legacy knowledge corpus. Then run cylon knowledge cutover.");
+                if (!File.Exists(workspace.DatabasePath))
+                    KnowledgeWorkspaceBootstrap.Initialize(registry, id);
                 context.RequestServices.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace = workspace;
             }
             catch (WorkspaceBranchException exception)

@@ -19,9 +19,17 @@ internal static class KnowledgeMigrationCommand
             }
             var id = RepositoryInitializer.ResolveWorkspaceId(directory);
             var registry = KnowledgeWorkspaceRegistry.Discover(directory);
-            var result = args[1] == "migrate"
-                ? KnowledgeBaselineMigration.Run(registry, id, shared)
-                : KnowledgeBaselineMigration.Verify(registry, id, shared);
+            var result = args[1] switch
+            {
+                "migrate" => KnowledgeBaselineMigration.Run(registry, id, shared),
+                "cutover" => KnowledgeBaselineMigration.Cutover(registry, id, shared),
+                _ => KnowledgeBaselineMigration.Verify(registry, id, shared)
+            };
+            if (result == null)
+            {
+                output.WriteLine("The shared database already uses the workspace knowledge schema.");
+                return 0;
+            }
             output.WriteLine($"Verified {result.Documents} documents, {result.Relationships} relationships, and {result.Reviews} local reviews.");
             output.WriteLine($"Recovery backup: {result.BackupPath}");
             output.WriteLine($"Baseline fingerprint: {result.Fingerprint}");

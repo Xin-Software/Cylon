@@ -58,6 +58,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         System.Environment.SetEnvironmentVariable("Cylon__Api__RepositoryConfigPath", repositoryConfigPath);
     }
 
+    internal IServiceScope CreateKnowledgeScope()
+    {
+        if (!File.Exists(MainWorkspace.DatabasePath))
+            KnowledgeWorkspaceBootstrap.Initialize(Registry, MainWorkspace.Id);
+        var scope = Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace = MainWorkspace;
+        return scope;
+    }
+
     public string DatabasePath { get; }
     public string Environment { get; }
 

@@ -19,7 +19,18 @@ public static class KnowledgeBaselineMigration
     public static KnowledgeMigrationResult Verify(KnowledgeWorkspaceRegistry registry, Guid workspaceId, string sharedPath) =>
         Process(registry, workspaceId, sharedPath, migrate: false);
 
-    private static KnowledgeMigrationResult Process(KnowledgeWorkspaceRegistry registry, Guid workspaceId, string sharedPath, bool migrate)
+    public static KnowledgeMigrationResult? Cutover(KnowledgeWorkspaceRegistry registry, Guid workspaceId, string sharedPath)
+    {
+        if (registry.Main?.Id != workspaceId)
+            throw new InvalidOperationException("Run knowledge cutover in the registered main worktree.");
+        using var db = Open(sharedPath, SqliteOpenMode.ReadOnly);
+        using var version = db.CreateCommand();
+        version.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt32(version.ExecuteScalar()) == 15) return null;
+        return Process(registry, workspaceId, sharedPath, migrate: false, cutover: true);
+    }
+
+    private static KnowledgeMigrationResult Process(KnowledgeWorkspaceRegistry registry, Guid workspaceId, string sharedPath, bool migrate, bool cutover = false)
     {
         var main = registry.Main;
         if (main is null || main.Id != workspaceId)
@@ -28,7 +39,15 @@ public static class KnowledgeBaselineMigration
         // Reserve the old writer until the comparison and destination transaction finish.
         using var source = Open(sharedPath, SqliteOpenMode.ReadWrite);
         using var sourceLock = source.BeginTransaction();
+        using var schema = source.CreateCommand();
+        schema.Transaction = sourceLock;
+        schema.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt32(schema.ExecuteScalar()) != 14)
+            throw new InvalidOperationException("Migration requires a legacy shared database with schema version 14.");
         var original = ReadCorpus(source, sourceLock);
+        var baseline = KnowledgeEventReplay.Replay(original.Events);
+        if (!DocumentHashes(baseline).SetEquals(original.Events.Select(e => e.Id)))
+            throw new InvalidDataException("The seed events cannot reproduce the original corpus.");
         var backup = Path.Combine(Path.GetDirectoryName(main.DatabasePath)!, $"knowledge-recovery-{original.Fingerprint}.sqlite");
         if (!File.Exists(backup))
         {
@@ -64,18 +83,31 @@ public static class KnowledgeBaselineMigration
             }
         }
 
-        if (ReadCorpus(destination, destinationLock).Fingerprint != original.Fingerprint)
-            throw new InvalidDataException("The main knowledge projection differs from the legacy corpus. The original database remains available.");
-
-        VerifyEvents(context, committed, original.Events);
+        var replay = VerifyEvents(context, committed, original.Events);
+        var actual = ReadCorpus(destination, destinationLock);
+        if (!DocumentHashes(replay).SetEquals(actual.Events.Select(e => e.Id))
+            || !JsonSerializer.SerializeToUtf8Bytes(actual.Reviews).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(original.Reviews)))
+            throw new InvalidDataException("The main knowledge projection or its local reviews differ from verified migration history.");
         using var unit = new Persistence.SqliteTransaction(context);
         var store = new SqliteKnowledgeCorpusStore(unit);
         store.SyncLocalSources(main.Root, verifyOnly: !migrate);
         if (registry.Main != main)
             throw new WorkspaceBranchException("The main workspace changed during migration.");
+        if (cutover)
+        {
+            if (context.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM knowledge_outbox").Single() != 0)
+                throw new InvalidOperationException("Commit and acknowledge every pending knowledge event before cutover.");
+            using var retire = source.CreateCommand();
+            retire.Transaction = sourceLock;
+            SqliteDatabase.RetireLegacyKnowledge(retire);
+            sourceLock.Commit();
+        }
         destinationLock.Commit();
         return new(backup, original.Fingerprint, original.Events.Length, original.Relationships, original.Reviews.Length);
     }
+
+    private static HashSet<string> DocumentHashes(KnowledgeReplayResult replay) => replay.Documents.Values
+        .Select(document => KnowledgeEventCodec.Encode(new KnowledgeEvent(document, [])).Id).ToHashSet(StringComparer.Ordinal);
 
     private static void Import(SqlitePersistenceContext context, Corpus original, IReadOnlyList<KnowledgeEventFile> committed)
     {
@@ -125,7 +157,7 @@ public static class KnowledgeBaselineMigration
         context.SaveChanges();
     }
 
-    private static void VerifyEvents(SqlitePersistenceContext context, IReadOnlyList<KnowledgeEventFile> committed,
+    private static KnowledgeReplayResult VerifyEvents(SqlitePersistenceContext context, IReadOnlyList<KnowledgeEventFile> committed,
         KnowledgeEventFile[] expected)
     {
         var files = committed.ToDictionary(e => e.Id, StringComparer.Ordinal);
@@ -140,10 +172,13 @@ public static class KnowledgeBaselineMigration
         var seeds = expected.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
         var heads = context.Database.SqlQueryRaw<EventHead>(
             "SELECT document_id AS DocumentId, event_id AS EventId FROM knowledge_event_heads").ToArray();
-        if (!seeds.SetEquals(files.Keys) || heads.Length != seeds.Count || replay.Documents.Count != seeds.Count
+        // Every original row must have its exact baseline in history. Later commits can advance those roots.
+        if (!seeds.IsSubsetOf(files.Keys) || heads.Length != replay.Documents.Count
+            || replay.Leaves.Count != replay.Documents.Count
             || heads.Any(h => !Guid.TryParse(h.DocumentId, out var id) || !replay.Leaves.TryGetValue(id, out var leaves)
                 || !leaves.Contains(h.EventId)))
             throw new InvalidDataException("Workspace event files, pending seeds, and projection heads do not match the baseline.");
+        return replay;
     }
 
     private sealed record EventHead(string DocumentId, string EventId);

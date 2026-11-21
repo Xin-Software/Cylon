@@ -6,7 +6,7 @@ internal sealed class SqliteDatabase
 {
     private readonly string _connectionString;
 
-    public SqliteDatabase(string path)
+    public SqliteDatabase(string path, bool workspaceKnowledge = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (path == ":memory:")
@@ -24,7 +24,6 @@ internal sealed class SqliteDatabase
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version";
         var version = Convert.ToInt32(command.ExecuteScalar());
-        var mainImportSchema = version is 7 or 8 && HasTable(command, "knowledge_import_previews");
         var foreignKeysDisabled = version < 9;
         if (foreignKeysDisabled)
         {
@@ -34,7 +33,11 @@ internal sealed class SqliteDatabase
         }
         using var transaction = connection.BeginTransaction();
         command.Transaction = transaction;
-        if (mainImportSchema)
+        // Another initializer can finish while this connection waits for the writer.
+        command.CommandText = "PRAGMA user_version";
+        version = Convert.ToInt32(command.ExecuteScalar());
+        var newSharedDatabase = workspaceKnowledge && version == 0;
+        if (version is 7 or 8 && HasTable(command, "knowledge_import_previews"))
         {
             ValidateSchema(command, 6);
             version = 6;
@@ -372,8 +375,13 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 14;
         }
-        else if (version != 14)
+        else if (version is not (14 or 15))
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
+        if (newSharedDatabase)
+        {
+            RetireLegacyKnowledge(command);
+            version = 15;
+        }
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
         {
@@ -396,6 +404,15 @@ internal sealed class SqliteDatabase
         var journalMode = Convert.ToString(journalModeCommand.ExecuteScalar());
         if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The SQLite database must use WAL mode.");
+    }
+
+    internal static void RetireLegacyKnowledge(SqliteCommand command)
+    {
+        // Drop dependents before their referenced tables. Preserve the shared append-only audit trail.
+        ValidateSchema(command, 14);
+        command.CommandText = "DROP TABLE knowledge_reviews;" + string.Join(";", StructuredKnowledgeTables
+            .Reverse().Select(name => $"DROP TABLE {name}")) + "; PRAGMA user_version = 15;";
+        command.ExecuteNonQuery();
     }
 
     internal string ConnectionString => _connectionString;
@@ -427,7 +444,9 @@ internal sealed class SqliteDatabase
                 ("work_reviews", "reviews_no_replace")
             ]);
         }
-        if (version >= 4)
+        if (version == 15)
+            tables.Add("plans");
+        if (version is >= 4 and <= 14)
         {
             var hasKnowledgeSchema = HasTable(command, "knowledge_documents");
             var hasPlansSchema = HasTable(command, "plans");
@@ -467,7 +486,7 @@ internal sealed class SqliteDatabase
         }
         if (version == 11)
             tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
-        if (version >= 14)
+        if (version == 14)
         {
             tables.Add("knowledge_reviews");
             triggers.AddRange([
@@ -1036,8 +1055,7 @@ internal sealed class SqliteDatabase
         CREATE INDEX knowledge_changes_reference ON knowledge_changes(reference, sequence);
         """;
 
-    private static readonly string StructuredKnowledgeSchemaSql = string.Join(";\n",
-    new[]
+    private static readonly string[] StructuredKnowledgeTables =
     {
         "knowledge_documents",
         "knowledge_revisions",
@@ -1057,7 +1075,10 @@ internal sealed class SqliteDatabase
         "knowledge_changes",
         "knowledge_corpus_meta",
         "knowledge_documents_fts"
-    }.Select(name => ExpectedTableSql(name, 13))
+    };
+
+    private static readonly string StructuredKnowledgeSchemaSql = string.Join(";\n",
+        StructuredKnowledgeTables.Select(name => ExpectedTableSql(name, 13))
     .Concat([
         "CREATE INDEX knowledge_edges_from ON knowledge_edges(from_ref, relation)",
         "CREATE INDEX knowledge_edges_to ON knowledge_edges(to_ref, relation)",

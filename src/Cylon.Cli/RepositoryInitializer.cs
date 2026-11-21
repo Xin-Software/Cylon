@@ -30,7 +30,7 @@ internal static class RepositoryInitializer
                 KnowledgeWorkspaceBootstrap.Initialize(registry, main.Id);
             if (current != null)
                 KnowledgeWorkspaceBootstrap.Initialize(registry, current.Id);
-            SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
+            SqliteDatabaseInitializer.InitializeShared(repository.DatabasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or InvalidOperationException or InvalidDataException or SqliteException)

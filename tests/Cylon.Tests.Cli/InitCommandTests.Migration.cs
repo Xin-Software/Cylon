@@ -29,6 +29,7 @@ public sealed partial class InitCommandTests
             }
             RunGit(root, "add", "--", "src");
             RunGit(root, "commit", "-qm", "Add local source");
+            InitializeDatabase(root); // Create a legacy installation before upgrading.
             Assert.Equal(0, RunCli(root).ExitCode);
             var registry = new KnowledgeWorkspaceRegistry(root);
             var main = registry.Main!;
@@ -56,6 +57,8 @@ public sealed partial class InitCommandTests
                 var payload = File.ReadAllBytes(Path.Combine(root, KnowledgeGitEvents.DirectoryName, id));
                 Assert.DoesNotContain("SearchableGitSource", System.Text.Encoding.UTF8.GetString(payload));
             }
+            Assert.Throws<InvalidOperationException>(() => KnowledgeBaselineMigration.Cutover(registry, main.Id, shared));
+            Assert.Equal(14L, MigrationScalar(shared, "PRAGMA user_version"));
             RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
             RunGit(root, "commit", "--quiet", "-m", "Baseline");
             RunGit(folder, "clone", "--quiet", root, clone);
@@ -78,6 +81,10 @@ public sealed partial class InitCommandTests
                 source.BackupDatabase(target);
             }
             var cloneRegistry = new KnowledgeWorkspaceRegistry(clone);
+            var baseline = KnowledgeGitEvents.ReadCommitted(clone)
+                .Select(file => (file, state: KnowledgeEventCodec.Decode(file).Document)).Single(x => x.state.Id == doc.Id);
+            CommitEvent(clone, baseline.state with { Title = "Committed revision", Revision = baseline.state.Revision + 1 }, baseline.file.Id);
+            Assert.Equal(0, RunCli(clone).ExitCode);
             var restored = KnowledgeBaselineMigration.Run(cloneRegistry, rebuilt.Id, cloneShared);
             Assert.Equal(first.Fingerprint, restored.Fingerprint);
             Assert.Equal(restored, KnowledgeBaselineMigration.Run(cloneRegistry, rebuilt.Id, cloneShared));
@@ -92,6 +99,14 @@ public sealed partial class InitCommandTests
             Assert.Equal(0, RunCli(clone).ExitCode);
             KnowledgeBaselineMigration.Verify(cloneRegistry, rebuilt.Id, cloneShared);
             Assert.Equal(1L, Scalar(rebuilt, "SELECT count(*) FROM knowledge_documents_fts WHERE knowledge_documents_fts MATCH 'ChangedGitSource'"));
+            Assert.Equal(0, Program.Execute(["knowledge", "cutover"], clone, TextWriter.Null, error));
+            Assert.Equal(0, Program.Execute(["knowledge", "cutover"], clone, TextWriter.Null, error));
+            Assert.Equal(0, RunCli(clone).ExitCode);
+            Assert.Equal(15L, MigrationScalar(cloneShared, "PRAGMA user_version"));
+            Assert.Equal(0L, MigrationScalar(cloneShared, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'knowledge_*'"));
+            Assert.Equal(1L, MigrationScalar(cloneShared, "SELECT count(*) FROM sqlite_schema WHERE name='plans'"));
+            Assert.Equal(1L, MigrationScalar(restored.BackupPath, "SELECT count(*) FROM knowledge_reviews"));
+            Assert.Equal("Committed revision", Scalar(rebuilt, "SELECT title FROM knowledge_documents WHERE reference='concept:seed'"));
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -103,6 +118,7 @@ public sealed partial class InitCommandTests
         try
         {
             CreateRepository(root);
+            InitializeDatabase(root); // Create a legacy installation before upgrading.
             Assert.Equal(0, RunCli(root).ExitCode);
             var registry = new KnowledgeWorkspaceRegistry(root);
             var main = registry.Main!;
@@ -158,6 +174,7 @@ public sealed partial class InitCommandTests
         try
         {
             CreateRepository(root);
+            InitializeDatabase(root); // Create a legacy installation before upgrading.
             Assert.Equal(0, RunCli(root).ExitCode);
             var registry = new KnowledgeWorkspaceRegistry(root);
             var main = registry.Main!;

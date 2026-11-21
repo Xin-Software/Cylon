@@ -85,10 +85,13 @@ public sealed class KnowledgeWorkspaceRegistry(string? mainRoot)
         return workspace;
     }
 
-    public IEnumerable<Guid> RegisteredIds() =>
-        _mainRoot != null && Directory.Exists(DirectoryPath)
-            ? Directory.EnumerateFiles(DirectoryPath, "*.json").Select(path => Guid.Parse(Path.GetFileNameWithoutExtension(path)))
-            : [];
+    public IEnumerable<Guid> RegisteredIds()
+    {
+        if (_mainRoot == null || !Directory.Exists(DirectoryPath)) yield break;
+        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.json"))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id))
+                yield return id;
+    }
 
     private string? CurrentBranch(string root)
     {

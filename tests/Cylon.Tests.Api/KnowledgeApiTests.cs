@@ -132,7 +132,7 @@ public sealed class KnowledgeApiTests
             1,
             DateTimeOffset.UtcNow,
             null).Value!;
-        using var scope = factory.Services.CreateScope();
+        using var scope = factory.CreateKnowledgeScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var store = scope.ServiceProvider.GetRequiredService<IKnowledgeCorpusStore>();
 

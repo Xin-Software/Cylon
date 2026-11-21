@@ -132,7 +132,7 @@ public sealed class KnowledgeCallerAttributionApiTests
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         var actorId = Guid.NewGuid();
-        using (var scope = factory.Services.CreateScope())
+        using (var scope = factory.CreateKnowledgeScope())
         {
             var result = await scope.ServiceProvider.GetRequiredService<ICommandBus>()
                 .SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
@@ -306,7 +306,7 @@ public sealed class KnowledgeCallerAttributionApiTests
 
     private static async Task<IReadOnlyList<AuditEntry>> ReadAuditAsync(ApiFactory factory)
     {
-        using var scope = factory.Services.CreateScope();
+        using var scope = factory.CreateKnowledgeScope();
         return await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync();
     }
 

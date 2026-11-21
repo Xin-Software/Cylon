@@ -1,9 +1,12 @@
 using Cylon.Application.Knowledge;
+using Cylon.Infrastructure.Knowledge;
 
 namespace Cylon.Api.Knowledge;
 
 internal sealed class KnowledgeIndexingBackgroundService(
     IServiceScopeFactory scopeFactory,
+    KnowledgeWorkspaceRegistry registry,
+    KnowledgeWorkspaceAccess access,
     ILogger<KnowledgeIndexingBackgroundService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -12,28 +15,45 @@ internal sealed class KnowledgeIndexingBackgroundService(
         {
             try
             {
-                using var scope = scopeFactory.CreateScope();
-                var processor = scope.ServiceProvider.GetRequiredService<KnowledgeIndexingProcessor>();
-                var result = await processor.ProcessNextAsync(stoppingToken);
-                if (result.IsFailure)
-                {
-                    logger.LogWarning("Knowledge indexing did not complete. The job remains visible for retry.");
-                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-                }
-                else if (result.Value is false)
-                {
+                if (access.NeedsCutover() || !await ProcessWorkspaces(stoppingToken))
                     await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
-                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {
-                break;
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(exception, "Knowledge indexing failed unexpectedly.");
+                logger.LogError(exception, "Knowledge indexing failed.");
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
             }
         }
+    }
+
+    internal async Task<bool> ProcessWorkspaces(CancellationToken cancellationToken)
+    {
+        var progressed = false;
+        foreach (var id in registry.RegisteredIds())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var workspace = registry.Resolve(id);
+                if (workspace == null || !File.Exists(workspace.DatabasePath)) continue;
+                using var scope = scopeFactory.CreateScope();
+                scope.ServiceProvider.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace = workspace;
+                var processor = scope.ServiceProvider.GetRequiredService<KnowledgeIndexingProcessor>();
+                var result = await processor.ProcessNextAsync(cancellationToken);
+                if (result.IsFailure)
+                    logger.LogWarning("Indexing a job failed in workspace {WorkspaceId}.", id);
+                else
+                    progressed |= result.Value;
+            }
+            catch (WorkspaceBranchException)
+            {
+                // Removed or switched worktrees keep their local queue until they become eligible again.
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(exception, "Indexing failed in workspace {WorkspaceId}.", id);
+            }
+        }
+        return progressed;
     }
 }

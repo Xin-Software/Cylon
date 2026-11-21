@@ -64,7 +64,8 @@ try
         ? new KnowledgeWorkspaceRegistry(mainRoot)
         : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath));
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
-    builder.Services.AddSqlitePersistence(databasePath);
+    builder.Services.AddSingleton(new KnowledgeWorkspaceAccess(databasePath));
+    builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace);
     builder.Services
         .AddApplicationFrameworkServices()
         .AddApplicationFrameworkMiddleware()
