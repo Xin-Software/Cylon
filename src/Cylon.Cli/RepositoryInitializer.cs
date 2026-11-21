@@ -62,7 +62,7 @@ internal static class RepositoryInitializer
             Path.GetFullPath(Path.Combine(worktrees[0], DatabaseRelativePath)));
     }
 
-    private static string ResolveCurrentRoot(string workingDirectory)
+    internal static string ResolveCurrentRoot(string workingDirectory)
     {
         var result = RunGit(workingDirectory, ["rev-parse", "--show-toplevel"], allowFailure: true);
         if (result.ExitCode != 0)
@@ -161,7 +161,7 @@ internal static class RepositoryInitializer
         }
     }
 
-    private static GitResult RunGit(string workingDirectory, string[] arguments, bool allowFailure = false)
+    internal static GitResult RunGit(string workingDirectory, string[] arguments, bool allowFailure = false)
     {
         var startInfo = new ProcessStartInfo("git")
         {
@@ -205,7 +205,7 @@ internal static class RepositoryInitializer
         return new InitializationException($"Git command '{command}' failed: {detail}");
     }
 
-    private sealed record GitResult(int ExitCode, string Output, string Error);
+    internal sealed record GitResult(int ExitCode, string Output, string Error);
     private sealed record RepositoryLocation(string MainRoot, string CurrentRoot, string DatabasePath);
 }
 

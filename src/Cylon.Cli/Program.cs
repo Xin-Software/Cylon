@@ -11,6 +11,9 @@ internal static class Program
     {
         if (args is ["knowledge", "migrate" or "verify"])
             return KnowledgeMigrationCommand.Run(workingDirectory, args[1] == "migrate", output, error);
+        if (args is ["knowledge", "hook", "pre-commit" or "post-commit" or "post-merge"]
+            || args is ["knowledge", "resolve", _, _, ..])
+            return KnowledgeHooks.Run(args, workingDirectory, output, error);
 
         var withExtraSkills = args is ["init", "--with-extra-skills"];
         var isInit = args is ["init"] || withExtraSkills;
@@ -22,6 +25,7 @@ internal static class Program
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify");
+            error.WriteLine("       cylon knowledge resolve <chosen-leaf> <other-leaf>...");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;
         }
@@ -52,6 +56,7 @@ internal static class Program
             if (isInit)
             {
                 var databasePath = RepositoryInitializer.Initialize(workingDirectory);
+                KnowledgeHooks.Install(workingDirectory);
                 var skillsPaths = SkillInstaller.Install(workingDirectory, withExtraSkills);
                 output.WriteLine($"Cylon database is ready at '{databasePath}'.");
                 foreach (var skillsPath in skillsPaths)

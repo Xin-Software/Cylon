@@ -51,7 +51,7 @@ public sealed partial class InitCommandTests
             var file = CommitEvent(folder, Seed());
             Assert.Equal(0, RunCli(folder).ExitCode);
             RunGit(folder, "rm", "--", KnowledgeGitEvents.DirectoryName + "/" + file.Id);
-            RunGit(folder, "commit", "--quiet", "-m", "Remove committed event");
+            RunGit(folder, "commit", "--quiet", "--no-verify", "-m", "Remove committed event");
             var result = RunCli(folder);
             Assert.NotEqual(0, result.ExitCode);
             Assert.Contains("cannot be changed or removed", result.Error);

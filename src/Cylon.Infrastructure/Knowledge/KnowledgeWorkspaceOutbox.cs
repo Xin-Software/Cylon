@@ -29,6 +29,77 @@ public static class KnowledgeWorkspaceOutbox
         return ids;
     }
 
+    public static void Acknowledge(KnowledgeWorkspaceRegistry registry, Guid workspaceId)
+    {
+        var workspace = GetWorkspace(registry, workspaceId);
+        var committed = KnowledgeGitEvents.ReadCommitted(workspace.Root).ToDictionary(file => file.Id, StringComparer.Ordinal);
+        using var db = Open(workspace);
+        using var tx = db.BeginTransaction();
+        using var read = db.CreateCommand();
+        read.Transaction = tx;
+        read.CommandText = "SELECT event_id, payload FROM knowledge_outbox";
+        var confirmed = new List<(string Event, Guid Document)>();
+        using (var rows = read.ExecuteReader())
+        {
+            while (rows.Read())
+            {
+                if (!committed.TryGetValue(rows.GetString(0), out var file))
+                    continue;
+                if (!file.Bytes.AsSpan().SequenceEqual((byte[])rows[1]))
+                    throw new InvalidDataException($"Committed event {file.Id} differs from its pending bytes.");
+                confirmed.Add((file.Id, KnowledgeEventCodec.Decode(file).Document.Id));
+            }
+        }
+        foreach (var (id, document) in confirmed)
+        {
+            using var acknowledge = db.CreateCommand();
+            acknowledge.Transaction = tx;
+            acknowledge.CommandText = """
+                INSERT INTO knowledge_applied_events(event_id, document_id) VALUES ($event,$document)
+                ON CONFLICT(event_id) DO NOTHING;
+                DELETE FROM knowledge_outbox WHERE event_id = $event;
+                """;
+            acknowledge.Parameters.AddWithValue("$event", id);
+            acknowledge.Parameters.AddWithValue("$document", document.ToString("D"));
+            acknowledge.ExecuteNonQuery();
+        }
+        GetWorkspace(registry, workspaceId);
+        tx.Commit();
+    }
+
+    public static IReadOnlyList<string> Leaves(KnowledgeWorkspace workspace, Guid document)
+    {
+        using var db = Open(workspace);
+        using var query = db.CreateCommand();
+        query.CommandText = "SELECT event_id FROM knowledge_event_heads WHERE document_id = $doc ORDER BY event_id";
+        query.Parameters.AddWithValue("$doc", document.ToString("D"));
+        using var rows = query.ExecuteReader();
+        var leaves = new List<string>();
+        while (rows.Read()) leaves.Add(rows.GetString(0));
+        return leaves;
+    }
+
+    public static void ChooseResolution(KnowledgeWorkspaceRegistry registry, Guid workspaceId, string[] parents)
+    {
+        var workspace = GetWorkspace(registry, workspaceId);
+        var files = KnowledgeGitEvents.ReadCommitted(workspace.Root).ToDictionary(file => file.Id, StringComparer.Ordinal);
+        using (var db = Open(workspace))
+        using (var query = db.CreateCommand())
+        {
+            query.CommandText = "SELECT event_id,payload FROM knowledge_outbox";
+            using var rows = query.ExecuteReader();
+            while (rows.Read()) files.TryAdd(rows.GetString(0), new(rows.GetString(0), (byte[])rows[1]));
+        }
+        var states = parents.Select(id => files.TryGetValue(id, out var file)
+            ? KnowledgeEventCodec.Decode(file).Document : throw new InvalidDataException($"Unknown event {id}.")).ToArray();
+        var chosen = states[0];
+        var timestamp = DateTimeOffset.UtcNow.ToString("O");
+        var aliases = states.SelectMany(s => s.Aliases.Append(new(s.Reference, timestamp)))
+            .Where(a => a.Reference != chosen.Reference).DistinctBy(a => a.Reference).ToArray();
+        var resolution = chosen with { Revision = checked(states.Max(s => s.Revision) + 1), UpdatedAt = timestamp, Aliases = aliases };
+        Resolve(registry, workspaceId, new(resolution, parents));
+    }
+
     public static KnowledgeBootstrapResult Resolve(KnowledgeWorkspaceRegistry registry, Guid workspaceId, KnowledgeEvent resolution)
     {
         var workspace = GetWorkspace(registry, workspaceId);

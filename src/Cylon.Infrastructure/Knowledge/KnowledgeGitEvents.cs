@@ -17,7 +17,26 @@ public static class KnowledgeGitEvents
             "--name-only", commit, "--", DirectoryName]);
         if (changed.Length > 0)
             throw new InvalidDataException("Committed knowledge event files cannot be changed or removed.");
-        var tree = Encoding.UTF8.GetString(Git(root, ["ls-tree", "-r", "-z", commit, "--", DirectoryName]));
+        return ReadTree(root, commit);
+    }
+
+    public static void StageAndVerify(string root, IReadOnlyList<string> pending)
+    {
+        foreach (var batch in pending.Chunk(64))
+            Git(root, ["add", "--", ..batch.Select(id => DirectoryName + "/" + id)]);
+
+        // Git sets GIT_INDEX_FILE during partial commits. Inspect exactly the tree Git will commit.
+        var tree = Encoding.ASCII.GetString(Git(root, ["write-tree"])).Trim();
+        var staged = ReadTree(root, tree);
+        var ids = staged.Select(file => file.Id).ToHashSet(StringComparer.Ordinal);
+        if (ReadCommitted(root).Any(file => !ids.Contains(file.Id)) || pending.Any(id => !ids.Contains(id)))
+            throw new InvalidDataException("The index must retain all committed and exported knowledge events.");
+        KnowledgeEventReplay.Replay(staged);
+    }
+
+    private static List<KnowledgeEventFile> ReadTree(string root, string treeId)
+    {
+        var tree = Encoding.UTF8.GetString(Git(root, ["ls-tree", "-r", "-z", treeId, "--", DirectoryName]));
         var files = new List<KnowledgeEventFile>();
         foreach (var entry in tree.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
