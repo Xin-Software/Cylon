@@ -12,6 +12,7 @@ namespace Cylon.Frontend.Api;
 
 public sealed class CylonApiClient(HttpClient httpClient)
 {
+    private KnowledgeWorkspaceIdentity? _mainWorkspace;
     private const int PageSize = 100;
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
@@ -189,11 +190,11 @@ public sealed class CylonApiClient(HttpClient httpClient)
 
     public Task<KnowledgeDocumentPage> ListKnowledgeAsync(
         string? continuationToken = null, CancellationToken cancellationToken = default) =>
-        GetAsync<KnowledgeDocumentPage>($"api/knowledge/documents?pageSize=25{ContinuationQuery(continuationToken)}", cancellationToken);
+        GetKnowledgeResponseAsync<KnowledgeDocumentPage>($"api/knowledge/documents?pageSize=25{ContinuationQuery(continuationToken)}", cancellationToken);
 
     public Task<KnowledgeDocumentReadModel> GetKnowledgeAsync(
         string reference, string? continuationToken = null, CancellationToken cancellationToken = default) =>
-        GetAsync<KnowledgeDocumentReadModel>(
+        GetKnowledgeResponseAsync<KnowledgeDocumentReadModel>(
             $"api/knowledge/documents/by-reference?reference={Uri.EscapeDataString(reference)}{ContinuationQuery(continuationToken)}", cancellationToken);
 
     public async Task<KnowledgeRelationshipPage> GetKnowledgeRelationshipsAsync(
@@ -211,7 +212,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
                     ContinuationToken: continuationToken),
                 options: JsonOptions)
         };
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendKnowledgeAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         var page = await response.Content.ReadFromJsonAsync<KnowledgeRelationshipPage>(JsonOptions, cancellationToken);
         if (page?.Items is null || page.Items.Any(item => item is null
@@ -281,6 +282,22 @@ public sealed class CylonApiClient(HttpClient httpClient)
         CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}/checked",
             new { isChecked, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
+
+    private async Task<T> GetKnowledgeResponseAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendKnowledgeAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty response.");
+    }
+
+    private async Task<HttpResponseMessage> SendKnowledgeAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        _mainWorkspace ??= await GetAsync<KnowledgeWorkspaceIdentity>("api/workspaces/main", cancellationToken);
+        request.Headers.Add(KnowledgeWorkspaceIdentity.Header, _mainWorkspace.Id.ToString("D"));
+        return await httpClient.SendAsync(request, cancellationToken);
+    }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {

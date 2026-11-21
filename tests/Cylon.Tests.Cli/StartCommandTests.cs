@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
+using Cylon.Application.Contracts.Knowledge;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +12,68 @@ namespace Cylon.Tests.Cli;
 
 public sealed class StartCommandTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Direct_api_launch_discovers_Git_independently_of_database_location(bool insideRepository)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-direct-api-").FullName;
+        var main = Path.Combine(directory, "main");
+        var workingDirectory = Path.Combine(directory, "project");
+        if (insideRepository)
+        {
+            CreateRepository(main);
+            var linked = Path.Combine(directory, "linked");
+            RunGit(main, "worktree", "add", "--quiet", "-b", "linked", linked);
+            workingDirectory = Path.Combine(linked, "src", "Cylon.Api");
+        }
+        Directory.CreateDirectory(workingDirectory);
+        var addressFile = Path.Combine(directory, "api.address");
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            ArgumentList = { Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll") }
+        };
+        start.Environment.Remove("Cylon__Api__WorkspaceRoot");
+        start.Environment["Cylon__Api__AddressFile"] = addressFile;
+        start.Environment["Cylon__Api__DatabasePath"] = insideRepository ? "Data/work-items.sqlite" : Path.Combine(directory, "custom.sqlite");
+        start.Environment["Cylon__Knowledge__EnableEmbeddingWorker"] = "false";
+        start.Environment["urls"] = "http://127.0.0.1:0";
+        using var process = Process.Start(start)!;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            while (!File.Exists(addressFile) && !process.HasExited)
+                await Task.Delay(50, timeout.Token);
+            using var client = new HttpClient { BaseAddress = new Uri(await File.ReadAllTextAsync(addressFile, timeout.Token)) };
+            using var discovery = await client.GetAsync("/api/workspaces/main", timeout.Token);
+            if (insideRepository)
+            {
+                var id = (await discovery.Content.ReadFromJsonAsync<KnowledgeWorkspaceIdentity>(timeout.Token))!.Id;
+                var selected = RunCli(main, command: "workspace");
+                Assert.Equal(0, selected.ExitCode);
+                Assert.Equal(Guid.Parse(selected.Output), id);
+                client.DefaultRequestHeaders.Add(KnowledgeWorkspaceIdentity.Header, id.ToString());
+                using var documents = await client.GetAsync("/api/knowledge/documents", timeout.Token);
+                Assert.Equal(HttpStatusCode.OK, documents.StatusCode);
+            }
+            else
+            {
+                Assert.Equal(HttpStatusCode.NotFound, discovery.StatusCode);
+                using var plans = await client.GetAsync("/api/plans", timeout.Token);
+                Assert.Equal(HttpStatusCode.OK, plans.StatusCode);
+            }
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
     {

@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using Cylon.Application.Contracts.Knowledge;
+using Cylon.Infrastructure.Knowledge;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -5,6 +9,9 @@ namespace Cylon.Tests.Api;
 
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
+    internal string WorkspaceRoot { get; } = Directory.CreateTempSubdirectory("cylon-api-workspace-").FullName;
+    internal KnowledgeWorkspaceRegistry Registry { get; }
+    internal KnowledgeWorkspace MainWorkspace { get; }
     private readonly bool _deleteDatabaseOnDispose;
     private readonly string? _previousDatabasePath;
     private readonly string? _previousKnowledgePath;
@@ -24,6 +31,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         string? agentActorId = null,
         string? repositoryConfigPath = null)
     {
+        Git("init", "--quiet", "--initial-branch=main");
+        Registry = new KnowledgeWorkspaceRegistry(WorkspaceRoot);
+        MainWorkspace = Registry.Register(WorkspaceRoot);
         DatabasePath = databasePath ?? Path.Combine(
             AppContext.BaseDirectory,
             $"api-{Guid.NewGuid():N}.sqlite");
@@ -51,13 +61,25 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public string DatabasePath { get; }
     public string Environment { get; }
 
+    internal void Git(params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = WorkspaceRoot, UseShellExecute = false };
+        foreach (var argument in args)
+            start.ArgumentList.Add(argument);
+        using var git = Process.Start(start)!;
+        git.WaitForExit();
+        Assert.Equal(0, git.ExitCode);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(Environment);
+        builder.ConfigureServices(services => services.AddSingleton(Registry));
     }
 
     protected override void ConfigureClient(HttpClient client)
     {
+        client.DefaultRequestHeaders.Add(KnowledgeWorkspaceIdentity.Header, MainWorkspace.Id.ToString("D"));
         client.DefaultRequestHeaders.TryAddWithoutValidation("Origin", "http://localhost");
     }
 
@@ -82,6 +104,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             System.Environment.SetEnvironmentVariable(
                 "Cylon__Api__RepositoryConfigPath",
                 _previousRepositoryConfigPath);
+            if (Directory.Exists(WorkspaceRoot))
+                Directory.Delete(WorkspaceRoot, recursive: true);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
         }

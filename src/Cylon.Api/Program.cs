@@ -60,6 +60,10 @@ try
             provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
             embeddingEndpoint,
             embeddingModel));
+    builder.Services.AddSingleton(_ => builder.Configuration["Cylon:Api:WorkspaceRoot"] is { Length: > 0 } mainRoot
+        ? new KnowledgeWorkspaceRegistry(mainRoot)
+        : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath));
+    builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
     builder.Services.AddSqlitePersistence(databasePath);
     builder.Services
         .AddApplicationFrameworkServices()
@@ -107,6 +111,9 @@ try
     app.MapOpenApi("/openapi");
     app.MapScalarApiReference();
     app.MapWorkItemsEndpoints();
+    app.MapGet("/api/workspaces/main", KnowledgeWorkspaceEndpoints.GetMain)
+        .Produces<Cylon.Application.Contracts.Knowledge.KnowledgeWorkspaceIdentity>()
+        .WithSummary("Read the main knowledge workspace ID");
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapWorkActorsEndpoints();

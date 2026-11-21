@@ -15,6 +15,7 @@ internal static class KnowledgeEndpointRegistration
     public static RouteGroupBuilder MapKnowledgeEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/knowledge").WithTags("Knowledge");
+        group.RequireWorkspace();
         group.MapGet("/documents", (Delegate)(Func<HttpContext, Task<IResult>>)ListAsync)
             .WithName("ListKnowledgeDocuments")
             .WithSummary("List knowledge documents")
