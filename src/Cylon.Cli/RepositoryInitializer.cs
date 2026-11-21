@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using Cylon.Infrastructure.Persistence;
+using Cylon.Infrastructure.Knowledge;
 using Microsoft.Data.Sqlite;
 
 namespace Cylon.Cli;
@@ -21,6 +22,10 @@ internal static class RepositoryInitializer
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(repository.DatabasePath)!);
+            var registry = new KnowledgeWorkspaceRegistry(repository.MainRoot);
+            registry.RegisterIfOnBranch(repository.MainRoot);
+            if (repository.CurrentRoot != repository.MainRoot)
+                registry.RegisterIfOnBranch(repository.CurrentRoot);
             SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
@@ -32,6 +37,14 @@ internal static class RepositoryInitializer
         return repository.DatabasePath;
     }
 
+    public static Guid ResolveWorkspaceId(string workingDirectory)
+    {
+        var repository = ResolveRepository(workingDirectory);
+        var registry = new KnowledgeWorkspaceRegistry(repository.MainRoot);
+        return registry.Find(repository.CurrentRoot)?.Id
+            ?? throw new InitializationException("Initialize the knowledge workspace on a named Git branch with 'cylon init'.");
+    }
+
     public static string ResolveDatabasePath(string workingDirectory) =>
         ResolveRepository(workingDirectory).DatabasePath;
 
@@ -41,7 +54,7 @@ internal static class RepositoryInitializer
         var worktrees = GetWorktrees(currentRoot);
         EnsureNoTrackedCylonPaths(worktrees);
         return new RepositoryLocation(
-            worktrees[0],
+            worktrees[0], currentRoot,
             Path.GetFullPath(Path.Combine(worktrees[0], DatabaseRelativePath)));
     }
 
@@ -189,7 +202,7 @@ internal static class RepositoryInitializer
     }
 
     private sealed record GitResult(int ExitCode, string Output, string Error);
-    private sealed record RepositoryLocation(string MainRoot, string DatabasePath);
+    private sealed record RepositoryLocation(string MainRoot, string CurrentRoot, string DatabasePath);
 }
 
 internal sealed class InitializationException(string message) : Exception(message);

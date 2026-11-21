@@ -224,6 +224,13 @@ public sealed class KnowledgeTests
     private static HttpClient Client(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) => new(new Handler(send)) { BaseAddress = new("http://localhost/") };
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string expectedWorkspace = "db681607-b1a4-4fd9-8b6e-84a63891a1db";
+            if (request.RequestUri!.AbsolutePath == "/api/workspaces/main")
+                return Task.FromResult(Json(JsonSerializer.Serialize(new { id = expectedWorkspace })));
+            Assert.Equal(expectedWorkspace, Assert.Single(request.Headers.GetValues(KnowledgeWorkspaceIdentity.Header)));
+            return send(request);
+        }
     }
 }

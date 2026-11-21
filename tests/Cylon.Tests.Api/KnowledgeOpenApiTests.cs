@@ -17,6 +17,16 @@ public sealed class KnowledgeOpenApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         var root = document.RootElement;
+        foreach (var path in root.GetProperty("paths").EnumerateObject().Where(path => path.Name.StartsWith(Root + "/")))
+        {
+            foreach (var operation in path.Value.EnumerateObject())
+            {
+                var workspace = Assert.Single(operation.Value.GetProperty("parameters").EnumerateArray(),
+                    parameter => parameter.GetProperty("name").GetString() == "X-Cylon-Workspace");
+                Assert.Equal("header", workspace.GetProperty("in").GetString());
+                Assert.True(workspace.GetProperty("required").GetBoolean());
+            }
+        }
         var reviewQueue = root.GetProperty("paths").GetProperty($"{Root}/reviews/queue").GetProperty("get");
         Assert.Contains(reviewQueue.GetProperty("parameters").EnumerateArray(), parameter =>
             parameter.GetProperty("name").GetString() == "continuationToken");

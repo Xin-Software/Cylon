@@ -13,10 +13,10 @@ internal static class Program
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isInit && !isWorkList && (args.Length != 1 || args[0] is not ("start" or "status" or "stop")))
+        if (!isInit && !isWorkList && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
         {
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
-            error.WriteLine("       cylon start|status|stop");
+            error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;
@@ -24,6 +24,12 @@ internal static class Program
 
         try
         {
+            if (args is ["workspace"])
+            {
+                output.WriteLine(RepositoryInitializer.ResolveWorkspaceId(workingDirectory));
+                return 0;
+            }
+
             if (isWorkList)
             {
                 var workAddress = ApiStarter.Status(workingDirectory);
@@ -71,7 +77,7 @@ internal static class Program
             output.WriteLine($"Cylon API is ready at '{address}'.");
             return 0;
         }
-        catch (Exception exception) when (exception is InitializationException or ApiStartException)
+        catch (Exception exception) when (exception is InitializationException or ApiStartException or Cylon.Infrastructure.Knowledge.WorkspaceBranchException)
         {
             error.WriteLine(exception.Message);
             return 1;

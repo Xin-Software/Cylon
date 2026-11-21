@@ -137,7 +137,7 @@ public sealed class InitCommandTests
         CreateRepository(repository);
         try
         {
-            RunGit(repository, "worktree", "add", "--quiet", worktree, "--detach");
+            RunGit(repository, "worktree", "add", "--quiet", "-b", "linked", worktree);
             var first = RunCli(repository);
             var second = RunCli(worktree);
             var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
@@ -147,6 +147,17 @@ public sealed class InitCommandTests
 
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.True(second.ExitCode == 0, second.Error);
+            var registry = new Cylon.Infrastructure.Knowledge.KnowledgeWorkspaceRegistry(repository);
+            var main = registry.Main!;
+            var linked = registry.Register(worktree);
+            Assert.Equal(2, registry.RegisteredIds().Count());
+            Assert.NotEqual(main.Id, linked.Id);
+            Assert.Equal(Path.Combine(worktree, ".cylon", "knowledge.sqlite"), linked.DatabasePath);
+            Assert.NotEqual(main.DatabasePath, linked.DatabasePath);
+            Assert.Equal(linked, registry.Resolve(linked.Id));
+            using var workspaceOutput = new StringWriter();
+            Assert.Equal(0, Program.Execute(["workspace"], worktree, workspaceOutput, TextWriter.Null));
+            Assert.Equal(linked.Id, Guid.Parse(workspaceOutput.ToString()));
             Assert.DoesNotContain("Default Human actor ID", first.Output);
             Assert.DoesNotContain("Default Human actor ID", second.Output);
             query.CommandText = "SELECT COUNT(*) FROM work_actors";
