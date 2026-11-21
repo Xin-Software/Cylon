@@ -9,6 +9,9 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
+        if (args is ["knowledge", "migrate" or "verify"])
+            return KnowledgeMigrationCommand.Run(workingDirectory, args[1] == "migrate", output, error);
+
         var withExtraSkills = args is ["init", "--with-extra-skills"];
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
@@ -18,6 +21,7 @@ internal static class Program
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon work list [--status <status>]");
+            error.WriteLine("       cylon knowledge migrate|verify");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;
         }
