@@ -113,8 +113,13 @@ public static class KnowledgeEventCodec
         Unique(d.Sources.Select(s => s.Resource));
         Unique(d.Tags);
         Unique(d.Relationships.Select(e => e.Edge.Id));
+        foreach (var alias in d.Aliases)
+            Timestamp(alias.CreatedAt);
+        foreach (var relationship in d.Relationships)
+            Timestamp(relationship.CreatedAt);
         if (d.Relationships.Any(e => e.Edge.Id == Guid.Empty || e.Edge.EvidenceRevision <= 0
-            || e.Edge.FromReference != d.Reference))
+            || e.Edge.FromReference != d.Reference
+            || (e.Edge.EvidenceReference == d.Reference && e.Edge.EvidenceRevision > d.Revision)))
             throw new InvalidDataException("Invalid outgoing relationship identity, source, or evidence revision.");
     }
 
@@ -143,7 +148,8 @@ public static class KnowledgeEventCodec
 
     private static DateTimeOffset Timestamp(string value)
     {
-        if (!DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        if (!DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            || time.Offset != TimeSpan.Zero || time == default)
             throw new InvalidDataException("Invalid knowledge event timestamp.");
         return time;
     }

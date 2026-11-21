@@ -110,6 +110,39 @@ public class KnowledgeEventTests
         Assert.Empty(KnowledgeEventReplay.Replay([sourceRoot, removed]).Documents[source.Id].Relationships);
     }
 
+    [Fact]
+    public void ReplayResolvesIncomingEdgesThatAlreadyNameTheMoveDestination()
+    {
+        var source = Document("concept:source");
+        var target = Document("concept:old");
+        var moved = target with { Reference = "concept:new", Revision = 2, Aliases = [new(target.Reference, Time)] };
+        var edge = new KnowledgeRelationshipReadModel(Guid.NewGuid(), source.Reference, moved.Reference,
+            "supports", "explicit", source.Reference, 1, null, "text", null, null, false);
+        var root = Encode(target);
+        var incoming = Encode(source with { Relationships = [new(edge, Time)] });
+        Assert.False(KnowledgeEventReplay.Replay([root, incoming]).Documents[source.Id].Relationships.Single().Edge.IsResolved);
+        var replay = KnowledgeEventReplay.Replay([incoming, Encode(moved, root.Id), root]);
+        Assert.Equal(edge with { IsResolved = true }, Assert.Single(replay.Documents[source.Id].Relationships).Edge);
+    }
+
+    [Fact]
+    public void VerifierRejectsFutureSourceEvidenceRevisions()
+    {
+        var d = Document("concept:source");
+        var edge = new KnowledgeRelationshipReadModel(Guid.NewGuid(), d.Reference, "concept:target",
+            "supports", "explicit", d.Reference, d.Revision + 1, null, "text", null, null, false);
+        Assert.Throws<InvalidDataException>(() => Encode(d with { Relationships = [new(edge, Time)] }));
+    }
+
+    [Theory]
+    [InlineData("yesterday")]
+    [InlineData("2026-11-21T01:00:00.0000000+01:00")]
+    public void VerifierRejectsInvalidAliasTimestamps(string time)
+    {
+        var d = Document("concept:subject") with { Aliases = [new("concept:old", time)] };
+        Assert.Throws<InvalidDataException>(() => Encode(d));
+    }
+
     private static WorkspaceDocumentState Document(string reference) =>
         new(Guid.NewGuid(), reference, "Concept", "Body", "Title", "Description", "Stable",
             1, Time, null, Hash(Encoding.UTF8.GetBytes("Body")), "Architecture", [], [], [], []);

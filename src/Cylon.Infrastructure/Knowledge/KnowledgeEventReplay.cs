@@ -87,7 +87,7 @@ public static class KnowledgeEventReplay
             var edges = d.Relationships.Select(state =>
             {
                 var edge = state.Edge;
-                if (names.TryGetValue(edge.ToReference, out var target) && target.Reference != edge.ToReference)
+                if (names.TryGetValue(edge.ToReference, out var target))
                     edge = edge with { ToReference = target.Reference, IsResolved = true };
                 return state with { Edge = edge };
             }).ToArray();
