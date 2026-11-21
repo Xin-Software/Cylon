@@ -9,6 +9,10 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
+        if (args is ["knowledge", "hook", "pre-commit" or "post-commit" or "post-merge"]
+            || args is ["knowledge", "resolve", _, _, ..])
+            return KnowledgeHooks.Run(args, workingDirectory, output, error);
+
         var withExtraSkills = args is ["init", "--with-extra-skills"];
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
@@ -18,6 +22,7 @@ internal static class Program
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon work list [--status <status>]");
+            error.WriteLine("       cylon knowledge resolve <chosen-leaf> <other-leaf>...");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;
         }
@@ -48,6 +53,7 @@ internal static class Program
             if (isInit)
             {
                 var databasePath = RepositoryInitializer.Initialize(workingDirectory);
+                KnowledgeHooks.Install(workingDirectory);
                 var skillsPaths = SkillInstaller.Install(workingDirectory, withExtraSkills);
                 output.WriteLine($"Cylon database is ready at '{databasePath}'.");
                 foreach (var skillsPath in skillsPaths)
