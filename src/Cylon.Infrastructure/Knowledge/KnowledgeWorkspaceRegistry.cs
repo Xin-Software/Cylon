@@ -14,14 +14,24 @@ public sealed record KnowledgeWorkspace(Guid Id, string Root, string Branch)
 
 public sealed class WorkspaceBranchException(string message) : InvalidOperationException(message);
 
-public sealed class KnowledgeWorkspaceRegistry(string mainRoot)
+public sealed class KnowledgeWorkspaceRegistry(string? mainRoot)
 {
-    private readonly string _mainRoot = Path.GetFullPath(mainRoot);
-    private string DirectoryPath => Path.Combine(_mainRoot, ".cylon", "workspaces");
+    private readonly string? _mainRoot = mainRoot == null ? null : NormalizeRoot(mainRoot);
+    private string DirectoryPath => Path.Combine(_mainRoot
+        ?? throw new WorkspaceBranchException("No Git worktree is available for knowledge."), ".cylon", "workspaces");
 
-    public KnowledgeWorkspace? Main => Find(_mainRoot);
+    public static KnowledgeWorkspaceRegistry Discover(string workingDirectory)
+    {
+        var main = ReadWorktrees(workingDirectory, allowMissingRepository: true).FirstOrDefault();
+        var registry = new KnowledgeWorkspaceRegistry(main?.Root);
+        if (main?.Branch != null && !File.Exists(registry.RecordPath(IdFor(main.Root))))
+            registry.Register(main.Root);
+        return registry;
+    }
 
-    public KnowledgeWorkspace? Find(string root) => Resolve(IdFor(Path.GetFullPath(root)));
+    public KnowledgeWorkspace? Main => _mainRoot == null ? null : Find(_mainRoot);
+
+    public KnowledgeWorkspace? Find(string root) => Resolve(IdFor(NormalizeRoot(root)));
 
     public KnowledgeWorkspace Register(string root) =>
         RegisterIfOnBranch(root) ?? throw new WorkspaceBranchException("The knowledge workspace requires a named Git branch.");
@@ -29,7 +39,7 @@ public sealed class KnowledgeWorkspaceRegistry(string mainRoot)
     // Detached worktrees can still use the shared plans and work items.
     public KnowledgeWorkspace? RegisterIfOnBranch(string root)
     {
-        root = Path.GetFullPath(root);
+        root = NormalizeRoot(root);
         var id = IdFor(root);
         if (Resolve(id) is { } registered)
             return registered;
@@ -62,6 +72,8 @@ public sealed class KnowledgeWorkspaceRegistry(string mainRoot)
 
     public KnowledgeWorkspace? Resolve(Guid id)
     {
+        if (_mainRoot == null)
+            return null;
         var path = RecordPath(id);
         if (!File.Exists(path))
             return null;
@@ -74,15 +86,29 @@ public sealed class KnowledgeWorkspaceRegistry(string mainRoot)
     }
 
     public IEnumerable<Guid> RegisteredIds() =>
-        Directory.Exists(DirectoryPath)
+        _mainRoot != null && Directory.Exists(DirectoryPath)
             ? Directory.EnumerateFiles(DirectoryPath, "*.json").Select(path => Guid.Parse(Path.GetFileNameWithoutExtension(path)))
             : [];
 
     private string? CurrentBranch(string root)
     {
+        if (_mainRoot != null && Directory.Exists(root))
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var worktree = ReadWorktrees(_mainRoot).FirstOrDefault(entry => string.Equals(entry.Root, root, comparison));
+            if (worktree != null)
+                return worktree.Branch;
+        }
+        throw new WorkspaceBranchException("The knowledge workspace requires a registered Git worktree on a named branch.");
+    }
+
+    private sealed record GitWorktree(string Root, string? Branch);
+
+    private static IReadOnlyList<GitWorktree> ReadWorktrees(string directory, bool allowMissingRepository = false)
+    {
         var start = new ProcessStartInfo("git")
         {
-            WorkingDirectory = _mainRoot,
+            WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -93,18 +119,25 @@ public sealed class KnowledgeWorkspaceRegistry(string mainRoot)
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         if (process.ExitCode != 0)
+        {
+            if (allowMissingRepository)
+                return [];
             throw new WorkspaceBranchException($"Git could not verify the workspace branch: {error.GetAwaiter().GetResult().Trim()}");
+        }
+        var worktrees = new List<GitWorktree>();
         foreach (var record in output.Split("\0\0", StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = record.Split('\0');
-            if (!fields.Contains($"worktree {root}") || !Directory.Exists(root))
-                continue;
-            const string prefix = "branch refs/heads/";
-            var branch = fields.FirstOrDefault(field => field.StartsWith(prefix, StringComparison.Ordinal));
-            return branch?[prefix.Length..];
+            const string rootPrefix = "worktree ";
+            const string branchPrefix = "branch refs/heads/";
+            var root = fields.First(field => field.StartsWith(rootPrefix, StringComparison.Ordinal))[rootPrefix.Length..];
+            var branch = fields.FirstOrDefault(field => field.StartsWith(branchPrefix, StringComparison.Ordinal));
+            worktrees.Add(new GitWorktree(NormalizeRoot(root), branch?[branchPrefix.Length..]));
         }
-        throw new WorkspaceBranchException("The knowledge workspace requires a registered Git worktree on a named branch.");
+        return worktrees;
     }
+
+    private static string NormalizeRoot(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
 
     private string RecordPath(Guid id) => Path.Combine(DirectoryPath, $"{id:N}.json");
 

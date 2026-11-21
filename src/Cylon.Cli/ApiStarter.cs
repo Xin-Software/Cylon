@@ -363,6 +363,7 @@ internal static class ApiStarter
             RedirectStandardError = true
         };
         startInfo.ArgumentList.Add(apiAssembly);
+        startInfo.Environment["Cylon__Api__WorkspaceRoot"] = Directory.GetParent(stateDirectory)!.FullName;
         startInfo.Environment["Cylon__Api__DatabasePath"] = databasePath;
         startInfo.Environment["Cylon__Api__ControlToken"] = controlToken;
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;

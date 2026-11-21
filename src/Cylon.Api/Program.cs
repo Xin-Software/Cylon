@@ -60,9 +60,9 @@ try
             provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
             embeddingEndpoint,
             embeddingModel));
-    var sharedDirectory = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
-    var mainRoot = Directory.GetParent(sharedDirectory)?.FullName ?? sharedDirectory;
-    builder.Services.AddSingleton(new KnowledgeWorkspaceRegistry(mainRoot));
+    builder.Services.AddSingleton(_ => builder.Configuration["Cylon:Api:WorkspaceRoot"] is { Length: > 0 } mainRoot
+        ? new KnowledgeWorkspaceRegistry(mainRoot)
+        : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath));
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
     builder.Services.AddSqlitePersistence(databasePath);
     builder.Services

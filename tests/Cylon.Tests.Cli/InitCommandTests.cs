@@ -155,6 +155,10 @@ public sealed class InitCommandTests
             Assert.Equal(Path.Combine(worktree, ".cylon", "knowledge.sqlite"), linked.DatabasePath);
             Assert.NotEqual(main.DatabasePath, linked.DatabasePath);
             Assert.Equal(linked, registry.Resolve(linked.Id));
+            var alternatePath = Path.Combine(worktree, ".") + Path.DirectorySeparatorChar;
+            if (OperatingSystem.IsWindows())
+                alternatePath = alternatePath.ToUpperInvariant().Replace(Path.DirectorySeparatorChar, '/');
+            Assert.Equal(linked, registry.Find(alternatePath));
             using var workspaceOutput = new StringWriter();
             Assert.Equal(0, Program.Execute(["workspace"], worktree, workspaceOutput, TextWriter.Null));
             Assert.Equal(linked.Id, Guid.Parse(workspaceOutput.ToString()));
