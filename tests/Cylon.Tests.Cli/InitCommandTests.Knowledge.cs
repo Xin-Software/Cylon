@@ -1,0 +1,130 @@
+using System.Security.Cryptography;
+using Cylon.Infrastructure.Knowledge;
+using Microsoft.Data.Sqlite;
+
+namespace Cylon.Tests.Cli;
+
+public sealed partial class InitCommandTests
+{
+    private const string EventTime = "2026-11-21T01:00:00.0000000+00:00";
+
+    [Fact]
+    public void CleanCloneReplaysOnlyCommittedEventsAndKeepsKnowledgeLocal()
+    {
+        var folder = CreateTestDirectory();
+        var main = Path.Combine(folder, "main");
+        var clone = Path.Combine(folder, "clone");
+        try
+        {
+            CreateRepository(main);
+            var doc = Seed();
+            var file = CommitEvent(main, doc);
+            RunGit(folder, "clone", "--quiet", main, clone);
+            var invalid = Path.Combine(clone, KnowledgeGitEvents.DirectoryName, file.Id);
+            File.WriteAllText(invalid, "uncommitted changes");
+            File.WriteAllText(Path.Combine(clone, KnowledgeGitEvents.DirectoryName, "invalid"), "");
+            Assert.Equal(0, RunCli(clone).ExitCode);
+            var workspace = new KnowledgeWorkspaceRegistry(clone).Main!;
+            Assert.Equal(doc.Title, Scalar(workspace, "SELECT title FROM knowledge_documents"));
+            Assert.Equal(file.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
+            Assert.Equal("src/Example.cs", Scalar(workspace, "SELECT resource FROM knowledge_document_sources"));
+            Assert.Equal("guide", Scalar(workspace, "SELECT tag FROM knowledge_revision_tags"));
+            Assert.Equal(doc.Markdown, Scalar(workspace, "SELECT content FROM knowledge_documents_fts"));
+            Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_indexing_jobs"));
+            Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM sqlite_master WHERE name = 'plans'"));
+            AssertIgnored(clone, ".cylon/knowledge.sqlite");
+            Assert.Equal(0, RunCli(clone).ExitCode);
+            Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes"));
+            RunGit(clone, "checkout", "--quiet", "-b", "wrong-branch");
+            Assert.NotEqual(0, RunCli(clone).ExitCode);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void RemovedCommittedEventStopsInitializationAndPreservesProjection()
+    {
+        var folder = CreateTestDirectory();
+        try
+        {
+            CreateRepository(folder);
+            var file = CommitEvent(folder, Seed());
+            Assert.Equal(0, RunCli(folder).ExitCode);
+            RunGit(folder, "rm", "--", KnowledgeGitEvents.DirectoryName + "/" + file.Id);
+            RunGit(folder, "commit", "--quiet", "-m", "Remove committed event");
+            var result = RunCli(folder);
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("cannot be changed or removed", result.Error);
+            var workspace = new KnowledgeWorkspaceRegistry(folder).Main!;
+            Assert.Equal(file.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Theory]
+    [InlineData("ancestor", true)]
+    [InlineData("pending", false)]
+    [InlineData("divergent", false)]
+    public void LinkedBootstrapUsesOnlyEligibleSnapshots(string scenario, bool eligible)
+    {
+        var folder = CreateTestDirectory();
+        var main = Path.Combine(folder, "main");
+        var linked = Path.Combine(folder, "linked");
+        try
+        {
+            CreateRepository(main);
+            var doc = Seed();
+            var seed = CommitEvent(main, doc);
+            RunGit(main, "worktree", "add", "--quiet", "-b", "linked", linked);
+            if (scenario == "divergent") CommitEvent(main, doc with { Revision = 2 }, seed.Id);
+            var result = RunCli(main);
+            Assert.True(result.ExitCode == 0, result.Error);
+            var registry = new KnowledgeWorkspaceRegistry(main);
+            var source = registry.Main!;
+            Scalar(source, $"""
+                INSERT INTO knowledge_changes(operation, reference, revision, change_kind, changed_at)
+                VALUES('reviewed','concept:seed',1,'review','{EventTime}');
+                INSERT INTO knowledge_reviews VALUES(last_insert_rowid(),'private','{doc.Id}',1,'{EventTime}','accurate','private','[]','agent',null);
+                """);
+            if (scenario == "pending")
+                Scalar(source, "INSERT INTO knowledge_outbox VALUES('pending',X'00')");
+            var latest = CommitEvent(linked, doc with { Title = "Linked", Revision = 2 }, seed.Id);
+            var workspace = registry.Register(linked);
+            var bootstrap = KnowledgeWorkspaceBootstrap.Initialize(registry, workspace.Id);
+            Assert.Equal(eligible, bootstrap.UsedSnapshot);
+            Assert.Empty(bootstrap.Conflicts);
+            Assert.Equal("Linked", Scalar(workspace, "SELECT title FROM knowledge_documents"));
+            Assert.Equal(latest.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
+            Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_reviews"));
+            Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes WHERE change_kind = 'review'"));
+            Assert.Equal(1L, Scalar(source, "SELECT count(*) FROM knowledge_reviews"));
+            Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_applied_events"));
+            Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions"));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    private static WorkspaceDocumentState Seed() => new(Guid.NewGuid(), "concept:seed", "Concept", "Body",
+        "Seed", "Description", "Stable", 1, EventTime, null, Convert.ToHexStringLower(SHA256.HashData("Body"u8)),
+        "architecture", ["guide"], [new("src/Example.cs", "src", "Example")], [], []);
+
+    private static KnowledgeEventFile CommitEvent(string root, WorkspaceDocumentState doc, params string[] parents)
+    {
+        var file = KnowledgeEventCodec.Encode(new(doc, parents));
+        var directory = Directory.CreateDirectory(Path.Combine(root, KnowledgeGitEvents.DirectoryName));
+        File.WriteAllBytes(Path.Combine(directory.FullName, file.Id), file.Bytes);
+        RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
+        RunGit(root, "commit", "--quiet", "-m", "Add knowledge event");
+        return file;
+    }
+
+    private static object? Scalar(KnowledgeWorkspace workspace, string sql)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = workspace.DatabasePath, Pooling = false }.ToString());
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
+    }
+}

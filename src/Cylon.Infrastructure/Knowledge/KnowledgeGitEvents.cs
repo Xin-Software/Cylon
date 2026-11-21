@@ -1,0 +1,54 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace Cylon.Infrastructure.Knowledge;
+
+public static class KnowledgeGitEvents
+{
+    public const string DirectoryName = "knowledge-events";
+
+    public static IReadOnlyList<KnowledgeEventFile> ReadCommitted(string root)
+    {
+        // Pin the tree before reading blobs. A concurrent commit must not mix two trees.
+        var head = Git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], allowUnborn: true);
+        if (head.Length == 0) return [];
+        var commit = Encoding.ASCII.GetString(head).Trim();
+        var changed = Git(root, ["log", "--format=", "--full-history", "-m", "--no-renames", "--diff-filter=MDT",
+            "--name-only", commit, "--", DirectoryName]);
+        if (changed.Length > 0)
+            throw new InvalidDataException("Committed knowledge event files cannot be changed or removed.");
+        var tree = Encoding.UTF8.GetString(Git(root, ["ls-tree", "-r", "-z", commit, "--", DirectoryName]));
+        var files = new List<KnowledgeEventFile>();
+        foreach (var entry in tree.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = entry.Split('\t', 2);
+            var blob = fields[0].Split(' ');
+            var path = fields[1];
+            var prefix = DirectoryName + "/";
+            if (!path.StartsWith(prefix, StringComparison.Ordinal) || blob[0] != "100644" || blob[1] != "blob")
+                throw new InvalidDataException($"Invalid knowledge event entry: {path}.");
+            string id = path[prefix.Length..];
+            if (id.Length != 64 || id.Any(c => !(c is >= 'a' and <= 'f' or >= '0' and <= '9')))
+                throw new InvalidDataException($"Invalid knowledge event filename: {path}.");
+            files.Add(new(id, Git(root, ["cat-file", "blob", blob[2]])));
+        }
+        return files;
+    }
+
+    private static byte[] Git(string root, string[] arguments, bool allowUnborn = false)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("Git did not start.");
+        var error = process.StandardError.ReadToEndAsync();
+        using var output = new MemoryStream();
+        process.StandardOutput.BaseStream.CopyTo(output);
+        process.WaitForExit();
+        if (process.ExitCode != 0 && !(allowUnborn && process.ExitCode == 1))
+            throw new IOException($"Git {arguments[0]} failed: {error.GetAwaiter().GetResult().Trim()}");
+        return output.ToArray();
+    }
+}

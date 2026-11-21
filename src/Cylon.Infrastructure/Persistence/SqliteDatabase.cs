@@ -1067,6 +1067,24 @@ internal sealed class SqliteDatabase
         "CREATE INDEX knowledge_document_sources_resource ON knowledge_document_sources(resource, document_id)"
     ]));
 
+    internal static string WorkspaceSchemaSql => StructuredKnowledgeSchemaSql + ";"
+        + WorkspaceLocalHistorySql
+        + """
+            CREATE TABLE knowledge_applied_events (event_id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL);
+            CREATE TABLE knowledge_event_heads (
+                document_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(document_id, event_id));
+            CREATE TABLE knowledge_outbox (event_id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL);
+            PRAGMA user_version = 1;
+            """;
+
+    internal static string WorkspaceLocalHistorySql => string.Join(";",
+        ExpectedTableSql("knowledge_reviews", 14),
+        "CREATE INDEX knowledge_reviews_document_sequence ON knowledge_reviews(document_id, change_sequence)",
+        ExpectedTriggerSql("knowledge_reviews_no_update"), ExpectedTriggerSql("knowledge_reviews_no_delete"),
+        ExpectedTriggerSql("knowledge_reviews_no_replace"), ExpectedTableSql("audit_entries", 14),
+        AuditAggregateIndexSql, ExpectedTriggerSql("audit_entries_no_update"), ExpectedTriggerSql("audit_entries_no_delete"),
+        ExpectedTriggerSql("audit_entries_no_replace")) + ";";
+
     private static string ExpectedTriggerSql(string name) => name switch
     {
         "audit_entries_no_update" => """

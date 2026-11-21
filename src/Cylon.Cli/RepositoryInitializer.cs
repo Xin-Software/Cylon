@@ -23,13 +23,17 @@ internal static class RepositoryInitializer
         {
             Directory.CreateDirectory(Path.GetDirectoryName(repository.DatabasePath)!);
             var registry = new KnowledgeWorkspaceRegistry(repository.MainRoot);
-            registry.RegisterIfOnBranch(repository.MainRoot);
-            if (repository.CurrentRoot != repository.MainRoot)
-                registry.RegisterIfOnBranch(repository.CurrentRoot);
+            var main = registry.RegisterIfOnBranch(repository.MainRoot);
+            var current = repository.CurrentRoot == repository.MainRoot
+                ? main : registry.RegisterIfOnBranch(repository.CurrentRoot);
+            if (main != null && main.Id != current?.Id && !File.Exists(main.DatabasePath))
+                KnowledgeWorkspaceBootstrap.Initialize(registry, main.Id);
+            if (current != null)
+                KnowledgeWorkspaceBootstrap.Initialize(registry, current.Id);
             SqliteDatabaseInitializer.Initialize(repository.DatabasePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-            or InvalidOperationException or SqliteException)
+            or InvalidOperationException or InvalidDataException or SqliteException)
         {
             throw new InitializationException($"Database initialization failed: {exception.Message}");
         }

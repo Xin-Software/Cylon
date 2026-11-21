@@ -12,7 +12,7 @@ using Xin.Libs.Framework;
 
 namespace Cylon.Tests.Cli;
 
-public sealed class InitCommandTests
+public sealed partial class InitCommandTests
 {
     [Fact]
     public async Task Init_WithRepeatedCalls_DoesNotProvisionActorsOrAuditEntries()

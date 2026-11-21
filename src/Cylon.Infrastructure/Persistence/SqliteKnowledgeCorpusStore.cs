@@ -16,7 +16,7 @@ using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed class SqliteKnowledgeCorpusStore(
+internal sealed partial class SqliteKnowledgeCorpusStore(
     SqliteTransaction transaction)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
