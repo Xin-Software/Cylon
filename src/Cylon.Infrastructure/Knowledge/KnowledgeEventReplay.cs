@@ -2,7 +2,10 @@ namespace Cylon.Infrastructure.Knowledge;
 
 public static class KnowledgeEventReplay
 {
-    public static KnowledgeReplayResult Replay(IEnumerable<KnowledgeEventFile> files)
+    public static KnowledgeReplayResult Replay(IEnumerable<KnowledgeEventFile> files) => Replay(files, out _);
+
+    internal static KnowledgeReplayResult Replay(IEnumerable<KnowledgeEventFile> files,
+        out IReadOnlyDictionary<string, KnowledgeEvent> verifiedEvents)
     {
         var events = new Dictionary<string, KnowledgeEvent>(StringComparer.Ordinal);
         foreach (var file in files)
@@ -33,6 +36,7 @@ public static class KnowledgeEventReplay
         var documents = leaves.Where(entry => entry.Value.Count == 1)
             .ToDictionary(entry => entry.Key, entry => events[entry.Value[0]].Document);
         ResolveReferences(documents);
+        verifiedEvents = events;
         return new KnowledgeReplayResult(documents, leaves);
     }
 
@@ -71,7 +75,29 @@ public static class KnowledgeEventReplay
         }
     }
 
-    private static void ResolveReferences(Dictionary<Guid, WorkspaceDocumentState> documents)
+    // Walk every lineage together. A single remaining event belongs to every path.
+    // Divergent revisions have no single state and cannot appear in revision-number queries.
+    internal static IReadOnlyList<WorkspaceDocumentState> SharedHistory(
+        IReadOnlyDictionary<string, KnowledgeEvent> events, IReadOnlyList<string> leaves)
+    {
+        var frontier = leaves.ToHashSet(StringComparer.Ordinal);
+        var history = new List<WorkspaceDocumentState>();
+        while (frontier.Count > 0)
+        {
+            if (frontier.Count == 1)
+                history.Add(events[frontier.Single()].Document);
+            var newest = frontier.Max(id => events[id].Document.Revision);
+            foreach (var id in frontier.Where(id => events[id].Document.Revision == newest).ToArray())
+            {
+                frontier.Remove(id);
+                frontier.UnionWith(events[id].Parents);
+            }
+        }
+        history.Reverse();
+        return history;
+    }
+
+    internal static void ResolveReferences(Dictionary<Guid, WorkspaceDocumentState> documents)
     {
         var names = new Dictionary<string, WorkspaceDocumentState>(StringComparer.Ordinal);
         foreach (var d in documents.Values)

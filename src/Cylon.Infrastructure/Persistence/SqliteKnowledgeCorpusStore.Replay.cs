@@ -7,7 +7,28 @@ namespace Cylon.Infrastructure.Persistence;
 
 internal sealed partial class SqliteKnowledgeCorpusStore
 {
-    internal void ProjectDocument(WorkspaceDocumentState state)
+    internal void ProjectHistory(Guid documentId, IReadOnlyList<WorkspaceDocumentState> history)
+    {
+        var context = transaction.Context;
+        var id = documentId.ToString("D");
+        var previousReferences = context.KnowledgeDocuments.Where(d => d.Id == id).Select(d => d.Reference)
+            .Concat(context.KnowledgeAliases.Where(a => a.DocumentId == id).Select(a => a.OldReference)).ToArray();
+        context.KnowledgeEdges.Where(e => previousReferences.Contains(e.FromReference)).ExecuteDelete();
+
+        var revisions = history.Select(d => d.Revision).ToArray();
+        context.KnowledgeRevisions.Where(r => r.DocumentId == id && !revisions.Contains(r.Revision)).ExecuteDelete();
+        context.KnowledgeEmbeddings.Where(e => e.DocumentId == id && !revisions.Contains(e.Revision)).ExecuteDelete();
+        context.KnowledgeIndexingJobs.Where(j => j.DocumentId == id && !revisions.Contains(j.Revision)).ExecuteDelete();
+        context.KnowledgeEdgeHistory.Where(e => previousReferences.Contains(e.EvidenceReference)
+            && !revisions.Contains(e.EvidenceRevision)).ExecuteDelete();
+
+        var existing = context.KnowledgeRevisions.Where(r => r.DocumentId == id).Select(r => r.Revision).ToHashSet();
+        foreach (var state in history)
+            if (state == history[^1] || !existing.Contains(state.Revision))
+                ProjectDocument(state);
+    }
+
+    private void ProjectDocument(WorkspaceDocumentState state)
     {
         var context = transaction.Context;
         var id = state.Id.ToString("D");

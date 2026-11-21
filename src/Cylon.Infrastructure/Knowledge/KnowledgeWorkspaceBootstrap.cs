@@ -82,28 +82,23 @@ public static class KnowledgeWorkspaceBootstrap
                 files[file.Id] = file;
             }
 
-        var replay = KnowledgeEventReplay.Replay(files.Values);
+        var replay = KnowledgeEventReplay.Replay(files.Values, out var verified);
         var priorHeads = ReadStrings(db, tx, "SELECT event_id FROM knowledge_event_heads");
         var heads = replay.Leaves.Values.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
         if (!heads.SetEquals(priorHeads))
         {
             var store = new SqliteKnowledgeCorpusStore(unit);
-            var newStates = files.Values.Where(f => !applied.Contains(f.Id) && !priorHeads.Contains(f.Id))
-                .Select(f => KnowledgeEventCodec.Decode(f).Document).ToLookup(d => d.Id);
-            foreach (var (id, state) in replay.Documents)
+            var current = new Dictionary<Guid, WorkspaceDocumentState>();
+            foreach (var (documentId, leaves) in replay.Leaves)
             {
-                if (priorHeads.Contains(replay.Leaves[id].Single())) continue;
-                // A linear history has one state per revision. Forked revisions have no unique snapshot.
-                var storedRevision = context.KnowledgeDocuments.Where(d => d.Id == id.ToString())
-                    .Select(d => (int?)d.Revision).SingleOrDefault() ?? 0;
-                var revisions = newStates[id].Where(d => d.Revision > storedRevision && d.Revision < state.Revision)
-                    .GroupBy(d => d.Revision).Where(group => group.Count() == 1).OrderBy(group => group.Key);
-                foreach (var revision in revisions)
-                    store.ProjectDocument(revision.Single());
-                store.ProjectDocument(state);
+                var history = KnowledgeEventReplay.SharedHistory(verified, leaves);
+                current.Add(documentId, history[^1]);
+                if (!leaves.All(priorHeads.Contains))
+                    store.ProjectHistory(documentId, history);
             }
-            // A move can change the resolved target on another document's existing edge.
-            foreach (var state in replay.Documents.Values)
+            // A conflicted document exposes its last common state until a resolution joins the leaves.
+            KnowledgeEventReplay.ResolveReferences(current);
+            foreach (var state in current.Values)
                 store.ProjectEdges(state);
             Execute(db, "DELETE FROM knowledge_event_heads", tx);
             foreach (var (id, leaves) in replay.Leaves)
@@ -113,7 +108,7 @@ public static class KnowledgeWorkspaceBootstrap
 
         foreach (var file in committed.Where(file => !applied.Contains(file.Id)))
             InsertEvent(db, tx, "INSERT INTO knowledge_applied_events(document_id,event_id) VALUES ($doc,$event)",
-                KnowledgeEventCodec.Decode(file).Document.Id, file.Id);
+                verified[file.Id].Document.Id, file.Id);
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());

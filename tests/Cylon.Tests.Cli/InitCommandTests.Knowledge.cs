@@ -104,6 +104,71 @@ public sealed partial class InitCommandTests
         finally { Directory.Delete(folder, true); }
     }
 
+    [Fact]
+    public void ForkAndResolutionConvergeAcrossIncrementalFreshAndSnapshotReplay()
+    {
+        var folder = CreateTestDirectory();
+        var main = Path.Combine(folder, "main");
+        var fresh = Path.Combine(folder, "fresh");
+        var linked = Path.Combine(folder, "linked");
+        try
+        {
+            CreateRepository(main);
+            var doc = Seed();
+            var seed = CommitEvent(main, doc);
+            var leftState = doc with
+            {
+                Revision = 2, Title = "Left", Tags = ["left"],
+                Relationships = [new(new(Guid.NewGuid(), doc.Reference, "concept:target", "supports", "explicit",
+                    doc.Reference, 2, null, "branch", null, null, false), EventTime)]
+            };
+            var left = CommitEvent(main, leftState, seed.Id);
+            var laterLeft = CommitEvent(main, leftState with { Revision = 3, Title = "Later" }, left.Id);
+            Assert.Equal(0, RunCli(main).ExitCode);
+            var registry = new KnowledgeWorkspaceRegistry(main);
+            var source = registry.Main!;
+            Scalar(source, $"""
+                INSERT INTO knowledge_changes(operation,reference,revision,change_kind,changed_at)
+                VALUES('reviewed','concept:seed',3,'review','{EventTime}');
+                INSERT INTO knowledge_reviews VALUES(last_insert_rowid(),'local','{doc.Id}',3,'{EventTime}','accurate','local','[]','agent',null);
+                """);
+            var right = CommitEvent(main, doc with { Revision = 2, Title = "Right" }, seed.Id);
+            RunGit(main, "worktree", "add", "--quiet", "-b", "snapshot", linked);
+            var snapshot = registry.Register(linked);
+            var copied = KnowledgeWorkspaceBootstrap.Initialize(registry, snapshot.Id);
+            Assert.True(copied.UsedSnapshot);
+            Assert.Equal(doc.Id, Assert.Single(copied.Conflicts));
+            RunGit(folder, "clone", "--quiet", main, fresh);
+            Assert.Equal(0, RunCli(fresh).ExitCode);
+            Assert.Equal(doc.Id, Assert.Single(KnowledgeWorkspaceBootstrap.Initialize(registry, source.Id).Conflicts));
+            var clone = new KnowledgeWorkspaceRegistry(fresh).Main!;
+            var workspaces = new[] { source, snapshot, clone };
+            foreach (var workspace in workspaces)
+            {
+                Assert.Equal("Seed", Scalar(workspace, "SELECT title FROM knowledge_documents"));
+                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions"));
+                Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_edges"));
+                Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_revision_tags WHERE tag = 'left'"));
+                Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_event_heads"));
+            }
+
+            var resolved = CommitEvent(main, doc with { Revision = 4, Title = "Resolved" }, laterLeft.Id, right.Id);
+            RunGit(linked, "merge", "--ff-only", RunGit(main, "rev-parse", "HEAD").Trim());
+            RunGit(fresh, "pull", "--ff-only");
+            foreach (var workspace in workspaces)
+            {
+                Assert.Equal(0, RunCli(workspace.Root).ExitCode);
+                Assert.Equal("Resolved", Scalar(workspace, "SELECT title FROM knowledge_documents"));
+                Assert.Equal("1,4", Scalar(workspace,
+                    "SELECT group_concat(revision) FROM (SELECT revision FROM knowledge_revisions ORDER BY revision)"));
+                Assert.Equal(resolved.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
+            }
+            Assert.Equal(1L, Scalar(source, "SELECT count(*) FROM knowledge_reviews"));
+            Assert.Equal(0L, Scalar(snapshot, "SELECT count(*) FROM knowledge_reviews"));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     private static WorkspaceDocumentState Seed() => new(Guid.NewGuid(), "concept:seed", "Concept", "Body",
         "Seed", "Description", "Stable", 1, EventTime, null, Convert.ToHexStringLower(SHA256.HashData("Body"u8)),
         "architecture", ["guide"], [new("src/Example.cs", "src", "Example")], [], []);
