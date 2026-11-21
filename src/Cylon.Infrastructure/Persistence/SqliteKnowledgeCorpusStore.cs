@@ -17,7 +17,7 @@ using Xin.Libs.Results;
 namespace Cylon.Infrastructure.Persistence;
 
 internal sealed partial class SqliteKnowledgeCorpusStore(
-    SqliteTransaction transaction)
+    SqliteTransaction transaction, bool captureWorkspaceEvents = false)
     : IKnowledgeCorpusStore, IKnowledgeIndexingJobStore
 {
     private const string PathNeighborCollation = "DOTNET_ORDINAL";
@@ -162,6 +162,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         transaction.Context.KnowledgeEdges
             .Where(edge => edge.ToReference == document.Reference.ToString())
             .ExecuteUpdate(update => update.SetProperty(edge => edge.Resolved, true));
+        CaptureEvent(document.Id.Value, creating: true);
         return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
     }
 
@@ -189,7 +190,12 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         int expectedRevision,
         string operation,
         string actor,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SaveDocumentAsync(document, expectedRevision, operation, actor, captureAfterSave: true, cancellationToken);
+
+    private Task<Result<KnowledgeDocumentWriteResponse>> SaveDocumentAsync(
+        KnowledgeDocument document, int expectedRevision, string operation, string actor, bool captureAfterSave,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var error = ValidateMutation(document, actor);
@@ -205,6 +211,9 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         var current = ReadDocument(document.Id.Value);
         if (current is null)
             return Task.FromResult(Error.NotFound("Knowledge document", document.Id.Value.ToString("D"))
+                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        if (captureWorkspaceEvents && EventParents(document.Id.Value).Length > 1)
+            return Task.FromResult(new BusinessRuleViolationError("Resolve the knowledge document fork before changing it.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         if (current.Revision != expectedRevision)
             return Task.FromResult(new ConcurrencyError(
@@ -310,6 +319,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             document.UpdatedAt.Value);
         QueueIndexingJob(document.Id.Value, document.Revision, storedDocument, document.UpdatedAt.Value);
         RefreshFts(document.Id.Value, storedDocument);
+        if (captureAfterSave)
+            CaptureEvent(document.Id.Value);
         return Task.FromResult(ToWriteResponse(document, storedDocument.ContentHash).ToResult());
     }
 
@@ -342,11 +353,12 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return new BusinessRuleViolationError("The knowledge relationship already exists.")
                 .ToFailureResult<KnowledgeRelationshipReadModel>();
 
-        var saved = await SaveAsync(
+        var saved = await SaveDocumentAsync(
             document,
             expectedRevision,
             "relationship_added",
             actor,
+            captureAfterSave: false,
             cancellationToken);
         if (!saved.IsSuccess)
             return saved.Error.ToFailureResult<KnowledgeRelationshipReadModel>();
@@ -369,6 +381,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
         transaction.Context.SaveChanges();
         transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(edge, changedAt));
         transaction.Context.SaveChanges();
+        CaptureEvent(document.Id.Value);
         return ToRelationshipReadModel(edge).ToResult();
     }
 
@@ -408,11 +421,12 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
             return new BusinessRuleViolationError("Multiple matching knowledge relationships exist.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>();
 
-        var saved = await SaveAsync(
+        var saved = await SaveDocumentAsync(
             document,
             expectedRevision,
             "relationship_removed",
             actor,
+            captureAfterSave: false,
             cancellationToken);
         if (!saved.IsSuccess)
             return saved;
@@ -425,6 +439,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeDocumentWriteResponse>();
         transaction.Context.KnowledgeEdgeHistory.Add(ToHistoryModel(matches[0], document.UpdatedAt!.Value));
         transaction.Context.SaveChanges();
+        CaptureEvent(document.Id.Value);
         return saved;
     }
 

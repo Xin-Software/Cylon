@@ -6,6 +6,7 @@ using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure;
 using Cylon.Infrastructure.Persistence;
+using Cylon.Infrastructure.Knowledge;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -15,7 +16,7 @@ using Xin.Libs.Framework;
 using Xin.Libs.Results;
 namespace Cylon.Tests.Application.Knowledge;
 
-public sealed class KnowledgeCorpusTests
+public sealed partial class KnowledgeCorpusTests
 {
     [Fact]
     public async Task RevisionHistory_ReadsDocumentAuditsOnceAndUsesLatestSequencePerRevision()
@@ -2867,7 +2868,8 @@ public sealed class KnowledgeCorpusTests
     private static ServiceProvider CreateProvider(
         string databasePath,
         IKnowledgeEmbeddingService? embeddingService = null,
-        IInterceptor? interceptor = null)
+        IInterceptor? interceptor = null,
+        KnowledgeWorkspace? workspace = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -2882,7 +2884,7 @@ public sealed class KnowledgeCorpusTests
             services.AddSingleton(interceptor);
         if (embeddingService is not null)
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
-        services.AddSqlitePersistence(databasePath);
+        services.AddSqlitePersistence(databasePath, _ => workspace);
         return services.BuildServiceProvider();
     }
 

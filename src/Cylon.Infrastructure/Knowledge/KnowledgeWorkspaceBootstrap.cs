@@ -55,8 +55,8 @@ public static class KnowledgeWorkspaceBootstrap
         return Apply(existing, committed, ids, false, VerifyBranch);
     }
 
-    private static KnowledgeBootstrapResult Apply(SqliteConnection db, IReadOnlyList<KnowledgeEventFile> committed,
-        HashSet<string> committedIds, bool usedSnapshot, Action verifyBranch)
+    internal static KnowledgeBootstrapResult Apply(SqliteConnection db, IReadOnlyList<KnowledgeEventFile> committed,
+        HashSet<string> committedIds, bool usedSnapshot, Action verifyBranch, KnowledgeEvent? resolution = null)
     {
         using var version = Command(db, null, "PRAGMA user_version");
         if (Convert.ToInt32(version.ExecuteScalar()) != 1)
@@ -82,6 +82,8 @@ public static class KnowledgeWorkspaceBootstrap
                 files[file.Id] = file;
             }
 
+        if (resolution != null)
+            QueueResolution(db, tx, files, resolution);
         var replay = KnowledgeEventReplay.Replay(files.Values, out var verified);
         var priorHeads = ReadStrings(db, tx, "SELECT event_id FROM knowledge_event_heads");
         var heads = replay.Leaves.Values.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
@@ -112,6 +114,25 @@ public static class KnowledgeWorkspaceBootstrap
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());
+    }
+
+    private static void QueueResolution(SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction tx,
+        Dictionary<string, KnowledgeEventFile> files, KnowledgeEvent resolution)
+    {
+        if (resolution.Parents.Count < 2)
+            throw new InvalidOperationException("A resolution requires at least two conflicting leaves.");
+        var file = KnowledgeEventCodec.Encode(resolution);
+        if (files.ContainsKey(file.Id)) return;
+
+        var current = KnowledgeEventReplay.Replay(files.Values);
+        if (!current.Leaves.TryGetValue(resolution.Document.Id, out var parents)
+            || !parents.ToHashSet(StringComparer.Ordinal).SetEquals(resolution.Parents))
+            throw new InvalidOperationException("The resolution must name every current leaf of the document fork.");
+        files.Add(file.Id, file);
+        using var save = Command(db, tx, "INSERT INTO knowledge_outbox(event_id,payload) VALUES ($event,$payload)");
+        save.Parameters.AddWithValue("$event", file.Id);
+        save.Parameters.AddWithValue("$payload", file.Bytes);
+        save.ExecuteNonQuery();
     }
 
     private static bool TrySnapshot(string path, SqliteConnection destination, HashSet<string> target)

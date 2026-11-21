@@ -12,6 +12,8 @@ using Cylon.Application.Plans;
 using Cylon.Infrastructure.Auditing;
 using Cylon.Infrastructure.Knowledge;
 using Cylon.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+using SqliteTransaction = Cylon.Infrastructure.Persistence.SqliteTransaction;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,13 +24,34 @@ namespace Cylon.Infrastructure;
 
 public static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath)
+    private sealed record PersistenceTarget(string ConnectionString, bool IsWorkspace);
+
+    public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath) =>
+        AddSqlitePersistence(services, databasePath, _ => null);
+
+    public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
+        Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace)
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton(_ => new SqliteDatabase(databasePath));
+        services.AddScoped(provider =>
+        {
+            var workspace = selectWorkspace(provider);
+            if (workspace == null)
+                return new PersistenceTarget(provider.GetRequiredService<SqliteDatabase>().ConnectionString, false);
+            var connection = new SqliteConnectionStringBuilder
+            {
+                DataSource = workspace.DatabasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                ForeignKeys = true,
+                Pooling = false,
+                DefaultTimeout = 30
+            };
+            return new PersistenceTarget(connection.ToString(), true);
+        });
         services.AddDbContext<SqlitePersistenceContext>((provider, options) =>
         {
-            options.UseSqlite(provider.GetRequiredService<SqliteDatabase>().ConnectionString);
+            options.UseSqlite(provider.GetRequiredService<PersistenceTarget>().ConnectionString);
             options.AddInterceptors(provider.GetServices<IInterceptor>());
         });
         services.AddScoped<SqliteTransaction>();
@@ -46,7 +69,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();
-        services.AddScoped<SqliteKnowledgeCorpusStore>();
+        services.AddScoped(provider => new SqliteKnowledgeCorpusStore(
+            provider.GetRequiredService<SqliteTransaction>(), provider.GetRequiredService<PersistenceTarget>().IsWorkspace));
         services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         services.AddScoped<IKnowledgeIndexingJobStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         return services;
