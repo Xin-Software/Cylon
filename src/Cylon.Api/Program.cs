@@ -114,7 +114,6 @@ try
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
-    app.MapFallbackToFile("/plans", "index.html");
     app.MapFallbackToFile("/knowledge", "index.html");
 
     if (addressFile is null)

@@ -5,8 +5,8 @@ Its statuses are `Draft`, `Agreed`, `Closed`, and `Abandoned`.
 The plan aggregate does not create, load, validate, or change work items.
 It does not check whether a referenced plan exists or whether that plan is agreed.
 Plans do not store knowledge-document relationships.
-The Plans interface labels `Closed` as `Completed`.
-The interface keeps the `Closed` API and stored status value unchanged.
+The Work Items plan inspector labels `Closed` as `Completed`.
+The inspector keeps the `Closed` API and stored status value unchanged.
 
 ## Plan lifecycle and revisions
 
