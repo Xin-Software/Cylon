@@ -25,16 +25,16 @@ public sealed partial class InitCommandTests
             File.WriteAllText(Path.Combine(clone, KnowledgeGitEvents.DirectoryName, "invalid"), "");
             Assert.Equal(0, RunCli(clone).ExitCode);
             var workspace = new KnowledgeWorkspaceRegistry(clone).Main!;
-            Assert.Equal(doc.Title, Scalar(workspace, "SELECT title FROM knowledge_documents"));
+            Assert.Equal(doc.Title, Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
             Assert.Equal(file.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
             Assert.Equal("src/Example.cs", Scalar(workspace, "SELECT resource FROM knowledge_document_sources"));
             Assert.Equal("guide", Scalar(workspace, "SELECT tag FROM knowledge_revision_tags"));
-            Assert.Equal(doc.Markdown, Scalar(workspace, "SELECT content FROM knowledge_documents_fts"));
+            Assert.Equal(doc.Markdown, Scalar(workspace, "SELECT content FROM knowledge_documents_fts WHERE reference='concept:seed'"));
             Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_indexing_jobs"));
             Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM sqlite_master WHERE name = 'plans'"));
             AssertIgnored(clone, ".cylon/knowledge.sqlite");
             Assert.Equal(0, RunCli(clone).ExitCode);
-            Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes"));
+            Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes WHERE reference='concept:seed'"));
             RunGit(clone, "checkout", "--quiet", "-b", "wrong-branch");
             Assert.NotEqual(0, RunCli(clone).ExitCode);
         }
@@ -93,13 +93,13 @@ public sealed partial class InitCommandTests
             var bootstrap = KnowledgeWorkspaceBootstrap.Initialize(registry, workspace.Id);
             Assert.Equal(eligible, bootstrap.UsedSnapshot);
             Assert.Empty(bootstrap.Conflicts);
-            Assert.Equal("Linked", Scalar(workspace, "SELECT title FROM knowledge_documents"));
+            Assert.Equal("Linked", Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
             Assert.Equal(latest.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
             Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_reviews"));
             Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes WHERE change_kind = 'review'"));
             Assert.Equal(1L, Scalar(source, "SELECT count(*) FROM knowledge_reviews"));
             Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_applied_events"));
-            Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions"));
+            Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions WHERE reference='concept:seed'"));
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -145,8 +145,8 @@ public sealed partial class InitCommandTests
             var workspaces = new[] { source, snapshot, clone };
             foreach (var workspace in workspaces)
             {
-                Assert.Equal("Seed", Scalar(workspace, "SELECT title FROM knowledge_documents"));
-                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions"));
+                Assert.Equal("Seed", Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
+                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions WHERE reference='concept:seed'"));
                 Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_edges"));
                 Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_revision_tags WHERE tag = 'left'"));
                 Assert.Equal(2L, Scalar(workspace, "SELECT count(*) FROM knowledge_event_heads"));
@@ -158,9 +158,9 @@ public sealed partial class InitCommandTests
             foreach (var workspace in workspaces)
             {
                 Assert.Equal(0, RunCli(workspace.Root).ExitCode);
-                Assert.Equal("Resolved", Scalar(workspace, "SELECT title FROM knowledge_documents"));
+                Assert.Equal("Resolved", Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
                 Assert.Equal("1,4", Scalar(workspace,
-                    "SELECT group_concat(revision) FROM (SELECT revision FROM knowledge_revisions ORDER BY revision)"));
+                    "SELECT group_concat(revision) FROM (SELECT revision FROM knowledge_revisions WHERE reference='concept:seed' ORDER BY revision)"));
                 Assert.Equal(resolved.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
             }
             Assert.Equal(1L, Scalar(source, "SELECT count(*) FROM knowledge_reviews"));

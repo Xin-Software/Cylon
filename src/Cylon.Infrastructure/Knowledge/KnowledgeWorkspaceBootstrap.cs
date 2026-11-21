@@ -33,7 +33,7 @@ public static class KnowledgeWorkspaceBootstrap
                     snapshot = main != null && main.Id != workspaceId && File.Exists(main.DatabasePath)
                         && TrySnapshot(main.DatabasePath, db, ids);
                     if (!snapshot) Execute(db, SqliteDatabase.WorkspaceSchemaSql);
-                    result = Apply(db, committed, ids, snapshot, VerifyBranch);
+                    result = Apply(db, committed, ids, snapshot, workspace.Root, VerifyBranch);
                 }
                 VerifyBranch();
                 try
@@ -52,11 +52,11 @@ public static class KnowledgeWorkspaceBootstrap
             }
         }
         using var existing = Open(workspace.DatabasePath);
-        return Apply(existing, committed, ids, false, VerifyBranch);
+        return Apply(existing, committed, ids, false, workspace.Root, VerifyBranch);
     }
 
     internal static KnowledgeBootstrapResult Apply(SqliteConnection db, IReadOnlyList<KnowledgeEventFile> committed,
-        HashSet<string> committedIds, bool usedSnapshot, Action verifyBranch, KnowledgeEvent? resolution = null)
+        HashSet<string> committedIds, bool usedSnapshot, string root, Action verifyBranch, KnowledgeEvent? resolution = null)
     {
         using var version = Command(db, null, "PRAGMA user_version");
         if (Convert.ToInt32(version.ExecuteScalar()) != 1)
@@ -111,6 +111,7 @@ public static class KnowledgeWorkspaceBootstrap
         foreach (var file in committed.Where(file => !applied.Contains(file.Id)))
             InsertEvent(db, tx, "INSERT INTO knowledge_applied_events(document_id,event_id) VALUES ($doc,$event)",
                 verified[file.Id].Document.Id, file.Id);
+        new SqliteKnowledgeCorpusStore(unit).SyncLocalSources(root, verifyOnly: false);
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());
@@ -142,7 +143,6 @@ public static class KnowledgeWorkspaceBootstrap
         // Source-owned projections depend on local files. Rebuild them in the destination workspace.
         using var pending = Command(source, read, """
             SELECT EXISTS(SELECT 1 FROM knowledge_outbox)
-                OR EXISTS(SELECT 1 FROM knowledge_documents WHERE owner = 'source')
             """);
         if ((long)pending.ExecuteScalar()! != 0 || !ReadStrings(source, read,
                 "SELECT event_id FROM knowledge_applied_events").IsSubsetOf(target))
@@ -158,6 +158,9 @@ public static class KnowledgeWorkspaceBootstrap
             DROP TABLE audit_entries;
             DELETE FROM knowledge_changes WHERE change_kind IN ('review', 'indexing');
             DELETE FROM knowledge_source_documents;
+            DELETE FROM knowledge_revisions WHERE document_id IN (SELECT id FROM knowledge_documents WHERE owner = 'source');
+            DELETE FROM knowledge_documents WHERE owner = 'source';
+            DELETE FROM knowledge_changes WHERE reference LIKE 'source:%';
             DELETE FROM knowledge_documents_fts;
             INSERT INTO knowledge_documents_fts(document_id,reference,title,description,tags,content)
             SELECT d.id, d.reference, d.title, d.description,

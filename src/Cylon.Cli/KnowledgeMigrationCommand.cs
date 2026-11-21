@@ -5,14 +5,21 @@ namespace Cylon.Cli;
 
 internal static class KnowledgeMigrationCommand
 {
-    public static int Run(string directory, bool migrate, TextWriter output, TextWriter error)
+    public static int Run(string directory, string[] args, TextWriter output, TextWriter error)
     {
         try
         {
+            var shared = RepositoryInitializer.ResolveDatabasePath(directory);
+            if (args is ["knowledge", "backup", var file])
+            {
+                var backup = Path.GetFullPath(file, directory);
+                KnowledgeBaselineMigration.CreateRecoveryBackup(shared, backup);
+                output.WriteLine($"Recovery backup: {backup}");
+                return 0;
+            }
             var id = RepositoryInitializer.ResolveWorkspaceId(directory);
             var registry = KnowledgeWorkspaceRegistry.Discover(directory);
-            var shared = RepositoryInitializer.ResolveDatabasePath(directory);
-            var result = migrate
+            var result = args[1] == "migrate"
                 ? KnowledgeBaselineMigration.Run(registry, id, shared)
                 : KnowledgeBaselineMigration.Verify(registry, id, shared);
             output.WriteLine($"Verified {result.Documents} documents, {result.Relationships} relationships, and {result.Reviews} local reviews.");

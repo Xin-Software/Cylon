@@ -9,8 +9,8 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
-        if (args is ["knowledge", "migrate" or "verify"])
-            return KnowledgeMigrationCommand.Run(workingDirectory, args[1] == "migrate", output, error);
+        if (args is ["knowledge", "migrate" or "verify"] or ["knowledge", "backup", _])
+            return KnowledgeMigrationCommand.Run(workingDirectory, args, output, error);
         if (args is ["knowledge", "hook", "pre-commit" or "post-commit" or "post-merge"]
             || args is ["knowledge", "resolve", _, _, ..])
             return KnowledgeHooks.Run(args, workingDirectory, output, error);
@@ -25,6 +25,7 @@ internal static class Program
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify");
+            error.WriteLine("       cylon knowledge backup <new-file>");
             error.WriteLine("       cylon knowledge resolve <chosen-leaf> <other-leaf>...");
             error.WriteLine("Statuses: backlog, ready, inProgress, blocked, awaitingReview, rejected, done, cancelled");
             return 2;

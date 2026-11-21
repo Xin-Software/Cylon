@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Cylon.Infrastructure.Persistence;
 
 namespace Cylon.Infrastructure.Knowledge;
 
@@ -63,6 +65,10 @@ public static class KnowledgeWorkspaceOutbox
             acknowledge.Parameters.AddWithValue("$document", document.ToString("D"));
             acknowledge.ExecuteNonQuery();
         }
+        using var context = new SqlitePersistenceContext(new DbContextOptionsBuilder<SqlitePersistenceContext>().UseSqlite(db).Options);
+        context.Database.UseTransaction(tx);
+        using var unit = new Persistence.SqliteTransaction(context);
+        new SqliteKnowledgeCorpusStore(unit).SyncLocalSources(workspace.Root, verifyOnly: false);
         GetWorkspace(registry, workspaceId);
         tx.Commit();
     }
@@ -106,7 +112,7 @@ public static class KnowledgeWorkspaceOutbox
         var committed = KnowledgeGitEvents.ReadCommitted(workspace.Root);
         using var db = Open(workspace);
         return KnowledgeWorkspaceBootstrap.Apply(db, committed, committed.Select(f => f.Id).ToHashSet(StringComparer.Ordinal),
-            false, () => GetWorkspace(registry, workspaceId), resolution);
+            false, workspace.Root, () => GetWorkspace(registry, workspaceId), resolution);
     }
 
     private static KnowledgeWorkspace GetWorkspace(KnowledgeWorkspaceRegistry registry, Guid workspaceId) =>

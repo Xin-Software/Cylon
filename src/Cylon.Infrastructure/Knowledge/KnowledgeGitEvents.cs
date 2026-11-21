@@ -54,6 +54,26 @@ public static class KnowledgeGitEvents
         return files;
     }
 
+    internal static Dictionary<string, string> SourceBlobs(string root, HashSet<string> paths)
+    {
+        var blobs = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (paths.Count == 0) return blobs;
+        var head = Git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], allowUnborn: true);
+        if (head.Length == 0) return blobs;
+        var tree = Git(root, ["ls-tree", "-r", "-z", Encoding.ASCII.GetString(head).Trim()]);
+        foreach (var entry in Encoding.UTF8.GetString(tree).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = entry.Split('\t', 2);
+            var metadata = fields[0].Split(' ');
+            // Regular committed blobs never follow working-tree or committed symlinks.
+            if (paths.Contains(fields[1]) && metadata[0] is "100644" or "100755" && metadata[1] == "blob")
+                blobs.Add(fields[1], metadata[2]);
+        }
+        return blobs;
+    }
+
+    internal static byte[] ReadBlob(string root, string blob) => Git(root, ["cat-file", "blob", blob]);
+
     private static byte[] Git(string root, string[] arguments, bool allowUnborn = false)
     {
         var start = new ProcessStartInfo("git")

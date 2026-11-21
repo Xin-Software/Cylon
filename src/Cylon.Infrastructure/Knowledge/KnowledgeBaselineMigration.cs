@@ -34,7 +34,7 @@ public static class KnowledgeBaselineMigration
         {
             if (!migrate)
                 throw new InvalidDataException("No recovery backup matches the current legacy corpus.");
-            SaveBackup(sharedPath, backup);
+            CreateRecoveryBackup(sharedPath, backup);
         }
         using (var copy = Open(backup, SqliteOpenMode.ReadOnly))
         {
@@ -68,6 +68,9 @@ public static class KnowledgeBaselineMigration
             throw new InvalidDataException("The main knowledge projection differs from the legacy corpus. The original database remains available.");
 
         VerifyEvents(context, committed, original.Events);
+        using var unit = new Persistence.SqliteTransaction(context);
+        var store = new SqliteKnowledgeCorpusStore(unit);
+        store.SyncLocalSources(main.Root, verifyOnly: !migrate);
         if (registry.Main != main)
             throw new WorkspaceBranchException("The main workspace changed during migration.");
         destinationLock.Commit();
@@ -178,15 +181,23 @@ public static class KnowledgeBaselineMigration
         return context;
     }
 
-    private static void SaveBackup(string path, string destination)
+    public static void CreateRecoveryBackup(string path, string destination)
     {
+        if (File.Exists(destination))
+            throw new IOException($"The recovery destination already exists: {destination}");
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            // The control connection already holds the write reservation. Back up through a separate reader.
+            // SQLite online backup includes committed WAL pages while the shared service remains available.
             using (var reader = Open(path, SqliteOpenMode.ReadOnly))
             using (var copy = Open(temporary, SqliteOpenMode.ReadWriteCreate))
+            {
                 reader.BackupDatabase(copy);
+                using var check = copy.CreateCommand();
+                check.CommandText = "PRAGMA quick_check";
+                if (!Equals(check.ExecuteScalar(), "ok"))
+                    throw new InvalidDataException("SQLite could not verify the recovery backup.");
+            }
             File.Move(temporary, destination);
         }
         finally
