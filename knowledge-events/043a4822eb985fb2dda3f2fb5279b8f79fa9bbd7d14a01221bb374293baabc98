@@ -1,0 +1,38 @@
+ÉÄêx$1c62657b-3f91-442f-b0b2-804999956edfx&concept:framework/after-commit-actionsgConceptyÃ# Contract
+
+`IAfterCommitActions` holds a queue of `Func<CancellationToken, Task<Result<Unit>>>`.[^actions]
+Its members are `Enqueue`, `Clear`, and `Drain`.
+`AfterCommitActions` is the default implementation.
+
+# Behavior
+
+`AfterCommitActionsMiddleware` is the outermost [command middleware](/knowledge?document=concept%3Aframework%2Fcommand-pipeline).[^mw]
+
+1. For a nested command (`Depth > 0`), it calls `next` and does nothing else.
+2. For a top-level command, it clears the queue and calls `next`.
+3. When the command fails, it clears the queue and returns the failure.
+4. When the command succeeds, it runs each action in order.
+5. Each action gets `CancellationToken.None`. The request token does not cancel actions.
+6. A failed or throwing action causes a log warning only. The command result stays successful.
+7. It always clears the queue at the end.
+
+# Usage
+
+Use after-commit actions for side effects that must not run when the transaction rolls back.
+The work-item event handler queues SSE notifications through this contract.[^notification]
+Other examples include calls to external systems.
+
+# Warning
+
+`AddApplicationFrameworkServices()` does not register `IAfterCommitActions`.[^di]
+The middleware needs it. Register it yourself:
+
+```csharp
+services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+```
+
+[^actions]: IAfterCommitActions.cs
+[^mw]: AfterCommitActionsMiddleware.cs
+[^di]: ServiceCollectionExtensions.cs
+[^notification]: WorkItemChangesEventHandler.cs
+tAfter-commit actions`eDraftx!2026-11-20T14:10:37.1710983+00:00x!2026-11-20T16:10:42.7855120+00:00x@3986e8b4204d6d36d0d26467d52bb2facedccfbd04917451052d6880b0b13687gC# TypeÄÑÉx.libs/Xin.Libs.Framework/IAfterCommitActions.csˆˆÉxBlibs/Xin.Libs.Framework/Middleware/AfterCommitActionsMiddleware.csˆˆÉx6libs/Xin.Libs.Framework/ServiceCollectionExtensions.csˆˆÉx6src/Cylon.Api/WorkItems/WorkItemChangesEventHandler.csˆˆÄÅçx$369f4357-121a-4b0a-87b4-9a07ae0491cax&concept:framework/after-commit-actionsx"concept:framework/command-pipelinehlinks_toqAuthoredAssertionx&concept:framework/after-commit-actionsˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.7192724+00:00

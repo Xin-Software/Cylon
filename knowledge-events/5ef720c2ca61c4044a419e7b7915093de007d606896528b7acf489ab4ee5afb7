@@ -1,0 +1,20 @@
+ƒ€x$685a95db-6c4a-4b0d-8d10-1cecaf27d126xconcept:architecture/known-gapsgConcepty`# Current observations
+
+The framework registers the after-commit middleware. Each host must supply its [after-commit action queue](/knowledge?document=concept%3Aframework%2Fafter-commit-actions).
+The API host registers that queue.
+
+A new `VerificationCriterion` has an invalid default method if the caller omits it.
+Work-item and review validation reject that value. See [verification criteria](/knowledge?document=concept%3Adomain%2Fverification-criteria).
+
+# Naming and unused code
+
+* `IAggregateStore.cs` defines `IStore<T, TId>`.
+* `EventHandlerExtensions` is an empty static class.
+* [Decision](/knowledge?document=concept%3Aresults%2Fdecision) has no callers in `src/`.
+* Several central package declarations have no direct references. See [package management](/knowledge?document=concept%3Aarchitecture%2Fpackage-management).
+
+# Resolved observations
+
+[Work execution](/knowledge?document=concept%3Adomain%2Fwork-execution) has a domain aggregate and lifecycle operations.
+[Work actors](/knowledge?document=concept%3Adomain%2Fwork-actors) use `WorkActor.New`. The actor and profile constructors assign their IDs.
+jKnown gaps`eDraft	x!2026-11-20T14:10:36.6503071+00:00x!2026-11-20T16:15:28.0989366+00:00x@755a63890606eece4281c69be41843cd9552ecf4e0e0a5c6716654579f0dea88iReference€ƒxsrc/Cylon.Api/Program.csööƒx6libs/Xin.Libs.Framework/ServiceCollectionExtensions.csööƒx3src/Cylon.Domain/WorkItems/VerificationCriterion.csööƒx&src/Cylon.Domain/WorkItems/WorkItem.csööƒx*src/Cylon.Domain/WorkReviews/WorkReview.csööƒx*libs/Xin.Libs.Framework/IAggregateStore.csööƒx(libs/Xin.Libs.Framework/IEventHandler.csööƒx!libs/Xin.Libs.Results/Decision.csööƒxsrc/Directory.Packages.propsööƒxtests/Directory.Packages.propsööƒx0src/Cylon.Domain/WorkExecutions/WorkExecution.csööƒx(src/Cylon.Domain/WorkActors/WorkActor.csööƒx+src/Cylon.Domain/WorkActors/AgentProfile.csöö€†x$4d5ec7f9-0555-4f68-81cf-e2bf64c9f3e8xconcept:architecture/known-gapsx&concept:framework/after-commit-actionshlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.0573018+00:00x$66c8a0f3-ee62-4972-b5ef-82c714c763f2xconcept:architecture/known-gapsx$concept:domain/verification-criteriahlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:37.8383828+00:00x$6c5b90fb-85d0-473e-b5f8-9741bb5387aaxconcept:architecture/known-gapsxconcept:domain/work-executionhlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.0373559+00:00x$70cd3619-7e24-4431-8693-ed91919a9375xconcept:architecture/known-gapsxconcept:domain/work-actorshlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.0147740+00:00x$73eb5c5a-daf7-42a2-8b02-b1e3146cc405xconcept:architecture/known-gapsxconcept:results/decisionhlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.0771792+00:00x$9f418b15-7dae-4b09-8e32-7d23a6dec91fxconcept:architecture/known-gapsx'concept:architecture/package-managementhlinks_toqAuthoredAssertionxconcept:architecture/known-gapsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:37.6845260+00:00

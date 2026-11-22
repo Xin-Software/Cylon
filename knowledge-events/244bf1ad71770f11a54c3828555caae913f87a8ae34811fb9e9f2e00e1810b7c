@@ -1,0 +1,44 @@
+ÉÄêx$aa226130-e4c9-4df2-865a-42c4ed1e2960x concept:playbooks/build-and-testgConceptyU# Prerequisites
+
+* The .NET 10 SDK. Version 10.0.113 works.
+* The SDK must support `.slnx` solution files and C# 14.
+
+# Steps
+
+Run all commands from the repository root.
+
+1. Restore and build the solution:
+
+   ```bash
+   dotnet build Cylon.slnx
+   ```
+
+2. Run all tests:
+
+   ```bash
+   dotnet test Cylon.slnx
+   ```
+
+3. Run one test class:
+
+   ```bash
+   dotnet test Cylon.slnx --filter "FullyQualifiedName~WorkItemMutationTests"
+   ```
+
+4. Pack the CLI as a .NET tool:
+
+   ```bash
+   dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg
+   ```
+
+   The package contains the published API under `tools/net10.0/any/api/`.
+
+# Expected result
+
+The command reports the test results for the current checkout.
+
+# Related
+
+* Testing conventions: `concept:conventions/testing-conventions`.
+* Solution layout: `concept:architecture/solution-layout`.
+nBuild and test`eDraftx!2026-11-20T14:10:37.5612008+00:00x!2026-11-20T15:59:26.4897107+00:00x@19ac60a94e44c42c803b44906544acc3fdb815307b1b15571ca9c540be1de8c4hPlaybookÄÇÉjCylon.slnxˆˆÉxsrc/Cylon.Cli/Cylon.Cli.csprojˆˆÄÇçx$192f8d38-3fac-436e-9f1f-4418320e44c2x concept:playbooks/build-and-testx$concept:architecture/solution-layouthlinks_toqAuthoredAssertionx concept:playbooks/build-and-testˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4700109+00:00çx$dc210858-b986-460c-9be3-8bde6c57dd67x concept:playbooks/build-and-testx'concept:conventions/testing-conventionshlinks_toqAuthoredAssertionx concept:playbooks/build-and-testˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4844241+00:00

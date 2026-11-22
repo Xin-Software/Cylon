@@ -1,0 +1,30 @@
+ÉÄêx$1a4562e3-14c7-4dde-a3cc-e54b19b1b0a0x$concept:domain/verification-criteriagConceptyh# Schema
+
+`VerificationCriterion` is a `sealed record` in `VerificationCriterion.cs`.[^criteria]
+`VerificationCriterionId` is a readonly record struct containing a `Guid`.
+Each criterion requires a nonempty ID. IDs must be unique within one work item.
+
+| Property             | Type                 | Required | Description                                |
+|----------------------|----------------------|----------|--------------------------------------------|
+| `Id`                 | `VerificationCriterionId` | Yes | Identifies this criterion. |
+| `Description`        | `string`             | Yes      | What must be true.                         |
+| `VerificationMethod` | `VerificationMethod` | Yes      | How to verify. The value must be defined. |
+| `VerificationHint`   | `string?`            | No       | Extra guidance for the verifier.           |
+
+# VerificationMethod
+
+| Value         | Number | Meaning (inferred)                          |
+|---------------|--------|---------------------------------------------|
+| `Manual`      | 10     | A human verifies.                           |
+| `Automated`   | 20     | A test or script verifies.                  |
+| `AgentReview` | 30     | An AI agent reviews the work.               |
+
+# Notes
+
+* The work item rejects null criteria, empty IDs, and duplicate IDs.
+* The work item copies input arrays and returns copies from public collection properties.
+* Work item boundaries and review hydration reject blank descriptions and undefined verification methods.
+* Both boundaries use the shared `VerificationCriterion.IsValidContent` rule.
+
+[^criteria]: VerificationCriterion.cs
+uVerification criteria`eDraftx!2026-11-20T14:10:36.9833721+00:00x!2026-11-20T16:12:54.2670424+00:00x@77aa9680475d64a6a939a72c96ec1f8d4c7a67372703146444895ca1731df2dalValue ObjectÄÖÉx3src/Cylon.Domain/WorkItems/VerificationCriterion.csˆˆÉx*src/Cylon.Domain/WorkReviews/WorkReview.csˆˆÉxJtests/Cylon.Tests.Domain/WorkItems/VerificationCriterionValidationTests.csˆˆÉx@tests/Cylon.Tests.Domain/WorkReviews/WorkReviewHydrationTests.csˆˆÉx&src/Cylon.Domain/WorkItems/WorkItem.csˆˆÄÄ

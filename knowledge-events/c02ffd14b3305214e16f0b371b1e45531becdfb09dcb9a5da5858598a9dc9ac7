@@ -1,0 +1,13 @@
+ƒ€x$419d10e6-0487-495e-9766-6f92b3b71cebtconcept:results/unitgConceptyñ# Definition
+
+`Unit` is a `readonly struct` with one value, `Unit.Value`.[^unit]
+All `Unit` instances are equal. `ToString()` returns `"()"`.
+
+# Usage
+
+* Use `Result<Unit>` for operations that succeed or fail without a value.
+* Use `Result<Unit>.Success()` to create a successful result. See [Result](/knowledge?document=concept%3Aresults%2Fresult).
+* Event handlers and after-commit actions return `Result<Unit>`. See [events](/knowledge?document=concept%3Aframework%2Fevents).
+
+[^unit]: Unit.cs
+dUnit`eDraftx!2026-11-20T14:10:37.6300824+00:00x!2026-11-20T16:15:28.1178738+00:00x@5d080abea0e144ef1a0696c4e9dbd07c3ebc07fe446165c050339ef1a99e128bgC# Type€ƒxlibs/Xin.Libs.Results/Unit.csöö€‚x$7961d23d-2771-4bf0-97c1-6032c49cf27dtconcept:results/unitxconcept:framework/eventshlinks_toqAuthoredAssertiontconcept:results/unitöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.5963058+00:00x$e002b289-5c17-44f3-93ad-8c184028cbddtconcept:results/unitvconcept:results/resulthlinks_toqAuthoredAssertiontconcept:results/unitöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.6101446+00:00

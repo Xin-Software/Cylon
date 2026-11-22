@@ -1,0 +1,77 @@
+ÉÄêx$965d7262-c7b1-4026-966c-9dc2b806c830xconcept:domain/work-itemgConceptyX# Schema
+
+`WorkItem` lives in the `Cylon.Domain.WorkItems` namespace.[^workitem]
+It follows the [aggregate state pattern](/knowledge?document=concept%3Adomain%2Faggregate-state-pattern).
+
+| Property               | Type                     | Validation rule                         | Mutable through        |
+|------------------------|--------------------------|-----------------------------------------|------------------------|
+| `Id`                   | `WorkItemId`             | Nonempty GUID.                          | Not mutable.           |
+| `ParentId`             | `WorkItemId?`            | Nonempty GUID when present.             | Not mutable.           |
+| `PlanId`               | `PlanId?`                | Nonempty GUID when present. Immutable after creation or hydration. | Not mutable. |
+| `Title`                | `string`                 | Not empty and not whitespace.           | `SetTitle`             |
+| `Description`          | `string`                 | Not empty and not whitespace.           | `SetDescription`       |
+| `Version`              | `int`                    | 0 or more. Not less than the current version. | Automatic. See [versioning](/knowledge?document=concept%3Adomain%2Fwork-item-versioning). |
+| `Status`               | `WorkItemStatus`         | Defined enum value. Valid transition.   | Intent operations; internal lifecycle transitions. |
+| `Kind`                 | `WorkItemKind`           | Defined enum value.                     | `SetKind`              |
+| `Dependencies`         | `WorkItemId[]`           | Nonempty, unique IDs. No self-reference. | `SetDependencies`      |
+| `VerificationCriteria` | `VerificationCriterion[]` | Nonnull entries with unique, nonempty IDs, nonblank descriptions, and defined verification methods. | `SetVerificationCriteria` |
+| `CreatedAt`            | `DateTimeOffset`         | Not default.                            | Not mutable.           |
+| `UpdatedAt`            | `DateTimeOffset?`        | Cannot precede creation or the latest update, or disappear after an update. | State-changing mutations set it from `MutationContext.Now`. |
+| `CurrentExecutionId`   | `WorkExecutionId?`       | Nonempty when present; required in `InProgress` and `AwaitingReview` only. | Execution start sets it. Review clears it. |
+| `AttemptCount`         | `int`                    | Nonnegative; positive with a current execution; cannot decrease. | Start execution increments it. |
+
+`WorkItemId` is a `readonly record struct WorkItemId(Guid Value)`.
+The aggregate copies input arrays and returns array copies from its public collection properties.
+`Done` and `Cancelled` items reject every edit, including unchanged values.
+Content changes also reject active executions and pending reviews.
+Dependencies do not change `ParentId` and can reference other trees.
+`MarkReady`, `Block(reason)`, `Unblock`, and `Cancel(reason)` expose public status intent.
+No public status setter can bypass execution or review.
+
+# WorkItemKind
+
+| Value            | Number |
+|------------------|--------|
+| `General`        | 10     |
+| `Discovery`      | 20     |
+| `Design`         | 30     |
+| `Implementation` | 40     |
+| `Documentation`  | 50     |
+
+The value 0 is not defined. Validation rejects it.[^tests]
+
+# WorkItemStatus
+
+See [work item status lifecycle](/knowledge?document=concept%3Adomain%2Fwork-item-status-lifecycle).
+
+# Factory
+
+`WorkItem.New(...)` takes every field and returns `Result<WorkItem>`.
+Its final arguments after `updatedAt` are `WorkExecutionId? currentExecutionId`, `int attemptCount`, and optional `PlanId? planId`.
+Creation initializes those values to null and zero.
+Completion retains the execution reference because it identifies the pending review.
+Other statuses disallow a current execution reference but retain a nonnegative historical attempt count.
+It validates the supplied state but not a transition.
+Mutations also call it when they create work items or children.
+Use `WorkItemMutations.Create` to create a work item through the standard path because it also validates the dependency graph.
+It checks local IDs but does not validate a dependency graph or plan existence.
+Use `WorkItemMutations.Create` to create a new work item. See [work item mutations](/knowledge?document=concept%3Adomain%2Fwork-item-mutations).
+Creation and dependency changes require a snapshot containing all reachable dependency targets.
+See dependency integrity (`docs/work-item-dependencies.md`) for graph validation and concurrent update requirements.
+Every dependency edge must connect items with equal plan IDs.
+Two null plan IDs match.
+
+# Related
+
+* [Verification criteria](/knowledge?document=concept%3Adomain%2Fverification-criteria)
+* [Work item versioning](/knowledge?document=concept%3Adomain%2Fwork-item-versioning)
+* [Work execution](/knowledge?document=concept%3Adomain%2Fwork-execution)
+* [Work review](/knowledge?document=concept%3Adomain%2Fwork-review)
+* [Work item decomposition](/knowledge?document=concept%3Adomain%2Fwork-item-decomposition)
+* [Plan](/knowledge?document=concept%3Adomain%2Fplans)
+
+[^workitem]: WorkItem.cs
+[^tests]: WorkItemMutationTests.cs
+[^lifecycle-tests]: WorkItemLifecycleTests.cs
+iWork item`eDraftx!2026-11-20T14:10:37.1324437+00:00x!2026-11-20T16:10:42.0242267+00:00x@9bcd056a4ce5c79dc44f732b2da2235a6199e89ad125595c1311da9d67266a98pDomain AggregateÄÑÉx&src/Cylon.Domain/WorkItems/WorkItem.csˆˆÉx;tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.csˆˆÉx<tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.csˆˆÉx4src/Cylon.Domain/WorkReviews/WorkReviewOperations.csˆˆÄâçx$2263982a-35ec-44ef-8dd1-ce33ac92a7d3xconcept:domain/work-itemx#concept:domain/work-item-versioninghlinks_toqAuthoredAssertionxconcept:domain/work-item	ˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.6104870+00:00çx$3eac561b-e6ce-4371-8410-d1fa63e2e2d1xconcept:domain/work-itemx"concept:domain/work-item-mutationshlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5759803+00:00çx$6ab900ed-0dbb-4e97-8f2d-074b40a94a6cxconcept:domain/work-itemtconcept:domain/planshlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5059732+00:00çx$78a8e369-7e80-4d3d-985a-ed7e43f694f7xconcept:domain/work-itemx$concept:domain/verification-criteriahlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5230904+00:00çx$7a3f3e87-4c13-4832-9735-6d6e6838b7f3xconcept:domain/work-itemxconcept:domain/work-reviewhlinks_toqAuthoredAssertionxconcept:domain/work-item
+ˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.6277619+00:00çx$7e5841b2-dbb2-4512-81a1-b9bb7801984cxconcept:domain/work-itemx&concept:domain/work-item-decompositionhlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5563203+00:00çx$ed4643fe-b67d-483a-b6bb-f716e7a91abfxconcept:domain/work-itemxconcept:domain/work-executionhlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5398652+00:00çx$f38ba7b4-c8cd-4a74-9b92-8c9c3b62bcebxconcept:domain/work-itemx&concept:domain/aggregate-state-patternhlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.4895962+00:00çx$fd817a52-6858-4466-a676-2de7a50c4ca8xconcept:domain/work-itemx)concept:domain/work-item-status-lifecyclehlinks_toqAuthoredAssertionxconcept:domain/work-itemˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.5936664+00:00

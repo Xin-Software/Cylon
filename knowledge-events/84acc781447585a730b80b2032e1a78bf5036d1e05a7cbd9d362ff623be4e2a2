@@ -1,0 +1,62 @@
+ÉÄêx$f968e196-ccff-4c5b-ac2c-a5a1a029a55dvconcept:results/resultgConcepty˛# Definition
+
+`Result<T>` is a `readonly struct` in the `Xin.Libs.Results` namespace.[^result]
+Application and domain operations use `Result<T>` to report expected failures.
+
+# Schema
+
+| Member       | Type     | Description                                         |
+|--------------|----------|-----------------------------------------------------|
+| `IsSuccess`  | `bool`   | `true` when the operation succeeded.                |
+| `IsFailure`  | `bool`   | The negation of `IsSuccess`.                        |
+| `Value`      | `T?`     | The value. It is `default` on failure.              |
+| `Error`      | `Error?` | The [error value](/knowledge?document=concept%3Aresults%2Ferror-types). It is `null` on success. |
+| `Success(T)` | static   | Creates a successful result.                        |
+| `Failure(Error)` | static | Creates a failed result.                          |
+
+The constructor is private. Use the static factories only.
+
+# Extension methods
+
+`ResultExtensions` adds these members:[^result-ext]
+
+| Member                         | Purpose                                                      |
+|--------------------------------|--------------------------------------------------------------|
+| `IsSuccessGetValue(out T?)`    | Returns `IsSuccess` and outputs the value. Uses `[NotNullWhen(true)]`. |
+| `Match(onSuccess, onFailure)`  | Maps the result to one output value.                         |
+| `MatchAsync(...)`              | Async `Match` on a `Task<Result<T>>`. Two overloads.          |
+| `BindAsync(onSuccess)`         | Chains an async operation that returns another result.       |
+| `ToResult()`                   | Wraps a value, or an awaited `Task<T>`, in a successful result. |
+| `ToValueOrThrow(factory?)`     | Returns the value or throws. The default exception is `InvalidOperationException`. |
+| `Result<Unit>.Success()`       | Static shortcut for `Result<Unit>.Success(Unit.Value)`.      |
+
+`ErrorExtensions` adds these members on a nullable `Error`:[^error-ext]
+
+| Member                 | Purpose                                                      |
+|------------------------|--------------------------------------------------------------|
+| `OrUnknown()`          | Returns the error, or `UnknownError.Instance` when it is `null`. |
+| `ToFailureResult<T>()` | Converts the error to a failed `Result<T>`.                  |
+
+# Examples
+
+The standard pattern propagates a failure to the caller:
+
+```csharp
+var createResult = WorkItem.New(/* ... */);
+
+if (!createResult.IsSuccessGetValue(out var workItem))
+    return createResult.Error.ToFailureResult<(WorkItem, Event[])>();
+
+return (workItem, events).ToResult();
+```
+
+# Notes
+
+* The library uses C# 14 `extension(...)` blocks. These blocks need the .NET 10 SDK.
+* Use [Unit](/knowledge?document=concept%3Aresults%2Funit) as `T` when an operation has no value.
+* Tests use `ToValueOrThrow()` to unwrap results.
+
+[^result]: libs/Xin.Libs.Results/Result.cs
+[^result-ext]: libs/Xin.Libs.Results/ResultExtensions.cs
+[^error-ext]: libs/Xin.Libs.Results/ErrorExtensions.cs
+fResult`eDraftx!2026-11-20T14:10:37.6161160+00:00x!2026-11-20T16:14:35.6163850+00:00x@f67cd30cb6d2e6194880d74fd09991d903633b6c9c356d7dd30be398bc525aebgC# TypeÄÉÉxlibs/Xin.Libs.Results/Result.csˆˆÉx)libs/Xin.Libs.Results/ResultExtensions.csˆˆÉx(libs/Xin.Libs.Results/ErrorExtensions.csˆˆÄÇçx$05afab6d-fc0f-4787-bf11-c128d826a7abvconcept:results/resulttconcept:results/unithlinks_toqAuthoredAssertionvconcept:results/resultˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5794091+00:00çx$d912c752-a819-48de-b535-45855f28cd56vconcept:results/resultxconcept:results/error-typeshlinks_toqAuthoredAssertionvconcept:results/resultˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5634777+00:00

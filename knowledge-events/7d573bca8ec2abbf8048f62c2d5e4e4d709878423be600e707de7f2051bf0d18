@@ -1,0 +1,11 @@
+ÉÄêx$95d8ea08-4fad-4769-af20-101170a8f4d1xconcept:framework/guid-factorygConcepty©# Definition
+
+`GuidFactory.New()` returns `Guid.NewGuid()`.[^guid]
+Domain code calls `GuidFactory.New()` instead of `Guid.NewGuid()`.
+[Work item creation](/knowledge?document=concept%3Adomain%2Fwork-item-mutations) uses it for new `WorkItemId` values.
+
+The factory gives one place to change the ID strategy later.
+An example change is a sequential version 7 GUID. This is a possible use, not a plan.
+
+[^guid]: GuidFactory.cs
+kGuidFactory`eDraftx!2026-11-20T14:10:37.2672438+00:00x!2026-11-20T16:10:42.7010256+00:00x@64e32e216e754a6e1a83adbbb7ed66b94c81d72a020d53f120f55d2a4e217561gC# TypeÄÅÉx&libs/Xin.Libs.Framework/GuidFactory.csˆˆÄÅçx$32b62a74-225b-4507-8a02-e9a4ee0888f7xconcept:framework/guid-factoryx"concept:domain/work-item-mutationshlinks_toqAuthoredAssertionxconcept:framework/guid-factoryˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.0745738+00:00

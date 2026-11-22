@@ -1,0 +1,41 @@
+ÉÄêx$35787bf2-2a03-4179-a934-6d63e4743febx'concept:conventions/testing-conventionsgConceptyÌ# Framework
+
+* Use xUnit 2.9.3. The project adds a global `using Xunit;`.[^csproj]
+* `coverlet.collector` collects coverage.
+* Test folders mirror the domain folders, for example `WorkItems/`.
+
+# Naming
+
+Use the form `Subject_Condition_ExpectedResult`.[^tests]
+Examples:
+
+* `Create_WithValidValues_ReturnsWorkItemAndCreatedEvent`
+* `SetTitle_WithInvalidValue_PreservesStateAndReturnsNoEvents`
+* `SuccessfulCommits_IncreaseVersionOnlyOncePerInstance`
+
+# Data
+
+* Use `[Theory]` with `[InlineData]` for small input sets.
+* Use `[MemberData]` with a static `TheoryData<...>` method for generated sets.
+* `StatusTransitions()` generates every pair of statuses for the internal transition helper.
+  Public intent operations have separate lifecycle tests.
+* Use fixed GUIDs, for example `00000000-0000-0000-0000-000000000001`, for determinism.
+* Pass an explicit `MutationContext` to each work item mutation test.
+* Cast out-of-range integers to enums to test invalid values, for example `(WorkItemKind)100`.
+
+# Helpers
+
+| Helper                     | Purpose                                                       |
+|----------------------------|---------------------------------------------------------------|
+| `NewItem(...)`             | Builds a valid `WorkItem` with defaults. Each argument overrides one field. |
+| `AssertSuccessfulMutation` | Asserts success, the same instance, one rich work item event, and the expected state. |
+| `AssertFailedMutation`     | Asserts a `ValidationError`, no item, no events, and an unchanged state. Returns the error. |
+| `AssertState`              | Compares all public properties of two work items.             |
+
+# Run
+
+See `concept:playbooks/build-and-test`.
+
+[^tests]: WorkItemMutationTests.cs
+[^csproj]: Cylon.Tests.Domain.csproj
+sTesting conventions`eDraftx!2026-11-20T14:10:36.9271224+00:00x!2026-11-20T15:59:26.5431499+00:00x@077c7172389af1459bdf97f1e9e3c012f4a112f83bbd41cfdd0dd25255358352iGuidelineÄÖÉx;tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.csˆˆÉx<tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.csˆˆÉx2tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csprojˆˆÉxtests/Cylon.Tests.DomainˆˆÉxtests/Directory.Packages.propsˆˆÄÅçx$1bdf3d8f-8854-43c6-91b2-cbd70e8baafex'concept:conventions/testing-conventionsx concept:playbooks/build-and-testhlinks_toqAuthoredAssertionx'concept:conventions/testing-conventionsˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.1961464+00:00

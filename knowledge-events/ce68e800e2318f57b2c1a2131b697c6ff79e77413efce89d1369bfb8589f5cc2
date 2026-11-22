@@ -1,0 +1,41 @@
+ÉÄêx$47191966-4d7e-49a4-bc1f-6ce17430b5c8xconcept:framework/paged-queriesgConcepty# Schema
+
+`PagedQueryCriteria<TSortBy>` is an abstract record. `TSortBy` must be an `Enum`.[^criteria]
+
+| Property        | Type             | Default                          |
+|-----------------|------------------|----------------------------------|
+| `SortBy`        | `TSortBy`        | The first value of the enum. It is `virtual`. |
+| `SortDirection` | `SortDirection`  | `Ascending`                      |
+| `Skip`          | `int?`           | `null`                           |
+| `Take`          | `int?`           | `null`                           |
+
+`PagedResponse<T>` is a sealed record.[^response]
+
+| Property               | Type                 | Required |
+|------------------------|----------------------|----------|
+| `Page`                 | `int`                | Yes      |
+| `PageSize`             | `int`                | Yes      |
+| `TotalCount`           | `int`                | Yes      |
+| `UnfilteredTotalCount` | `int?`               | No       |
+| `TotalPages`           | `int`                | Yes      |
+| `Items`                | `IReadOnlyList<T>`   | Yes      |
+
+`SortDirection` has two values: `Ascending` and `Descending`.
+
+# Notes
+
+The criteria use `Skip` and `Take`. The response uses `Page` and `PageSize`.
+A query handler must convert between the two forms.
+
+Work item lists use `Cylon.Application.Contracts.WorkItems.ListWorkItemsQuery`, not `PagedQueryCriteria<TSortBy>`.
+This query directly accepts `Page` and `PageSize`.
+Its definition is in `src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs`.
+The handler returns `PagedResponse<Cylon.Application.Contracts.WorkItems.WorkItemReadModel>`.
+Plan lists use `Cylon.Application.Contracts.Plans.ListPlansQuery`, with optional status filtering.
+The plan handler returns `PagedResponse<Cylon.Application.Contracts.Plans.PlanReadModel>`.
+SQLite applies filtering and pagination before it creates plan contract read models.
+Work item and plan readers use stable creation-time and ID ordering.
+
+[^criteria]: PagedQueryCriteria.cs
+[^response]: PagedResponse.cs
+mPaged queries`eDraftx!2026-11-20T14:10:37.2908627+00:00x!2026-11-20T16:00:31.2617533+00:00x@4a976ff5d0cce41f9fdc5f0bc75497174a69fa4185f6e47cecc152b32482f060gC# TypeÄâÉx7libs/Xin.Libs.Framework/Contracts/PagedQueryCriteria.csˆˆÉx2libs/Xin.Libs.Framework/Contracts/PagedResponse.csˆˆÉx!libs/Xin.Libs.Framework/ContractsˆˆÉx>src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.csˆˆÉx6src/Cylon.Application.Contracts/Plans/PlanContracts.csˆˆÉx7src/Cylon.Application/WorkItems/ListWorkItemsHandler.csˆˆÉx+src/Cylon.Application/Plans/PlanHandlers.csˆˆÉx<src/Cylon.Infrastructure/Persistence/SqliteWorkItemReader.csˆˆÉx8src/Cylon.Infrastructure/Persistence/SqlitePlanReader.csˆˆÄÄ

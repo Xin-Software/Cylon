@@ -1,0 +1,28 @@
+ÉÄêx$156574ea-a4fc-42e7-8a4c-1d904a7245b9xconcept:results/decisiongConceptyÇ# Definition
+
+`Decision` is a `readonly struct`.[^decision]
+It is the result of a business-rule check that has no value.
+
+| Member              | Description                                   |
+|---------------------|-----------------------------------------------|
+| `IsAllowed`         | `true` when the action is allowed.            |
+| `IsDenied`          | The negation of `IsAllowed`.                  |
+| `Reason`            | The denial reason, or `null`.                 |
+| `Allow()`           | Creates an allowed decision.                  |
+| `Deny(reason)`      | Creates a denied decision.                    |
+
+# Extension methods
+
+`DecisionExtensions` adds these members:[^decision-ext]
+
+* `IsDeniedGetReason(out string reason)` returns `true` for a denial. The reason defaults to "No reason provided.".
+* `ToFailedResult<T>()` converts a denial to a failed `Result<T>` (`concept:results/result`) with a `BusinessRuleViolationError`.
+* `ToFailedResult<T>()` throws `InvalidOperationException` when the decision is allowed.
+
+# Usage
+
+No code in `src/` uses `Decision` yet.
+
+[^decision]: Decision.cs
+[^decision-ext]: DecisionExtensions.cs
+hDecision`eDraftx!2026-11-20T14:10:37.5804073+00:00x!2026-11-20T16:00:10.1470519+00:00x@3d3946f4b87853c27776ff4186f7419ec86a525488393789263ddc33c885a296gC# TypeÄÉÉx!libs/Xin.Libs.Results/Decision.csˆˆÉx+libs/Xin.Libs.Results/DecisionExtensions.csˆˆÉxlibs/Xin.Libs.Results/Error.csˆˆÄÅçx$3f5cf5ce-760a-4c51-a3dd-98f7c84a099axconcept:results/decisionvconcept:results/resulthlinks_toqAuthoredAssertionxconcept:results/decisionˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5001924+00:00
