@@ -40,6 +40,16 @@ Setting the existing check state is a no-op with no counter or audit change.
 A prior agreement does not approve a later content revision.
 Do not report a matching agreement without checking the current detail.
 
+## Resume a design across sessions
+
+Read the current plan and its checklist before relying on an earlier handoff.
+Identify settled decisions, open questions, and the evidence each question needs.
+For example, an upgrade design might depend on identifying which files earlier releases installed.
+Agree the discovery scope before creating linked work to inspect those releases.
+Connect dependent work to that result through [Cylon work management](../cylon-work-management/SKILL.md).
+Bring the findings back to the plan when they change expected behavior or acceptance.
+Obtain agreement on the revised content before dispatching implementation.
+
 ## Current plan routes
 
 Every listed write requires root `attribution`, matching `Origin`, and JSON.

@@ -21,6 +21,31 @@ Discover the API with [using-cylon](../using-cylon/SKILL.md#api-discovery).
 8. Use execution and review routes for execution workflow.
 9. Report the stored status separately from verification evidence.
 
+## Triage decisions
+
+| Incoming triage role | Cylon action |
+|---|---|
+| `needs-triage` | Keep unprepared work in backlog until its scope and criteria are clear. |
+| `needs-info` | Ask for the missing decision. Record the question with the relevant plan or handoff. An open question alone cannot set `blocked`. |
+| `ready-for-agent` or `ready-for-human` | Prepare the same ready item. Select the executor when assigning an execution. |
+| `wontfix` | Record the reason for the decision. Use the cancellation route when the lifecycle permits it. |
+
+Backlog and ready describe preparation. Executor selection and recovery decisions have their own records.
+
+## Example assignment and rework
+
+Suppose an agreed plan requires a migration and a later package check.
+The coordinator links both items to the plan and makes the package check depend on the migration.
+The coordinator starts the migration execution and assigns its ID to the migration implementer.
+The implementer verifies ownership before editing.
+The implementer records the commit and test evidence in the execution summary.
+An independent reviewer inspects that commit and checks every criterion.
+If a preservation test fails review, the reviewer records the failed criterion. The item becomes `rejected`.
+The coordinator starts a new execution on that item and hands its ID to the implementer.
+After the correction, a fresh reviewer checks every criterion against the new commit.
+The coordinator verifies `done` and both review records before dispatching the package check.
+When resuming between sessions, retrieve the current item and its history before choosing the next eligible assignment.
+
 ## Assigned handoffs and execution ownership
 
 Use this workflow for the delegation and review roles in the target repository.

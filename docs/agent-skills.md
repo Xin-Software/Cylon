@@ -3,9 +3,20 @@
 Use the groups below to find the method or application workflow you need.
 The skill name is the same in each supported agent host.
 
+## Choose a workflow
+
+| Request | Entry point |
+|---|---|
+| Explain existing behavior. | Answer directly from source. Use `cylon-knowledge` when the answer depends on a stored rule. |
+| Decide what to build or resume an earlier design. | Use `cylon-planning`. With extra skills, explicitly invoke `to-plan` to synthesize a design discussion. |
+| Divide agreed work into verifiable outcomes. | Use `cylon-work-management`. With extra skills, explicitly invoke `to-work-items` for the breakdown method. |
+| Assign, resume, review, or retry work. | Use `cylon-work-management` with the agreed revision, item criteria, and execution history. |
+| Check stored concepts against code. | Use `knowledge-review` for an ordered review. Use `cylon-knowledge` for a specific concept or source. |
+| Resolve inconsistent domain terms. | With extra skills, use `domain-modeling` to check scoped concepts and related human decisions. |
+
 ## Cylon application
 
-These four skills teach agents to use the installed Cylon tool and its local API.
+These five skills teach agents to use the installed Cylon tool and its local API.
 They form a portable bundle.
 Install Cylon through the [local tool guide](repository-local-use.md).
 
@@ -36,9 +47,11 @@ They use the application skills for plans, work items, and stored evidence.
 | [to-plan](../.agents/skills/engineering/to-plan/SKILL.md) | Turn a design discussion into a Cylon plan. |
 | [to-work-items](../.agents/skills/engineering/to-work-items/SKILL.md) | Turn an agreed plan into verifiable work items. |
 
-The engineering skills retain their MIT licenses.
-They adapt material from [Matt Pocock's skills repository](https://github.com/mattpocock/skills) at revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`.
-Copy licenses, linked references, and required sibling skills when adopting them elsewhere.
+Cylon authors and releases the catalog in its CLI package.
+The engineering and productivity groups adapt material from revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`. [Upstream baseline](https://github.com/mattpocock/skills/tree/abeeaf95660ba9e8b7c753eb38f441ca707a8823)
+The engineering skills retain individual MIT notices.
+The productivity group ships its [MIT notice](../.agents/skills/productivity/LICENSE).
+Keep these notices with the adaptations.
 
 ## Productivity
 
@@ -60,6 +73,7 @@ Check that the host lists these names:
 - `cylon-planning`
 - `cylon-work-management`
 - `cylon-knowledge`
+- `knowledge-review`
 
 Invoke `using-cylon` explicitly when the host supports named skill invocation.
 Ask it to inspect Cylon capabilities without creating records.
@@ -128,15 +142,12 @@ dotnet test tests/Cylon.Tests.Api/Cylon.Tests.Api.csproj --filter FullyQualified
 
 The test uses `ApiFactory` and its isolated SQLite database.
 
-## Copy to another repository
+## Install in another repository
 
-Run `cylon init` from the target worktree root.
-The command initializes the local database and installs the portable Cylon skills with their references.
-It adds missing files under `.agents/skills/cylon/` and preserves existing files.
-Use `cylon init --with-extra-skills` to also copy `.agents/skills/engineering/` and `.agents/skills/productivity/`.
-Add the Cylon entry point and record rules from `AGENTS.md` to the target instructions.
-Preserve the target repository's existing instructions.
+Run `cylon init` to install the five core skills and configure agent guidance.
+Use `cylon init --with-extra-skills` for all eleven engineering and seven productivity skills.
 Reload skill discovery and repeat the read-only capability check.
+See the [repository setup guide](repository-local-use.md) for file placement, upgrades, and conflict recovery.
 
 ## Diagnostic template check
 

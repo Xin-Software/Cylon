@@ -30,3 +30,14 @@ When user-invoked skills multiply past what you can remember, that piled-up cogn
 Keep the skill directory, frontmatter name, metadata, and links consistent.
 Check relative links from the document that contains them.
 Keep application state rules in the Cylon workflow that owns the operation.
+
+## Verify Cylon packaging
+
+Check changes in clean installations of the built CLI package.
+Run `cylon init` in one repository and `cylon init --with-extra-skills` in another.
+Follow each relative pointer from the installed document, including heading anchors.
+Check named templates and scripts in the same installation.
+Every core pointer must resolve with only core skills installed.
+Check each installed name and description through the target host's discovery mechanism.
+For explicit skills, check both frontmatter and host metadata against the intended invocation policy.
+Keep the applicable license alongside adapted content.

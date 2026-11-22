@@ -1,7 +1,8 @@
 # Productivity skills
 
-Use these skills to make decisions, communicate results, transfer work, and teach in the Cylon repository.
-See the [skill guide](../../../docs/agent-skills.md) for the full catalog and discovery instructions.
+These optional skills support decisions, communication, handoffs, and teaching.
+Use the [Cylon entry point](../cylon/using-cylon/SKILL.md) when a request needs stored records.
+The [MIT notice](LICENSE) covers adapted productivity material.
 
 | Skill | Use | Invocation |
 |---|---|---|

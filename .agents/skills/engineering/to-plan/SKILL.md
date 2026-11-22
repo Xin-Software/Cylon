@@ -16,4 +16,6 @@ disable-model-invocation: true
 8. Report the plan ID, revision, and agreement status.
 
 Use the current Cylon plan as the authoritative record.
-For a separate work breakdown, see [to-work-items](../to-work-items/SKILL.md).
+Record agreement only after the user approves the specific revision and checklist.
+Verify the stored agreed revision before reporting approval.
+If the user wants the optional breakdown method, point them to [to-work-items](../to-work-items/SKILL.md) for explicit invocation.
