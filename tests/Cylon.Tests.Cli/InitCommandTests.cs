@@ -30,6 +30,9 @@ public sealed partial class InitCommandTests
 
             Assert.All(results, result => Assert.True(result.ExitCode == 0, result.Error));
             Assert.All(results, result => Assert.DoesNotContain("Default Human actor ID", result.Output));
+            Assert.Contains("No changes", RunCli(repository).Output);
+            Assert.True(File.Exists(Path.Combine(repository, ".agents", "cylon-install.json")));
+            Assert.Single(File.ReadAllLines(Path.Combine(repository, "AGENTS.md")), line => line == "<!-- cylon:begin -->");
             using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
             connection.Open();
             using var query = connection.CreateCommand();
@@ -233,16 +236,16 @@ public sealed partial class InitCommandTests
         try
         {
             var workingDirectory = Directory.CreateDirectory(Path.Combine(repository, "nested")).FullName;
-            var skillsDirectory = Path.Combine(workingDirectory, ".agents", "skills", "cylon");
+            var skillsDirectory = Path.Combine(repository, ".agents", "skills", "cylon");
 
             var first = RunCli(workingDirectory);
 
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.Contains(skillsDirectory, first.Output);
-            Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
-            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents", "skills", "engineering")));
-            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents", "skills", "productivity")));
-            foreach (var name in new[] { "cylon-knowledge", "cylon-planning", "cylon-work-management", "using-cylon" })
+            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "engineering")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "productivity")));
+            foreach (var name in new[] { "cylon-knowledge", "cylon-planning", "cylon-work-management", "using-cylon", "knowledge-review" })
             {
                 var contents = File.ReadAllText(Path.Combine(skillsDirectory, name, "SKILL.md"));
                 Assert.Contains($"name: {name}", contents);
@@ -275,7 +278,7 @@ public sealed partial class InitCommandTests
         try
         {
             var workingDirectory = Directory.CreateDirectory(Path.Combine(repository, "nested")).FullName;
-            var skillsDirectory = Path.Combine(workingDirectory, ".agents", "skills");
+            var skillsDirectory = Path.Combine(repository, ".agents", "skills");
             var engineering = Path.Combine(skillsDirectory, "engineering");
             var productivity = Path.Combine(skillsDirectory, "productivity");
 
@@ -284,7 +287,7 @@ public sealed partial class InitCommandTests
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.Contains(engineering, first.Output);
             Assert.Contains(productivity, first.Output);
-            Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
+            Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents")));
             Assert.True(File.Exists(Path.Combine(skillsDirectory, "cylon", "using-cylon", "SKILL.md")));
             Assert.True(File.Exists(Path.Combine(engineering, "prototype", "LICENSE")));
             Assert.True(File.Exists(Path.Combine(engineering, "prototype", "UI.md")));
@@ -295,7 +298,7 @@ public sealed partial class InitCommandTests
             File.WriteAllText(skill, "Local edit");
             File.Delete(metadata);
 
-            var second = RunCli(workingDirectory, "--with-extra-skills");
+            var second = RunCli(workingDirectory);
 
             Assert.True(second.ExitCode == 0, second.Error);
             Assert.Equal("Local edit", File.ReadAllText(skill));
@@ -352,6 +355,9 @@ public sealed partial class InitCommandTests
             Assert.True(File.Exists(Path.Combine(linkedWorktree, ".agents", "skills", "cylon", "using-cylon", "SKILL.md")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
             Assert.Contains(Path.Combine(repository, ".cylon", "work-items.sqlite"), result.Output);
+            Assert.Equal(0, RunCli(repository, "--with-extra-skills").ExitCode);
+            Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".agents", "skills", "engineering")));
+            Assert.True(Directory.Exists(Path.Combine(repository, ".agents", "skills", "engineering")));
         }
         finally
         {

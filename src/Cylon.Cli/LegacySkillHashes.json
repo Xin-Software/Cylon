@@ -1,0 +1,198 @@
+{
+  ".agents/skills/cylon/cylon-knowledge/SKILL.md": [
+    "08099723b8b46fd0c4bdb7bb351ebe419dcd7ba45224dcd3981013c18fe9f679",
+    "3efcba30481a3567ce7a0aea986f0a959732ca24f1024f9ec858255dbc7d761a",
+    "7ca62123ca9c9917a125cf785a7de86df801f3a9d47853bdc16700665e886f7f",
+    "b829de18fe660cbb0c0be6ea18f80a7b2585d0712f9a04bb09be1e448a1714b3"
+  ],
+  ".agents/skills/cylon/cylon-planning/SKILL.md": [
+    "0b1a689ca1fee692962c3d466c04855a8fb6a6d601cafc84e22f904f6cd346b0"
+  ],
+  ".agents/skills/cylon/cylon-work-management/SKILL.md": [
+    "cb396d4d7116155560cd777ee80d4b13803b7483d884d2028a85f9fd32ecacfa"
+  ],
+  ".agents/skills/cylon/knowledge-review/SKILL.md": [
+    "02f4f70fcadcaa8801d835bc8a3ab2a6acb55e814a241e244ef2dd99b6078de4",
+    "5a99ac532173256012399afc682fe4b9336340a157f4b5cbe25421b606bd085b"
+  ],
+  ".agents/skills/cylon/using-cylon/SKILL.md": [
+    "01d2046cbcc67d6f717cc8c764aa47f51185810deadda5974eb9bb83c8b6f9eb",
+    "ecc9a94e1703510c60bcf0f49a11e2d2e3cb3fbbd6780735f492054a6bb40a8b"
+  ],
+  ".agents/skills/cylon/using-cylon/references/http.md": [
+    "e3005f6b74d8521a7c458748868e5fd0df5a51e36dc2446cc141f1e4f93fe244",
+    "ee6cfb044c5d5c7958fc278760da2e8b768d4b54f92bc80d42b3f5c56527edf7"
+  ],
+  ".agents/skills/engineering/code-review/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/code-review/SKILL.md": [
+    "3e345e6d1d7a03e0d45685a6bcb78fceaa5c4dc134495615961c17dd3002c1d7"
+  ],
+  ".agents/skills/engineering/codebase-design/DEEPENING.md": [
+    "df48c3bbcb9a9c65e984723d72da84cc2080104d7ec7640d2d60fe0e226bd62e"
+  ],
+  ".agents/skills/engineering/codebase-design/DESIGN-IT-TWICE.md": [
+    "af4343575b54fd1bc1ba3d32610bb1a08c28c2494f335907aaa4fb5789a54144"
+  ],
+  ".agents/skills/engineering/codebase-design/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/codebase-design/SKILL.md": [
+    "30db918095e138b9739942e8532b83874754accee84c90843b900baf47b7f7f4"
+  ],
+  ".agents/skills/engineering/diagnosing-bugs/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/diagnosing-bugs/SKILL.md": [
+    "a0a1fcfac5e7bfeaf0904faaa6551bcf0fd64dfadb0556607934128c8339dde5"
+  ],
+  ".agents/skills/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh": [
+    "11eb63dbcfcc343abd5f3c6db825cd599bd2c9f11433d2292f6ec5ebc3efce00"
+  ],
+  ".agents/skills/engineering/domain-modeling/ADR-FORMAT.md": [
+    "a51f822aabf91e351796d8567534466aa9e459b4ed2d1bc0424e88cbfd0add9a"
+  ],
+  ".agents/skills/engineering/domain-modeling/GLOSSARY-FORMAT.md": [
+    "dfa0a2076080b593e477462b962a3bdf04dfe210c72cbd0736118cbe34d17026"
+  ],
+  ".agents/skills/engineering/domain-modeling/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/domain-modeling/SKILL.md": [
+    "beba64aac20f8cd3c697deb9371a612b7ebbfe2c99becffcb4fde98c57691fc4",
+    "ef1940edaf615391558ed5bcb7112422225ead0fee1a9c4b00bf39466f107bce"
+  ],
+  ".agents/skills/engineering/grill-with-docs/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/grill-with-docs/SKILL.md": [
+    "0cece850b59034e5afe0b09e5ef419e05e062d43d77ec2d32beaef8164a11221"
+  ],
+  ".agents/skills/engineering/grill-with-docs/agents/openai.yaml": [
+    "94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9"
+  ],
+  ".agents/skills/engineering/improve-codebase-architecture/HTML-REPORT.md": [
+    "ea16a1ff3c31cf5fef701b7900b3e4bb00eff8252a0647ae418de37db9bcab5f"
+  ],
+  ".agents/skills/engineering/improve-codebase-architecture/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/improve-codebase-architecture/SKILL.md": [
+    "77ce77d007a146172febe1824ec46335bd39d746750dec204cfa48ab0a32c440",
+    "a5d26e5aece8a041f41c49f6db079bad76466adf5d65254a4439a420957dfc10"
+  ],
+  ".agents/skills/engineering/improve-codebase-architecture/agents/openai.yaml": [
+    "c8cb20f68ebf0edb4e497bc11ae5fcaa196004e661cd189015b04f4109ced7f1"
+  ],
+  ".agents/skills/engineering/prototype/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/prototype/LOGIC.md": [
+    "86e764d4fd77d28a9910a8c28c43036aa741aa14971b37fb6583b9a8b78e3c7a"
+  ],
+  ".agents/skills/engineering/prototype/SKILL.md": [
+    "28d746c3f05b9f3e711ca72860bd8ae3a17ed7720388c73dd0ded4c19b8ef51e"
+  ],
+  ".agents/skills/engineering/prototype/UI.md": [
+    "0ff785019f3a71a73170c944ca5f01fcb8ce21711fa4abe6ecc972cac9d4e420"
+  ],
+  ".agents/skills/engineering/research/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/research/SKILL.md": [
+    "288932aba24c5c3ac115409996754a49308cfc9d04109a6f1e16982ad5c5e584",
+    "46bf7abe64a646b83569cf5765e32b5a0445142fe664504ce92207b89e92aca8"
+  ],
+  ".agents/skills/engineering/tdd/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/tdd/SKILL.md": [
+    "3dc897233c6ba65dc4084d9740b32b919cbd366558fb0c0c34c4fd0d01a662f5",
+    "a75a9425e2c40168ca73624279e6efafbcf07221f3be72ef216608d0e519eb53"
+  ],
+  ".agents/skills/engineering/tdd/mocking.md": [
+    "7e2c945ba41ba8b8beba7f87205f314ceea7b05e27ccf4401ac8adaa61877f2e"
+  ],
+  ".agents/skills/engineering/tdd/tests.md": [
+    "c9acf4549a3bf49f1677352e5f563199e74ef308075ee85d53f059ce62c81ca5"
+  ],
+  ".agents/skills/engineering/to-plan/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/to-plan/SKILL.md": [
+    "123671a55c76f953796e7840cea5b8e21902039483234c2b5dc47c6b0bccd2aa"
+  ],
+  ".agents/skills/engineering/to-plan/agents/openai.yaml": [
+    "221030810f576786a8ac699356218cb2cca7570451304e272432b00ed8d060bf"
+  ],
+  ".agents/skills/engineering/to-work-items/LICENSE": [
+    "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+  ],
+  ".agents/skills/engineering/to-work-items/SKILL.md": [
+    "fe34625d23573e8df336e453fc60ea4904c3a050fcb4a8601fa3fd0f4067fe1c"
+  ],
+  ".agents/skills/engineering/to-work-items/agents/openai.yaml": [
+    "f037194b697c9bb744e877a202d75ac31a2a914f8d0e47942f40553ba4a34edf"
+  ],
+  ".agents/skills/productivity/README.md": [
+    "286d529d4b2c2c4b9583091768e961bee10ed8c6109143ec9ac22d5e7b538a80"
+  ],
+  ".agents/skills/productivity/grill-me/SKILL.md": [
+    "8362f71957e9fd7c774d78aeabf1624cade40e0b18f49241742ef0d892f9dce1"
+  ],
+  ".agents/skills/productivity/grill-me/agents/openai.yaml": [
+    "c061e39c3e0f9d865fb1b97556d485704af2a8a58f4b8221a8917a5c2074a32b"
+  ],
+  ".agents/skills/productivity/grilling/SKILL.md": [
+    "a0ff94e493b980f65f422b2dd803bf885301a3b47decdf465d38aa19b0c43713"
+  ],
+  ".agents/skills/productivity/grilling/agents/openai.yaml": [
+    "1411d7df7d99b7e621a1ff8283c8133cc2464be63d064e52d8ce169c6800ee9b"
+  ],
+  ".agents/skills/productivity/handoff/SKILL.md": [
+    "44ded3d3c2f0c155ac2b6376f6061577c2db9b1a5020f845cf033d1d5419e8e7"
+  ],
+  ".agents/skills/productivity/handoff/agents/openai.yaml": [
+    "5c479fd562c691851690e8b18c8501045bef0943c10743d636b2fae26add1d28"
+  ],
+  ".agents/skills/productivity/teach/GLOSSARY-FORMAT.md": [
+    "9b99859ec28437668130d8f2ce5a342938970f8a1ed4fd38c3eab4f4b5fff210"
+  ],
+  ".agents/skills/productivity/teach/LEARNING-RECORD-FORMAT.md": [
+    "701fa34b6748aa89e6c960ffb815257f481a7d77fb2900f9028f7edf3fdd6052"
+  ],
+  ".agents/skills/productivity/teach/MISSION-FORMAT.md": [
+    "8cacbb3c0644d3ae0ea4965564797099401a6930a23f7cf462918576587f2418"
+  ],
+  ".agents/skills/productivity/teach/RESOURCES-FORMAT.md": [
+    "e9cacf34026e11a8d1c8f9de88abe5bcbf654f4ebdb25cae8c0de0d5f48f44ec"
+  ],
+  ".agents/skills/productivity/teach/SKILL.md": [
+    "58e5f7607c4f58db904416100cd79449780c2d7c8e7e4ca78840ef091c13278c"
+  ],
+  ".agents/skills/productivity/teach/agents/openai.yaml": [
+    "5856f3ae8aec742f1499c640aecdd5f1d6af5fa210a7c6ec794de8263a6f733f"
+  ],
+  ".agents/skills/productivity/to-questionnaire/SKILL.md": [
+    "0942234ecf1a183845818e50c0d7a6fd6482aba230ae7ff6b75bc1e9ba7a1b5e"
+  ],
+  ".agents/skills/productivity/to-questionnaire/agents/openai.yaml": [
+    "9e8a06c38c8842eea8d4922cb9d1ead8e3ace647bab259b943c994a1b4742bc2"
+  ],
+  ".agents/skills/productivity/wait-what/SKILL.md": [
+    "ff15645e52dd077f3440d692161619df52709cf79dc20dac409f5e446f99b69b"
+  ],
+  ".agents/skills/productivity/wait-what/agents/openai.yaml": [
+    "b41faadf741d51e4ea184148b2d1854d93f947aaf754c7844f70a00f04194999"
+  ],
+  ".agents/skills/productivity/writing-for-agents/SKILL-MECHANICS.md": [
+    "98f422a5c5b88c797ac654f450b27ca920e0d1208f5c5ed86c75cc682c44c9c6"
+  ],
+  ".agents/skills/productivity/writing-for-agents/SKILL.md": [
+    "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"
+  ],
+  ".agents/skills/productivity/writing-for-agents/agents/openai.yaml": [
+    "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b"
+  ]
+}

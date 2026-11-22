@@ -56,12 +56,12 @@ internal static class Program
 
             if (isInit)
             {
+                var root = RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
+                using var setupLock = SkillInstaller.LockWorktree(root);
                 var databasePath = RepositoryInitializer.Initialize(workingDirectory);
                 KnowledgeHooks.Install(workingDirectory);
-                var skillsPaths = SkillInstaller.Install(workingDirectory, withExtraSkills);
                 output.WriteLine($"Cylon database is ready at '{databasePath}'.");
-                foreach (var skillsPath in skillsPaths)
-                    output.WriteLine($"Cylon skills are available at '{skillsPath}'.");
+                SkillInstaller.Install(root, workingDirectory, withExtraSkills, output);
                 return 0;
             }
 
