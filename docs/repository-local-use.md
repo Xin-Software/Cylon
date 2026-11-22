@@ -207,16 +207,54 @@ cylon stop
 It creates or validates the shared work database.
 It binds the current knowledge workspace to its named branch.
 It replays committed knowledge events and installs the Git hooks.
-It installs the bundled Cylon skills and their references under `.agents/skills/cylon/` in the current directory.
-Use `cylon init --with-extra-skills` to also install the engineering and productivity skill groups under `.agents/skills/`.
-Run `cylon init` from your worktree root to install skills at that root.
-Repeated runs add missing skill files and preserve existing files.
-The skill installation reports an error if a destination directory is a symbolic link or junction.
 Repeated initialization preserves existing work and audit history.
 The command reports an incompatible or invalid database rather than replacing it.
 Initialization does not create, select, or report an actor.
 It preserves existing actors and audit history.
 Starting the API does not create or select an actor.
+
+### Set up agents
+
+Run `cylon init` from any directory inside the worktree.
+The installed CLI supplies five core skills under `.agents/skills/cylon/` at that worktree’s root.
+Setup uses local release assets and works offline.
+Use `cylon init --with-extra-skills` to include engineering and productivity skills.
+Later runs remember this selection in `.agents/cylon-install.json`.
+Commit that manifest with the installed skills and repository instructions.
+Different worktrees can select different groups.
+A nested invocation reports a previous installation at that location and preserves its files.
+
+Setup creates `AGENTS.md` when neither root instruction file exists.
+It updates existing `AGENTS.md` and `CLAUDE.md` files between the Cylon comment markers.
+A standalone `@AGENTS.md` or `@CLAUDE.md` selects the included file.
+The include also accepts the prefixes `./` and `/` after the at sign.
+Both files must exist for includes. Mutual includes cause a conflict.
+The CLI preserves text outside the managed section, including UTF-8 byte-order marks and line endings.
+The section describes agreement, execution, independent review, knowledge retrieval, and human documentation.
+
+The CLI reports conflicting instructions with their location.
+It detects `docs/agents/issue-tracker.md` under the upstream `## Agent skills` heading.
+It also detects active lines starting with “Use GitHub Issues”, “Use GitLab Issues”, “Use Linear”, or “Use Jira”.
+The pattern accepts “as the issue tracker”, “as our source of truth”, or “for work items”, including “all work items”.
+It also accepts “for issue tracking”. Articles and bullet prefixes are optional. Letter case does not affect detection.
+Fenced examples remain intact. Reconcile the reported instruction before rerunning setup.
+
+The manifest tracks each installed asset and each managed section by SHA-256.
+Initialization recognizes historical package content dating from the first bundled installer.
+It restores missing assets and upgrades unchanged assets. It reports local-only edits and preserves them.
+It removes retired assets when they still match the recorded baseline.
+A concurrent local and release change requires manual resolution.
+Unknown preexisting content, unsafe destination links, invalid manifests, and damaged markers also stop agent setup.
+
+Keep a copy of the reported customization.
+Move the conflicting asset aside or move custom instructions outside the markers.
+Restore or remove the conflicting section, then rerun the same initialization command.
+Reconcile the saved customization after setup.
+The installer checks destinations before writing agent files and publishes the manifest last.
+After an interruption, rerun the same command. Matching files and their timestamps stay intact.
+The database can already be ready when agent setup reports a failure.
+
+### Start the API
 
 `cylon start` launches one detached API for the repository and current OS user.
 It resolves the shared database from the main checkout.
