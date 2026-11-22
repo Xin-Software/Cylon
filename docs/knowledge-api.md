@@ -8,6 +8,22 @@ Mutation requests also require a root `attribution` object with `kind` set to `h
 Attribution claims are unverified and do not authenticate callers.
 Query-only POST requests require `Origin` but do not require attribution.
 
+## Select a workspace
+
+Run `cylon workspace` in the initialized worktree.
+Send its UUID in one `X-Cylon-Workspace` header on every `/api/knowledge` request.
+The read-only web browser gets its main workspace ID from `GET /api/workspaces/main`.
+The API checks the registered branch before opening the workspace database.
+
+| HTTP status | Code | Action |
+|---|---|---|
+| 400 | `invalid_workspace` | Send one valid workspace ID. |
+| 404 | `unknown_workspace` | Check the registered worktree and ID. |
+| 409 | `workspace_branch_mismatch` | Restore the registered branch or initialize a separate worktree. |
+| 409 | `knowledge_cutover_required` | Verify the legacy corpus and complete the approved cutover. |
+
+See the [repository guide](repository-local-use.md#knowledge-workspaces) for hooks, migration, fork resolution, and recovery.
+
 ## Browse and read
 
 | Method and path | Purpose |
@@ -129,6 +145,7 @@ Markdown contains the body only; the API does not parse frontmatter.
 Each update replaces the title, description, type, tags, and source links.
 Each source link has a resource and optional citation ID and title.
 Writes store document revisions, typed field snapshots, change-feed entries, and indexing requests in one SQLite transaction.
+The transaction also queues a content-addressed event and updates document heads.
 They do not require a work item or an available embedding model.
 Moves keep prior references readable and update references on existing graph edges.
 Concept updates do not change relationship edges.
@@ -164,15 +181,17 @@ Set `Cylon:Knowledge:EmbeddingEndpoint` and `Cylon:Knowledge:EmbeddingModel` to 
 The embedding provider rejects non-loopback HTTP endpoints.
 Set `Cylon:Knowledge:EnableEmbeddingWorker` to `false` to disable background indexing.
 
-The worker claims revision-bound SQLite jobs and retries failures at most three times.
+The worker processes registered workspaces separately.
+It claims revision-bound SQLite jobs and retries failures at most three times.
 A successful job stores the model tag, vector dimensions, and vector in the same transaction that marks the current document indexed.
 A stale job cannot publish a vector for newer document content.
 Non-semantic retrieval remains available when the model is unavailable.
 
 ## Current limits
 
-Knowledge concepts and previously stored source projections remain searchable.
-Source-code references remain links to repository files, not copied source documents.
+Workspace search includes concepts and local projections of referenced, committed UTF-8 files.
+Missing, binary, or unavailable sources have diagnostic states.
+The workspace reads Git blobs without following symbolic links.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
 The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.
 Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.

@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Cylon.Tests.Cli;
 
-public sealed class StartCommandTests
+public sealed partial class StartCommandTests
 {
     [Theory]
     [InlineData(true)]

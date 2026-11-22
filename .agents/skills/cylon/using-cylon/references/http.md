@@ -22,6 +22,16 @@ Record identifiers use GUID strings.
 Caller attribution is an unverified claim; it does not authenticate callers.
 Never send a control token to work, plan, or knowledge routes.
 
+## Knowledge workspace
+
+Inspect the running OpenAPI operation for its required workspace header.
+For workspace-aware servers, run `cylon workspace` in the initialized worktree.
+Send the returned UUID as `X-Cylon-Workspace` with every knowledge request.
+Use the workspace for both reads and writes.
+The web browser uses the main workspace from `GET /api/workspaces/main`.
+A branch mismatch requires the registered branch or a separate worktree.
+Use the running contract when an installation still serves the legacy API.
+
 ## Requests
 
 Send the matching `Origin` and `Content-Type: application/json` with every unsafe API request.

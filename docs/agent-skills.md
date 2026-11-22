@@ -71,13 +71,14 @@ Do not hard-code that port in scripts or documentation.
 Check the OpenAPI paths, methods, schemas, and responses before every API workflow.
 The application skills describe each route family and link to the shared HTTP protocol.
 Audited writes require root caller attribution.
+Every knowledge request requires the branch-bound `X-Cylon-Workspace` ID.
 Query-only knowledge POST requests require matching `Origin` but no attribution.
 Every unsafe `/api` request requires one matching `Origin`.
 Actor provisioning and browser-selection routes return `410 actor_api_retired`.
 Legacy actor reads remain available.
 
 Do not send mutating examples to a shared API during documentation checks.
-Do not use a linked worktree for mutation tests because it shares the main database.
+Use a separate clone for mutation tests. Linked worktrees share plan and work records.
 Use a disposable repository or isolated test host with its own database.
 Use the code under test and verify its generated OpenAPI before sending requests.
 Never read API state files or write SQLite directly.

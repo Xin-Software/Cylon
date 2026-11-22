@@ -14,6 +14,11 @@ Read the current OpenAPI document before using an API route or request body.
 Use the Cylon knowledge store as the repository's agent knowledge source.
 Do not use files under `knowledge/` as the current source of agent guidance.
 
+For a workspace-aware API, set `CYLON_WORKSPACE` from `cylon workspace` in the target worktree.
+Send this ID on every knowledge request, including conditional writes and query-only POST requests.
+The request examples below use that contract.
+Check the running OpenAPI document when working with a legacy installation.
+
 ## Procedure
 
 1. List documents when you do not know the relevant references.
@@ -29,13 +34,14 @@ Semantic and hybrid searches require the configured local embedding service.
 Never claim keyword results provide semantic coverage.
 Scores describe retrieval order or similarity, not factual confidence.
 Source-impact results identify review candidates, not proven dependencies.
-Source-code references point to repository files, not stored source copies.
+Check source references against current code.
+Workspace search uses local projections of referenced Git blobs.
 
 ## Retrieval requests
 
 ```sh
-curl -i --silent --show-error "$CYLON_URL/api/knowledge/documents?pageSize=50"
-curl -i --silent --show-error "$CYLON_URL/api/knowledge/search" \
+curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/documents?pageSize=50"
+curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/search" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"text":"validation","mode":"keyword","pageSize":10}'
 ```
@@ -52,7 +58,7 @@ Set `REFERENCE` to a returned reference.
 Use URL encoding for references and tokens:
 
 ```sh
-curl -i --silent --show-error --get "$CYLON_URL/api/knowledge/documents/by-reference" \
+curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" --get "$CYLON_URL/api/knowledge/documents/by-reference" \
   --data-urlencode "reference=$REFERENCE"
 ```
 
@@ -69,7 +75,7 @@ Source-path filters read source links and do not traverse graph relationships.
 Query source impact when a source changes:
 
 ```sh
-curl -i --silent --show-error "$CYLON_URL/api/knowledge/relationships/source-impact" \
+curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/relationships/source-impact" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"sourceReference":"source:src/Validator.cs","maxDepth":1}'
 ```
@@ -85,7 +91,8 @@ Inspect evidence paths and completeness flags.
 Maintain agent concepts in the Cylon knowledge store through its API.
 Do not edit a `knowledge/` file as a substitute for a concept write.
 Knowledge bundle import and export routes do not exist.
-The API does not read repository files or fetch URLs.
+Workspace bootstrap reads referenced, committed UTF-8 blobs from Git.
+The API does not fetch remote source URLs.
 Markdown links, footnotes, and nested paths do not create graph edges on concept writes.
 Existing graph edges remain readable.
 Moves archive existing incident edges and update current edge references.
@@ -125,3 +132,15 @@ Lifecycle values are `draft`, `stable`, and `deprecated`.
 Moves preserve the old reference as an alias.
 Relationship mutations advance only the source concept revision and preserve edge history.
 Concept PUT does not change relationships.
+
+
+## Share a verified change
+
+Commit the change in its registered worktree.
+The pre-commit hook exports pending events to `knowledge-events/`.
+The post-commit hook acknowledges only committed events.
+After a merge, check the hook output for unresolved leaves.
+Inspect each version before selecting a resolution.
+Run `cylon knowledge resolve <chosen-leaf> <other-leaf>...` with all reported leaves.
+Commit the resolution event.
+Keep review records and generated indexes local.

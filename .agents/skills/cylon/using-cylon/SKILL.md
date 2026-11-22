@@ -58,7 +58,9 @@ An agent must not submit a human claim when the agent makes the API request.
 
 ## Repository and data boundaries
 
-Linked worktrees share the main checkout's database and API.
+Linked worktrees share the API and the database for plans and work items.
+Knowledge uses a branch-bound workspace database.
+Use the workspace selection steps in the HTTP protocol for knowledge requests.
 Never read the secret-bearing API state file for discovery.
 Never write that file or access SQLite directly.
 Never hard-code a port.

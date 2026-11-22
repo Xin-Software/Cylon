@@ -5,6 +5,8 @@
 
 # Local Cylon workspace data
 /.cylon/
+/src/Cylon.Api/Data/work-items.sqlite
+/src/Cylon.Api/Data/work-items.sqlite-*
 
 # User-specific files
 *.rsuser

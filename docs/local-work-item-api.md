@@ -68,9 +68,12 @@ curl -i -X POST http://localhost:5280/_cylon/shutdown \
 The control token manages lifecycle only.
 It does not authenticate work-item API callers.
 
-The default database path is `Data/work-items.sqlite`, relative to the process working directory.
+The direct-launch default for shared work records is `Data/work-items.sqlite`, relative to the process working directory.
 Set `Cylon__Api__DatabasePath` to use another file.
 The server creates the containing directory when required.
+Knowledge selects a branch-bound database through the workspace header.
+The CLI uses the main checkout’s `.cylon/work-items.sqlite` for its shared database and migration commands.
+See the [repository guide](repository-local-use.md#migrate-an-existing-corpus) for migration and recovery.
 
 ## Audit attribution
 

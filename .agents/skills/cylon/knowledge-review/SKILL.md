@@ -17,11 +17,12 @@ Follow the [Cylon knowledge skill](../cylon-knowledge/SKILL.md) for concept read
 3. Start the API only when it is stopped and this review needs it.
 4. Set `CYLON_URL` to the exact address from successful CLI output.
 5. Fetch `$CYLON_URL/openapi/v1.json` before using a route or request body.
-6. Confirm that the review queue and review-write routes match this skill.
-7. Request the oldest requested number of concepts from `/api/knowledge/reviews/queue`.
-8. Follow continuation tokens until the queue contains the requested number.
-9. Restart if the API rejects a token because the corpus changed.
-10. Report when the queue contains fewer concepts than requested.
+6. Select the workspace using the shared HTTP protocol.
+7. Confirm that the review queue and review-write routes match this skill.
+8. Request the oldest requested number of concepts from `/api/knowledge/reviews/queue`.
+9. Follow continuation tokens until the queue contains the requested number.
+10. Restart if the API rejects a token because the corpus changed.
+11. Report when the queue contains fewer concepts than requested.
 
 Use `pageSize` up to 200. Keep each query and token unchanged across pages.
 The queue returns never-reviewed concepts first, then outdated or unresolved reviews, then older completed reviews.

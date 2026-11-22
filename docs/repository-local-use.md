@@ -57,7 +57,8 @@ The API serves the frontend from its published `wwwroot` folder.
 
 ## Storage and backup
 
-The database is `.cylon/work-items.sqlite` in the main checkout.
+Plans and work items use `.cylon/work-items.sqlite` in the main checkout.
+Each registered worktree stores its knowledge projection in `.cylon/knowledge.sqlite`.
 Linked worktrees use the database of their main checkout.
 The `.cylon/` folder can contain legacy `config.json`, API state, and the start lock.
 The CLI preserves `config.json`, including legacy actor-selection keys and unrelated user properties.
@@ -65,18 +66,92 @@ The CLI does not read or pass this file to the API.
 Linked worktrees share the legacy file.
 The file is not a secret and remains local to the repository.
 
-To make a backup, stop the API first:
+Create an online backup of the shared database at a new path.
 
 ```sh
-cylon stop
+cylon knowledge backup /path/to/new-backup.sqlite
 ```
 
-Then copy `.cylon/work-items.sqlite` to a location outside the main checkout.
-Do not copy the database while the API runs.
-To restore a backup, stop the API and replace `.cylon/work-items.sqlite` with the copy.
+The command uses SQLite online backup and checks the resulting file.
+Commit pending knowledge events before removing a worktree.
+Keep a separate backup of workspace databases when local review history matters.
 
 Removing the main checkout also removes the database.
 Make a backup before you remove or reclone the main checkout.
+
+## Knowledge workspaces
+
+Run `cylon init` in each named worktree.
+Run `cylon workspace` there to obtain its ID.
+Use a separate worktree for each branch.
+A branch change invalidates requests until the registered branch returns.
+Detached worktrees can still access shared plans and work items.
+
+Git stores each immutable CBOR event under `knowledge-events/<sha256>`.
+The filename is the SHA-256 hash of the stored bytes.
+Parent hashes identify the preceding document events.
+Use `git log --diff-filter=A -- knowledge-events/<hash>` to find its introducing commit.
+
+Concept writes commit the document and pending event together.
+The pre-commit hook validates the event graph and stages pending events for the current workspace.
+The post-commit hook acknowledges events present in the commit.
+The post-merge hook verifies and replays merged events.
+A fresh clone rebuilds its projection during initialization.
+A linked worktree can use SQLite online backup when main has no pending events and its events are ancestors.
+The bootstrap process rebuilds local indexes and excludes private reviews from that snapshot.
+
+A Git merge can succeed while a document has multiple leaves.
+The hook reports its document ID and leaf hashes.
+The API exposes the common document state and rejects ordinary writes to that document.
+Choose a version after inspecting both changes.
+Pass its hash first and include every other current leaf.
+
+```sh
+cylon knowledge resolve <chosen-leaf> <other-leaf>
+git commit --allow-empty -m "Resolve knowledge document fork"
+```
+
+The resolution event joins the leaves and preserves moved-reference aliases.
+Other worktrees can merge the resolution and resume editing.
+
+Initialization refreshes the installed Cylon hooks.
+Git needs configured hook support when Cylon hooks must run alongside custom hooks.
+Rerun `cylon init` after moving or upgrading the packaged CLI.
+
+## Migrate an existing corpus
+
+Use the updated packaged CLI in the registered main worktree.
+Run an isolated rehearsal before switching a shared installation.
+Create an online backup with `cylon knowledge backup`.
+Copy this backup to `.cylon/work-items.sqlite` in a separate clone.
+Use the following commands there.
+
+```sh
+cylon init
+cylon knowledge migrate
+git commit --allow-empty -m "Record verified knowledge baseline"
+cylon knowledge verify
+```
+
+Migration reports document, relationship, and local review counts.
+Compare the printed fingerprint and retain the reported recovery backup.
+Seed events preserve current revisions, relationships, evidence, and aliases.
+Earlier revisions and audit history stay in the recovery backup.
+Migration restores local knowledge reviews in the main workspace.
+The workspace rebuilds source projections, search indexes, and embedding jobs.
+
+Run the following command after independent review and verification.
+
+```sh
+cylon knowledge cutover
+```
+
+Cutover checks committed events, the projection, local reviews, and the recovery backup before removing legacy knowledge tables.
+Plans and work items continue using the shared database.
+For production cutover, coordinate downtime for the legacy API and start the updated package after verification.
+If verification fails, retain the original database and investigate the reported difference.
+To check recovery, restore the retained backup into another isolated clone and repeat migration.
+Restoring the whole shared backup also restores plans and work items to their backup state.
 
 ## Security limits
 
@@ -91,13 +166,14 @@ Multi-user access and OS service management are out of scope.
 ## Repository scope
 
 Cylon manages work for a Git repository.
-One repository has one SQLite database and one running local API.
-Agents in the main checkout and its linked worktrees use the same database through that API.
+One repository has one shared work database and one running local API.
+Each knowledge request selects one registered worktree through that API.
 The API is local to the machine and uses loopback HTTP.
 
 Linked worktrees share repository identity even when their working directories and branches differ.
 Separate clones are separate local repositories, even when they have the same remote.
-Sharing data between machines or separate clones is outside this design.
+Git shares durable knowledge events across clones.
+Plans, reviews, and local indexes stay on their machine.
 
 The database contains project work and audit history.
 It lives in `.cylon/` in the main checkout.
@@ -128,7 +204,9 @@ cylon stop
 ```
 
 `cylon init` resolves the main checkout from the current directory or linked worktree.
-It creates or validates the repository's shared database.
+It creates or validates the shared work database.
+It binds the current knowledge workspace to its named branch.
+It replays committed knowledge events and installs the Git hooks.
 It installs the bundled Cylon skills and their references under `.agents/skills/cylon/` in the current directory.
 Use `cylon init --with-extra-skills` to also install the engineering and productivity skill groups under `.agents/skills/`.
 Run `cylon init` from your worktree root to install skills at that root.
@@ -142,7 +220,7 @@ Starting the API does not create or select an actor.
 
 `cylon start` launches one detached API for the repository and current OS user.
 It resolves the shared database from the main checkout.
-Linked worktrees reuse the same database and API address.
+Linked worktrees reuse the shared work database and API address.
 The API binds an OS-assigned IPv4 loopback port.
 The CLI discovers the address through a startup file.
 It reports success only after token-protected health succeeds.

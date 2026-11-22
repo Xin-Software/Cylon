@@ -16,7 +16,8 @@ internal static class RepositoryInitializer
         var repository = ResolveRepository(workingDirectory);
 
         var excludePath = GetGitPath(repository.MainRoot, "info/exclude");
-        AddExcludeRule(excludePath);
+        AddGitRule(excludePath, ExcludeRule);
+        AddGitRule(GetGitPath(repository.MainRoot, "info/attributes"), "/knowledge-events/* binary");
         VerifyIgnoredPaths(repository.MainRoot);
 
         try
@@ -120,22 +121,23 @@ internal static class RepositoryInitializer
         return result.Output.TrimEnd('\r', '\n');
     }
 
-    private static void AddExcludeRule(string excludePath)
+    private static void AddGitRule(string path, string rule)
     {
         try
         {
-            var contents = File.Exists(excludePath) ? File.ReadAllText(excludePath) : string.Empty;
+            var contents = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
             if (contents.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                .Any(line => string.Equals(line, ExcludeRule, StringComparison.Ordinal)))
+                .Any(line => string.Equals(line, rule, StringComparison.Ordinal)))
                 return;
 
             var prefix = contents.Length == 0 || contents.EndsWith('\n') ? string.Empty : Environment.NewLine;
-            File.AppendAllText(excludePath, $"{prefix}{ExcludeRule}{Environment.NewLine}");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, $"{prefix}{rule}{Environment.NewLine}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InitializationException(
-                $"Could not update the local Git exclude file '{excludePath}': {exception.Message}");
+                $"Could not update the local Git {Path.GetFileName(path)} file '{path}': {exception.Message}");
         }
     }
 

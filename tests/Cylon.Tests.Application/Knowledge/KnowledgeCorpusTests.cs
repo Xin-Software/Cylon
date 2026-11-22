@@ -2884,7 +2884,10 @@ public sealed partial class KnowledgeCorpusTests
             services.AddSingleton(interceptor);
         if (embeddingService is not null)
             services.AddSingleton<IKnowledgeEmbeddingService>(embeddingService);
-        services.AddSqlitePersistence(databasePath, _ => workspace);
+        if (workspace == null)
+            services.AddSqlitePersistence(databasePath);
+        else
+            services.AddSqlitePersistence(databasePath, _ => workspace);
         return services.BuildServiceProvider();
     }
 
