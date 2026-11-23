@@ -20,6 +20,7 @@ using ContractAttributionKind = Cylon.Application.Contracts.AttributionKind;
 using ContractAttributionSource = Cylon.Application.Contracts.AttributionSource;
 using ContractCallerAttribution = Cylon.Application.Contracts.CallerAttribution;
 using ContractMutationContext = Cylon.Application.Contracts.MutationContext;
+using ContractWorkItemDifficulty = Cylon.Application.Contracts.WorkItems.WorkItemDifficulty;
 using ContractWorkItemKind = Cylon.Application.Contracts.WorkItems.WorkItemKind;
 using ContractVerificationCriterion = Cylon.Application.Contracts.WorkItems.VerificationCriterion;
 using ContractWorkReviewCriterionInput = Cylon.Application.Contracts.WorkReviews.WorkReviewCriterionInput;
@@ -143,7 +144,8 @@ public sealed class CallerReviewHandlerTests : IDisposable
             .SendAsync<ContractRecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
                 new(itemId, executionId, "Failure", "Decompose", "Reason", true,
                     [new ContractWorkItemChildSpecification(
-                        childId, itemId, "Recovery", "Recover the work item.", ContractWorkItemKind.General, [], [])],
+                        childId, itemId, "Recovery", "Recover the work item.", ContractWorkItemKind.General, [], [],
+                        reviewerKind == ContractAttributionKind.Agent ? ContractWorkItemDifficulty.Low : null)],
                     Context(reviewerKind, "reviewer", 5)));
 
         Assert.True(reviewed.IsSuccess, reviewed.Error?.ToString());
