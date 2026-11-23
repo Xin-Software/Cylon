@@ -8,12 +8,12 @@ disable-model-invocation: true
 
 1. Verify that the agreed revision matches the current plan revision.
    Read its acceptance checklist and the relevant code.
-2. Draft small work items that each deliver and verify a complete behavior.
+2. Draft vertical slices that each deliver a narrow result through the affected layers. Size each item for one fresh session.
 3. Map each plan checklist item to the work that produces its evidence.
 4. Give each work item an outcome, verification criteria, and a verification method.
 5. Add a dependency only when one item needs another item's result.
 6. Resolve uncertainties that affect the agreed scope before recording work.
-7. Present the proposed breakdown for agreement when the workflow requires it.
+7. Present titles, outcomes, and blocker relationships for agreement. Refine the breakdown with the user before recording it.
 8. Use [Cylon work management](../../cylon/cylon-work-management/SKILL.md) to record and verify the items.
 9. Re-read each item and verify its plan ID, criteria, and dependencies.
 10. Report the source revision, work item IDs, dependencies, and stored statuses.

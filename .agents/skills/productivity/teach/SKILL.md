@@ -9,13 +9,7 @@ The user has asked you to teach them something. This is a stateful request - the
 
 ## Teaching Workspace
 
-Use the learning directory that the user selects.
-Use that directory for lesson and record paths.
-Resolve the format links from this skill's directory.
-For Cylon topics, read the relevant concepts and check their current sources.
-Keep learning records in the learning directory.
-Use the Cylon skills when a lesson needs application examples.
-Use an isolated test repository for examples that change stored Cylon records.
+Treat the current directory as a teaching workspace. Workspace paths (`./lessons/` and the rest) resolve from the directory `/teach` was run in; only the `*-FORMAT.md` links resolve from this skill's folder. The state of their learning is captured in this directory in several files:
 
 - `MISSION.md`: A document capturing the _reason_ the user is interested in the topic. This should be used to ground all teaching. Use the format in [MISSION-FORMAT.md](./MISSION-FORMAT.md).
 - `./reference/*.html`: A directory of reference materials. These are the compressed learnings from the lessons - cheat sheets, reference algorithms, syntax, yoga poses, glossaries. They are the raw units of learning. They should be beautiful documents which print out well, and are designed for quick reference.
@@ -58,7 +52,7 @@ A lesson should be **beautiful**, with clean, readable typography and layout, si
 
 The lesson should be short, and completable very quickly. Learners' working memory is very small, and we need to stay within it. But each lesson should give the user a single tangible win that they can build on. It should be directly tied to the mission, and should be in the user's zone of proximal development.
 
-Report the lesson path so the user can open it.
+If possible, open the lesson file for the user by running a CLI command.
 
 Each lesson should link via HTML anchors to other lessons and reference documents.
 
@@ -119,7 +113,7 @@ For quizzes, each answer should be exactly the same number of words (and charact
 
 Wisdom comes from true real-world interaction - testing your skills outside the learning environment.
 
-When experience matters, distinguish source evidence from practical judgment. Suggest a community when it serves the learning goal.
+When the user asks a question that appears to require wisdom, your default posture should be to attempt to answer - but to ultimately delegate to a **community**.
 
 A community is a place (online or offline) where the user can test their skills in the real world. This might be a forum, a subreddit, a real-world class (budget permitting) or a local interest group.
 

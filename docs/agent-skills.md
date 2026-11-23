@@ -8,9 +8,11 @@ The skill name is the same in each supported agent host.
 | Request | Entry point |
 |---|---|
 | Explain existing behavior. | Answer directly from source. Use `cylon-knowledge` when the answer depends on a stored rule. |
-| Decide what to build or resume an earlier design. | Use `cylon-planning`. With extra skills, explicitly invoke `to-plan` to synthesize a design discussion. |
-| Divide agreed work into verifiable outcomes. | Use `cylon-work-management`. With extra skills, explicitly invoke `to-work-items` for the breakdown method. |
-| Assign, resume, review, or retry work. | Use `cylon-work-management` with the agreed revision, item criteria, and execution history. |
+| Choose the next engineering step. | Invoke `what-next`. |
+| Record a discussed design. | Invoke `to-plan`. |
+| Break an agreed plan into verifiable changes. | Invoke `to-work-items`. |
+| Build scoped work or a whole plan. | Invoke `implement` or `implement-plan`. |
+| Read or update Cylon records. | Use `using-cylon` to find the relevant API guide. |
 | Check stored concepts against code. | Use `knowledge-review` for an ordered review. Use `cylon-knowledge` for a specific concept or source. |
 | Resolve inconsistent domain terms. | With extra skills, use `domain-modeling` to check scoped concepts and related human decisions. |
 
@@ -30,27 +32,18 @@ Install Cylon through the [local tool guide](repository-local-use.md).
 
 ## Engineering
 
-These skills teach engineering methods in the Cylon repository.
-They use the application skills for plans, work items, and stored evidence.
+The optional catalog includes all twenty engineering and seven productivity skills from the pinned upstream groups.
+Use the [engineering catalog](../.agents/skills/engineering/README.md) for commands and invocation modes.
 
-| Skill | Use |
-|---|---|
-| [code-review](../.agents/skills/engineering/code-review/SKILL.md) | Review changes against repository rules and agreed requirements. |
-| [codebase-design](../.agents/skills/engineering/codebase-design/SKILL.md) | Design module boundaries and compare interfaces. |
-| [diagnosing-bugs](../.agents/skills/engineering/diagnosing-bugs/SKILL.md) | Reproduce a fault and verify its cause and fix. |
-| [domain-modeling](../.agents/skills/engineering/domain-modeling/SKILL.md) | Test domain language and record durable decisions. |
-| [grill-with-docs](../.agents/skills/engineering/grill-with-docs/SKILL.md) | Test a design against its domain evidence and document decisions. |
-| [improve-codebase-architecture](../.agents/skills/engineering/improve-codebase-architecture/SKILL.md) | Find and assess opportunities to simplify module interfaces. |
-| [prototype](../.agents/skills/engineering/prototype/SKILL.md) | Answer a logic or interface question with disposable code. |
-| [research](../.agents/skills/engineering/research/SKILL.md) | Investigate a question and report source evidence and limits. |
-| [tdd](../.agents/skills/engineering/tdd/SKILL.md) | Develop behavior through failing tests and focused changes. |
-| [to-plan](../.agents/skills/engineering/to-plan/SKILL.md) | Turn a design discussion into a Cylon plan. |
-| [to-work-items](../.agents/skills/engineering/to-work-items/SKILL.md) | Turn an agreed plan into verifiable work items. |
+The Cylon workflow starts with `what-next` when you need help choosing a skill.
+Use `to-plan` to synthesize the design and `to-work-items` to record verifiable slices.
+Use `implement` for scoped work and `implement-plan` for dependency-ordered work on an integration branch.
+Use `setup-matt-pocock-skills` to run native Cylon setup.
 
 Cylon authors and releases the catalog in its CLI package.
 The engineering and productivity groups adapt material from revision `abeeaf95660ba9e8b7c753eb38f441ca707a8823`. [Upstream baseline](https://github.com/mattpocock/skills/tree/abeeaf95660ba9e8b7c753eb38f441ca707a8823)
 The engineering skills retain individual MIT notices.
-The productivity group ships its [MIT notice](../.agents/skills/productivity/LICENSE).
+The productivity group ships the [MIT notice](../.agents/skills/productivity/LICENSE).
 Keep these notices with the adaptations.
 
 ## Productivity
@@ -58,8 +51,8 @@ Keep these notices with the adaptations.
 These skills support decisions, communication, handoffs, teaching, and agent guidance.
 See the [productivity catalog](../.agents/skills/productivity/README.md) for the skills and their invocation modes.
 
-Use explicit invocation for `grill-with-docs`, `improve-codebase-architecture`, `to-plan`, and `to-work-items`.
-These skills declare their invocation policy in frontmatter and Codex metadata.
+Use explicit invocation for the commands marked user-invoked in each catalog.
+Their frontmatter and Codex metadata declare the same invocation policy.
 
 ## Discovery and local testing
 

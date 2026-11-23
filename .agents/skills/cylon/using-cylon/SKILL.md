@@ -5,9 +5,7 @@ description: "Discover the local Cylon API when a task needs plans, work items, 
 
 # Use Cylon
 
-Cylon holds the authoritative implementation plans and work items.
-Simple questions do not require a plan or work item.
-These skills guide agents; they do not add application capabilities.
+Use these skills to read and update Cylon records.
 
 ## API discovery
 
@@ -42,7 +40,7 @@ Do not install packages automatically.
 Use the running OpenAPI contract and shared [HTTP protocol](./references/http.md).
 It distinguishes audited writes from query-only POST requests.
 
-## Caller and approval limits
+## Caller attribution
 
 Audited writes require root caller attribution.
 `human` and `agent` describe caller claims, not verified identities or permissions.
@@ -51,7 +49,6 @@ Do not provision actors or use browser actor selection.
 Actor provisioning and selection routes return `410 actor_api_retired`.
 Legacy actor reads remain available.
 
-A user must decide before implementation when the agreed workflow requires that decision.
 Agreement records a caller claim and a plan state change.
 Agreement does not authenticate a person or verify human approval.
 An agent must not submit a human claim when the agent makes the API request.
@@ -68,6 +65,4 @@ Do not stop an API that another task shares.
 Do not mutate a shared API when its OpenAPI contract is incompatible.
 
 Report unavailable tooling, failed discovery, incompatible contracts, and unsupported operations.
-Do not silently replace Cylon records with Markdown plans or another task tracker.
-Repository documentation can explain decisions without becoming a second authoritative tracker.
 Do not claim success when a required Cylon operation remains blocked.

@@ -1,5 +1,8 @@
 # Proposed Cylon skill catalog
 
+This document records the original catalog decision.
+The [current skill guide](agent-skills.md) describes the upstream rebase and installed workflows.
+
 Keep five core skills and eighteen optional skills. Use the existing public names.
 Cylon owns their instructions, tests, and release schedule.
 Use the upstream methods as design inputs. Implement repository setup in the CLI.

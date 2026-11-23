@@ -1,15 +1,20 @@
-# Productivity skills
+# Productivity
 
-These optional skills support decisions, communication, handoffs, and teaching.
-Use the [Cylon entry point](../cylon/using-cylon/SKILL.md) when a request needs stored records.
-The [MIT notice](LICENSE) covers adapted productivity material.
+General workflow tools, not code-specific.
 
-| Skill | Use | Invocation |
-|---|---|---|
-| [grill-me](grill-me/SKILL.md) | Request a decision interview. | User |
-| [grilling](grilling/SKILL.md) | Test decisions in prerequisite order. | User or agent |
-| [handoff](handoff/SKILL.md) | Transfer context and Cylon record references to another agent. | User |
-| [teach](teach/SKILL.md) | Teach a concept across sessions in a selected learning directory. | User |
-| [to-questionnaire](to-questionnaire/SKILL.md) | Ask another person for evidence or a decision. | User |
-| [wait-what](wait-what/SKILL.md) | Explain the previous result with the necessary context. | User |
-| [writing-for-agents](writing-for-agents/SKILL.md) | Write or revise agent instructions and skills. | User or agent |
+## User-invoked
+
+Reachable only when you type them (Claude Code: `disable-model-invocation: true`; Codex: `policy.allow_implicit_invocation: false` in `agents/openai.yaml`).
+
+- **[grill-me](./grill-me/SKILL.md)**: Get relentlessly interviewed about a plan or design until every branch of the design tree is resolved.
+- **[handoff](./handoff/SKILL.md)**: Compact the current conversation into a handoff document so another agent can continue the work.
+- **[teach](./teach/SKILL.md)**: Teach the user a new skill or concept over multiple sessions, using the current directory as a stateful teaching workspace.
+- **[to-questionnaire](./to-questionnaire/SKILL.md)**: Turn a decision you can't answer alone into a Markdown questionnaire for the one person who can (filled in async, or together over a meeting).
+- **[wait-what](./wait-what/SKILL.md)**: Fire this the moment a message doesn't land. The agent re-pitches it with the context you're missing, in plain English, using your `GLOSSARY.md` vocabulary.
+
+## Model-invoked
+
+Model- or user-reachable (rich trigger phrasing so the model can reach for them).
+
+- **[grilling](./grilling/SKILL.md)**: Interview the user relentlessly about a plan, decision, or idea until every branch of the design tree is resolved.
+- **[writing-for-agents](./writing-for-agents/SKILL.md)**: Writing documents for agents: skills, AGENTS.md/CLAUDE.md, and any doc an agent reaches by a pointer.

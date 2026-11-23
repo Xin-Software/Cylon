@@ -96,9 +96,9 @@ public sealed class SkillInstallerTests : IDisposable
         Assert.StartsWith(prefix, text);
         Assert.EndsWith("\r\nKeep this\n", text);
         Assert.Contains("engineering/to-plan", text);
-        File.WriteAllText(path, text.Replace("Answer simple questions", "Handle questions"));
+        File.WriteAllText(path, text.Replace("## Cylon records", "## Local Cylon records"));
         Assert.Contains("Preserved locally edited", Init());
-        Assert.Contains("Handle questions", File.ReadAllText(path));
+        Assert.Contains("## Local Cylon records", File.ReadAllText(path));
     }
 
     [Fact]

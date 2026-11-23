@@ -1,20 +1,16 @@
 ---
 name: handoff
-description: Summarize the current work so a fresh agent can continue it.
-argument-hint: "What will the next session do?"
+description: Compact the current conversation into a handoff document for another agent to pick up.
+argument-hint: "What will the next session be used for?"
 disable-model-invocation: true
 ---
 
-# Prepare a handoff
+Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save to the temporary directory of the user's OS (`$TMPDIR`, else `/tmp`; `%TEMP%` on Windows) - not the current workspace.
 
-Use the user's stated purpose to choose what the next agent needs.
-Summarize the outcome, current state, verification evidence, blockers, and next action.
-Reference existing decisions, source files, commits, and artifacts by path or URL.
-List the skills the next agent should read.
+Include a "suggested skills" section in the document, naming which skills the next agent should call the Skill tool for.
 
-For an active Cylon assignment, use [Cylon work management](../../cylon/cylon-work-management/SKILL.md#assigned-handoffs-and-execution-ownership).
-Include the record IDs, agreed revision, criteria, dependencies, execution owner, execution ID, and review status when they apply.
-A handoff describes stored state. Use the supported workflow to change it.
+Do not duplicate content already captured in other artifacts (specs, plans, ADRs, issues, commits, diffs). Reference them by path or URL instead.
 
-Remove secrets and unnecessary personal information.
-Save the file in the user's temporary directory and report its path.
+Redact any sensitive information, such as API keys, passwords, or personally identifiable information.
+
+If the user passed arguments, treat them as a description of what the next session will focus on and tailor the doc accordingly.

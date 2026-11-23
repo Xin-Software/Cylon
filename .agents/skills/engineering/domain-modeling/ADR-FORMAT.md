@@ -1,8 +1,8 @@
 # ADR Format
 
-Follow the repository's existing ADR location and format when one exists.
-Otherwise use `docs/adr/` and sequential numbers such as `0001-slug.md`.
-Create the directory only when the first ADR is needed.
+ADRs live in `docs/adr/` and use sequential numbering: `0001-slug.md`, `0002-slug.md`, etc.
+
+Create the `docs/adr/` directory lazily: only when the first ADR is needed.
 
 ## Template
 

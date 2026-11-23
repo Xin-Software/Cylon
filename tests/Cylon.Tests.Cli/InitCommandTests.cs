@@ -291,6 +291,13 @@ public sealed partial class InitCommandTests
             Assert.True(File.Exists(Path.Combine(skillsDirectory, "cylon", "using-cylon", "SKILL.md")));
             Assert.True(File.Exists(Path.Combine(engineering, "prototype", "LICENSE")));
             Assert.True(File.Exists(Path.Combine(engineering, "prototype", "UI.md")));
+            foreach (var name in new[] { "what-next", "implement", "implement-plan", "to-plan", "to-work-items" })
+            {
+                var command = Path.Combine(engineering, name);
+                Assert.Contains($"name: {name}", File.ReadAllText(Path.Combine(command, "SKILL.md")));
+                Assert.Contains("allow_implicit_invocation: false",
+                    File.ReadAllText(Path.Combine(command, "agents", "openai.yaml")));
+            }
             var skill = Path.Combine(engineering, "prototype", "SKILL.md");
             var metadata = Path.Combine(productivity, "writing-for-agents", "agents", "openai.yaml");
             Assert.True(File.Exists(Path.Combine(productivity, "writing-for-agents", "SKILL.md")));

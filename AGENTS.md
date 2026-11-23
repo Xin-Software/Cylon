@@ -19,7 +19,7 @@ Keep human documentation in `docs/`.
 Use [using-cylon](.agents/skills/cylon/using-cylon/SKILL.md) when a task needs Cylon plans, work items, or knowledge retrieval.
 Cylon holds the authoritative implementation plans and work items.
 Answer simple questions directly.
-Follow the Cylon skills for API discovery, agreement, and failure handling.
+Follow the Cylon skills for API discovery, record operations, and failure handling.
 
 Choose an engineering skill for design, implementation, diagnosis, verification, or review.
 Choose a productivity skill for communication, decisions, handoffs, learning, or agent guidance.
@@ -47,7 +47,7 @@ For other implementation work, the primary agent coordinates planning, implement
 1. Agree the plan and acceptance checklist with the user before implementation.
 2. Record the agreed plan and work items in Cylon.
 3. Assign a fresh implementation agent a dedicated Git branch and worktree.
-4. Use [Cylon work management](.agents/skills/cylon/cylon-work-management/SKILL.md#assigned-handoffs-and-execution-ownership) to prepare the handoff and track the execution.
+4. Use [Cylon work management](.agents/skills/cylon/cylon-work-management/SKILL.md#start-complete-and-review-an-execution) to record and verify the assigned execution.
 5. Give the implementer the agreed scope and the context needed for the assignment.
 6. Ask a fresh reviewer to inspect the actual changes and verification evidence.
 7. Integrate the changes after the review passes.

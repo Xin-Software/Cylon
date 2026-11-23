@@ -6,25 +6,11 @@ description: "Use when implementation needs a Cylon plan, acceptance checklist, 
 # Plan implementation with Cylon
 
 Read the shared [HTTP protocol](../using-cylon/references/http.md) first.
-Use Cylon for the authoritative plan, not a parallel Markdown task plan.
-Use the agreed plan as the implementation boundary.
+Discover the API with [using-cylon](../using-cylon/SKILL.md#api-discovery).
+List plans with `GET /api/plans?page=1&pageSize=25`. Follow pagination.
+Read the selected plan through `GET /api/plans/{id}`.
+To verify current agreement, check that status is `agreed` and `agreedRevision` equals `revision`.
 
-## Procedure
-
-1. Discover the API with [using-cylon](../using-cylon/SKILL.md#api-discovery).
-2. Find plans through `GET /api/plans?page=1&pageSize=25`.
-3. Follow every page before concluding that no matching plan exists.
-4. Read the selected plan through `GET /api/plans/{id}`.
-5. Agree the objective, scope, exclusions, risks, and acceptance criteria with the user.
-6. Create or update only the approved plan through supported HTTP operations.
-7. Re-read the plan before every mutation.
-8. Use the user's decision before implementation when approval is required.
-9. Re-read the plan before implementation.
-10. Require `status: agreed` and `agreedRevision == revision`.
-11. Recheck agreement after every content or structural checklist change.
-12. Report blocked approval instead of implementing unapproved scope.
-
-Agreement requires the user's decision when the workflow requires approval.
 The agreement route records a state change and supplied caller claim.
 It does not authenticate a person or verify human approval.
 Attribute the API request to its actual caller.
@@ -39,16 +25,6 @@ Progress changes preserve the content revision and current agreement fields.
 Setting the existing check state is a no-op with no counter or audit change.
 A prior agreement does not approve a later content revision.
 Do not report a matching agreement without checking the current detail.
-
-## Resume a design across sessions
-
-Read the current plan and its checklist before relying on an earlier handoff.
-Identify settled decisions, open questions, and the evidence each question needs.
-For example, an upgrade design might depend on identifying which files earlier releases installed.
-Agree the discovery scope before creating linked work to inspect those releases.
-Connect dependent work to that result through [Cylon work management](../cylon-work-management/SKILL.md).
-Bring the findings back to the plan when they change expected behavior or acceptance.
-Obtain agreement on the revised content before dispatching implementation.
 
 ## Current plan routes
 

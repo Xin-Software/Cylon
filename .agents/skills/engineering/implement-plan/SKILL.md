@@ -1,0 +1,20 @@
+---
+name: implement-plan
+description: "Implement an agreed Cylon plan and its work items on one integration branch."
+disable-model-invocation: true
+---
+
+Use [Cylon planning](../../cylon/cylon-planning/SKILL.md) to read the plan, agreement, and checklist.
+Check that the plan status is `agreed` and its agreement matches the current revision.
+Use [Cylon work management](../../cylon/cylon-work-management/SKILL.md) to read linked items, dependencies, and execution history.
+If work items are missing, direct the user to [to-work-items](../to-work-items/SKILL.md).
+
+1. Read the dependency graph. Identify all ready items whose dependencies are done.
+2. Create an integration branch for the plan.
+3. Assign each eligible item to an implementer in a dedicated branch and worktree based on the integration branch. Pass record IDs, criteria, and evidence pointers.
+4. Start or validate each assigned execution before work begins. Run independent items in parallel where possible.
+5. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.
+6. Review each completed attempt independently against repository standards and its criteria using [code review](../code-review/SKILL.md). Record the result through the API.
+7. Integrate reviewed commits. Refresh the ready items as dependencies complete. Retry rejected work after addressing findings. Report any blockers that prevent completion.
+8. Review the integration diff against the plan and run its final checks. Record checklist progress after verification.
+9. Close the plan when its work and checklist are complete. Report the integration branch and remove temporary worktrees.

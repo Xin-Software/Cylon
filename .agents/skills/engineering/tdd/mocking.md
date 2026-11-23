@@ -1,23 +1,59 @@
-# When to mock
+# When to Mock
 
-Prefer real internal collaborators.
-Use suitable test databases when practical.
-Substitute external services, time, randomness, or file access where isolation needs them.
-Check the observable behavior, not incidental call order.
+Mock at **system boundaries** only:
 
-Inject an external dependency rather than constructing it inside the operation:
+- External APIs (payment, email, etc.)
+- Databases (sometimes - prefer test DB)
+- Time/randomness
+- File system (sometimes)
 
-```csharp
-public interface IPaymentGateway
-{
-    Receipt Charge(decimal total);
+Don't mock:
+
+- Your own classes/modules
+- Internal collaborators
+- Anything you control
+
+## Designing for Mockability
+
+At system boundaries, design interfaces that are easy to mock:
+
+**1. Use dependency injection**
+
+Pass external dependencies in rather than creating them internally:
+
+```typescript
+// Easy to mock
+function processPayment(order, paymentClient) {
+  return paymentClient.charge(order.total);
 }
 
-public sealed class Checkout(IPaymentGateway gateway)
-{
-    public Receipt Pay(decimal total) => gateway.Charge(total);
+// Hard to mock
+function processPayment(order) {
+  const client = new StripeClient(process.env.STRIPE_KEY);
+  return client.charge(order.total);
 }
 ```
 
-Give each external operation a specific contract.
-Avoid a generic request method that forces tests to branch on endpoint strings.
+**2. Prefer SDK-style interfaces over generic fetchers**
+
+Create specific functions for each external operation instead of one generic function with conditional logic:
+
+```typescript
+// GOOD: Each function is independently mockable
+const api = {
+  getUser: (id) => fetch(`/users/${id}`),
+  getOrders: (userId) => fetch(`/users/${userId}/orders`),
+  createOrder: (data) => fetch('/orders', { method: 'POST', body: data }),
+};
+
+// BAD: Mocking requires conditional logic inside the mock
+const api = {
+  fetch: (endpoint, options) => fetch(endpoint, options),
+};
+```
+
+The SDK approach means:
+- Each mock returns one specific shape
+- No conditional logic in test setup
+- Easier to see which endpoints a test exercises
+- Type safety per endpoint

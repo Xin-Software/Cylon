@@ -1,11 +1,7 @@
 ---
 name: wait-what
-description: Explain the last answer again with the context the user needs.
+description: "Stop. That last message did not land: re-pitch it."
 disable-model-invocation: true
 ---
 
-Start with the last confirmed state and the immediate question.
-Explain the current result in Simplified Technical English.
-Use terms from the relevant Cylon knowledge concepts and plans.
-Define unfamiliar terms when they are necessary.
-Give one concrete example if it helps the user understand the result.
+Wait, I don't understand where you've got to here. Re-pitch that: give me a little bit of context, talk in ASD-STE100 Simplified Technical English, and use the ubiquitous language from `GLOSSARY.md` (follow `GLOSSARY-MAP.md` to the right one if the repo has more than one).

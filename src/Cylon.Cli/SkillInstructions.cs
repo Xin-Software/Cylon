@@ -10,20 +10,19 @@ internal sealed class SkillInstructions
     private const string End = "<!-- cylon:end -->";
     private const string Core = """
         <!-- cylon:begin -->
-        ## Cylon workflow
+        ## Cylon records
 
-        Answer simple questions directly.
         Use [using-cylon](.agents/skills/cylon/using-cylon/SKILL.md) to discover this repository's API.
-        Agree implementation scope with [cylon-planning](.agents/skills/cylon/cylon-planning/SKILL.md).
-        Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) for linked work items and assigned executions.
-        Arrange independent review and record any required rework.
+        Read plans and record agreement with [cylon-planning](.agents/skills/cylon/cylon-planning/SKILL.md).
+        Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) to read and update work items, executions, and reviews.
         Use [cylon-knowledge](.agents/skills/cylon/cylon-knowledge/SKILL.md) for source-backed agent guidance.
-        Keep human documentation under `docs/`.
         """;
     private const string Extra = """
 
         Select engineering and productivity skills by their declared purpose and invocation policy.
-        Invoke [to-plan](.agents/skills/engineering/to-plan/SKILL.md) and [to-work-items](.agents/skills/engineering/to-work-items/SKILL.md) only on explicit request.
+        Use [what-next](.agents/skills/engineering/what-next/SKILL.md) to choose a workflow.
+        Use [to-plan](.agents/skills/engineering/to-plan/SKILL.md) and [to-work-items](.agents/skills/engineering/to-work-items/SKILL.md) to prepare work.
+        Use [implement](.agents/skills/engineering/implement/SKILL.md) for scoped work and [implement-plan](.agents/skills/engineering/implement-plan/SKILL.md) for a whole plan.
         """;
     internal static string Template(bool extras) => Core + (extras ? "\n" + Extra : "") + "\n" + End;
 
