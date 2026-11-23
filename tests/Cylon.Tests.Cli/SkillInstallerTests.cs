@@ -16,7 +16,7 @@ public sealed class SkillInstallerTests : IDisposable
     public SkillInstallerTests()
     {
         Directory.CreateDirectory(Root);
-        foreach (var group in new[] { "cylon", "engineering", "productivity" })
+        foreach (var group in new[] { "cylon", "knowledge", "engineering", "productivity" })
             Put(Package, $"{group}/alpha/SKILL.md", "one\n");
     }
 
@@ -35,6 +35,59 @@ public sealed class SkillInstallerTests : IDisposable
         writer ??= new StringWriter();
         SkillInstaller.Install(Root, Root, extras, writer, Package, history);
         return writer.ToString()!;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpgradeLegacyManifestAndMoveReviewSkill(bool extras)
+    {
+        const string retired = ".agents/skills/cylon/knowledge-review/SKILL.md";
+        var groups = extras ? new[] { "cylon", "engineering", "productivity" } : ["cylon"];
+        var legacyReview = SkillInstallFiles.Utf8.GetBytes("old review");
+        var manifest = new JsonObject
+        {
+            ["version"] = 1,
+            ["groups"] = new JsonArray(groups.Select(group => (JsonNode?)JsonValue.Create(group)).ToArray()),
+            ["baselines"] = new JsonObject { [retired] = SkillInstallFiles.Hash(retired, legacyReview) }
+        };
+        var path = Put(Root, retired, "locally edited review");
+        var snapshot = manifest.ToJsonString();
+        Put(Root, Manifest, snapshot);
+        Put(Package, "knowledge/knowledge-review/SKILL.md", "new review");
+
+        var error = Assert.Throws<InitializationException>(() => Init());
+        Assert.Contains(retired, error.Message);
+        Assert.Equal("locally edited review", File.ReadAllText(path));
+        Assert.Equal(snapshot, File.ReadAllText(Path.Combine(Root, Manifest)));
+        Assert.False(Directory.Exists(Path.Combine(Root, ".agents/skills/knowledge")));
+
+        File.WriteAllBytes(path, legacyReview);
+        Init();
+
+        Assert.False(File.Exists(path));
+        Assert.Equal("new review", File.ReadAllText(Path.Combine(Root, ".agents/skills/knowledge/knowledge-review/SKILL.md")));
+        Assert.Equal(extras, Directory.Exists(Path.Combine(Root, ".agents/skills/engineering")));
+        var updated = JsonNode.Parse(File.ReadAllText(Path.Combine(Root, Manifest)))!;
+        Assert.Equal(extras ? new[] { "cylon", "knowledge", "engineering", "productivity" } : ["cylon", "knowledge"],
+            updated["groups"]!.AsArray().Select(group => group!.GetValue<string>()));
+        Assert.Contains("No changes", Init());
+    }
+
+    [Fact]
+    public void AdoptLegacyReviewSkillWithoutManifest()
+    {
+        const string retired = ".agents/skills/cylon/knowledge-review/SKILL.md";
+        var bytes = SkillInstallFiles.Utf8.GetBytes("old review");
+        history.Add(retired, [SkillInstallFiles.Hash(retired, bytes)]);
+        var path = Put(Root, retired, "old review");
+        Put(Package, "knowledge/knowledge-review/SKILL.md", "new review");
+
+        Init();
+
+        Assert.False(File.Exists(path));
+        Assert.Equal("new review", File.ReadAllText(Path.Combine(Root, ".agents/skills/knowledge/knowledge-review/SKILL.md")));
+        Assert.False(Directory.Exists(Path.Combine(Root, ".agents/skills/engineering")));
     }
 
     [Theory]

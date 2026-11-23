@@ -15,7 +15,11 @@ internal sealed class SkillInstructions
         Use [using-cylon](.agents/skills/cylon/using-cylon/SKILL.md) to discover this repository's API.
         Read plans and record agreement with [cylon-planning](.agents/skills/cylon/cylon-planning/SKILL.md).
         Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) to read and update work items, executions, and reviews.
-        Use [cylon-knowledge](.agents/skills/cylon/cylon-knowledge/SKILL.md) for source-backed agent guidance.
+        """;
+    private const string Knowledge = """
+        Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
+        Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.
+        Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md) for a requested review of stored concepts.
         """;
     private const string Extra = """
 
@@ -24,7 +28,19 @@ internal sealed class SkillInstructions
         Use [to-plan](.agents/skills/engineering/to-plan/SKILL.md) and [to-work-items](.agents/skills/engineering/to-work-items/SKILL.md) to prepare work.
         Use [implement](.agents/skills/engineering/implement/SKILL.md) for scoped work and [implement-plan](.agents/skills/engineering/implement-plan/SKILL.md) for a whole plan.
         """;
-    internal static string Template(bool extras) => Core + (extras ? "\n" + Extra : "") + "\n" + End;
+    private const string LegacyKnowledge = "Use [cylon-knowledge](.agents/skills/cylon/cylon-knowledge/SKILL.md) for source-backed agent guidance.";
+
+    internal static string Template(bool extras) => Template(extras, Knowledge);
+
+    private static string Template(bool extras, string knowledge) =>
+        Core + "\n" + knowledge + (extras ? "\n" + Extra : "") + "\n" + End;
+
+    internal static bool IsKnownTemplate(string section)
+    {
+        var normalized = section.ReplaceLineEndings("\n");
+        return normalized == Template(false) || normalized == Template(true)
+            || normalized == Template(false, LegacyKnowledge) || normalized == Template(true, LegacyKnowledge);
+    }
 
     internal string Name { get; }
     internal byte[]? Bytes { get; }

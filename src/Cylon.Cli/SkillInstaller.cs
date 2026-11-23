@@ -11,7 +11,11 @@ internal static class SkillInstaller
 {
     private const string ManifestPath = ".agents/cylon-install.json";
     private const string Prefix = ".agents/skills/";
-    private static readonly string[] AllGroups = ["cylon", "engineering", "productivity"];
+    private const string RetiredKnowledgeReview = Prefix + "cylon/knowledge-review/SKILL.md";
+    private static readonly string[] LegacyDefaultGroups = ["cylon"];
+    private static readonly string[] LegacyAllGroups = ["cylon", "engineering", "productivity"];
+    private static readonly string[] DefaultGroups = ["cylon", "knowledge"];
+    private static readonly string[] AllGroups = ["cylon", "knowledge", "engineering", "productivity"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -54,10 +58,10 @@ internal static class SkillInstaller
         {
             var manifestBytes = Read(root, ManifestPath);
             var old = ReadManifest(manifestBytes);
-            extras |= old?.Groups.Length == AllGroups.Length;
+            extras |= old?.Groups.Contains("engineering") == true;
             if (!extras && old == null)
                 extras = HasLegacyExtras(root, package, historical);
-            string[] groups = extras ? AllGroups : ["cylon"];
+            string[] groups = extras ? AllGroups : DefaultGroups;
             output.WriteLine($"Agent setup in '{root}'. Groups: {string.Join(", ", groups)}.");
             var nested = Path.Combine(invocation, ".agents", "skills");
             if (Path.GetFullPath(invocation) != root && Directory.Exists(nested))
@@ -123,8 +127,7 @@ internal static class SkillInstaller
                     var hash = Hash(doc.Name, Utf8.GetBytes(doc.Section));
                     var baseline = old?.Baselines.GetValueOrDefault(doc.Name);
                     if (selected && hash == baselines[doc.Name]) continue;
-                    var recognized = baseline == null && (doc.Section.ReplaceLineEndings("\n") == SkillInstructions.Template(false)
-                        || doc.Section.ReplaceLineEndings("\n") == SkillInstructions.Template(true));
+                    var recognized = baseline == null && SkillInstructions.IsKnownTemplate(doc.Section);
                     if (hash != baseline && !recognized)
                     {
                         if (!selected || baseline != baselines[doc.Name]) throw Conflict(doc.Name);
@@ -142,13 +145,24 @@ internal static class SkillInstaller
             if (old != null)
             {
                 foreach (var (key, baseline) in old.Baselines.Where(pair => pair.Key.StartsWith(Prefix) && !baselines.ContainsKey(pair.Key)))
-                {
-                    var bytes = Read(root, key);
-                    if (bytes == null) continue;
-                    if (Hash(key, bytes) != baseline) throw Conflict(key);
-                    changes.Add(new(key, bytes, null));
-                }
+                    RemoveRetiredAsset(key, baseline);
             }
+
+            if (old?.Baselines.ContainsKey(RetiredKnowledgeReview) != true)
+                RemoveRetiredAsset(RetiredKnowledgeReview, null);
+        }
+
+        private void RemoveRetiredAsset(string key, string? baseline)
+        {
+            var bytes = Read(root, key);
+            if (bytes == null)
+                return;
+
+            var hash = Hash(key, bytes);
+            if (hash != baseline && (baseline != null || !Known(historical, key, hash)))
+                throw Conflict(key);
+
+            changes.Add(new(key, bytes, null));
         }
 
         internal void Apply(string[] groups, byte[]? manifestBytes, TextWriter output)
@@ -169,7 +183,7 @@ internal static class SkillInstaller
 
     private static bool HasLegacyExtras(string root, string package, IReadOnlyDictionary<string, string[]> historical)
     {
-        foreach (var group in AllGroups.Skip(1))
+        foreach (var group in LegacyAllGroups.Skip(1))
         {
             var source = Path.Combine(package, group);
             foreach (var file in Directory.EnumerateFiles(source, "SKILL.md", SearchOption.AllDirectories))
@@ -195,7 +209,8 @@ internal static class SkillInstaller
         if (bytes == null) return null;
         var manifest = JsonSerializer.Deserialize<Manifest>(bytes, Json);
         if (manifest is not { Version: 1, Groups: not null, Baselines: not null }
-            || !(manifest.Groups.SequenceEqual(AllGroups) || manifest.Groups.SequenceEqual(["cylon"])))
+            || !(manifest.Groups.SequenceEqual(AllGroups) || manifest.Groups.SequenceEqual(DefaultGroups)
+                || manifest.Groups.SequenceEqual(LegacyAllGroups) || manifest.Groups.SequenceEqual(LegacyDefaultGroups)))
             throw new IOException($"Invalid format or groups in '{ManifestPath}'.");
         foreach (var (path, hash) in manifest.Baselines)
         {

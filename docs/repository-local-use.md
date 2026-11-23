@@ -216,7 +216,11 @@ Starting the API does not create or select an actor.
 ### Set up agents
 
 Run `cylon init` from any directory inside the worktree.
-The installed CLI supplies five core skills under `.agents/skills/cylon/` at that worktree’s root.
+The installed CLI supplies application skills under `.agents/skills/cylon/` at that worktree’s root.
+It supplies knowledge workflow skills under `.agents/skills/knowledge/`.
+On upgrade, setup removes the old Cylon copy of `knowledge-review` when its content matches a known baseline.
+If it detects local edits to that copy, setup reports a conflict.
+
 Setup uses local release assets and works offline.
 Use `cylon init --with-extra-skills` to include engineering and productivity skills.
 Later runs remember this selection in `.agents/cylon-install.json`.

@@ -23,6 +23,7 @@ When user-invoked skills multiply past what you can remember, that piled-up cogn
 ## Cylon skill placement
 
 - Put application discovery, API operations, and stored record checks in `cylon/`.
+- Put knowledge retrieval, writing, and review methods in `knowledge/`.
 - Put engineering methods and their Cylon workflow links in `engineering/`.
 - Put communication, decision, handoff, teaching, and instruction-writing methods in `productivity/`.
 
@@ -36,7 +37,7 @@ Check changes in clean installations of the built CLI package.
 Run `cylon init` in one repository and `cylon init --with-extra-skills` in another.
 Follow each relative pointer from the installed document, including heading anchors.
 Check named templates and scripts in the same installation.
-Every core pointer must resolve with only core skills installed.
+Every default pointer must resolve with only the Cylon and knowledge groups installed.
 Check each installed name and description through the target host's discovery mechanism.
 For explicit skills, check both frontmatter and host metadata against the intended invocation policy.
 Keep the applicable license alongside adapted content.

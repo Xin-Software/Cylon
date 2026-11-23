@@ -9,9 +9,9 @@ Write one topic per paragraph.
 
 # Repository knowledge
 
-Use the [Cylon knowledge skill](.agents/skills/cylon/cylon-knowledge/SKILL.md) to retrieve relevant concepts from the Cylon knowledge store.
+Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
 Check cited sources against current code before using stored claims.
-Update affected concepts in the Cylon knowledge store when changes alter their rules or code locations.
+Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when changes alter a concept or its source locations.
 Keep human documentation in `docs/`.
 
 # Skills and Cylon records

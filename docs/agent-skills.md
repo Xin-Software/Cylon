@@ -7,18 +7,18 @@ The skill name is the same in each supported agent host.
 
 | Request | Entry point |
 |---|---|
-| Explain existing behavior. | Answer directly from source. Use `cylon-knowledge` when the answer depends on a stored rule. |
+| Explain existing behavior. | Answer directly from source. Use `retrieve-knowledge` when the answer depends on a stored rule. |
 | Choose the next engineering step. | Invoke `what-next`. |
 | Record a discussed design. | Invoke `to-plan`. |
 | Break an agreed plan into verifiable changes. | Invoke `to-work-items`. |
 | Build scoped work or a whole plan. | Invoke `implement` or `implement-plan`. |
 | Read or update Cylon records. | Use `using-cylon` to find the relevant API guide. |
-| Check stored concepts against code. | Use `knowledge-review` for an ordered review. Use `cylon-knowledge` for a specific concept or source. |
+| Check stored concepts against code. | Use `knowledge-review` for an ordered review. Use `retrieve-knowledge` for a specific concept or source. |
 | Resolve inconsistent domain terms. | With extra skills, use `domain-modeling` to check scoped concepts and related human decisions. |
 
 ## Cylon application
 
-These five skills teach agents to use the installed Cylon tool and its local API.
+These four skills teach agents to use the installed Cylon tool and its local API.
 They form a portable bundle.
 Install Cylon through the [local tool guide](repository-local-use.md).
 
@@ -28,7 +28,16 @@ Install Cylon through the [local tool guide](repository-local-use.md).
 | [cylon-planning](../.agents/skills/cylon/cylon-planning/SKILL.md) | Create and revise plans and record agreement. |
 | [cylon-work-management](../.agents/skills/cylon/cylon-work-management/SKILL.md) | Prepare work items and record executions and reviews. |
 | [cylon-knowledge](../.agents/skills/cylon/cylon-knowledge/SKILL.md) | Retrieve evidence, trace source impact, and maintain the stored corpus. |
-| [knowledge-review](../.agents/skills/cylon/knowledge-review/SKILL.md) | Review the oldest concepts against current code and record findings. |
+
+## Knowledge
+
+Plain `cylon init` installs these skills alongside the Cylon application skills.
+
+| Skill | Use |
+|---|---|
+| [retrieve-knowledge](../.agents/skills/knowledge/retrieve-knowledge/SKILL.md) | Find relevant concepts and verify their sources. |
+| [write-knowledge](../.agents/skills/knowledge/write-knowledge/SKILL.md) | Record durable concepts and update them when their evidence changes. |
+| [knowledge-review](../.agents/skills/knowledge/knowledge-review/SKILL.md) | Review concepts against current code and record findings. |
 
 ## Engineering
 
@@ -66,6 +75,8 @@ Check that the host lists these names:
 - `cylon-planning`
 - `cylon-work-management`
 - `cylon-knowledge`
+- `retrieve-knowledge`
+- `write-knowledge`
 - `knowledge-review`
 
 Invoke `using-cylon` explicitly when the host supports named skill invocation.
@@ -137,8 +148,8 @@ The test uses `ApiFactory` and its isolated SQLite database.
 
 ## Install in another repository
 
-Run `cylon init` to install the five core skills and configure agent guidance.
-Use `cylon init --with-extra-skills` for all eleven engineering and seven productivity skills.
+Run `cylon init` to install the default Cylon and knowledge skills and configure agent guidance.
+Use `cylon init --with-extra-skills` for all twenty engineering and seven productivity skills.
 Reload skill discovery and repeat the read-only capability check.
 See the [repository setup guide](repository-local-use.md) for file placement, upgrades, and conflict recovery.
 

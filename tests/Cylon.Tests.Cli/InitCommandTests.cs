@@ -245,11 +245,20 @@ public sealed partial class InitCommandTests
             Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "engineering")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "productivity")));
-            foreach (var name in new[] { "cylon-knowledge", "cylon-planning", "cylon-work-management", "using-cylon", "knowledge-review" })
+            foreach (var name in new[] { "cylon-knowledge", "cylon-planning", "cylon-work-management", "using-cylon" })
             {
                 var contents = File.ReadAllText(Path.Combine(skillsDirectory, name, "SKILL.md"));
                 Assert.Contains($"name: {name}", contents);
             }
+
+            var knowledgeDirectory = Path.Combine(repository, ".agents", "skills", "knowledge");
+            foreach (var name in new[] { "retrieve-knowledge", "write-knowledge", "knowledge-review" })
+            {
+                var contents = File.ReadAllText(Path.Combine(knowledgeDirectory, name, "SKILL.md"));
+                Assert.Contains($"name: {name}", contents);
+                Assert.Contains($".agents/skills/knowledge/{name}/SKILL.md", File.ReadAllText(Path.Combine(repository, "AGENTS.md")));
+            }
+            Assert.False(Directory.Exists(Path.Combine(skillsDirectory, "knowledge-review")));
 
             var skill = Path.Combine(skillsDirectory, "using-cylon", "SKILL.md");
             var reference = Path.Combine(skillsDirectory, "using-cylon", "references", "http.md");

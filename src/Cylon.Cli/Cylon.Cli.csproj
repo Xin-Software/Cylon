@@ -22,6 +22,9 @@
     <Content Include="../../.agents/skills/cylon/**/*"
       Link="skills/cylon/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    <Content Include="../../.agents/skills/knowledge/**/*"
+      Link="skills/knowledge/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
     <Content Include="../../.agents/skills/engineering/**/*"
       Link="skills/engineering/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
