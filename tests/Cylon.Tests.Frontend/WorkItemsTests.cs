@@ -597,6 +597,25 @@ public sealed class WorkItemsTests
         Assert.Equal($"#{WorkItemExplorer.TreeRowId(root.Id)}", storage.StageFocusRequests[^1][0]);
     }
 
+    [Theory]
+    [InlineData(WorkItemDifficulty.Low, "Low")]
+    [InlineData(WorkItemDifficulty.Medium, "Medium")]
+    [InlineData(WorkItemDifficulty.High, "High")]
+    [InlineData(WorkItemDifficulty.VeryHigh, "Very high")]
+    [InlineData(null, "Unrated")]
+    public async Task Inspector_ShowsDifficulty(WorkItemDifficulty? difficulty, string label)
+    {
+        var item = Item(WorkItemStatus.Ready) with { Difficulty = difficulty };
+        await using var board = new Board(request => Task.FromResult(DetailsResponse(request, [item])));
+        await board.RenderAsync();
+
+        var inspector = Inspector(await board.InvokeAsync("SelectExplorerItem", item));
+
+        var difficultyChip = Marked(inspector, "data-inspector-difficulty");
+        Assert.Contains("Difficulty", difficultyChip);
+        Assert.Contains($">{label}</span>", difficultyChip);
+    }
+
     [Fact]
     public async Task Inspector_ShowsBreadcrumbStaticHierarchyAndSeparateDependencies()
     {

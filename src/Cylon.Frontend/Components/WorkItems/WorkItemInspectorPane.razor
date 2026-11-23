@@ -83,6 +83,10 @@
                           aria-hidden="true"></span>@StatusLabel(item.Status)
                 </span>
                 <span class="work-item-inspector-chip" data-inspector-kind>@item.Kind</span>
+                <span class="work-item-inspector-chip" data-inspector-difficulty>
+                    <span class="work-item-inspector-chip-label">Difficulty</span>
+                    <span>@DifficultyLabel(item.Difficulty)</span>
+                </span>
                 <span class="work-item-inspector-chip" data-inspector-id title="@item.Id.ToString("D")">
                     <span class="work-item-inspector-chip-label">ID</span>
                     <span class="technical-value">@ShortId(item.Id)</span>
@@ -620,6 +624,13 @@
         WorkItemStatus.InProgress => "In progress",
         WorkItemStatus.AwaitingReview => "Awaiting review",
         _ => status.ToString()
+    };
+
+    private static string DifficultyLabel(WorkItemDifficulty? difficulty) => difficulty switch
+    {
+        null => "Unrated",
+        WorkItemDifficulty.VeryHigh => "Very high",
+        _ => difficulty.Value.ToString()
     };
 
     public async ValueTask DisposeAsync()
