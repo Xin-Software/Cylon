@@ -104,7 +104,7 @@ User invokes with a loose idea.
 1. **Name the destination.** Call the Skill tool twice, for "grilling" and "domain-modeling", to pin down what this map is finding its way to: the spec, decision, or change. The destination fixes the scope, so it's settled first.
 2. **Map the frontier.** Grill again, **breadth-first** this time: fan out across the whole space rather than deep on any one thread, surfacing the open decisions and the first steps takeable now. **If this surfaces no fog** (the way to the destination is already clear, the whole journey small enough for one session), you don't need a map. Stop and ask the user how they'd like to proceed.
 3. **Create the map plan**: Destination and Notes filled in, Decisions-so-far empty, the fog sketched into **Not yet specified**.
-4. **Create the decision work items.** Link each item to the map plan. Add blocking edges in a second pass using the stored IDs.
+4. **Create the decision work items.** Link each item to the map plan. Add blocking edges in a second pass using the stored IDs. Set verification criteria and mark each prepared item ready.
 5. **Start independent research.** Use a fresh research subagent for each eligible research item and record findings with its evidence.
 
 6. Stop: charting is one session's work; it hand-resolves nothing.
@@ -117,6 +117,6 @@ User invokes with a map (plan ID). A ticket is **optional**: without one, you pi
 2. Choose the ticket. If the user named one, use it. Otherwise take the first frontier ticket in order. **Claim it** by starting an execution before work.
 3. Resolve it as the type in its description (see [Ticket Types](#ticket-types)). **Zoom as needed**: fetch the full body of any related or closed ticket on demand; call the Skill tool for whichever skills the `## Notes` block names. If in doubt, call the Skill tool twice, for "grilling" and "domain-modeling".
 4. Record the resolution: record the answer in the execution summary. Record the review result and add a context pointer to the map.
-5. Add newly-surfaced tickets (create-then-wire); graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, record the change and cancel superseded items where supported.
+5. Add newly-surfaced tickets with the same preparation and readiness steps; graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, record the change and cancel superseded items where supported.
 
 The user may run unblocked tickets in parallel, so expect other sessions to be editing Cylon records concurrently.

@@ -182,7 +182,6 @@ That request also requires `cause`, `recommendation`, `recoveryReason`, `resolut
 `cancel` moves the item to `cancelled`.
 Decomposition moves the parent to `ready` and adds the new children as prerequisites.
 Check the item and review history after recovery.
-The coordinator starts each fresh retry or recovery execution before dispatch.
 Read the current execution ID and stored state after starting a retry or recovery execution.
 Review attribution is separate from start and completion attribution.
 

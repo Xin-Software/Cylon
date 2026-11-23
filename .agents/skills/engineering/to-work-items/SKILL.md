@@ -14,9 +14,10 @@ disable-model-invocation: true
 5. Add a dependency only when one item needs another item's result.
 6. Resolve uncertainties that affect the agreed scope before recording work.
 7. Present titles, outcomes, and blocker relationships for agreement. Refine the breakdown with the user before recording it.
-8. Use [Cylon work management](../../cylon/cylon-work-management/SKILL.md) to record and verify the items.
-9. Re-read each item and verify its plan ID, criteria, and dependencies.
-10. Report the source revision, work item IDs, dependencies, and stored statuses.
+8. Create the items through [Cylon work management](../../cylon/cylon-work-management/SKILL.md). Use their stored IDs to set criteria and dependencies.
+9. Mark the prepared items ready. Items with unfinished dependencies enter the execution order after those dependencies complete.
+10. Re-read each item and verify its plan ID, criteria, dependencies, and ready status.
+11. Report the source revision, work item IDs, dependencies, and stored statuses.
 
 For a large mechanical refactor, expand first, migrate in batches, then remove the old path.
 Make migration batches depend on the expansion.
