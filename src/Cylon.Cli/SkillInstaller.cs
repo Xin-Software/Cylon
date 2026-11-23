@@ -70,6 +70,8 @@ internal static class SkillInstaller
             foreach (var group in groups)
                 plan.AddGroup(package, group);
             plan.AddInstructions(extras);
+            plan.AddCodingStandards();
+            plan.AddGlossary();
             plan.RemoveRetiredAssets();
             plan.Apply(groups, manifestBytes, output);
         }
@@ -138,6 +140,58 @@ internal static class SkillInstaller
                 else if (!selected) continue;
                 changes.Add(new(doc.Name, doc.Bytes, doc.Replace(selected ? template : null)));
             }
+        }
+
+        internal void AddCodingStandards()
+        {
+            const string path = "CODING_STANDARDS.md";
+            if (Read(root, path) != null)
+                return;
+
+            const string template = """
+                # Coding standards
+
+                Record the conventions that apply to changes in this repository.
+
+                ## Code conventions
+
+                <!-- Document naming, formatting, and organization rules. Link to existing guidance where applicable. -->
+
+                ## Verification
+
+                <!-- List the build, test, lint, and formatting commands contributors should run. -->
+
+                """;
+            changes.Add(new(path, null, Utf8.GetBytes(template)));
+        }
+
+        internal void AddGlossary()
+        {
+            const string path = "GLOSSARY.md";
+            if (Read(root, path) != null || Read(root, "GLOSSARY-MAP.md") != null)
+                return;
+
+            const string template = """
+                # Project context
+
+                Describe this context and why it exists.
+
+                ## Language
+
+                <!-- Replace these examples with terms and definitions from your project.
+
+                **Workspace**:
+                A shared area for a group's work.
+                _Avoid_: Space, project area
+
+                **Member**:
+                A person who belongs to a workspace.
+                _Avoid_: Participant, user
+
+                -->
+
+                """;
+            changes.Add(new(path, null, Utf8.GetBytes(template)));
         }
 
         internal void RemoveRetiredAssets()

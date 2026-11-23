@@ -228,6 +228,13 @@ Commit that manifest with the installed skills and repository instructions.
 Different worktrees can select different groups.
 A nested invocation reports a previous installation at that location and preserves its files.
 
+Setup creates a root `CODING_STANDARDS.md` from a starter template when the file is absent.
+Later runs preserve the repository’s version.
+
+Setup creates a root `GLOSSARY.md` when the worktree has neither a root glossary nor a glossary map.
+The starter glossary includes commented examples.
+Later runs preserve existing glossaries and maps.
+
 Setup creates `AGENTS.md` when neither root instruction file exists.
 It updates existing `AGENTS.md` and `CLAUDE.md` files between the Cylon comment markers.
 A standalone `@AGENTS.md` or `@CLAUDE.md` selects the included file.

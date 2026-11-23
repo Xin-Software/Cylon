@@ -8,6 +8,11 @@ disable-model-invocation: true
 
 1. Verify that the agreed revision matches the current plan revision.
    Read its acceptance checklist and the relevant code.
+   Follow `GLOSSARY-MAP.md` when it exists.
+   Use terms from the relevant `GLOSSARY.md` if it exists.
+   Otherwise, use the repository vocabulary.
+   Apply these terms to work-item titles and descriptions.
+   Check ADRs for the affected context.
 2. Draft vertical slices that each deliver a narrow result through the affected layers. Size each item for one fresh session.
 3. Map each plan checklist item to the work that produces its evidence.
 4. Give each work item an outcome, verification criteria, and a verification method.

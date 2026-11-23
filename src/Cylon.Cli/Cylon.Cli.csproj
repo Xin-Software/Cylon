@@ -8,8 +8,8 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>cylon</ToolCommandName>
     <PackageId>Cylon.Cli</PackageId>
-    <Version>0.20.0</Version>
-    <Authors>Cylon contributors</Authors>
+    <Version>0.30.1</Version>
+    <Authors>Xin Software</Authors>
     <Description>Repository-local Cylon CLI. It manages one shared work-item database and local API for each Git repository. Requires the .NET 10 runtime with ASP.NET Core.</Description>
     <PackageTags>cylon;cli;git;work-items</PackageTags>
   </PropertyGroup>

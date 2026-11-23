@@ -25,5 +25,8 @@ If the user wants the optional breakdown method, point them to [to-work-items](.
 ## Plan body
 
 Record the problem, proposed solution, user outcomes, implementation decisions, testing decisions, and exclusions.
-Use the repository vocabulary and relevant decision records.
+Follow `GLOSSARY-MAP.md` when it exists.
+If the context has a `GLOSSARY.md`, use its terms throughout the plan.
+Otherwise, use the repository vocabulary.
+Check ADRs for the affected context.
 Place observable completion conditions in the Cylon checklist.

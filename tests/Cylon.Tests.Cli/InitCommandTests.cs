@@ -238,10 +238,18 @@ public sealed partial class InitCommandTests
             var workingDirectory = Directory.CreateDirectory(Path.Combine(repository, "nested")).FullName;
             var skillsDirectory = Path.Combine(repository, ".agents", "skills", "cylon");
 
+            var standards = Path.Combine(repository, "CODING_STANDARDS.md");
+            var glossary = Path.Combine(repository, "GLOSSARY.md");
             var first = RunCli(workingDirectory);
 
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.Contains(skillsDirectory, first.Output);
+            Assert.Contains("# Coding standards", File.ReadAllText(standards));
+            var glossaryTemplate = File.ReadAllText(glossary);
+            Assert.Contains("## Language", glossaryTemplate);
+            Assert.Contains("**Workspace**:", glossaryTemplate);
+            Assert.Contains("_Avoid_:", glossaryTemplate);
+            Assert.False(Directory.Exists(Path.Combine(repository, "specs")));
             Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "engineering")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents", "skills", "productivity")));
@@ -264,12 +272,16 @@ public sealed partial class InitCommandTests
             var reference = Path.Combine(skillsDirectory, "using-cylon", "references", "http.md");
             var originalReference = File.ReadAllBytes(reference);
             File.WriteAllText(skill, "Local edit");
+            File.WriteAllText(standards, "Local standards\r\n");
+            File.WriteAllText(glossary, "Local glossary\r\n");
             File.Delete(reference);
 
             var second = RunCli(workingDirectory);
 
             Assert.True(second.ExitCode == 0, second.Error);
             Assert.Equal("Local edit", File.ReadAllText(skill));
+            Assert.Equal("Local standards\r\n", File.ReadAllText(standards));
+            Assert.Equal("Local glossary\r\n", File.ReadAllText(glossary));
             Assert.Equal(originalReference, File.ReadAllBytes(reference));
         }
         finally
@@ -291,10 +303,15 @@ public sealed partial class InitCommandTests
             var engineering = Path.Combine(skillsDirectory, "engineering");
             var productivity = Path.Combine(skillsDirectory, "productivity");
 
+            var glossaryMap = Path.Combine(repository, "GLOSSARY-MAP.md");
+            File.WriteAllText(glossaryMap, "# Glossary Map\n");
+
             var first = RunCli(workingDirectory, "--with-extra-skills");
 
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.Contains(engineering, first.Output);
+            Assert.False(File.Exists(Path.Combine(repository, "GLOSSARY.md")));
+            Assert.Equal("# Glossary Map\n", File.ReadAllText(glossaryMap));
             Assert.Contains(productivity, first.Output);
             Assert.False(Directory.Exists(Path.Combine(workingDirectory, ".agents")));
             Assert.True(File.Exists(Path.Combine(skillsDirectory, "cylon", "using-cylon", "SKILL.md")));
