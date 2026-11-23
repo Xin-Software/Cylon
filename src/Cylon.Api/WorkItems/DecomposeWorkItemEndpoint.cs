@@ -12,7 +12,7 @@ internal static class DecomposeWorkItemEndpoint
         group.MapPost("/{id}/decomposition", Handle)
             .WithName("DecomposeWorkItem")
             .WithSummary("Decompose a work item")
-            .WithDescription("Create child work items from complete child specifications. Use temporary reference IDs for links between children, and supply the parent's current version in If-Match.")
+            .WithDescription("Create child work items from complete child specifications. Agents must supply difficulty for every child. Use temporary reference IDs for links between children, and supply the parent's current version in If-Match.")
             .Accepts<DecomposeWorkItemRequest>("application/json")
             .Produces<WorkItemIdsApiResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
@@ -55,7 +55,8 @@ internal static class DecomposeWorkItemEndpoint
             child.Description ?? string.Empty,
             child.Kind,
             child.Dependencies!,
-            WorkItemEndpointSupport.MapCriteria(child.VerificationCriteria!))).ToArray();
+            WorkItemEndpointSupport.MapCriteria(child.VerificationCriteria!),
+            child.Difficulty)).ToArray();
         var command = new DecomposeWorkItemCommand(
             id,
             children,
@@ -79,5 +80,6 @@ internal static class DecomposeWorkItemEndpoint
         string? Description,
         WorkItemKind Kind,
         Guid[]? Dependencies,
-        VerificationCriterionRequest?[]? VerificationCriteria);
+        VerificationCriterionRequest?[]? VerificationCriteria,
+        WorkItemDifficulty? Difficulty = null);
 }

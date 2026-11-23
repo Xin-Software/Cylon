@@ -7,7 +7,19 @@ public sealed record WorkItemChildSpecification(
     string Description,
     WorkItemKind Kind,
     WorkItemId[] Dependencies,
-    VerificationCriterion[] VerificationCriteria);
+    VerificationCriterion[] VerificationCriteria,
+    WorkItemDifficulty? Difficulty = null)
+{
+    internal Result<WorkItem> Create(WorkItem parent, MutationContext context)
+    {
+        var difficultyError = WorkItemMutations.ValidateCreationDifficulty(Difficulty, context);
+        if (difficultyError is not null)
+            return difficultyError.ToFailureResult<WorkItem>();
+
+        return WorkItem.New(Id, ParentId, Title, Description, 1, WorkItemStatus.Backlog, Kind,
+            Dependencies, VerificationCriteria, context.Now, null, null, 0, parent.PlanId, Difficulty);
+    }
+}
 
 public static class WorkItemDecompositionOperations
 {
@@ -29,9 +41,7 @@ public static class WorkItemDecompositionOperations
         var created = new List<WorkItem>();
         foreach (var child in supplied)
         {
-            var result = WorkItem.New(child.Id, child.ParentId, child.Title, child.Description, 1,
-                WorkItemStatus.Backlog, child.Kind, child.Dependencies, child.VerificationCriteria,
-                context.Now, null, null, 0, parent.PlanId);
+            var result = child.Create(parent, context);
             if (!result.IsSuccessGetValue(out var item))
                 return result.Error.ToFailureResult<(WorkItem, WorkItem[], Event[])>();
             created.Add(item);

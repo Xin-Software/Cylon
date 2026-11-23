@@ -222,6 +222,10 @@ Each child has a temporary `referenceId`, a `parentId`, a title, description, ki
 The server replaces each temporary child reference with a new item ID.
 Child parent and dependency references can point to the parent item or another child reference.
 The root attribution applies to every event in an atomic decomposition.
+Agents must supply a valid `difficulty` for each child in ordinary or recovery decomposition.
+Human callers can omit child difficulty or send `null`.
+A missing required rating or invalid rating rejects the whole request.
+Decomposition preserves the parent rating and stores each child rating independently.
 
 Ready and unblock requests use a root `attribution` object.
 
@@ -373,6 +377,7 @@ Recovery decomposition request:
       "title": "Correct the defect",
       "description": "Implement the identified correction",
       "kind": "implementation",
+      "difficulty": "medium",
       "dependencies": [],
       "verificationCriteria": []
     }

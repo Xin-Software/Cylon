@@ -95,7 +95,8 @@ public sealed record WorkItemChildSpecification(
     string Description,
     WorkItemKind Kind,
     Guid[] Dependencies,
-    VerificationCriterion[] VerificationCriteria);
+    VerificationCriterion[] VerificationCriteria,
+    WorkItemDifficulty? Difficulty = null);
 
 public enum WorkItemStatus
 {

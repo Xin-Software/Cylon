@@ -107,7 +107,7 @@ public sealed class CallerWorkItemMutationTests
         var hierarchy = WorkItemHierarchySnapshot.Create([parent], [parent.Id]).ToValueOrThrow();
         var childId = new WorkItemId(Guid.Parse("00000000-0000-0000-0000-000000000002"));
         var child = new WorkItemChildSpecification(childId, parent.Id, "Child", "Description",
-            WorkItemKind.Implementation, [], []);
+            WorkItemKind.Implementation, [], [], WorkItemDifficulty.Low);
 
         var result = parent.Decompose([child], hierarchy, context).ToValueOrThrow();
 

@@ -158,7 +158,8 @@ public static class ContractMappings
                     : Array.ConvertAll(specification.Dependencies, static id => new DomainWorkItemId(id)),
                 specification.VerificationCriteria is null
                     ? null!
-                    : Array.ConvertAll(specification.VerificationCriteria, static criterion => criterion.ToDomain()!));
+                    : Array.ConvertAll(specification.VerificationCriteria, static criterion => criterion.ToDomain()!),
+                specification.Difficulty.ToDomain());
 
     public static DomainReviewCriterionInput? ToDomain(this ContractReviewCriterionInput? input) =>
         input is null

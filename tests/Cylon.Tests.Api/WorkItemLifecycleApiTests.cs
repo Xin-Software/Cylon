@@ -182,12 +182,59 @@ public sealed class WorkItemLifecycleApiTests
         Assert.False(json.RootElement.GetProperty("paths").TryGetProperty($"{Root}/{{id}}/block", out _));
     }
 
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(false, ",\"difficulty\":\"unknown\"")]
+    [InlineData(true, "")]
+    [InlineData(true, ",\"difficulty\":\"unknown\"")]
+    public async Task Decomposition_RejectsAnAgentBatchWithAnInvalidChildRating(
+        bool recovery, string invalidDifficulty)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var parentId = await CreateItemAsync(client, difficulty: "veryHigh");
+        var path = $"{Root}/{parentId}/decomposition";
+        if (recovery)
+        {
+            await MarkReadyAsync(client, parentId, "\"1\"");
+            var executionId = await StartAsync(client, parentId, "\"2\"");
+            await CompleteWithAttributionAsync(client, parentId, executionId, "\"3\"", "failed", "human", "executor");
+            path = $"{Root}/{parentId}/executions/{executionId}/review/decompose";
+        }
+
+        using var beforeResponse = await client.GetAsync($"{Root}/{parentId}");
+        var before = await beforeResponse.Content.ReadAsStringAsync();
+        var referenceProperty = recovery ? "id" : "referenceId";
+        using var request = Mutation(HttpMethod.Post, path, $$$"""
+            {"cause":"Defect","recommendation":"Split","recoveryReason":"Clear","resolutionIsClear":true,
+            "children":[{"{{{referenceProperty}}}":"{{{Guid.NewGuid()}}}","parentId":"{{{parentId}}}",
+            "title":"Valid","description":"First child","kind":"general","dependencies":[],
+            "verificationCriteria":[],"difficulty":"low"},
+            {"{{{referenceProperty}}}":"{{{Guid.NewGuid()}}}","parentId":"{{{parentId}}}",
+            "title":"Invalid","description":"Second child","kind":"general","dependencies":[],
+            "verificationCriteria":[]{{{invalidDifficulty}}}}],
+            "attribution":{"kind":"agent"}}
+            """, beforeResponse.Headers.ETag!.Tag);
+
+        using var response = await client.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+        using var parentResponse = await client.GetAsync($"{Root}/{parentId}");
+        Assert.Equal(before, await parentResponse.Content.ReadAsStringAsync());
+        using var childrenResponse = await client.GetAsync($"{Root}?parentId={parentId}");
+        using var children = await JsonDocument.ParseAsync(await childrenResponse.Content.ReadAsStreamAsync());
+        Assert.Empty(children.RootElement.GetProperty("items").EnumerateArray());
+        using var reviewsResponse = await client.GetAsync($"{Root}/{parentId}/reviews");
+        using var reviews = await JsonDocument.ParseAsync(await reviewsResponse.Content.ReadAsStreamAsync());
+        Assert.Empty(reviews.RootElement.GetProperty("items").EnumerateArray());
+    }
+
     [Fact]
     public async Task RecoveryDecomposition_PersistsChildrenAndGatesRetryUntilTheyAreDone()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
-        var itemId = await CreateItemAsync(client);
+        var itemId = await CreateItemAsync(client, difficulty: "veryHigh");
         await MarkReadyAsync(client, itemId, "\"1\"");
         var executionId = await StartAsync(client, itemId, "\"2\"");
         using var complete = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/complete",
@@ -199,7 +246,7 @@ public sealed class WorkItemLifecycleApiTests
             $$$"""
             {"cause":"Defect","recommendation":"Split the correction","recoveryReason":"A clear correction",
             "resolutionIsClear":true,"children":[{"id":"{{{Guid.NewGuid()}}}","parentId":"{{{itemId}}}",
-            "title":"Correction","description":"Fix the cause","kind":"implementation","dependencies":[],"verificationCriteria":[]}],
+            "title":"Correction","description":"Fix the cause","kind":"implementation","difficulty":"medium","dependencies":[],"verificationCriteria":[]}],
             "attribution":{"kind":"agent","label":"recovery reviewer"}}
             """, "\"4\"");
         using var recovered = await client.SendAsync(recovery);
@@ -212,7 +259,11 @@ public sealed class WorkItemLifecycleApiTests
         using var parent = await client.GetAsync($"{Root}/{itemId}");
         using var parentJson = await JsonDocument.ParseAsync(await parent.Content.ReadAsStreamAsync());
         Assert.Equal(childId, Assert.Single(parentJson.RootElement.GetProperty("dependencies").EnumerateArray()).GetGuid());
-        await AssertStatusAsync(client, childId, "backlog");
+        Assert.Equal("veryHigh", parentJson.RootElement.GetProperty("difficulty").GetString());
+        using var child = await client.GetAsync($"{Root}/{childId}");
+        using var childJson = await JsonDocument.ParseAsync(await child.Content.ReadAsStreamAsync());
+        Assert.Equal("medium", childJson.RootElement.GetProperty("difficulty").GetString());
+        Assert.Equal("backlog", childJson.RootElement.GetProperty("status").GetString());
 
         using var premature = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions", "{}", "\"5\"");
         using var prematureResponse = await client.SendAsync(premature);
@@ -896,7 +947,7 @@ public sealed class WorkItemLifecycleApiTests
             $$"""
             {"cause":"Failure","recommendation":"Split the work","recoveryReason":"Clear recovery",
             "resolutionIsClear":true,"children":[{"id":"{{childReference}}","parentId":"{{recoveryItem}}",
-            "title":"Recovery child","description":"Complete the recovery","kind":"general","dependencies":[],"verificationCriteria":[]}]}
+            "title":"Recovery child","description":"Complete the recovery","kind":"general","difficulty":"low","dependencies":[],"verificationCriteria":[]}]}
             """,
             "\"4\"", reviewerKind, "shared label"))
         using (var response = await client.SendAsync(review))
@@ -1128,29 +1179,49 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Fact]
-    public async Task SuccessfulReview_WaitsForEveryChildBranchToClose()
+    public async Task SuccessfulReview_RequiresClosedChildrenAndTheRatedParentsOwnCriteria()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
-        var parentId = await CreateItemAsync(client, "Parent");
-        var childReferenceId = Guid.NewGuid();
+        var parentId = await CreateItemAsync(client, "Parent", difficulty: "veryHigh");
+        var criterionId = Guid.NewGuid();
+        using var criteria = Mutation(HttpMethod.Put, $"{Root}/{parentId}/verification-criteria",
+            $$"""
+            {"verificationCriteria":[{"id":"{{criterionId}}","description":"Verify the combined outcome",
+            "verificationMethod":"manual"}]}
+            """, "\"1\"");
+        using var criteriaResponse = await client.SendAsync(criteria);
+        Assert.Equal(HttpStatusCode.OK, criteriaResponse.StatusCode);
 
         using var decompose = Mutation(HttpMethod.Post, $"{Root}/{parentId}/decomposition",
-            $$"""
-            {"children":[{"referenceId":"{{childReferenceId}}","parentId":"{{parentId}}",
-            "title":"Child","description":"An open child","kind":"general","dependencies":[],"verificationCriteria":[]}]}
-            """, "\"1\"");
+            $$$"""
+            {"children":[{"referenceId":"{{{Guid.NewGuid()}}}","parentId":"{{{parentId}}}",
+            "title":"Low child","description":"First part","kind":"general","difficulty":"low",
+            "dependencies":[],"verificationCriteria":[]},
+            {"referenceId":"{{{Guid.NewGuid()}}}","parentId":"{{{parentId}}}",
+            "title":"Medium child","description":"Second part","kind":"general","difficulty":"medium",
+            "dependencies":[],"verificationCriteria":[]}],"attribution":{"kind":"agent"}}
+            """, "\"2\"");
         using var decomposeResponse = await client.SendAsync(decompose);
         Assert.Equal(HttpStatusCode.OK, decomposeResponse.StatusCode);
         using var childrenJson = await JsonDocument.ParseAsync(await decomposeResponse.Content.ReadAsStreamAsync());
-        var childId = childrenJson.RootElement.GetProperty("ids")[0].GetGuid();
+        var childIds = childrenJson.RootElement.GetProperty("ids").EnumerateArray().Select(id => id.GetGuid()).ToArray();
+        var ratings = await Task.WhenAll(childIds.Select(async childId =>
+        {
+            using var child = await client.GetAsync($"{Root}/{childId}");
+            using var json = await JsonDocument.ParseAsync(await child.Content.ReadAsStreamAsync());
+            return json.RootElement.GetProperty("difficulty").GetString();
+        }));
+        Assert.Collection(ratings, rating => Assert.Equal("low", rating), rating => Assert.Equal("medium", rating));
 
-        await MarkReadyAsync(client, parentId, "\"2\"");
-        var parentExecutionId = await StartAsync(client, parentId, "\"3\"");
-        await CompleteAsync(client, parentId, parentExecutionId, "\"4\"");
-        using var prematureReview = Mutation(HttpMethod.Post,
-            $"{Root}/{parentId}/executions/{parentExecutionId}/review/success",
-            """{"criterionResults":[],"attribution":{"kind":"human","label":"parent reviewer"}}""", "\"5\"");
+        await MarkReadyAsync(client, parentId, "\"3\"");
+        var parentExecutionId = await StartAsync(client, parentId, "\"4\"");
+        await CompleteAsync(client, parentId, parentExecutionId, "\"5\"");
+        var reviewPath = $"{Root}/{parentId}/executions/{parentExecutionId}/review/success";
+        var passingReview = $$$"""
+            {"criterionResults":[{"criterionId":"{{{criterionId}}}","passed":true}],"attribution":{"kind":"agent"}}
+            """;
+        using var prematureReview = Mutation(HttpMethod.Post, reviewPath, passingReview, "\"6\"");
         using var prematureResponse = await client.SendAsync(prematureReview);
         await AssertProblemAsync(prematureResponse, HttpStatusCode.BadRequest, "invalid_request");
         await AssertStatusAsync(client, parentId, "awaitingReview");
@@ -1158,21 +1229,30 @@ public sealed class WorkItemLifecycleApiTests
         using var emptyReviewsJson = await JsonDocument.ParseAsync(await emptyReviews.Content.ReadAsStreamAsync());
         Assert.Empty(emptyReviewsJson.RootElement.GetProperty("items").EnumerateArray());
 
-        await MarkReadyAsync(client, childId, "\"1\"");
-        var childExecutionId = await StartAsync(client, childId, "\"2\"");
-        await CompleteAsync(client, childId, childExecutionId, "\"3\"");
-        using var childReview = Mutation(HttpMethod.Post,
-            $"{Root}/{childId}/executions/{childExecutionId}/review/success",
-            """{"criterionResults":[],"attribution":{"kind":"agent","label":"child reviewer"}}""", "\"4\"");
-        using var childReviewResponse = await client.SendAsync(childReview);
-        Assert.Equal(HttpStatusCode.OK, childReviewResponse.StatusCode);
+        foreach (var childId in childIds)
+        {
+            await MarkReadyAsync(client, childId, "\"1\"");
+            var childExecutionId = await StartAsync(client, childId, "\"2\"");
+            await CompleteAsync(client, childId, childExecutionId, "\"3\"");
+            using var childReview = Mutation(HttpMethod.Post,
+                $"{Root}/{childId}/executions/{childExecutionId}/review/success",
+                """{"criterionResults":[],"attribution":{"kind":"agent","label":"child reviewer"}}""", "\"4\"");
+            using var childReviewResponse = await client.SendAsync(childReview);
+            Assert.Equal(HttpStatusCode.OK, childReviewResponse.StatusCode);
+        }
 
-        using var parentReview = Mutation(HttpMethod.Post,
-            $"{Root}/{parentId}/executions/{parentExecutionId}/review/success",
-            """{"criterionResults":[],"attribution":{"kind":"agent","label":"parent reviewer"}}""", "\"5\"");
+        using var missingCriterion = Mutation(HttpMethod.Post, reviewPath,
+            """{"criterionResults":[],"attribution":{"kind":"agent"}}""", "\"6\"");
+        using var missingCriterionResponse = await client.SendAsync(missingCriterion);
+        await AssertProblemAsync(missingCriterionResponse, HttpStatusCode.BadRequest, "invalid_request");
+
+        using var parentReview = Mutation(HttpMethod.Post, reviewPath, passingReview, "\"6\"");
         using var parentReviewResponse = await client.SendAsync(parentReview);
         Assert.Equal(HttpStatusCode.OK, parentReviewResponse.StatusCode);
-        await AssertStatusAsync(client, parentId, "done");
+        using var parent = await client.GetAsync($"{Root}/{parentId}");
+        using var parentJson = await JsonDocument.ParseAsync(await parent.Content.ReadAsStreamAsync());
+        Assert.Equal("done", parentJson.RootElement.GetProperty("status").GetString());
+        Assert.Equal("veryHigh", parentJson.RootElement.GetProperty("difficulty").GetString());
     }
 
     [Fact]

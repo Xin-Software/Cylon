@@ -73,9 +73,7 @@ public static class WorkRecoveryOperations
         var created = new List<WorkItem>();
         foreach (var child in supplied)
         {
-            var childResult = WorkItem.New(child.Id, item.Id, child.Title, child.Description, 1,
-                WorkItemStatus.Backlog, child.Kind, child.Dependencies, child.VerificationCriteria,
-                context.Now, null, null, 0, item.PlanId);
+            var childResult = child.Create(item, context);
             if (!childResult.IsSuccessGetValue(out var createdChild))
                 return childResult.Error.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
             created.Add(createdChild);

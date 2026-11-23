@@ -389,7 +389,7 @@ public sealed class WorkItemApiTests
         using var decomposition = Mutation(HttpMethod.Post, $"{Root}/{rootId}/decomposition",
             $$"""
             {"children":[{"referenceId":"{{referenceId}}","parentId":"{{rootId}}","title":"Child",
-            "description":"A child item","kind":"general","dependencies":[],"verificationCriteria":[]}]}
+            "description":"A child item","kind":"general","difficulty":"low","dependencies":[],"verificationCriteria":[]}]}
             """, "\"2\"");
         using var decompositionResponse = await client.SendAsync(decomposition);
         Assert.Equal(HttpStatusCode.OK, decompositionResponse.StatusCode);
@@ -565,7 +565,7 @@ public sealed class WorkItemApiTests
             $$"""
             {"children":[{"referenceId":"{{referenceId}}","parentId":"{{parentId}}","title":"Child",
             "description":"A child item","kind":"general","dependencies":[],"verificationCriteria":[]}]}
-            """, "\"1\"");
+            """, "\"1\"", callerKind: "human");
         using var response = await client.SendAsync(decompose);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -576,6 +576,8 @@ public sealed class WorkItemApiTests
 
         using var child = await client.GetAsync($"{Root}/{childId}");
         Assert.Equal(HttpStatusCode.OK, child.StatusCode);
+        using var childJson = await JsonDocument.ParseAsync(await child.Content.ReadAsStreamAsync());
+        Assert.Equal(JsonValueKind.Null, childJson.RootElement.GetProperty("difficulty").ValueKind);
     }
 
     [Fact]
@@ -707,7 +709,7 @@ public sealed class WorkItemApiTests
             $"{Root}/{parentId}/decomposition",
             $$"""
             {"children":[{"referenceId":"{{childReference}}","parentId":"{{parentId}}","title":"Child",
-            "description":"A caller-attributed child","kind":"general","dependencies":[],"verificationCriteria":[]}]}
+            "description":"A caller-attributed child","kind":"general","difficulty":"low","dependencies":[],"verificationCriteria":[]}]}
             """,
             "\"4\"",
             callerKind: callerKind,

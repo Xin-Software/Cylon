@@ -92,7 +92,7 @@ public class CallerWorkReviewTests
         [
             new(childId, item.Id, "Repair", "Repair the cause", WorkItemKind.Implementation, [],
                 [new() { Id = new(Guid.NewGuid()), Description = "The repair works",
-                    VerificationMethod = VerificationMethod.Automated }])
+                    VerificationMethod = VerificationMethod.Automated }], WorkItemDifficulty.Medium)
         ];
 
         var (_, review, created, events) = item.ReviewFailedExecutionAndDecompose(
@@ -154,7 +154,7 @@ public class CallerWorkReviewTests
     {
         var (item, execution, hierarchy) = Pending(WorkExecutionOutcome.Failed);
         var invalidChild = new WorkItemChildSpecification(new(Guid.NewGuid()), item.Id,
-            "", "Repair the cause", WorkItemKind.Implementation, [], []);
+            "", "Repair the cause", WorkItemKind.Implementation, [], [], WorkItemDifficulty.Low);
 
         var result = item.ReviewFailedExecutionAndDecompose(
             execution, "Failure cause", "Recovery recommendation", "Clear resolution", true,

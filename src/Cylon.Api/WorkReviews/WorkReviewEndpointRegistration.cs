@@ -44,7 +44,7 @@ internal static class WorkReviewEndpointRegistration
         group.MapPost("/{id}/executions/{executionId}/review/decompose", ReviewFailureAndDecompose)
             .WithName("RecordFailedWorkReviewAndDecompose")
             .WithSummary("Review and decompose a failed execution")
-            .WithDescription("Require root caller attribution with lowercase human or agent kind and an optional nonblank label. Record failed recovery and child prerequisites in one transaction. Missing or invalid attribution returns 400 invalid_attribution. Obsolete identity fields return 400 legacy_attribution_not_supported.")
+            .WithDescription("Require root caller attribution with lowercase human or agent kind and an optional nonblank label. Record failed recovery and child prerequisites in one transaction. Agents must supply difficulty for every child. Missing or invalid attribution returns 400 invalid_attribution. Obsolete identity fields return 400 legacy_attribution_not_supported.")
             .Accepts<FailedReviewAndDecomposeRequest>("application/json")
             .Produces<WorkReviewIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")

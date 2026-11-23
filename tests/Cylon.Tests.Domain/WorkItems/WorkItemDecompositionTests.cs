@@ -33,12 +33,12 @@ public class WorkItemDecompositionTests
     [Fact]
     public void Decompose_CreatesNestedBacklogChildrenWithRichImmutableEvents()
     {
-        var parent = Item(1);
+        var parent = Item(1, difficulty: WorkItemDifficulty.VeryHigh);
         var hierarchy = Hierarchy(parent);
         WorkItemChildSpecification[] specifications =
         [
-            Child(2, 1),
-            Child(3, 2, [Id(4)]),
+            Child(2, 1) with { Difficulty = WorkItemDifficulty.Low },
+            Child(3, 2, [Id(4)]) with { Difficulty = WorkItemDifficulty.Medium },
             Child(4, 1)
         ];
         var before = JsonSerializer.Serialize(parent);
@@ -47,6 +47,9 @@ public class WorkItemDecompositionTests
 
         Assert.Same(parent, returned);
         Assert.Equal(WorkItemStatus.Backlog, parent.Status);
+        Assert.Equal(WorkItemDifficulty.VeryHigh, parent.Difficulty);
+        Assert.Equal([WorkItemDifficulty.Low, WorkItemDifficulty.Medium, null],
+            children.Select(child => child.Difficulty));
         Assert.Equal("Title", parent.Title);
         Assert.Equal("Description", parent.Description);
         Assert.Empty(parent.Dependencies);
@@ -297,10 +300,12 @@ public class WorkItemDecompositionTests
     private static WorkItemId Id(int value) => new(new Guid(value, 0, 0, new byte[8]));
 
     private static WorkItem Item(int id, WorkItemId? parent = null,
-        WorkItemStatus status = WorkItemStatus.Backlog, WorkItemId[]? dependencies = null, int version = 1) =>
+        WorkItemStatus status = WorkItemStatus.Backlog, WorkItemId[]? dependencies = null, int version = 1,
+        WorkItemDifficulty? difficulty = null) =>
         WorkItem.New(Id(id), parent, "Title", "Description", version, status, WorkItemKind.General,
             dependencies ?? [], [], Context.Now.AddDays(-1), null,
             status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview
                 ? new WorkExecutionId(Guid.NewGuid()) : null,
-            status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview ? 1 : 0).ToValueOrThrow();
+            status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview ? 1 : 0,
+            difficulty: difficulty).ToValueOrThrow();
 }
