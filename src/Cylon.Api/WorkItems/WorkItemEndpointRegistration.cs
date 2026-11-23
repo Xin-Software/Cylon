@@ -18,6 +18,7 @@ internal static class WorkItemEndpointRegistration
         WorkExecutionEndpointRegistration.Map(group);
         WorkReviewEndpointRegistration.Map(group);
         SetWorkItemDependenciesEndpoint.Map(group);
+        SetWorkItemDifficultyEndpoint.Map(group);
         SetWorkItemVerificationCriteriaEndpoint.Map(group);
         DecomposeWorkItemEndpoint.Map(group);
         return group;

@@ -231,6 +231,17 @@ public sealed record WorkItemDependenciesChanged : WorkDomainEvent
     public WorkItemId[] NewDependencies => _newDependencies.ToArray();
 }
 
+public sealed record WorkItemDifficultySet : WorkDomainEvent
+{
+    public WorkItemDifficulty Difficulty { get; }
+
+    public WorkItemDifficultySet(WorkItem workItem, MutationContext context, WorkItemDifficulty difficulty)
+        : base(workItem.Id.Value, nameof(WorkItem), context, workItem.Version)
+    {
+        Difficulty = difficulty;
+    }
+}
+
 public sealed record WorkItemVerificationCriteriaChanged : WorkDomainEvent
 {
     private readonly VerificationCriterion[] _oldVerificationCriteria;

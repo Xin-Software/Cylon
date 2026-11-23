@@ -62,6 +62,9 @@ public static class ContractMappings
 
     public static ContractWorkItemKind ToContract(this DomainWorkItemKind value) => (ContractWorkItemKind)value;
 
+    public static DomainWorkItemDifficulty ToDomain(this ContractWorkItemDifficulty value) =>
+        (DomainWorkItemDifficulty)value;
+
     public static DomainWorkItemDifficulty? ToDomain(this ContractWorkItemDifficulty? value) =>
         (DomainWorkItemDifficulty?)value;
 

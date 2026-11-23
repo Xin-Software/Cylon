@@ -33,6 +33,10 @@ public sealed record SetWorkItemDependenciesCommand(
     Guid WorkItemId, Guid[] Dependencies, MutationContext Context, int? ExpectedVersion = null)
     : ICommand<WorkItemIdResponse>;
 
+public sealed record SetWorkItemDifficultyCommand(
+    Guid WorkItemId, WorkItemDifficulty Difficulty, MutationContext Context, int ExpectedVersion)
+    : ICommand<WorkItemIdResponse>;
+
 public sealed record SetWorkItemVerificationCriteriaCommand(
     Guid WorkItemId, VerificationCriterion[] VerificationCriteria, MutationContext Context,
     int? ExpectedVersion = null) : ICommand<WorkItemIdResponse>;

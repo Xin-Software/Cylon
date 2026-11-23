@@ -206,6 +206,13 @@ The API rejects invalid ratings without creating an item or audit entry.
 List and detail responses return the saved rating.
 They return `null` for unrated items, including those created before this field existed.
 
+Set the first rating on an existing item with `PUT /api/work-items/{id}/difficulty`.
+Send the rating in `difficulty` and include root `attribution`.
+Supply the current item version in `If-Match`.
+The API returns 412 for a stale version.
+An already rated item returns 409 with the current version.
+A Done or Cancelled item returns 400.
+
 Every ordinary work-item write request requires root `attribution`.
 The cancel request uses a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.

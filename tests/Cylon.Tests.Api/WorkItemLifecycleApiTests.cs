@@ -17,6 +17,116 @@ public sealed class WorkItemLifecycleApiTests
 {
     private const string Root = "/api/work-items";
 
+    [Fact]
+    public async Task RateDifficulty_PersistsTheRatingAndRejectsASecondRating()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client, difficulty: null);
+        var path = $"{Root}/{itemId}/difficulty";
+        using var first = Mutation(HttpMethod.Put, path, """{"difficulty":"high"}""", "\"1\"");
+
+        using var firstResponse = await client.SendAsync(first);
+
+        Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+        using var read = await client.GetAsync($"{Root}/{itemId}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal("high", item.RootElement.GetProperty("difficulty").GetString());
+        Assert.Equal(2, item.RootElement.GetProperty("version").GetInt32());
+
+        using var second = Mutation(HttpMethod.Put, path, """{"difficulty":"low"}""", "\"2\"");
+        using var secondResponse = await client.SendAsync(second);
+        await AssertProblemAsync(secondResponse, HttpStatusCode.Conflict, "business_rule_violation");
+    }
+
+    [Fact]
+    public async Task RateDifficulty_ConcurrentWritesPreserveTheFirstCommittedRating()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client, difficulty: null);
+        var path = $"{Root}/{itemId}/difficulty";
+        using var first = Mutation(HttpMethod.Put, path, """{"difficulty":"high"}""", "\"1\"");
+        using var second = Mutation(HttpMethod.Put, path, """{"difficulty":"low"}""", "\"1\"");
+
+        var responses = await Task.WhenAll(client.SendAsync(first), client.SendAsync(second));
+        using var firstResponse = responses[0];
+        using var secondResponse = responses[1];
+        var firstWon = firstResponse.StatusCode == HttpStatusCode.OK;
+
+        Assert.Equal(HttpStatusCode.OK, (firstWon ? firstResponse : secondResponse).StatusCode);
+        await AssertProblemAsync(firstWon ? secondResponse : firstResponse,
+            HttpStatusCode.PreconditionFailed, "stale_version");
+        using var read = await client.GetAsync($"{Root}/{itemId}");
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal(firstWon ? "high" : "low", item.RootElement.GetProperty("difficulty").GetString());
+        Assert.Equal(2, item.RootElement.GetProperty("version").GetInt32());
+        var audit = await ReadAuditAsync(factory);
+        Assert.Single(audit, entry => entry.EventType == typeof(WorkItemDifficultySet).FullName);
+    }
+
+    [Theory]
+    [InlineData("done")]
+    [InlineData("cancelled")]
+    public async Task RateDifficulty_TerminalItemsRemainUnrated(string status)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client, difficulty: null);
+        var path = $"{Root}/{itemId}";
+        if (status == "done")
+        {
+            await MarkReadyAsync(client, itemId, "\"1\"");
+            var execution = await StartAsync(client, itemId, "\"2\"");
+            await CompleteAsync(client, itemId, execution, "\"3\"");
+            using var review = Mutation(HttpMethod.Post, $"{path}/executions/{execution}/review/success",
+                """{"criterionResults":[],"attribution":{"kind":"human"}}""", "\"4\"");
+            using var reviewed = await client.SendAsync(review);
+            Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
+        }
+        else
+        {
+            using var cancel = Mutation(HttpMethod.Post, $"{path}/cancel", """{"reason":"Stopped"}""", "\"1\"");
+            using var cancelled = await client.SendAsync(cancel);
+            Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+        }
+
+        using var before = await client.GetAsync(path);
+        var version = before.Headers.ETag!.Tag;
+        using var rating = Mutation(HttpMethod.Put, $"{path}/difficulty", """{"difficulty":"medium"}""", version);
+
+        using var response = await client.SendAsync(rating);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+        using var read = await client.GetAsync(path);
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal(status, item.RootElement.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, item.RootElement.GetProperty("difficulty").ValueKind);
+        Assert.Equal(version, read.Headers.ETag!.Tag);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"difficulty":null}""")]
+    [InlineData("""{"difficulty":10}""")]
+    [InlineData("""{"difficulty":"extreme"}""")]
+    public async Task RateDifficulty_RejectsInvalidRatingsWithoutChangingVersion(string body)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client, difficulty: null);
+        var path = $"{Root}/{itemId}";
+        using var request = Mutation(HttpMethod.Put, $"{path}/difficulty", body, "\"1\"");
+
+        using var response = await client.SendAsync(request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+        using var read = await client.GetAsync(path);
+        using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+        Assert.Equal(JsonValueKind.Null, item.RootElement.GetProperty("difficulty").ValueKind);
+        Assert.Equal("\"1\"", read.Headers.ETag!.Tag);
+    }
+
     [Theory]
     [InlineData("ready", "{}")]
     [InlineData("executions", "{}")]
@@ -1089,10 +1199,11 @@ public sealed class WorkItemLifecycleApiTests
         Assert.Empty(historyJson.RootElement.GetProperty("items").EnumerateArray());
     }
 
-    private static async Task<Guid> CreateItemAsync(HttpClient client, string title = "Lifecycle item")
+    private static async Task<Guid> CreateItemAsync(
+        HttpClient client, string title = "Lifecycle item", string? difficulty = "low")
     {
         using var response = await client.SendAsync(Mutation(HttpMethod.Post, Root,
-            $$"""{"title":"{{title}}","description":"Lifecycle test","kind":"general","difficulty":"low"}""", includeVersion: false));
+            $$"""{"title":"{{title}}","description":"Lifecycle test","kind":"general","difficulty":{{JsonSerializer.Serialize(difficulty)}}}""", includeVersion: false));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return await ReadIdAsync(response);
     }

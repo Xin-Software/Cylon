@@ -254,6 +254,21 @@ public static class WorkItemMutations
                 workItem, context, current.VerificationCriteria, nextCriteria));
     }
 
+    public static Result<(WorkItem, Event[])> SetDifficulty(
+        this WorkItem workItem, WorkItemDifficulty difficulty, MutationContext context)
+    {
+        var contextError = ValidateContext(context, workItem);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, Event[])>();
+        var current = workItem.CurrentState;
+        if (current.Difficulty.HasValue)
+            return Error.Business("The work item already has a difficulty rating.")
+                .ToFailureResult<(WorkItem, Event[])>();
+
+        return CommitMutation(workItem, context, current with { Difficulty = difficulty }, true,
+            () => new WorkItemDifficultySet(workItem, context, difficulty));
+    }
+
     private static Result<(WorkItem, Event[])> CommitMutation(
         WorkItem workItem,
         MutationContext context,
