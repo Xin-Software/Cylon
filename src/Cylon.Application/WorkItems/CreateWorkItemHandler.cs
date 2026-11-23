@@ -27,7 +27,8 @@ public sealed class CreateWorkItemHandler(
             [],
             new WorkItemDependencyGraph([]),
             command.Context.ToDomain(),
-            command.PlanId is { } planId ? new PlanId(planId) : null
+            command.PlanId is { } planId ? new PlanId(planId) : null,
+            command.Difficulty.ToDomain()
         );
         if (!creation.IsSuccessGetValue(out var created))
             return Task.FromResult(creation.Error.ToFailureResult<WorkItemIdResponse>());

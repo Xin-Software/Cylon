@@ -198,6 +198,14 @@ A supplied nonempty GUID remains in storage, item reads, and the creation audit.
 The API does not check plan existence or status.
 An empty or malformed GUID returns 400 without creating an item or audit entry.
 The plan identity is immutable after creation.
+
+The create request accepts `difficulty` with values `low`, `medium`, `high`, or `veryHigh`.
+Agent callers must supply a rating.
+Human callers can omit it or send `null`.
+The API rejects invalid ratings without creating an item or audit entry.
+List and detail responses return the saved rating.
+They return `null` for unrated items, including those created before this field existed.
+
 Every ordinary work-item write request requires root `attribution`.
 The cancel request uses a nonblank `reason`.
 The dependencies request uses `dependencies`, an array of GUIDs.

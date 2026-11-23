@@ -13,7 +13,8 @@ public sealed record CreateWorkItemCommand(
     string Description,
     WorkItemKind Kind,
     MutationContext Context,
-    Guid? PlanId = null
+    Guid? PlanId = null,
+    WorkItemDifficulty? Difficulty = null
 ) : ICommand<WorkItemIdResponse>;
 
 public sealed record CancelWorkItemCommand(
@@ -71,7 +72,8 @@ public sealed record WorkItemReadModel(
     DateTimeOffset? UpdatedAt,
     Guid? CurrentExecutionId,
     int AttemptCount,
-    Guid? PlanId = null
+    Guid? PlanId = null,
+    WorkItemDifficulty? Difficulty = null
 );
 
 public sealed record VerificationCriterion
@@ -110,6 +112,14 @@ public enum WorkItemKind
     Design = 30,
     Implementation = 40,
     Documentation = 50
+}
+
+public enum WorkItemDifficulty
+{
+    Low = 10,
+    Medium = 20,
+    High = 30,
+    VeryHigh = 40
 }
 
 public enum VerificationMethod

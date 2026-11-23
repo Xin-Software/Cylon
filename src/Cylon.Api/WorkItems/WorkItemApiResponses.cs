@@ -17,7 +17,8 @@ public sealed record WorkItemApiResponse(
     DateTimeOffset? UpdatedAt,
     Guid? CurrentExecutionId,
     int AttemptCount,
-    Guid? PlanId = null)
+    Guid? PlanId = null,
+    WorkItemDifficulty? Difficulty = null)
 {
     public static WorkItemApiResponse From(WorkItemReadModel item) =>
         new(
@@ -34,7 +35,8 @@ public sealed record WorkItemApiResponse(
             item.UpdatedAt,
             item.CurrentExecutionId,
             item.AttemptCount,
-            item.PlanId);
+            item.PlanId,
+            item.Difficulty);
 }
 
 public sealed record VerificationCriterionApiResponse(

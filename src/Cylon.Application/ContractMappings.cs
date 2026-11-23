@@ -6,6 +6,7 @@ using ContractReviewVerdict = Cylon.Application.Contracts.WorkReviews.WorkReview
 using ContractVerificationCriterion = Cylon.Application.Contracts.WorkItems.VerificationCriterion;
 using ContractVerificationMethod = Cylon.Application.Contracts.WorkItems.VerificationMethod;
 using ContractWorkItemChildSpecification = Cylon.Application.Contracts.WorkItems.WorkItemChildSpecification;
+using ContractWorkItemDifficulty = Cylon.Application.Contracts.WorkItems.WorkItemDifficulty;
 using ContractWorkItemKind = Cylon.Application.Contracts.WorkItems.WorkItemKind;
 using ContractWorkItemStatus = Cylon.Application.Contracts.WorkItems.WorkItemStatus;
 using DomainActorKind = Cylon.Domain.WorkActors.WorkActorKind;
@@ -20,6 +21,7 @@ using DomainVerificationCriterion = Cylon.Domain.WorkItems.VerificationCriterion
 using DomainVerificationCriterionId = Cylon.Domain.WorkItems.VerificationCriterionId;
 using DomainVerificationMethod = Cylon.Domain.WorkItems.VerificationMethod;
 using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpecification;
+using DomainWorkItemDifficulty = Cylon.Domain.WorkItems.WorkItemDifficulty;
 using DomainWorkItemId = Cylon.Domain.WorkItems.WorkItemId;
 using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
 using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
@@ -49,7 +51,8 @@ public static class ContractMappings
             item.UpdatedAt,
             item.CurrentExecutionId?.Value,
             item.AttemptCount,
-            item.PlanId?.Value);
+            item.PlanId?.Value,
+            item.Difficulty.ToContract());
 
     public static DomainWorkItemStatus ToDomain(this ContractWorkItemStatus value) => (DomainWorkItemStatus)value;
 
@@ -58,6 +61,12 @@ public static class ContractMappings
     public static DomainWorkItemKind ToDomain(this ContractWorkItemKind value) => (DomainWorkItemKind)value;
 
     public static ContractWorkItemKind ToContract(this DomainWorkItemKind value) => (ContractWorkItemKind)value;
+
+    public static DomainWorkItemDifficulty? ToDomain(this ContractWorkItemDifficulty? value) =>
+        (DomainWorkItemDifficulty?)value;
+
+    public static ContractWorkItemDifficulty? ToContract(this DomainWorkItemDifficulty? value) =>
+        (ContractWorkItemDifficulty?)value;
 
     public static DomainVerificationMethod ToDomain(this ContractVerificationMethod value) => (DomainVerificationMethod)value;
 

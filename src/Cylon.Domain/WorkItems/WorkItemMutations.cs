@@ -14,11 +14,16 @@ public static class WorkItemMutations
         IEnumerable<VerificationCriterion> verificationCriteria,
         WorkItemDependencyGraph dependencyGraph,
         MutationContext context,
-        PlanId? planId = null)
+        PlanId? planId = null,
+        WorkItemDifficulty? difficulty = null)
     {
         var contextError = ValidateContext(context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, Event[])>();
+
+        var difficultyError = ValidateCreationDifficulty(difficulty, context);
+        if (difficultyError is not null)
+            return difficultyError.ToFailureResult<(WorkItem, Event[])>();
 
         if (dependencyGraph is null)
             return Error.Validation("A dependency graph is required.")
@@ -38,7 +43,8 @@ public static class WorkItemMutations
             updatedAt: null,
             currentExecutionId: null,
             attemptCount: 0,
-            planId: planId
+            planId: planId,
+            difficulty: difficulty
         );
 
         if (!createResult.IsSuccessGetValue(out var workItem))
@@ -266,6 +272,12 @@ public static class WorkItemMutations
         Event[] events = [ createEvent() ];
         return (workItem, events).ToResult();
     }
+
+    internal static ValidationError? ValidateCreationDifficulty(
+        WorkItemDifficulty? difficulty, MutationContext context) =>
+        difficulty is null && context.Attribution?.Kind == AttributionKind.Agent
+            ? Error.Validation("Agent-created work items require a difficulty rating.")
+            : null;
 
     internal static ValidationError? ValidateContentContext(MutationContext? context, WorkItem? workItem)
     {

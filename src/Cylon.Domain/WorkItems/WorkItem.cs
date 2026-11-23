@@ -21,6 +21,7 @@ public sealed class WorkItem
     public int Version => CurrentState.Version;
     public WorkItemStatus Status => CurrentState.Status;
     public WorkItemKind Kind => CurrentState.Kind;
+    public WorkItemDifficulty? Difficulty => CurrentState.Difficulty;
     public WorkItemId[] Dependencies => CurrentState.Dependencies.ToArray();
     public VerificationCriterion[] VerificationCriteria => CurrentState.VerificationCriteria.ToArray();
     public DateTimeOffset CreatedAt => CurrentState.CreatedAt;
@@ -56,7 +57,8 @@ public sealed class WorkItem
         DateTimeOffset? updatedAt,
         WorkExecutionId? currentExecutionId,
         int attemptCount,
-        PlanId? planId = null
+        PlanId? planId = null,
+        WorkItemDifficulty? difficulty = null
     )
     {
         var state = new State(
@@ -70,7 +72,8 @@ public sealed class WorkItem
             createdAt,
             updatedAt,
             currentExecutionId,
-            attemptCount
+            attemptCount,
+            difficulty
         );
 
         var validationResult = state.Validate();
@@ -177,7 +180,8 @@ public sealed class WorkItem
         DateTimeOffset CreatedAt,
         DateTimeOffset? UpdatedAt,
         WorkExecutionId? CurrentExecutionId,
-        int AttemptCount
+        int AttemptCount,
+        WorkItemDifficulty? Difficulty
     )
     {
         
@@ -191,6 +195,7 @@ public sealed class WorkItem
                 RuleFor(x => x.Version).GreaterThanOrEqualTo(0);
                 RuleFor(x => x.Status).IsInEnum();
                 RuleFor(x => x.Kind).IsInEnum();
+                RuleFor(x => x.Difficulty).IsInEnum();
                 RuleFor(x => x.AttemptCount).GreaterThanOrEqualTo(0);
                 RuleFor(x => x.CurrentExecutionId)
                     .Must((state, executionId) => state.Status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview
@@ -249,6 +254,14 @@ public enum WorkItemKind
     Design = 30,
     Implementation = 40,
     Documentation = 50
+}
+
+public enum WorkItemDifficulty
+{
+    Low = 10,
+    Medium = 20,
+    High = 30,
+    VeryHigh = 40
 }
 
 public readonly record struct WorkItemId(Guid Value);

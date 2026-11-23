@@ -155,7 +155,7 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
     private static string Serialize(WorkItem item) => JsonSerializer.Serialize(new StoredWorkItem(
         item.Id, item.ParentId, item.Title, item.Description, item.Version, item.Status, item.Kind,
         item.Dependencies, item.VerificationCriteria, item.CreatedAt, item.UpdatedAt,
-        item.CurrentExecutionId, item.AttemptCount, item.PlanId));
+        item.CurrentExecutionId, item.AttemptCount, item.PlanId, item.Difficulty));
 
     internal static WorkItem Deserialize(string payload)
     {
@@ -163,7 +163,7 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
             ?? throw new InvalidOperationException("The stored work item is invalid.");
         var result = WorkItem.New(data.Id, data.ParentId, data.Title, data.Description, data.Version,
             data.Status, data.Kind, data.Dependencies, data.VerificationCriteria, data.CreatedAt, data.UpdatedAt,
-            data.CurrentExecutionId, data.AttemptCount, data.PlanId);
+            data.CurrentExecutionId, data.AttemptCount, data.PlanId, data.Difficulty);
         return result.Value ?? throw new InvalidOperationException("The stored work item is invalid.");
     }
 
@@ -171,6 +171,7 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         first.Id == second.Id && first.ParentId == second.ParentId && first.PlanId == second.PlanId
         && first.Title == second.Title && first.Description == second.Description
         && first.Version == second.Version && first.Status == second.Status && first.Kind == second.Kind
+        && first.Difficulty == second.Difficulty
         && first.Dependencies.SequenceEqual(second.Dependencies)
         && first.VerificationCriteria.SequenceEqual(second.VerificationCriteria)
         && first.CreatedAt == second.CreatedAt && first.UpdatedAt == second.UpdatedAt
@@ -187,5 +188,6 @@ internal sealed class SqliteWorkItemStore(SqliteTransaction transaction)
         WorkItemId Id, WorkItemId? ParentId, string Title, string Description, int Version,
         WorkItemStatus Status, WorkItemKind Kind, WorkItemId[] Dependencies,
         VerificationCriterion[] VerificationCriteria, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt,
-        WorkExecutionId? CurrentExecutionId = null, int AttemptCount = 0, Cylon.Domain.Plans.PlanId? PlanId = null);
+        WorkExecutionId? CurrentExecutionId = null, int AttemptCount = 0, Cylon.Domain.Plans.PlanId? PlanId = null,
+        WorkItemDifficulty? Difficulty = null);
 }

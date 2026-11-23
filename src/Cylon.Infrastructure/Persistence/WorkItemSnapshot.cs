@@ -19,6 +19,7 @@ internal static class WorkItemSnapshot
             item.UpdatedAt,
             item.CurrentExecutionId,
             item.AttemptCount,
-            item.PlanId
+            item.PlanId,
+            item.Difficulty
         );
 }

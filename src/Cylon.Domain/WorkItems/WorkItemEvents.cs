@@ -19,6 +19,7 @@ public sealed record WorkItemCreated : WorkDomainEvent
         Description = workItem.Description;
         Status = workItem.Status;
         Kind = workItem.Kind;
+        Difficulty = workItem.Difficulty;
         _dependencies = workItem.Dependencies;
         _verificationCriteria = workItem.VerificationCriteria;
         CreatedAt = workItem.CreatedAt;
@@ -33,6 +34,7 @@ public sealed record WorkItemCreated : WorkDomainEvent
     public string Description { get; }
     public WorkItemStatus Status { get; }
     public WorkItemKind Kind { get; }
+    public WorkItemDifficulty? Difficulty { get; }
     public WorkItemId[] Dependencies => _dependencies.ToArray();
     public VerificationCriterion[] VerificationCriteria => _verificationCriteria.ToArray();
     public DateTimeOffset CreatedAt { get; }

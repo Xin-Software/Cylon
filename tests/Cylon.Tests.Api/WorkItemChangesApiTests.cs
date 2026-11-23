@@ -151,6 +151,7 @@ public sealed class WorkItemChangesApiTests
                 title,
                 description = "A work item change notification test.",
                 kind = "general",
+                difficulty = "low",
                 attribution = new { kind = "agent" }
             })
         };

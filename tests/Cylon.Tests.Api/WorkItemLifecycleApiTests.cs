@@ -445,6 +445,7 @@ public sealed class WorkItemLifecycleApiTests
             Assert.Equal("\"4\"", response.Headers.ETag?.Tag);
             using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             Assert.Equal("inProgress", json.RootElement.GetProperty("status").GetString());
+            Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("difficulty").ValueKind);
             Assert.Equal(3, json.RootElement.GetProperty("attemptCount").GetInt32());
             Assert.Equal(activeExecutionId, json.RootElement.GetProperty("currentExecutionId").GetGuid());
             Assert.Equal(DateTimeOffset.Parse("2026-11-07T09:10:00+00:00"),
@@ -1091,7 +1092,7 @@ public sealed class WorkItemLifecycleApiTests
     private static async Task<Guid> CreateItemAsync(HttpClient client, string title = "Lifecycle item")
     {
         using var response = await client.SendAsync(Mutation(HttpMethod.Post, Root,
-            $$"""{"title":"{{title}}","description":"Lifecycle test","kind":"general"}""", includeVersion: false));
+            $$"""{"title":"{{title}}","description":"Lifecycle test","kind":"general","difficulty":"low"}""", includeVersion: false));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return await ReadIdAsync(response);
     }

@@ -19,7 +19,8 @@ public sealed class CallerWorkItemMutationTests
         var context = CallerContext(kind);
         var dependency = NewItem(2, Now.AddDays(-1));
         var created = WorkItemMutations.Create(null, "Title", "Description", WorkItemKind.General,
-            [], [], new WorkItemDependencyGraph([dependency]), context).ToValueOrThrow();
+            [], [], new WorkItemDependencyGraph([dependency]), context,
+            difficulty: WorkItemDifficulty.Low).ToValueOrThrow();
         var item = created.Item1;
 
         AssertCallerEvent(Assert.IsType<WorkItemCreated>(Assert.Single(created.Item2)), context);

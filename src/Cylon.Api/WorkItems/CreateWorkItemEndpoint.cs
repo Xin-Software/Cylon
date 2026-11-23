@@ -12,7 +12,7 @@ internal static class CreateWorkItemEndpoint
         group.MapPost("/", Handle)
             .WithName("CreateWorkItem")
             .WithSummary("Create a work item")
-            .WithDescription("Create a backlog work item with required root caller attribution and an optional nullable planId. A supplied planId must be a nonempty GUID. The API does not check plan existence or status. The response includes the new ID and a Location header.")
+            .WithDescription("Create a backlog work item with root caller attribution. Agent callers must supply difficulty. Human callers may omit difficulty. A supplied planId must be a nonempty GUID. The API does not check plan existence or status. The response includes the new ID and a Location header.")
             .Accepts<CreateWorkItemRequest>("application/json")
             .Produces<WorkItemIdApiResponse>(StatusCodes.Status201Created)
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
@@ -53,7 +53,8 @@ internal static class CreateWorkItemEndpoint
             request.Description ?? string.Empty,
             request.Kind,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
-            request.PlanId);
+            request.PlanId,
+            request.Difficulty);
         var result = await commandBus.SendAsync<CreateWorkItemCommand, WorkItemIdResponse>(command, context.RequestAborted);
         if (!result.IsSuccessGetValue(out var id))
             return ApiProblems.FromError(context, result.Error);
@@ -67,5 +68,6 @@ internal static class CreateWorkItemEndpoint
         string? Title,
         string? Description,
         WorkItemKind Kind,
-        Guid? PlanId = null);
+        Guid? PlanId = null,
+        WorkItemDifficulty? Difficulty = null);
 }

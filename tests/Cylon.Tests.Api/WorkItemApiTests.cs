@@ -17,6 +17,78 @@ public sealed class WorkItemApiTests
     private const string Root = "/api/work-items";
 
     [Theory]
+    [InlineData("")]
+    [InlineData(",\"difficulty\":null")]
+    [InlineData(",\"difficulty\":\"extreme\"")]
+    [InlineData(",\"difficulty\":10")]
+    public async Task Create_AsAgentWithMissingOrInvalidDifficulty_RejectsWithoutWrites(string property)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var body = """
+            {"title":"Unrated item","description":"An agent created this item","kind":"general","attribution":{"kind":"agent"}
+            """ + property + "}";
+        using var create = Mutation(HttpMethod.Post, Root, body, includeVersion: false);
+
+        using var response = await client.SendAsync(create);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid_request");
+        using var list = await client.GetAsync(Root);
+        using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+        Assert.Equal(0, page.RootElement.GetProperty("totalCount").GetInt32());
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync());
+    }
+
+    [Theory]
+    [InlineData("agent", "low")]
+    [InlineData("agent", "medium")]
+    [InlineData("agent", "high")]
+    [InlineData("agent", "veryHigh")]
+    [InlineData("human", "medium")]
+    [InlineData("human", null)]
+    public async Task ReopenedHost_ReturnsDifficultyInListAndDetail(string callerKind, string? difficulty)
+    {
+        var databasePath = Path.Combine(AppContext.BaseDirectory, $"persistent-{Guid.NewGuid():N}.sqlite");
+        Guid id;
+        try
+        {
+            using (var firstFactory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))
+            using (var firstClient = firstFactory.CreateClient())
+            {
+                var body = new JsonObject
+                {
+                    ["title"] = "Difficulty item",
+                    ["description"] = "A work item with optional difficulty",
+                    ["kind"] = "general",
+                    ["attribution"] = new JsonObject { ["kind"] = callerKind }
+                };
+                if (difficulty is not null)
+                    body["difficulty"] = difficulty;
+                using var create = Mutation(HttpMethod.Post, Root, body.ToJsonString(), includeVersion: false);
+                using var response = await firstClient.SendAsync(create);
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                id = await ReadResponseIdAsync(response);
+            }
+
+            using var reopenedFactory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false);
+            using var reopenedClient = reopenedFactory.CreateClient();
+            using var read = await reopenedClient.GetAsync($"{Root}/{id}");
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            using var item = await JsonDocument.ParseAsync(await read.Content.ReadAsStreamAsync());
+            Assert.Equal(difficulty, item.RootElement.GetProperty("difficulty").GetString());
+            using var list = await reopenedClient.GetAsync(Root);
+            using var page = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
+            Assert.Equal(difficulty, Assert.Single(page.RootElement.GetProperty("items").EnumerateArray())
+                .GetProperty("difficulty").GetString());
+        }
+        finally
+        {
+            File.Delete(databasePath);
+        }
+    }
+
+    [Theory]
     [InlineData("", null)]
     [InlineData(",\"planId\":null", null)]
     [InlineData(",\"planId\":\"11111111-1111-4111-8111-111111111111\"", "11111111-1111-4111-8111-111111111111")]
@@ -102,7 +174,7 @@ public sealed class WorkItemApiTests
         using var client = factory.CreateClient();
 
         using var create = Mutation(HttpMethod.Post, Root, """
-            {"title":"Caller item","description":"An attributed item","kind":"general",
+            {"title":"Caller item","description":"An attributed item","kind":"general","difficulty":"low",
              "createdAt":"2000-01-01T00:00:00Z","updatedAt":"2000-01-01T00:00:00Z",
              "attribution":{"kind":"agent","label":"copilot"}}
             """, includeVersion: false, includeClientLabel: false);
@@ -121,6 +193,8 @@ public sealed class WorkItemApiTests
         Assert.Equal("copilot", entry.Attribution.Label);
         Assert.Equal("Caller", entry.Attribution.Source.ToString());
         Assert.Equal(createdAt, entry.OccurredAtUtc);
+        using var audit = JsonDocument.Parse(entry.SerializedPayload);
+        Assert.Equal(10, audit.RootElement.GetProperty("Difficulty").GetInt32());
     }
 
     [Fact]
@@ -1017,6 +1091,8 @@ public sealed class WorkItemApiTests
             {
                 if (JsonNode.Parse(body) is JsonObject json && !json.ContainsKey("attribution"))
                 {
+                    if (method == HttpMethod.Post && path == Root && callerKind == "agent")
+                        json["difficulty"] ??= "low";
                     json["attribution"] = new JsonObject
                     {
                         ["kind"] = callerKind,
