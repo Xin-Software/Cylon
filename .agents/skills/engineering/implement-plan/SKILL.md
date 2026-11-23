@@ -11,10 +11,11 @@ If work items are missing, direct the user to [to-work-items](../to-work-items/S
 
 1. Read the dependency graph. Identify all ready items whose dependencies are done.
 2. Create an integration branch for the plan.
-3. Assign each eligible item to an implementer in a dedicated branch and worktree based on the integration branch. Pass record IDs, criteria, and evidence pointers.
-4. Start or validate each assigned execution before work begins. Run independent items in parallel where possible.
-5. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.
-6. Review each completed attempt independently against repository standards and its criteria using [code review](../code-review/SKILL.md). Record the result through the API.
-7. Integrate reviewed commits. Refresh the ready items as dependencies complete. Retry rejected work after addressing findings. Report any blockers that prevent completion.
-8. Review the integration diff against the plan and run its final checks. Record checklist progress after verification.
-9. Close the plan when its work and checklist are complete. Report the integration branch and remove temporary worktrees.
+3. [Confirm difficulty before delegation](../../cylon/cylon-work-management/SKILL.md#confirm-difficulty-before-delegation).
+4. Assign each eligible item to an implementer in a dedicated branch and worktree based on the integration branch. Pass record IDs, criteria, and evidence pointers.
+5. Start or validate each assigned execution before work begins. Run independent items in parallel where possible.
+6. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.
+7. Review each completed attempt independently against repository standards and its criteria using [code review](../code-review/SKILL.md). Record the result through the API.
+8. Integrate reviewed commits. Refresh the ready items as dependencies complete. Repeat from step 3 for each new handoff. Retry rejected work after addressing findings. Report any blockers that prevent completion.
+9. Review the integration diff against the plan and run its final checks. Record checklist progress after verification.
+10. Close the plan when its work and checklist are complete. Report the integration branch and remove temporary worktrees.

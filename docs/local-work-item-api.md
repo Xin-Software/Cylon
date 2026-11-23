@@ -210,7 +210,7 @@ Set the first rating on an existing item with `PUT /api/work-items/{id}/difficul
 Send the rating in `difficulty` and include root `attribution`.
 Supply the current item version in `If-Match`.
 The API returns 412 for a stale version.
-An already rated item returns 409 with the current version.
+If the request uses the current version, an already rated item returns 409.
 A Done or Cancelled item returns 400.
 
 Every ordinary work-item write request requires root `attribution`.

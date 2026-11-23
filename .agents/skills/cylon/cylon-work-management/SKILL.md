@@ -24,6 +24,7 @@ Creation does not require `If-Match`.
 | `POST /api/work-items/{id}/ready` | Mark ready. |
 | `POST /api/work-items/{id}/unblock` | Unblock. |
 | `POST /api/work-items/{id}/cancel` | Cancel. |
+| `PUT /api/work-items/{id}/difficulty` | Set the first difficulty rating. |
 | `PUT /api/work-items/{id}/dependencies` | Replace dependencies. |
 | `PUT /api/work-items/{id}/verification-criteria` | Replace criteria. |
 | `POST /api/work-items/{id}/decomposition` | Create child items. |
@@ -49,12 +50,29 @@ The address has a dynamic port.
 Do not hard-code it.
 These examples assume that API discovery checked the current OpenAPI schemas.
 
+### Difficulty rubric
+
+Rate the reasoning needed to deliver the item's full outcome from its current scope and Plan.
+Use the hardest part that can affect the outcome.
+Priority and duration are separate.
+
+| Rating | Use when |
+|---|---|
+| Low (`low`) | The Plan is clear, and the implementation follows an established pattern within a module. Existing Standards directly guide the change. |
+| Medium (`medium`) | The Plan is clear, and the work requires several coordinated changes or familiar decisions about a module interface. |
+| High (`high`) | The work requires substantial investigation to resolve Plan questions, change shared interfaces, or verify behaviour across several modules. |
+| Very high (`veryHigh`) | The Plan leaves major behaviour decisions open, or the work requires novel trade-offs about seams with system-wide effects. |
+
+Supply a rating for every item you create with agent attribution.
+Human callers can omit the rating.
+List and detail responses use `null` for an unrated item.
+
 Create one item:
 
 ```sh
 curl -i --silent --show-error "$CYLON_URL/api/work-items" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
-  -d '{"planId":"<plan-guid>","title":"Validate input","description":"Reject invalid input within the agreed plan scope.","kind":"implementation","attribution":{"kind":"agent","label":"copilot"}}'
+  -d '{"planId":"<plan-guid>","title":"Validate input","description":"Reject invalid input within the agreed plan scope.","kind":"implementation","difficulty":"low","attribution":{"kind":"agent","label":"copilot"}}'
 ```
 
 Replace the example `planId` with the selected plan ID.
@@ -74,7 +92,7 @@ curl -i --silent --show-error "$CYLON_URL/api/work-items/$ITEM_ID"
 ```
 
 The detail includes identity, title, description, version, status, kind, dependencies, and criteria.
-It also includes parent, timestamps, current execution, and attempt count.
+It also includes difficulty, parent, timestamps, current execution, and attempt count.
 Use its `ETag` in `If-Match` for the next mutation.
 
 Replace verification criteria with one complete array:
@@ -107,6 +125,52 @@ Preserve entries that must remain.
 Decomposition uses temporary child `referenceId` values, not an `id` property.
 The server replaces child references with generated IDs.
 Read created children before using their stored identities.
+
+Rate every agent-created child from its own scope.
+The parent keeps its rating.
+The API rejects the entire request if an agent-created child omits its rating or a child has an invalid rating.
+
+For example, rate a child that adds a validation rule in an existing module as Low:
+
+```json
+{
+  "attribution": { "kind": "agent" },
+  "children": [
+    {
+      "referenceId": "22222222-2222-4222-8222-222222222222",
+      "parentId": "33333333-3333-4333-8333-333333333333",
+      "title": "Add the validation rule",
+      "description": "Follow the validation pattern in the module.",
+      "kind": "implementation",
+      "difficulty": "low",
+      "dependencies": [],
+      "verificationCriteria": []
+    }
+  ]
+}
+```
+
+Replace `parentId` with the parent item's ID.
+
+## Confirm difficulty before delegation
+
+Before you hand off a work item, read its detail and confirm it is eligible for delegation.
+Check that it is Ready or Rejected, has no pending execution or review, and all its dependencies are Done.
+If it has a rating, use the saved value.
+If it is unrated, use the [difficulty rubric](#difficulty-rubric) to choose a rating.
+Save it with the quoted ETag from the detail response:
+
+```sh
+curl -i --silent --show-error -X PUT "$CYLON_URL/api/work-items/$ITEM_ID/difficulty" \
+  -H "Origin: $CYLON_URL" -H "If-Match: $ITEM_ETAG" -H 'Content-Type: application/json' \
+  -d '{"difficulty":"medium","attribution":{"kind":"agent"}}'
+```
+
+Read the item again to confirm its saved rating and recheck eligibility before handoff.
+After a conflict, stale version, or uncertain write, read the item again before you decide whether to retry.
+If another caller saved a rating, use that value.
+If the item is still unrated and eligible, use its current scope and ETag before you retry.
+Pause handoff if Cylon cannot confirm a saved rating or the item is no longer eligible.
 
 ## Start, complete, and review an execution
 
@@ -177,6 +241,32 @@ Supply `recoveryDecision`, `cause`, and `recommendation`.
 `unresolved` and `cancel` decisions also require `recoveryReason`.
 Use `/review/decompose` for an atomic failure review and recovery-child creation.
 That request also requires `cause`, `recommendation`, `recoveryReason`, `resolutionIsClear`, and complete child specifications.
+
+For example, rate a recovery child that needs coordinated fixes as Medium:
+
+```json
+{
+  "attribution": { "kind": "agent" },
+  "cause": "The tests found inconsistent validation.",
+  "recommendation": "Align validation before retrying.",
+  "recoveryReason": "The tests identify the affected paths.",
+  "resolutionIsClear": true,
+  "children": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "parentId": "33333333-3333-4333-8333-333333333333",
+      "title": "Align validation",
+      "description": "Use the shared validation rule for both paths.",
+      "kind": "implementation",
+      "difficulty": "medium",
+      "dependencies": [],
+      "verificationCriteria": []
+    }
+  ]
+}
+```
+
+Replace `parentId` with the reviewed item ID.
 `retry` moves the item to `ready`.
 `unresolved` moves the item to `blocked`.
 `cancel` moves the item to `cancelled`.
