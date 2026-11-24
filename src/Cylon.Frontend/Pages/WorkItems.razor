@@ -265,7 +265,7 @@
             @if (!_loading && _error is null)
             {
                 var workspaceTree = WorkItemTree.Build(_items);
-                <WorkItemExplorer Groups="HierarchyGroups(workspaceTree)"
+                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="_plans" Groups="HierarchyGroups(workspaceTree)"
                                   SelectedBranchId="@ViewState.Context.BranchId"
                                   FocusedItemId="@_focusedTreeItemId"
                                   OnSelect="SelectExplorerItem"
@@ -390,6 +390,8 @@
 
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _planLoads = new();
+    private string _explorer = "work-items";
+    private IReadOnlyList<PlanReadModel> _plans = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
     private bool _relatedItemsLoaded;
@@ -551,6 +553,7 @@
                 _relatedItems = result.Items;
                 _relatedItemsLoaded = true;
                 _planTitles = planTitles;
+                _plans = plans.Items;
                 _totalCount = totalCount;
                 _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
                 if (selectionWasRemoved)
@@ -765,6 +768,8 @@
         return Task.CompletedTask;
     }
 
+    private void ChangeExplorer(string explorer) => _explorer = explorer;
+
     private async Task SelectPlanAsync(Guid planId)
     {
         if (_selectedPlan?.Value.Id == planId || !await CanNavigateAwayFromPlanAsync())
@@ -807,7 +812,10 @@
     private void UpdateSelectedPlan(PlanReadModel updatedPlan)
     {
         if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
+        {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
+            _plans = _plans.Select(plan => plan.Id == updatedPlan.Id ? updatedPlan : plan).ToArray();
+        }
     }
 
     private Task<bool> CanNavigateAwayFromPlanAsync() =>

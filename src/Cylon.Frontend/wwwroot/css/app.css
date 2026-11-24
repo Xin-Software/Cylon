@@ -1251,3 +1251,25 @@ button.work-item-inspector-tree-row:hover { background: var(--mud-palette-action
 button.work-item-inspector-tree-row:focus-visible { outline: 0.15rem solid var(--mud-palette-primary); }
 .work-item-inspector-tree-current { background: var(--mud-palette-action-default-hover); box-shadow: inset 0.2rem 0 var(--mud-palette-primary); }
 .work-item-inspector-tree-connector { color: var(--mud-palette-text-secondary); white-space: pre; font-family: monospace; }
+
+.work-item-explorer-select {
+    min-width: 0;
+    max-width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+}
+
+.plan-explorer-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    width: 100%;
+    padding: 0.75rem;
+    border: 0;
+    border-bottom: 1px solid var(--mud-palette-divider);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
