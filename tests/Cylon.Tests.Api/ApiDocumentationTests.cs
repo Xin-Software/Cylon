@@ -262,6 +262,7 @@ public sealed class ApiDocumentationTests
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        AssertResponseHeader(paths.GetProperty("/api/work-items/{id}/handoff").GetProperty("get"), "200", "ETag");
         AssertMutationHeaders(paths, "/api/settings/model-routing", "put", requiresIfMatch: true);
         foreach (var (path, method) in new[]
         {

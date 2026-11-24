@@ -281,6 +281,26 @@ internal sealed record CallerAttributionRequest
     public required string Kind { get; init; }
 
     public string? Label { get; init; }
+
+    internal static RouteHandlerBuilder DescribeWorkItemETag(this RouteHandlerBuilder endpoint) =>
+        endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Responses ??= [];
+            var response = operation.Responses.GetValueOrDefault("200") as Microsoft.OpenApi.OpenApiResponse
+                ?? new Microsoft.OpenApi.OpenApiResponse { Description = "Success" };
+            response.Headers ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiHeader>();
+            operation.Responses["200"] = response;
+            response.Headers.Add("ETag", new Microsoft.OpenApi.OpenApiHeader
+            {
+                Description = "Quoted positive version of the returned work item.",
+                Schema = new Microsoft.OpenApi.OpenApiSchema
+                {
+                    Type = Microsoft.OpenApi.JsonSchemaType.String,
+                    Pattern = "^\\\"[1-9][0-9]*\\\"$"
+                }
+            });
+            return Task.CompletedTask;
+        });
 }
 
 internal sealed record AuditedRequest<T>(

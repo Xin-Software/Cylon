@@ -17,7 +17,8 @@ internal static class GetWorkItemHandoffEndpoint
             .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(404, "application/problem+json")
             .Produces<ApiProblemDetails>(409, "application/problem+json")
-            .Produces<ApiProblemDetails>(500, "application/problem+json");
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
+            .DescribeWorkItemETag();
     }
 
     private static async Task<IResult> Handle(
