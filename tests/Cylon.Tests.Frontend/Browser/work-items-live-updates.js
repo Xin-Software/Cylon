@@ -150,17 +150,17 @@ async (page) => {
         await page.evaluate(() => globalThis.__workItemChangeSources[0].reset());
         await resetRead;
         await page.waitForTimeout(200);
-        assert.equal(listReads, 6, "An overflow reset must trigger one authoritative list refresh.");
-        assert.equal(detailReads, 3, "An overflow reset must preserve the open draft.");
+        assert.equal(listReads, 4, "An overflow reset must trigger one authoritative list refresh.");
+        assert.equal(detailReads, 5, "An overflow reset must preserve the open draft.");
         assert.equal(await summary.inputValue(), "Keep this draft");
 
         return {
             result: "PASS",
             checks: [
                 "The initial EventSource connection does not trigger a redundant refresh.",
-                "A safe open-item notification refreshes the list and item details.",
+                "A safe open-item notification refreshes the affected item and its details.",
                 "An overflow reset refreshes the list and open details when safe.",
-                "A burst of notifications debounces to one list refresh.",
+                "A burst of notifications debounces to one affected-item refresh.",
                 "An open-item notice appears without replacing the user's draft.",
                 "An overflow reset preserves an open draft.",
                 "Reconnect triggers one authoritative refresh and preserves the draft."
