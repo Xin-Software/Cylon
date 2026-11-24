@@ -80,7 +80,9 @@ public sealed class ExecutionHandlerGuardTests
         WorkItem.New(id, null, "Item", "Description", 2, status, WorkItemKind.General,
             dependencies ?? [], [], Now, Now, executionId, attempt).Value!;
 
-    private sealed class SnapshotStore<T, TId>(Dictionary<TId, T> snapshots) : IStore<T, TId> where TId : notnull
+    private sealed class SnapshotStore<T, TId>(Dictionary<TId, T> snapshots) : IStore<T, TId>
+        where T : IAggregateRoot
+        where TId : notnull
     {
         public List<TId> LoadedIds { get; } = [];
         public int Saves { get; private set; }

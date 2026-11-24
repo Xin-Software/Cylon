@@ -36,8 +36,8 @@ public sealed class PlanCallerAttributionTests
         var (attribution, context) = CallerContext(kind);
         var firstId = ChecklistId(1);
         var secondId = ChecklistId(2);
-        var first = new PlanChecklistItem(firstId, "First", false);
-        var second = new PlanChecklistItem(secondId, "Second", false);
+        var first = PlanChecklistItem.New(firstId, "First", false).ToValueOrThrow();
+        var second = PlanChecklistItem.New(secondId, "Second", false).ToValueOrThrow();
         var results = new[]
         {
             NewPlan([first, second]).SetTitle(1, "Changed", context),

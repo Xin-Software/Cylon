@@ -76,8 +76,8 @@ public class WorkReviewOperationsTests
         Assert.False(review.CriterionResults[1].Passed);
         Assert.Null(review.RecoveryDecision);
         item.SetVerificationCriteria(
-            [new() { Id = CriterionTwoId, Description = "Changed after review",
-                VerificationMethod = VerificationMethod.Manual }],
+            [VerificationCriterion.New(CriterionTwoId, "Changed after review",
+                VerificationMethod.Manual).ToValueOrThrow()],
             ReviewContext with { Now = ReviewContext.Now.AddMinutes(1) }).ToValueOrThrow();
         Assert.Equal("Second criterion", review.CriterionResults[1].Description);
         Assert.True(item.StartExecution(reviewer, [], null, null,
@@ -374,20 +374,10 @@ public class WorkReviewOperationsTests
 
     private static VerificationCriterion[] Criteria() =>
     [
-        new()
-        {
-            Id = CriterionOneId,
-            Description = "First criterion",
-            VerificationMethod = VerificationMethod.Automated,
-            VerificationHint = "Run the tests"
-        },
-        new()
-        {
-            Id = CriterionTwoId,
-            Description = "Second criterion",
-            VerificationMethod = VerificationMethod.Manual,
-            VerificationHint = "Check the result"
-        }
+        VerificationCriterion.New(CriterionOneId, "First criterion",
+                VerificationMethod.Automated, "Run the tests").ToValueOrThrow(),
+        VerificationCriterion.New(CriterionTwoId, "Second criterion",
+                VerificationMethod.Manual, "Check the result").ToValueOrThrow()
     ];
 
     private static WorkActor Actor(WorkActorId id) =>

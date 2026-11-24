@@ -234,7 +234,7 @@ public static class WorkItemMutations
         var current = workItem.CurrentState;
         return CommitMutation(workItem, context, current with { Dependencies = proposed },
             !current.Dependencies.SequenceEqual(proposed),
-            () => new WorkItemDependenciesChanged(workItem, context, current.Dependencies, proposed));
+            () => new WorkItemDependenciesChanged(workItem, context, current.Dependencies.ToArray(), proposed));
     }
 
     public static Result<(WorkItem, Event[])> SetDependencies(
@@ -258,7 +258,7 @@ public static class WorkItemMutations
         var next = current with { Dependencies = nextDependencies };
         return CommitMutation(workItem, context, next,
             !current.Dependencies.SequenceEqual(nextDependencies),
-            () => new WorkItemDependenciesChanged(workItem, context, current.Dependencies, nextDependencies));
+            () => new WorkItemDependenciesChanged(workItem, context, current.Dependencies.ToArray(), nextDependencies));
     }
 
     public static Result<(WorkItem, Event[])> SetVerificationCriteria(
@@ -276,7 +276,7 @@ public static class WorkItemMutations
         return CommitMutation(workItem, context, next,
             !current.VerificationCriteria.SequenceEqual(nextCriteria),
             () => new WorkItemVerificationCriteriaChanged(
-                workItem, context, current.VerificationCriteria, nextCriteria));
+                workItem, context, current.VerificationCriteria.ToArray(), nextCriteria));
     }
 
     public static Result<(WorkItem, Event[])> SetDifficulty(

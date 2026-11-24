@@ -138,8 +138,7 @@ public class WorkRecoveryDecompositionTests
             case "null-dependencies": children[1] = children[1] with { Dependencies = null! }; break;
             case "null-criteria": children[1] = children[1] with { VerificationCriteria = null! }; break;
             case "invalid-criterion":
-                children[1] = children[1] with { VerificationCriteria = [new() {
-                    Id = new(Guid.NewGuid()), Description = "", VerificationMethod = VerificationMethod.Manual }] };
+                children[1] = children[1] with { VerificationCriteria = [null!] };
                 break;
             case "duplicate": children[1] = children[0]; break;
             case "existing-id": children[1] = children[1] with { Id = other.Id }; break;
@@ -297,14 +296,14 @@ public class WorkRecoveryDecompositionTests
 
     private static WorkItemChildSpecification Child(WorkItem parent) =>
         new(new(Guid.NewGuid()), parent.Id, "Repair", "Repair the cause", WorkItemKind.Implementation,
-            [], [new() { Id = new(Guid.NewGuid()), Description = "The repair works",
-                VerificationMethod = VerificationMethod.Automated }]);
+            [], [VerificationCriterion.New(new(Guid.NewGuid()), "The repair works",
+                VerificationMethod.Automated).ToValueOrThrow()]);
 
     private static WorkItem Item(WorkItemStatus status = WorkItemStatus.Ready, WorkItemId[]? dependencies = null) =>
         WorkItem.New(new(Guid.NewGuid()), null, "Parent", "Description", 1, status,
             WorkItemKind.General, dependencies ?? [],
-            [new() { Id = new(Guid.NewGuid()), Description = "The parent meets its goal",
-                VerificationMethod = VerificationMethod.Manual }],
+            [VerificationCriterion.New(new(Guid.NewGuid()), "The parent meets its goal",
+                VerificationMethod.Manual).ToValueOrThrow()],
             Now.AddDays(-1), null, null, 0).ToValueOrThrow();
 
     private static WorkItem Copy(WorkItem item, WorkItemStatus status, int version = 1) =>

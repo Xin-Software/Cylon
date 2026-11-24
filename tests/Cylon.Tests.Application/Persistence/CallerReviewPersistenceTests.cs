@@ -102,12 +102,7 @@ public sealed class CallerReviewPersistenceTests : IDisposable
     {
         var itemId = new WorkItemId(Guid.NewGuid());
         var criterionId = new VerificationCriterionId(Guid.NewGuid());
-        var criterion = new VerificationCriterion
-        {
-            Id = criterionId,
-            Description = "Check caller review persistence.",
-            VerificationMethod = VerificationMethod.Automated
-        };
+        var criterion = VerificationCriterion.New(criterionId, "Check caller review persistence.", VerificationMethod.Automated).ToValueOrThrow();
         var item = WorkItem.New(itemId, null, "Review storage", "Description", 1,
             WorkItemStatus.Backlog, WorkItemKind.General, [], [criterion], Now, null, null, 0).Value!;
         var items = services.GetRequiredService<IStore<WorkItem, WorkItemId>>();

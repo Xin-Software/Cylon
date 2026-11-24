@@ -124,16 +124,20 @@ public static class KnowledgeDocumentOperations
         var previousSources = document.Sources.ToArray();
         var previousConceptType = document.ConceptType;
         var previousLifecycle = document.Lifecycle;
-        document.ApplyUpdate(
-            markdown,
-            title,
-            description,
-            nextTags,
-            nextSources,
-            conceptType,
-            lifecycle,
-            document.Revision + 1,
-            context.Now);
+        var commit = document.CommitState(document.CurrentState with
+        {
+            Markdown = markdown,
+            Title = title,
+            Description = description,
+            Tags = nextTags,
+            Sources = nextSources,
+            ConceptType = conceptType,
+            Lifecycle = lifecycle,
+            Revision = document.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
 
         Event[] events =
         [
@@ -180,7 +184,15 @@ public static class KnowledgeDocumentOperations
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
 
         var previousReference = document.Reference;
-        document.ApplyMove(newReference, document.Revision + 1, context.Now);
+        var commit = document.CommitState(document.CurrentState with
+        {
+            Reference = newReference,
+            Revision = document.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
+
         Event[] events = [new KnowledgeDocumentMoved(document, previousReference, context)];
         return (document, events).ToResult();
     }
@@ -214,16 +226,13 @@ public static class KnowledgeDocumentOperations
             return Error.Validation("The knowledge document revision cannot be increased further.")
                 .ToFailureResult<(KnowledgeDocument, Event[])>();
 
-        document.ApplyUpdate(
-            document.Markdown,
-            document.Title,
-            document.Description,
-            document.Tags.ToArray(),
-            document.Sources.ToArray(),
-            document.ConceptType,
-            document.Lifecycle,
-            document.Revision + 1,
-            context.Now);
+        var commit = document.CommitState(document.CurrentState with
+        {
+            Revision = document.Revision + 1,
+            UpdatedAt = context.Now
+        });
+        if (commit.IsFailure)
+            return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
         Event[] events = [new KnowledgeDocumentRelationshipChanged(document, target, relation, added, context)];
         return (document, events).ToResult();
     }

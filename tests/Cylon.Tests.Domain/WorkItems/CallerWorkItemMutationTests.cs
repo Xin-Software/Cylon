@@ -42,13 +42,7 @@ public sealed class CallerWorkItemMutationTests
                 new WorkItemDependencyGraph([item, dependency]), context).ToValueOrThrow().Item2));
         AssertCallerEvent(dependenciesEvent, context);
 
-        var criteria = new VerificationCriterion
-        {
-            Id = new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000003")),
-            Description = "Check the result",
-            VerificationMethod = VerificationMethod.Automated,
-            VerificationHint = "Run the test."
-        };
+        var criteria = VerificationCriterion.New(new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000003")), "Check the result", VerificationMethod.Automated, "Run the test.").ToValueOrThrow();
         var criteriaEvent = Assert.IsType<WorkItemVerificationCriteriaChanged>(
             Assert.Single(item.SetVerificationCriteria([criteria], context).ToValueOrThrow().Item2));
         AssertCallerEvent(criteriaEvent, context);

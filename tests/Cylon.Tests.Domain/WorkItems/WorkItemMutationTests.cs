@@ -94,7 +94,7 @@ public class WorkItemMutationTests
             .ToValueOrThrow();
         var created = Assert.IsType<WorkItemCreated>(Assert.Single(events));
         dependencies[0] = new WorkItemId(Guid.Empty);
-        verificationCriteria[0] = criteria with { Description = "Changed outside the item" };
+        verificationCriteria[0] = null!;
 
         Assert.Equal(UpdatedDependency, Assert.Single(item.Dependencies));
         Assert.Equal(criteria, Assert.Single(item.VerificationCriteria));
@@ -223,8 +223,8 @@ public class WorkItemMutationTests
             Assert.Single(criteriaItem.SetVerificationCriteria(newCriteria, Context).ToValueOrThrow().Item2));
         AssertWorkEvent(criteriaEvent, criteriaItem);
         oldCriteria[0] = UpdatedCriteria();
-        newCriteria[0] = UpdatedCriteria() with { Description = "Mutated input" };
-        criteriaItem.VerificationCriteria[0] = UpdatedCriteria() with { Description = "Mutated aggregate" };
+        newCriteria[0] = null!;
+        criteriaItem.VerificationCriteria[0] = null!;
 
         Assert.Equal("Original criteria", Assert.Single(criteriaEvent.OldVerificationCriteria).Description);
         Assert.Equal(UpdatedCriteria(), Assert.Single(criteriaEvent.NewVerificationCriteria));
@@ -241,7 +241,7 @@ public class WorkItemMutationTests
         var created = Assert.IsType<WorkItemCreated>(Assert.Single(events));
 
         created.Dependencies[0] = default;
-        created.VerificationCriteria[0] = criterion with { Description = "Changed" };
+        created.VerificationCriteria[0] = null!;
 
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(created));
         Assert.Equal(new[] { UpdatedDependency },
@@ -277,8 +277,8 @@ public class WorkItemMutationTests
         var change = Assert.IsType<WorkItemVerificationCriteriaChanged>(
             Assert.Single(item.SetVerificationCriteria([newCriterion], Context).ToValueOrThrow().Item2));
 
-        change.OldVerificationCriteria[0] = oldCriterion with { Description = "Changed old" };
-        change.NewVerificationCriteria[0] = newCriterion with { Description = "Changed new" };
+        change.OldVerificationCriteria[0] = null!;
+        change.NewVerificationCriteria[0] = null!;
 
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(change));
         Assert.Equal(new[] { oldCriterion },
@@ -438,7 +438,7 @@ public class WorkItemMutationTests
             item.SetVerificationCriteria(verificationCriteria, Context), item,
             NewItem(verificationCriteria: [criteria], version: 2));
 
-        verificationCriteria[0] = criteria with { Description = "Changed outside the item" };
+        verificationCriteria[0] = null!;
 
         Assert.Equal(criteria, Assert.Single(item.VerificationCriteria));
     }
@@ -564,7 +564,7 @@ public class WorkItemMutationTests
     {
         var item = NewItem();
         var criterion = UpdatedCriteria();
-        VerificationCriterion[] criteria = duplicate ? [criterion, criterion] : [criterion with { Id = default }];
+        VerificationCriterion[] criteria = duplicate ? [criterion, criterion] : [null!];
         AssertFailedMutation(item.SetVerificationCriteria(criteria, Context), item, NewItem());
         var result = WorkItemMutations.Create(null, "Title", "Description", WorkItemKind.General, [], criteria, Graph(), Context);
         Assert.True(result.IsFailure);
@@ -579,9 +579,38 @@ public class WorkItemMutationTests
         VerificationCriterion[] criteria = [UpdatedCriteria()];
         var item = NewItem(dependencies: dependencies, verificationCriteria: criteria);
         dependencies[0] = default;
-        criteria[0] = criteria[0] with { Id = default };
+        criteria[0] = null!;
         item.Dependencies[0] = default;
-        item.VerificationCriteria[0] = UpdatedCriteria() with { Id = default };
+        item.VerificationCriteria[0] = null!;
+        Assert.Equal(UpdatedDependency, Assert.Single(item.Dependencies));
+        Assert.Equal(UpdatedCriteria(), Assert.Single(item.VerificationCriteria));
+    }
+
+    [Fact]
+    public void StatePreparationAndCurrentStateProtectCollections()
+    {
+        var item = NewItem();
+        WorkItemId[] dependencies = [UpdatedDependency];
+        VerificationCriterion[] criteria = [UpdatedCriteria()];
+        var transition = item.PrepareState(item.CurrentState with
+        {
+            Dependencies = dependencies,
+            VerificationCriteria = criteria,
+            UpdatedAt = Context.Now
+        }).ToValueOrThrow();
+        dependencies[0] = default;
+        criteria[0] = null!;
+
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<WorkItemId>)transition.Proposed.Dependencies)[0] = default);
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<VerificationCriterion>)transition.Proposed.VerificationCriteria)[0] = null!);
+        transition.Apply();
+
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<WorkItemId>)item.CurrentState.Dependencies)[0] = default);
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<VerificationCriterion>)item.CurrentState.VerificationCriteria)[0] = null!);
         Assert.Equal(UpdatedDependency, Assert.Single(item.Dependencies));
         Assert.Equal(UpdatedCriteria(), Assert.Single(item.VerificationCriteria));
     }
@@ -702,12 +731,7 @@ public class WorkItemMutationTests
         return data;
     }
 
-    private static VerificationCriterion UpdatedCriteria() => new()
-    {
-        Id = new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000020")),
-        Description = "Updated criteria",
-        VerificationMethod = VerificationMethod.Automated
-    };
+    private static VerificationCriterion UpdatedCriteria() => VerificationCriterion.New(new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000020")), "Updated criteria", VerificationMethod.Automated).ToValueOrThrow();
 
     private static WorkItemDependencyGraph Graph() => new(
         new[] { UpdatedDependency, new WorkItemId(Guid.Parse("00000000-0000-0000-0000-000000000003")) }
@@ -732,12 +756,7 @@ public class WorkItemMutationTests
             status: status,
             kind: kind,
             dependencies: dependencies ?? [new WorkItemId(Guid.Parse("00000000-0000-0000-0000-000000000003"))],
-            verificationCriteria: verificationCriteria ?? [new VerificationCriterion
-            {
-                Id = new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000021")),
-                Description = "Original criteria",
-                VerificationMethod = VerificationMethod.Manual
-            }],
+            verificationCriteria: verificationCriteria ?? [VerificationCriterion.New(new VerificationCriterionId(Guid.Parse("00000000-0000-0000-0000-000000000021")), "Original criteria", VerificationMethod.Manual).ToValueOrThrow()],
             createdAt: new DateTimeOffset(2026, 11, 3, 12, 0, 0, TimeSpan.Zero),
             updatedAt: updatedAt,
             currentExecutionId: status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview

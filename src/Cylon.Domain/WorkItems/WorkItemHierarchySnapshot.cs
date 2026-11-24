@@ -153,7 +153,7 @@ public sealed class WorkItemHierarchySnapshot
         var containmentResult = CheckCycles(containment, "Containment");
         if (containmentResult.IsFailure)
             return containmentResult;
-        var dependencies = _items.ToDictionary(pair => pair.Key, pair => pair.Value.State.Dependencies);
+        var dependencies = _items.ToDictionary(pair => pair.Key, pair => pair.Value.State.Dependencies.ToArray());
         var dependencyResult = CheckCycles(dependencies, "Dependency");
         if (dependencyResult.IsFailure)
             return dependencyResult;

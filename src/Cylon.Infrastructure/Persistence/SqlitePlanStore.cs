@@ -91,7 +91,13 @@ internal sealed class SqlitePlanStore(SqliteTransaction transaction) : IStore<Pl
             ? CallerAttribution.CreateCaller(storedAttribution.Kind, storedAttribution.Label).Value
                 ?? throw new InvalidOperationException("The stored plan attribution is invalid.")
             : null;
-        var result = Plan.New(snapshot.Id, snapshot.Title, snapshot.Body, snapshot.Checklist,
+        if (snapshot.Checklist is null)
+            throw new InvalidOperationException("The stored plan checklist is missing.");
+        var checklist = Array.ConvertAll(snapshot.Checklist, item =>
+            item is not null && PlanChecklistItem.New(item.Id, item.Text, item.IsChecked).IsSuccessGetValue(out var entry)
+                ? entry
+                : throw new InvalidOperationException("A stored plan checklist item is invalid."));
+        var result = Plan.New(snapshot.Id, snapshot.Title, snapshot.Body, checklist,
             snapshot.Status, snapshot.Version, snapshot.Revision, snapshot.AgreedRevision,
             snapshot.AgreedBy, snapshot.AgreedAt, snapshot.CreatedAt, snapshot.UpdatedAt,
             agreementAttribution);
@@ -99,7 +105,9 @@ internal sealed class SqlitePlanStore(SqliteTransaction transaction) : IStore<Pl
     }
 
     private static string Serialize(Plan plan) => JsonSerializer.Serialize(new PlanSnapshot(
-        plan.Id, plan.Title, plan.Body, plan.Checklist, plan.Status, plan.Version, plan.Revision,
+        plan.Id, plan.Title, plan.Body,
+        Array.ConvertAll(plan.Checklist, item => new ChecklistItemSnapshot(item.Id, item.Text, item.IsChecked)),
+        plan.Status, plan.Version, plan.Revision,
         plan.AgreedRevision, plan.AgreedBy, plan.AgreedAt, plan.CreatedAt, plan.UpdatedAt,
         plan.AgreementAttribution is { } attribution
             ? new AttributionSnapshot(attribution.Kind, attribution.Label)
@@ -109,11 +117,13 @@ internal sealed class SqlitePlanStore(SqliteTransaction transaction) : IStore<Pl
 
     private sealed record AttributionSnapshot(AttributionKind Kind, string? Label);
 
+    private sealed record ChecklistItemSnapshot(PlanChecklistItemId Id, string Text, bool IsChecked);
+
     private sealed record PlanSnapshot(
         PlanId Id,
         string Title,
         string Body,
-        PlanChecklistItem[] Checklist,
+        ChecklistItemSnapshot[] Checklist,
         PlanStatus Status,
         int Version,
         int Revision,

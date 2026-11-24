@@ -2,7 +2,7 @@ using FluentValidation;
 
 namespace Cylon.Domain.WorkActors;
 
-public sealed class WorkActor
+public sealed class WorkActor : IAggregateRoot
 {
     private readonly int _baseVersion;
 
@@ -88,6 +88,8 @@ public sealed class WorkActor
             public StateValidator(State current) : this()
             {
                 RuleFor(state => state.Version).GreaterThanOrEqualTo(current.Version);
+                RuleFor(state => state.Kind).Equal(current.Kind);
+                RuleFor(state => state.ProfileId).Equal(current.ProfileId);
                 RuleFor(state => state.IsActive)
                     .Must(isActive => !isActive || current.IsActive)
                     .WithMessage("A deactivated work actor cannot be activated.");

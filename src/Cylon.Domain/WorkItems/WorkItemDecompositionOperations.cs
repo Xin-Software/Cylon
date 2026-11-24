@@ -54,7 +54,7 @@ public static class WorkItemDecompositionOperations
         if (!preparedResult.IsSuccessGetValue(out var prepared))
             return preparedResult.Error.ToFailureResult<(WorkItem, WorkItem[], Event[])>();
 
-        parent.ApplyPreparedState(prepared);
+        prepared.Apply();
         Event[] events =
         [
             new WorkItemDecomposed(parent, createdChildren, context),

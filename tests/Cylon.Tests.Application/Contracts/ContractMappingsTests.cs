@@ -15,7 +15,6 @@ using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpe
 using DomainWorkItemId = Cylon.Domain.WorkItems.WorkItemId;
 using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
 using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
-using DomainVerificationCriterion = Cylon.Domain.WorkItems.VerificationCriterion;
 using DomainVerificationCriterionId = Cylon.Domain.WorkItems.VerificationCriterionId;
 using DomainVerificationMethod = Cylon.Domain.WorkItems.VerificationMethod;
 using DomainWorkRecoveryDecision = Cylon.Domain.WorkReviews.WorkRecoveryDecision;
@@ -50,27 +49,30 @@ public sealed class ContractMappingsTests
         Assert.Equal(new DomainWorkActorId(actorId), domainContext.LegacyActorId);
         Assert.Null(domainContext.Attribution);
 
-        var criterion = new ContractVerificationCriterion
+        var contractCriterion = new ContractVerificationCriterion
         {
             Id = criterionId,
             Description = "Check",
-            VerificationMethod = (VerificationMethod)999,
+            VerificationMethod = VerificationMethod.Manual,
             VerificationHint = "Hint"
-        }.ToDomain();
-        Assert.Equal(new DomainVerificationCriterionId(criterionId), criterion!.Id);
+        };
+        var criterion = contractCriterion.ToDomain().Value!;
+        Assert.Equal(new DomainVerificationCriterionId(criterionId), criterion.Id);
         Assert.Equal("Check", criterion.Description);
-        Assert.Equal((DomainVerificationMethod)999, criterion.VerificationMethod);
+        Assert.Equal(DomainVerificationMethod.Manual, criterion.VerificationMethod);
         Assert.Equal("Hint", criterion.VerificationHint);
-        Assert.Null(((ContractVerificationCriterion?)null).ToDomain());
+        Assert.True(((ContractVerificationCriterion?)null).ToDomain().IsFailure);
+        Assert.True((contractCriterion with { VerificationMethod = (VerificationMethod)999 }).ToDomain().IsFailure);
 
-        var child = new WorkItemChildSpecification(
-            Guid.Empty, itemId, "Child", "Description", (WorkItemKind)999, null!, null!).ToDomain();
-        Assert.Equal(new DomainWorkItemId(Guid.Empty), child!.Id);
+        var childSpec = new WorkItemChildSpecification(
+            Guid.Empty, itemId, "Child", "Description", (WorkItemKind)999, null!, []);
+        var child = childSpec.ToDomain().Value!;
+        Assert.Equal(new DomainWorkItemId(Guid.Empty), child.Id);
         Assert.Equal(new DomainWorkItemId(itemId), child.ParentId);
         Assert.Equal((DomainWorkItemKind)999, child.Kind);
         Assert.Null(child.Dependencies);
-        Assert.Null(child.VerificationCriteria);
-        Assert.Null(((WorkItemChildSpecification?)null).ToDomain());
+        Assert.Empty(child.VerificationCriteria);
+        Assert.True((childSpec with { VerificationCriteria = null! }).ToDomain().IsFailure);
 
         var input = new WorkReviewCriterionInput(Guid.Empty, true).ToDomain();
         Assert.Equal(new DomainVerificationCriterionId(Guid.Empty), input!.CriterionId);

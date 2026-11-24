@@ -330,6 +330,19 @@ public class KnowledgeDocumentTests
             Context.Now.AddTicks(-1)).IsFailure);
     }
 
+    [Fact]
+    public void CommitStateRejectsInvalidProposedContentAndRevision()
+    {
+        var document = NewConcept();
+        var original = document.CurrentState;
+        var validProposal = original with { Revision = original.Revision + 1, UpdatedAt = Context.Now.AddMinutes(1) };
+
+        Assert.IsType<ValidationError>(document.CommitState(validProposal with { Title = " " }).Error);
+        Assert.IsType<ValidationError>(document.CommitState(validProposal with { Revision = original.Revision }).Error);
+        Assert.IsType<ValidationError>(document.CommitState(validProposal with { UpdatedAt = null }).Error);
+        Assert.Equal(original, document.CurrentState);
+    }
+
     private static KnowledgeDocument NewConcept() =>
         KnowledgeDocumentOperations.Create(
             KnowledgeReference.Concept("concepts/original").ToValueOrThrow(),

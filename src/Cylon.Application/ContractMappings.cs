@@ -133,33 +133,59 @@ public static class ContractMappings
         return Cylon.Domain.MutationContext.ForCaller(attributionResult.Value!, context.Now);
     }
 
-    public static DomainVerificationCriterion? ToDomain(this ContractVerificationCriterion? criterion) =>
+    public static Result<DomainVerificationCriterion> ToDomain(this ContractVerificationCriterion? criterion) =>
         criterion is null
-            ? null
-            : new DomainVerificationCriterion
-            {
-                Id = new DomainVerificationCriterionId(criterion.Id),
-                Description = criterion.Description,
-                VerificationMethod = criterion.VerificationMethod.ToDomain(),
-                VerificationHint = criterion.VerificationHint
-            };
+            ? Error.Validation("Verification criterion IDs must not be empty.").ToFailureResult<DomainVerificationCriterion>()
+            : DomainVerificationCriterion.New(new DomainVerificationCriterionId(criterion.Id),
+                criterion.Description, criterion.VerificationMethod.ToDomain(), criterion.VerificationHint);
 
-    public static DomainWorkItemChildSpecification? ToDomain(this ContractWorkItemChildSpecification? specification) =>
-        specification is null
-            ? null
-            : new DomainWorkItemChildSpecification(
-                new DomainWorkItemId(specification.Id),
-                new DomainWorkItemId(specification.ParentId),
-                specification.Title,
-                specification.Description,
-                specification.Kind.ToDomain(),
-                specification.Dependencies is null
-                    ? null!
-                    : Array.ConvertAll(specification.Dependencies, static id => new DomainWorkItemId(id)),
-                specification.VerificationCriteria is null
-                    ? null!
-                    : Array.ConvertAll(specification.VerificationCriteria, static criterion => criterion.ToDomain()!),
-                specification.Difficulty.ToDomain());
+    extension(ContractVerificationCriterion[]? criteria)
+    {
+        public Result<DomainVerificationCriterion[]> ToDomain() =>
+            criteria is null
+                ? Error.Validation("Verification criteria are required.").ToFailureResult<DomainVerificationCriterion[]>()
+                : MapDomainArray(criteria, static criterion => criterion.ToDomain());
+    }
+
+    public static Result<DomainWorkItemChildSpecification> ToDomain(this ContractWorkItemChildSpecification specification)
+    {
+        var result = specification.VerificationCriteria.ToDomain();
+        if (!result.IsSuccessGetValue(out var criteria))
+            return result.Error.ToFailureResult<DomainWorkItemChildSpecification>();
+
+        return new DomainWorkItemChildSpecification(
+            new DomainWorkItemId(specification.Id),
+            new DomainWorkItemId(specification.ParentId),
+            specification.Title,
+            specification.Description,
+            specification.Kind.ToDomain(),
+            specification.Dependencies is null
+                ? null!
+                : Array.ConvertAll(specification.Dependencies, static id => new DomainWorkItemId(id)),
+            criteria,
+            specification.Difficulty.ToDomain()).ToResult();
+    }
+
+    extension(ContractWorkItemChildSpecification[] specifications)
+    {
+        public Result<DomainWorkItemChildSpecification[]> ToDomain() =>
+            MapDomainArray(specifications, static specification => specification.ToDomain());
+    }
+
+    private static Result<TDomain[]> MapDomainArray<TContract, TDomain>(
+        TContract[] entries, Func<TContract, Result<TDomain>> map)
+    {
+        var mapped = new TDomain[entries.Length];
+        for (var index = 0; index < entries.Length; index++)
+        {
+            var entry = map(entries[index]);
+            if (!entry.IsSuccessGetValue(out var value))
+                return entry.Error.ToFailureResult<TDomain[]>();
+            mapped[index] = value;
+        }
+
+        return mapped.ToResult();
+    }
 
     public static DomainReviewCriterionInput? ToDomain(this ContractReviewCriterionInput? input) =>
         input is null

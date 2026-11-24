@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Cylon.Domain.WorkReviews;
 
-public sealed class WorkReview
+public sealed class WorkReview : IAggregateRoot
 {
     private readonly WorkReviewCriterionResult[] _criterionResults;
     private readonly WorkItemId[] _recoveryChildIds;

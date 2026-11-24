@@ -89,13 +89,13 @@ public class PlanCreationTests
     [Fact]
     public void New_RejectsMalformedChecklistAndInconsistentAgreementSnapshots()
     {
-        var first = new PlanChecklistItem(ChecklistId(1), "First", false);
-        Assert.True(Plan.New(Id(1), "Title", "", [new(default, "Missing ID", false)],
+        var first = PlanChecklistItem.New(ChecklistId(1), "First", false).ToValueOrThrow();
+        Assert.True(Plan.New(Id(1), "Title", "", [null!],
             PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
         Assert.True(Plan.New(Id(1), "Title", "", [first, first],
             PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
-        Assert.True(Plan.New(Id(1), "Title", "", [first with { Text = " " }],
-            PlanStatus.Draft, 0, 1, null, null, null, Context.Now, null).IsFailure);
+        Assert.IsType<ValidationError>(PlanChecklistItem.New(ChecklistId(1), " ", false).Error);
+        Assert.IsType<ValidationError>(PlanChecklistItem.New(default, "Missing ID", false).Error);
         Assert.True(Plan.New(Id(1), "Title", "", [], PlanStatus.Agreed, 0, 2,
             3, new WorkActorId(Guid.NewGuid()), Context.Now, Context.Now, Context.Now).IsFailure);
         Assert.True(Plan.New(Id(1), "Title", "", [], PlanStatus.Agreed, 0, 2,
@@ -104,6 +104,29 @@ public class PlanCreationTests
         var agreed = Plan.New(Id(2), "Title", "", [], PlanStatus.Agreed, 0, 2,
             1, new WorkActorId(Guid.NewGuid()), Context.Now, Context.Now, Context.Now);
         Assert.True(agreed.IsSuccess);
+    }
+
+    [Fact]
+    public void CurrentChecklistCannotBeChangedThroughAnExposedStateOrInputArray()
+    {
+        var item = PlanChecklistItem.New(ChecklistId(1), "Current", false).ToValueOrThrow();
+        PlanChecklistItem[] source = [item];
+        var plan = Plan.New(Id(1), "Plan", "", source, PlanStatus.Draft, 1, 1,
+            null, null, null, Context.Now, null).ToValueOrThrow();
+        source[0] = null!;
+        Assert.Throws<NotSupportedException>(() => ((IList<PlanChecklistItem>)plan.CurrentState.Checklist)[0] = null!);
+        Assert.Equal(item, Assert.Single(plan.Checklist));
+
+        var changed = PlanChecklistItem.New(ChecklistId(1), "Changed", true).ToValueOrThrow();
+        PlanChecklistItem[] proposal = [changed];
+        Assert.True(plan.CommitState(plan.CurrentState with
+        {
+            Checklist = proposal, Revision = plan.Revision + 1, UpdatedAt = Context.Now
+        }).IsSuccess);
+        proposal[0] = null!;
+        plan.Checklist[0] = null!;
+        Assert.Throws<NotSupportedException>(() => ((IList<PlanChecklistItem>)plan.CurrentState.Checklist)[0] = null!);
+        Assert.Equal(changed, Assert.Single(plan.Checklist));
     }
 
     private static PlanId Id(int value) => new(Guid.Parse(

@@ -1,3 +1,5 @@
+using FluentValidation;
+
 namespace Cylon.Domain.Knowledge;
 
 public readonly record struct KnowledgeAliasId(Guid Value);
@@ -28,7 +30,7 @@ public readonly record struct KnowledgeAliasScope
                 .ToFailureResult<KnowledgeAliasScope>();
 }
 
-public sealed record KnowledgeAlias
+public sealed record KnowledgeAlias : IEntity
 {
     private KnowledgeAlias(
         KnowledgeAliasId id, string name, KnowledgeAliasScope scope, KnowledgeReference target,
@@ -67,16 +69,25 @@ public sealed record KnowledgeAlias
         DateTimeOffset createdAt,
         DateTimeOffset? updatedAt)
     {
-        if (id.Value == Guid.Empty || string.IsNullOrWhiteSpace(name) || !scope.IsValid || !target.IsValid)
-            return Error.Validation("A knowledge alias requires an identity, exact name, scope, and valid target.")
-                .ToFailureResult<KnowledgeAlias>();
-        if (!Enum.IsDefined(origin) || evidence is null)
-            return Error.Validation("A knowledge alias requires a valid origin and supporting evidence.")
-                .ToFailureResult<KnowledgeAlias>();
-        if (!KnowledgeAssertionValidation.Times(revision, createdAt, updatedAt))
-            return Error.Validation("Knowledge alias revisions and ordered UTC timestamps must be valid.")
-                .ToFailureResult<KnowledgeAlias>();
+        var candidate = new KnowledgeAlias(id, name, scope, target, origin, evidence, revision, createdAt, updatedAt);
+        var validation = Validator.Validate(candidate).ToResult();
+        return validation.IsFailure ? validation.Error.ToFailureResult<KnowledgeAlias>() : candidate.ToResult();
+    }
 
-        return new KnowledgeAlias(id, name, scope, target, origin, evidence, revision, createdAt, updatedAt).ToResult();
+    private static readonly AliasValidator Validator = new();
+
+    private sealed class AliasValidator : AbstractValidator<KnowledgeAlias>
+    {
+        public AliasValidator()
+        {
+            ClassLevelCascadeMode = CascadeMode.Stop;
+            RuleFor(alias => alias).Must(alias => alias.Id.Value != Guid.Empty && !string.IsNullOrWhiteSpace(alias.Name)
+                && alias.Scope.IsValid && alias.Target.IsValid)
+                .WithMessage("A knowledge alias requires an identity, exact name, scope, and valid target.");
+            RuleFor(alias => alias).Must(alias => Enum.IsDefined(alias.Origin) && alias.Evidence is not null)
+                .WithMessage("A knowledge alias requires a valid origin and supporting evidence.");
+            RuleFor(alias => alias).Must(alias => KnowledgeAssertionValidation.Times(alias.Revision, alias.CreatedAt, alias.UpdatedAt))
+                .WithMessage("Knowledge alias revisions and ordered UTC timestamps must be valid.");
+        }
     }
 }

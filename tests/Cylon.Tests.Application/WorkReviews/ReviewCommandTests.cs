@@ -646,12 +646,7 @@ public sealed class ReviewCommandTests : IDisposable
             new("Title", "Description", DomainWorkItemKind.General.ToContract(), mutationContext));
         Assert.True(item.IsSuccess);
         var itemId = new WorkItemId(item.ToValueOrThrow().Id);
-        var criterion = new VerificationCriterion
-        {
-            Id = new VerificationCriterionId(Guid.NewGuid()),
-            Description = "Criterion",
-            VerificationMethod = VerificationMethod.Manual
-        };
+        var criterion = VerificationCriterion.New(new VerificationCriterionId(Guid.NewGuid()), "Criterion", VerificationMethod.Manual).ToValueOrThrow();
         Assert.True((await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>(
             new(itemId.Value, [new ContractVerificationCriterion
             {

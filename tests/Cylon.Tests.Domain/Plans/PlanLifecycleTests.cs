@@ -74,7 +74,7 @@ public class PlanLifecycleTests
     [Fact]
     public void CloseAndAbandon_AreAllowedWithoutChecklistCompletion()
     {
-        var closed = NewPlan([new PlanChecklistItem(ChecklistId(1), "Unchecked", false)]);
+        var closed = NewPlan([PlanChecklistItem.New(ChecklistId(1), "Unchecked", false).ToValueOrThrow()]);
         var closeEvent = Assert.IsType<PlanClosed>(
             Assert.Single(closed.Close(1, Context).ToValueOrThrow().Item2));
         Assert.Equal(PlanStatus.Closed, closed.Status);

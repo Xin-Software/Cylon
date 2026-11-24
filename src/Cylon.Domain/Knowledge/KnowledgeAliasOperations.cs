@@ -48,8 +48,10 @@ public static class KnowledgeAliasOperations
             return Error.Validation("The knowledge alias revision cannot be increased further.")
                 .ToFailureResult<(KnowledgeAlias, Event[])>();
 
-        var updated = KnowledgeAlias.New(
-            alias.Id, name, scope, target, origin, evidence, alias.Revision + 1, alias.CreatedAt, context.Now).ToValueOrThrow();
+        var revisionResult = KnowledgeAlias.New(
+            alias.Id, name, scope, target, origin, evidence, alias.Revision + 1, alias.CreatedAt, context.Now);
+        if (!revisionResult.IsSuccessGetValue(out var updated))
+            return revisionResult.Error.ToFailureResult<(KnowledgeAlias, Event[])>();
         Event[] events = [new KnowledgeAliasUpdated(alias, updated, context)];
         return (updated, events).ToResult();
     }

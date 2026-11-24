@@ -78,7 +78,7 @@ public static class WorkExecutionOperations
         if (!prepareResult.IsSuccessGetValue(out var prepared))
             return prepareResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
-        item.ApplyPreparedState(prepared);
+        prepared.Apply();
         Event[] events = [
             new WorkExecutionStarted(execution, context),
             new WorkItemExecutionStarted(item, execution, oldStatus, context)
@@ -143,8 +143,8 @@ public static class WorkExecutionOperations
             return itemResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
         // Both changes are validated before either aggregate changes.
-        execution.ApplyPreparedState(preparedExecution);
-        item.ApplyPreparedState(preparedItem);
+        preparedExecution.Apply();
+        preparedItem.Apply();
         Event[] events = [
             new WorkExecutionCompleted(execution, context),
             new WorkItemExecutionCompleted(item, execution, context)
@@ -175,7 +175,7 @@ public static class WorkExecutionOperations
         if (!recovery.IsSuccessGetValue(out var prepared))
             return recovery.Error.ToFailureResult<Event[]>();
 
-        item.ApplyPreparedState(prepared);
+        prepared.Apply();
         Event[] events = [new WorkItemModelMismatchRecovered(item, execution, context)];
         return events.ToResult();
     }
@@ -198,7 +198,7 @@ public static class WorkExecutionOperations
         if (execution.Model == prepared.Model)
             return Array.Empty<Event>().ToResult();
 
-        execution.ApplyPreparedState(prepared);
+        prepared.Apply();
         Event[] events = [new WorkExecutionModelRecorded(execution, context)];
         return events.ToResult();
     }

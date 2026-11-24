@@ -326,13 +326,7 @@ public sealed class SqliteUnitOfWorkTests : IDisposable
         var item = WorkItem.New(
             new WorkItemId(Guid.NewGuid()), null, "Title 'one'", "Description", 1,
             WorkItemStatus.Backlog, WorkItemKind.General, [dependency.Id],
-            [new VerificationCriterion
-            {
-                Id = new VerificationCriterionId(Guid.NewGuid()),
-                Description = "Check",
-                VerificationMethod = VerificationMethod.Automated,
-                VerificationHint = "Hint"
-            }],
+            [VerificationCriterion.New(new VerificationCriterionId(Guid.NewGuid()), "Check", VerificationMethod.Automated, "Hint").ToValueOrThrow()],
             new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero), null, null, 0
         ).Value!;
         var entry = NewAuditEntry(item.Id.Value);

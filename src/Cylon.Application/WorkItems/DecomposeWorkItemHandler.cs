@@ -35,12 +35,15 @@ public sealed class DecomposeWorkItemHandler(
 
         var ids = command.Children.ToDictionary(child => child.Id, _ => GuidFactory.New());
         Guid Resolve(Guid id) => ids.GetValueOrDefault(id, id);
-        var children = command.Children.Select(child => (child with
+        var specifications = command.Children.Select(child => child with
         {
             Id = ids[child.Id],
             ParentId = Resolve(child.ParentId),
             Dependencies = child.Dependencies.Select(Resolve).ToArray()
-        }).ToDomain()!).ToArray();
+        }).ToArray();
+        var childrenResult = specifications.ToDomain();
+        if (!childrenResult.IsSuccessGetValue(out var children))
+            return childrenResult.Error.ToFailureResult<WorkItemIdsResponse>();
         var result = item.Decompose(children, hierarchy, command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var decomposed))
             return result.Error.ToFailureResult<WorkItemIdsResponse>();

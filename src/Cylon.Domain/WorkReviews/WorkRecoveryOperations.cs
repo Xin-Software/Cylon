@@ -90,7 +90,7 @@ public static class WorkRecoveryOperations
         });
         if (!preparedResult.IsSuccessGetValue(out var prepared))
             return preparedResult.Error.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
-        var graphResult = hierarchy.ValidateDecomposition(item, createdChildren, prepared);
+        var graphResult = hierarchy.ValidateDecomposition(item, createdChildren, prepared.Proposed);
         if (graphResult.IsFailure)
             return graphResult.Error.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
 
@@ -113,7 +113,7 @@ public static class WorkRecoveryOperations
         if (!reviewResult.IsSuccessGetValue(out var review))
             return reviewResult.Error.ToFailureResult<(WorkItem, WorkReview, WorkItem[], Event[])>();
 
-        item.ApplyPreparedState(prepared);
+        prepared.Apply();
         Event[] events =
         [
             new WorkReviewRecorded(review, context),

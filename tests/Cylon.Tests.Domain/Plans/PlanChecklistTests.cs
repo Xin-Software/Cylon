@@ -121,7 +121,7 @@ public class PlanChecklistTests
             "Title", "", checklist, PlanStatus.Draft, 1, 1,
             null, null, null, Context.Now.AddDays(-1), null).ToValueOrThrow();
 
-    private static PlanChecklistItem Item(int id, string text) => new(Id(id), text, false);
+    private static PlanChecklistItem Item(int id, string text) => PlanChecklistItem.New(Id(id), text, false).ToValueOrThrow();
 
     private static PlanChecklistItemId Id(int value) => new(Guid.Parse(
         $"00000000-0000-0000-0000-{value:000000000000}"));

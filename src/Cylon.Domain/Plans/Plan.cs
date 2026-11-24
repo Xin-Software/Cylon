@@ -1,12 +1,11 @@
 using Cylon.Domain.WorkActors;
+using FluentValidation;
 
 namespace Cylon.Domain.Plans;
 
 public readonly record struct PlanId(Guid Value);
 
 public readonly record struct PlanChecklistItemId(Guid Value);
-
-public sealed record PlanChecklistItem(PlanChecklistItemId Id, string Text, bool IsChecked);
 
 public enum PlanStatus
 {
@@ -16,9 +15,9 @@ public enum PlanStatus
     Abandoned = 99
 }
 
-public sealed class Plan
+public sealed class Plan : IAggregateRoot
 {
-    private int _baseVersion;
+    private readonly int _baseVersion;
     internal State CurrentState { get; private set; }
 
     public PlanId Id { get; }
@@ -65,7 +64,7 @@ public sealed class Plan
         var state = new State(
             title,
             body,
-            checklist.ToArray(),
+            Array.AsReadOnly(checklist.ToArray()),
             status,
             version,
             revision,
@@ -83,6 +82,9 @@ public sealed class Plan
 
     internal Result<Unit> CommitState(State next)
     {
+        if (next.Checklist is not null && !ReferenceEquals(next.Checklist, CurrentState.Checklist))
+            next = next with { Checklist = Array.AsReadOnly(next.Checklist.ToArray()) };
+
         var validation = next.Validate(CurrentState);
         if (validation.IsFailure)
             return validation.Error.ToFailureResult<Unit>();
@@ -102,7 +104,7 @@ public sealed class Plan
     internal readonly record struct State(
         string Title,
         string Body,
-        PlanChecklistItem[] Checklist,
+        IReadOnlyList<PlanChecklistItem> Checklist,
         PlanStatus Status,
         int Version,
         int Revision,
@@ -113,33 +115,55 @@ public sealed class Plan
         DateTimeOffset CreatedAt,
         DateTimeOffset? UpdatedAt)
     {
-        public Result<Unit> Validate()
+        private static readonly StateValidator Validator = new();
+
+        public Result<Unit> Validate() => Validator.Validate(this).ToResult();
+
+        public Result<Unit> Validate(State current) => new StateValidator(current).Validate(this).ToResult();
+
+        private sealed class StateValidator : AbstractValidator<State>
+        {
+            public StateValidator()
+            {
+                ClassLevelCascadeMode = CascadeMode.Stop;
+                RuleFor(state => state).Custom((state, context) =>
+                {
+                    if (state.GetStateError() is { } error)
+                        context.AddFailure(error.Message);
+                });
+            }
+
+            public StateValidator(State current) : this()
+            {
+                RuleFor(state => state).Custom((state, context) =>
+                {
+                    if (state.GetTransitionError(current) is { } error)
+                        context.AddFailure(error.Message);
+                });
+            }
+        }
+
+        private ValidationError? GetStateError()
         {
             if (string.IsNullOrWhiteSpace(Title))
-                return Error.Validation("A plan title must not be blank.").ToFailureResult<Unit>();
+                return Error.Validation("A plan title must not be blank.");
             if (Body is null)
-                return Error.Validation("A plan body is required.").ToFailureResult<Unit>();
-            if (Checklist is null || Checklist.Any(item => item is null
-                || item.Id.Value == Guid.Empty || string.IsNullOrWhiteSpace(item.Text))
-                || Checklist.Select(item => item.Id).Distinct().Count() != Checklist.Length)
-                return Error.Validation("Plan checklist entries must have unique IDs and nonblank text.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("A plan body is required.");
+            if (Checklist is null || Checklist.Any(item => item is null)
+                || Checklist.Select(item => item.Id).Distinct().Count() != Checklist.Count)
+                return Error.Validation("Plan checklist entries must have unique IDs and nonblank text.");
             if (!Enum.IsDefined(Status) || Version < 0 || Revision < 1)
-                return Error.Validation("A plan status, version, and revision must be valid.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("A plan status, version, and revision must be valid.");
             if (CreatedAt == default || (UpdatedAt.HasValue
                 && (UpdatedAt.Value == default || UpdatedAt.Value < CreatedAt)))
-                return Error.Validation("Plan timestamps must be valid and in order.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("Plan timestamps must be valid and in order.");
             if (AgreedBy?.Value == Guid.Empty || (AgreedAt.HasValue && AgreedAt.Value == default))
-                return Error.Validation("Plan agreement identity and time must be valid.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("Plan agreement identity and time must be valid.");
             if (AgreementAttribution is { } attribution
                 && (attribution.Source != AttributionSource.Caller
                     || attribution.Kind is not (AttributionKind.Human or AttributionKind.Agent)
                     || attribution.Label is not null && string.IsNullOrWhiteSpace(attribution.Label)))
-                return Error.Validation("Plan agreement attribution must be a valid caller claim.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("Plan agreement attribution must be a valid caller claim.");
 
             var hasAgreement = AgreedRevision.HasValue || AgreedBy.HasValue
                 || AgreedAt.HasValue || AgreementAttribution is not null;
@@ -148,25 +172,19 @@ public sealed class Plan
                     || AgreedAt < CreatedAt || !UpdatedAt.HasValue || AgreedAt > UpdatedAt))
                 || (Status == PlanStatus.Agreed && !hasAgreement)
                 || (Status == PlanStatus.Draft && hasAgreement))
-                return Error.Validation("Plan agreement fields must match the plan status and revision.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("Plan agreement fields must match the plan status and revision.");
 
-            return Result<Unit>.Success();
+            return null;
         }
 
-        public Result<Unit> Validate(State current)
+        private ValidationError? GetTransitionError(State current)
         {
-            var validation = Validate();
-            if (validation.IsFailure)
-                return validation;
             if (Version < current.Version || Revision < current.Revision
                 || UpdatedAt < current.UpdatedAt)
-                return Error.Validation("Plan versions, revisions, and timestamps cannot move backwards.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation("Plan versions, revisions, and timestamps cannot move backwards.");
             if (current.Status is PlanStatus.Closed or PlanStatus.Abandoned
                 || !IsValidNextStatus(current.Status, Status))
-                return Error.Validation($"Cannot change plan status from {current.Status} to {Status}.")
-                    .ToFailureResult<Unit>();
+                return Error.Validation($"Cannot change plan status from {current.Status} to {Status}.");
 
             var contentChanged = !string.Equals(Title, current.Title, StringComparison.Ordinal)
                 || !string.Equals(Body, current.Body, StringComparison.Ordinal)
@@ -174,17 +192,16 @@ public sealed class Plan
             if ((contentChanged && Revision != current.Revision + 1)
                 || (!contentChanged && Revision != current.Revision)
                 || (this != current && !UpdatedAt.HasValue))
-                return Error.Validation("Plan content revisions and update timestamps must match state changes.")
-                    .ToFailureResult<Unit>();
-            return Result<Unit>.Success();
+                return Error.Validation("Plan content revisions and update timestamps must match state changes.");
+            return null;
         }
 
         private static bool HasSameChecklistContent(
-            PlanChecklistItem[] checklist, PlanChecklistItem[] currentChecklist)
+            IReadOnlyList<PlanChecklistItem> checklist, IReadOnlyList<PlanChecklistItem> currentChecklist)
         {
-            if (checklist.Length != currentChecklist.Length)
+            if (checklist.Count != currentChecklist.Count)
                 return false;
-            for (var index = 0; index < checklist.Length; index++)
+            for (var index = 0; index < checklist.Count; index++)
             {
                 if (checklist[index].Id != currentChecklist[index].Id
                     || !string.Equals(checklist[index].Text, currentChecklist[index].Text, StringComparison.Ordinal))

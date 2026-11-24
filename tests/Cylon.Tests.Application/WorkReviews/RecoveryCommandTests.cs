@@ -272,14 +272,6 @@ public sealed class RecoveryCommandTests : IDisposable
         children = invalid switch
         {
             "blank-title" => [children[0] with { Title = " " }, children[1]],
-            "blank-criterion" => [children[0] with
-            {
-                VerificationCriteria = [new VerificationCriterion
-                {
-                    Id = new VerificationCriterionId(Guid.NewGuid()), Description = " ",
-                    VerificationMethod = VerificationMethod.Manual
-                }]
-            }, children[1]],
             "unknown-dependency" => [children[0] with { Dependencies = [new WorkItemId(Guid.NewGuid())] }, children[1]],
             "parent-dependency" => [children[0] with { Dependencies = [parent] }, children[1]],
             "sibling-cycle" => [children[0] with { Dependencies = [children[1].Id] }, children[1]],
@@ -287,6 +279,16 @@ public sealed class RecoveryCommandTests : IDisposable
             "duplicate-reference" => [children[0], children[1] with { Id = children[0].Id }],
             _ => children
         };
+        var contractChildren = ContractChildren(children);
+        if (invalid == "blank-criterion")
+            contractChildren[0] = contractChildren[0] with
+            {
+                VerificationCriteria = [new ContractVerificationCriterion
+                {
+                    Id = Guid.NewGuid(), Description = " ",
+                    VerificationMethod = Cylon.Application.Contracts.WorkItems.VerificationMethod.Manual
+                }]
+            };
         var itemBefore = (string?)Sql("SELECT payload FROM work_items");
         var executionBefore = (string?)Sql("SELECT payload FROM work_executions");
         var audit = sp.GetRequiredService<IAuditLog>();
@@ -294,7 +296,7 @@ public sealed class RecoveryCommandTests : IDisposable
         var result = await sp.GetRequiredService<ICommandBus>()
             .SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
                 new(parent.Value, execution.Value, "Cause", "Recommendation", invalid == "blank-reason" ? " " : "Reason",
-                    invalid != "unclear", ContractChildren(children), ContractContext(Provisioning with { ActorId = actor })));
+                    invalid != "unclear", contractChildren, ContractContext(Provisioning with { ActorId = actor })));
         Assert.True(result.IsFailure);
         Assert.Equal(itemBefore, Sql("SELECT payload FROM work_items"));
         Assert.Equal(executionBefore, Sql("SELECT payload FROM work_executions"));
@@ -569,13 +571,7 @@ public sealed class RecoveryCommandTests : IDisposable
             new("Parent", "Parent description", DomainWorkItemKind.General.ToContract(), ContractContext(context)));
         Assert.True(item.IsSuccessGetValue(out var itemResponse), item.Error?.ToString());
         var itemId = new WorkItemId(itemResponse.Id);
-        var criterion = new VerificationCriterion
-        {
-            Id = new VerificationCriterionId(Guid.NewGuid()),
-            Description = "Check parent result",
-            VerificationMethod = VerificationMethod.Manual,
-            VerificationHint = "Keep exact hint"
-        };
+        var criterion = VerificationCriterion.New(new VerificationCriterionId(Guid.NewGuid()), "Check parent result", VerificationMethod.Manual, "Keep exact hint").ToValueOrThrow();
         Assert.True((await bus.SendAsync<SetWorkItemVerificationCriteriaCommand, WorkItemIdResponse>(
             new(itemId.Value, [ContractCriterion(criterion)], ContractContext(context)))).IsSuccess);
         if (dependencies is not null)

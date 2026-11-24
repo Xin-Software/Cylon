@@ -91,8 +91,8 @@ public class CallerWorkReviewTests
         WorkItemChildSpecification[] children =
         [
             new(childId, item.Id, "Repair", "Repair the cause", WorkItemKind.Implementation, [],
-                [new() { Id = new(Guid.NewGuid()), Description = "The repair works",
-                    VerificationMethod = VerificationMethod.Automated }], WorkItemDifficulty.Medium)
+                [VerificationCriterion.New(new(Guid.NewGuid()), "The repair works",
+                VerificationMethod.Automated).ToValueOrThrow()], WorkItemDifficulty.Medium)
         ];
 
         var (_, review, created, events) = item.ReviewFailedExecutionAndDecompose(
@@ -171,8 +171,8 @@ public class CallerWorkReviewTests
         WorkExecutionOutcome outcome)
     {
         var item = WorkItem.New(ItemId, null, "Title", "Description", 1, WorkItemStatus.AwaitingReview,
-            WorkItemKind.General, [], [new() { Id = CriterionId, Description = "Criterion snapshot",
-                VerificationMethod = VerificationMethod.Automated, VerificationHint = "Run the check" }],
+            WorkItemKind.General, [], [VerificationCriterion.New(CriterionId, "Criterion snapshot",
+                VerificationMethod.Automated, "Run the check").ToValueOrThrow()],
             StartedAt, StartedAt, ExecutionId, 1).ToValueOrThrow();
         var execution = WorkExecution.New(ExecutionId, ItemId, Caller(AttributionKind.Agent, "same label"),
             1, "provider", "model", 1, StartedAt, StartedAt.AddMinutes(1), outcome, "Completed",

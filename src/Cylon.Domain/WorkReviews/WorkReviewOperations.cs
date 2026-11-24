@@ -197,7 +197,7 @@ public static class WorkReviewOperations
         if (!preparedResult.IsSuccessGetValue(out var preparedItem))
             return preparedResult.Error.ToFailureResult<(WorkItem, WorkReview, Event[])>();
 
-        item.ApplyPreparedState(preparedItem);
+        preparedItem.Apply();
         Event[] events =
         [
             new WorkReviewRecorded(review, context),

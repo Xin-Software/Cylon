@@ -7,7 +7,7 @@ using Xin.Libs.Results;
 namespace Cylon.Infrastructure.Persistence;
 
 internal abstract class SqliteSnapshotStore<T, TId>(SqliteTransaction transaction)
-    : IStore<T, TId> where T : class
+    : IStore<T, TId> where T : class, IAggregateRoot
 {
     private readonly ConditionalWeakTable<T, Provenance> _loaded = new();
     protected SqlitePersistenceContext Context => transaction.Context;

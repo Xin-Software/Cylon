@@ -89,14 +89,13 @@ public static class PlanMutations
         var error = ValidateMutation(plan, expectedRevision, context);
         if (error is not null)
             return error.ToFailureResult<(Plan, Event[])>();
-        if (id.Value == Guid.Empty || string.IsNullOrWhiteSpace(text))
-            return Error.Validation("A checklist item requires a nonempty ID and nonblank text.")
-                .ToFailureResult<(Plan, Event[])>();
+        var create = PlanChecklistItem.New(id, text, false);
+        if (!create.IsSuccessGetValue(out var added))
+            return create.Error.ToFailureResult<(Plan, Event[])>();
         if (plan.Checklist.Any(item => item.Id == id))
             return Error.Validation("Checklist item IDs must be unique.")
                 .ToFailureResult<(Plan, Event[])>();
 
-        var added = new PlanChecklistItem(id, text, false);
         var oldChecklist = plan.Checklist;
         var nextChecklist = oldChecklist.Append(added).ToArray();
         return CommitChecklist(plan, nextChecklist, context,
@@ -121,7 +120,9 @@ public static class PlanMutations
         var oldItem = oldChecklist[index];
         if (string.Equals(oldItem.Text, text, StringComparison.Ordinal))
             return (plan, Array.Empty<Event>()).ToResult();
-        var newItem = oldItem with { Text = text };
+        var create = PlanChecklistItem.New(id, text, oldItem.IsChecked);
+        if (!create.IsSuccessGetValue(out var newItem))
+            return create.Error.ToFailureResult<(Plan, Event[])>();
         var nextChecklist = oldChecklist.ToArray();
         nextChecklist[index] = newItem;
         return CommitChecklist(plan, nextChecklist, context,
@@ -194,7 +195,9 @@ public static class PlanMutations
         var oldItem = oldChecklist[index];
         if (oldItem.IsChecked == isChecked)
             return (plan, Array.Empty<Event>()).ToResult();
-        var newItem = oldItem with { IsChecked = isChecked };
+        var create = PlanChecklistItem.New(oldItem.Id, oldItem.Text, isChecked);
+        if (!create.IsSuccessGetValue(out var newItem))
+            return create.Error.ToFailureResult<(Plan, Event[])>();
         var nextChecklist = oldChecklist.ToArray();
         nextChecklist[index] = newItem;
         return CommitChecklist(plan, nextChecklist, context,

@@ -45,7 +45,9 @@ public sealed class RecordFailedWorkReviewAndDecomposeHandler(
         if (!hierarchyResult.IsSuccessGetValue(out var hierarchy))
             return hierarchyResult.Error.ToFailureResult<WorkReviewIdResponse>();
 
-        var specifications = Array.ConvertAll(command.Children, static child => child.ToDomain()!);
+        var specificationsResult = command.Children.ToDomain();
+        if (!specificationsResult.IsSuccessGetValue(out var specifications))
+            return specificationsResult.Error.ToFailureResult<WorkReviewIdResponse>();
         var ids = specifications.ToDictionary(child => child.Id, _ => new WorkItemId(GuidFactory.New()));
         WorkItemId Resolve(WorkItemId id) => ids.GetValueOrDefault(id, id);
         var children = specifications.Select(child => child with

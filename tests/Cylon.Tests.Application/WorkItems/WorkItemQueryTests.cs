@@ -290,7 +290,7 @@ public sealed class WorkItemQueryTests : IDisposable
             DomainWorkItemStatus.Backlog,
             kind.ToDomain(),
             dependencies ?? [],
-            (criteria ?? []).Select(criterion => criterion.ToDomain()!).ToArray(),
+            (criteria ?? []).ToDomain().ToValueOrThrow(),
             createdAt,
             null,
             null,

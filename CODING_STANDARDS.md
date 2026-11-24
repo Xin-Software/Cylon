@@ -1,11 +1,37 @@
 # Coding standards
 
-Record the conventions that apply to changes in this repository.
+## Domain design
 
-## Code conventions
+Implement one identity marker on each domain object with identity.
 
-<!-- Document naming, formatting, and organization rules. Link to existing guidance where applicable. -->
+- Use `IAggregateRoot` for objects with an independent write boundary.
+- Use `IEntity` for objects that belong to a root.
+- Keep both markers empty and independent.
+
+Give each root or entity a typed FluentValidation validator for the object or its state.
+Use a factory to construct and validate immutable objects.
+Use WorkItem as the reference for mutable roots.
+Keep mutable fields in one state value.
+Validate proposed state and transition invariants before you replace current state.
+Prepare all affected roots before you apply a coordinated transition.
+Capture event data after a successful commit in the existing event order.
+
+## Expected failures
+
+Use `Xin.Libs.Results.Result<T>` or `Result<Unit>` for expected domain failures.
+Return a typed error that describes the failure.
+Use exceptions for programming errors and unexpected failures.
+
+## Persistence
+
+Accept only aggregate roots in the shared `IStore<T, TId>` write contract.
+Route entity changes through the owning root.
+Preserve stored snapshot fields when you change domain construction.
+Use validated factories when you hydrate snapshots.
+
+See [Domain write boundaries](docs/domain-write-boundaries.md) for the storage inventory.
 
 ## Verification
 
-<!-- List the build, test, lint, and formatting commands contributors should run. -->
+Run `dotnet test Cylon.slnx`.
+Check domain architecture, domain behavior, and persistence together.

@@ -1,3 +1,5 @@
+using FluentValidation;
+
 namespace Cylon.Domain.Knowledge;
 
 public readonly record struct KnowledgeRelationshipId(Guid Value);
@@ -11,7 +13,7 @@ public enum KnowledgeRelationshipOrigin
     InferredProposal = 50
 }
 
-public sealed record KnowledgeRelationship
+public sealed record KnowledgeRelationship : IEntity
 {
     private KnowledgeRelationship(
         KnowledgeRelationshipId id, KnowledgeReference from, KnowledgeReference to,
@@ -50,22 +52,29 @@ public sealed record KnowledgeRelationship
         DateTimeOffset createdAt,
         DateTimeOffset? updatedAt)
     {
-        if (id.Value == Guid.Empty || !from.IsValid || !to.IsValid)
-            return Error.Validation("A knowledge relationship requires an identity and valid namespaced endpoints.")
-                .ToFailureResult<KnowledgeRelationship>();
-        if (!Enum.IsDefined(origin) || string.IsNullOrWhiteSpace(relation) || evidence is null)
-            return Error.Validation("A knowledge relationship requires a valid origin, relation, and evidence.")
-                .ToFailureResult<KnowledgeRelationship>();
-        var importedRelation = ImportedRelation(origin);
-        if (importedRelation is not null && !string.Equals(relation, importedRelation, StringComparison.Ordinal))
-            return Error.Validation("An imported relationship kind must match its extraction origin.")
-                .ToFailureResult<KnowledgeRelationship>();
-        if (!KnowledgeAssertionValidation.Times(revision, createdAt, updatedAt))
-            return Error.Validation("Knowledge relationship revisions and ordered UTC timestamps must be valid.")
-                .ToFailureResult<KnowledgeRelationship>();
+        var candidate = new KnowledgeRelationship(id, from, to, relation, origin, evidence, revision, createdAt, updatedAt);
+        var validation = Validator.Validate(candidate).ToResult();
+        return validation.IsFailure ? validation.Error.ToFailureResult<KnowledgeRelationship>() : candidate.ToResult();
+    }
 
-        return new KnowledgeRelationship(
-            id, from, to, relation, origin, evidence, revision, createdAt, updatedAt).ToResult();
+    private static readonly RelationshipValidator Validator = new();
+
+    private sealed class RelationshipValidator : AbstractValidator<KnowledgeRelationship>
+    {
+        public RelationshipValidator()
+        {
+            ClassLevelCascadeMode = CascadeMode.Stop;
+            RuleFor(edge => edge).Must(edge => edge.Id.Value != Guid.Empty && edge.From.IsValid && edge.To.IsValid)
+                .WithMessage("A knowledge relationship requires an identity and valid namespaced endpoints.");
+            RuleFor(edge => edge).Must(edge => Enum.IsDefined(edge.Origin)
+                && !string.IsNullOrWhiteSpace(edge.Relation) && edge.Evidence is not null)
+                .WithMessage("A knowledge relationship requires a valid origin, relation, and evidence.");
+            RuleFor(edge => edge).Must(edge => ImportedRelation(edge.Origin) is not { } imported
+                || string.Equals(edge.Relation, imported, StringComparison.Ordinal))
+                .WithMessage("An imported relationship kind must match its extraction origin.");
+            RuleFor(edge => edge).Must(edge => KnowledgeAssertionValidation.Times(edge.Revision, edge.CreatedAt, edge.UpdatedAt))
+                .WithMessage("Knowledge relationship revisions and ordered UTC timestamps must be valid.");
+        }
     }
 
     internal static string? ImportedRelation(KnowledgeRelationshipOrigin origin) => origin switch

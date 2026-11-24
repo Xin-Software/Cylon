@@ -1,54 +1,35 @@
+using FluentValidation;
+
 namespace Cylon.Domain.Knowledge;
 
 public readonly record struct KnowledgeDocumentId(Guid Value);
 
 public sealed record KnowledgeDocumentSource(string Resource, string? CitationId, string? Title);
 
-public sealed class KnowledgeDocument
+public sealed class KnowledgeDocument : IAggregateRoot
 {
-    private KnowledgeDocument(
-        KnowledgeDocumentId id,
-        KnowledgeReference reference,
-        KnowledgeDocumentKind kind,
-        string markdown,
-        string title,
-        string description,
-        string[] tags,
-        KnowledgeDocumentSource[] sources,
-        string? conceptType,
-        KnowledgeDocumentLifecycle lifecycle,
-        int revision,
-        DateTimeOffset createdAt,
-        DateTimeOffset? updatedAt)
+    private static readonly StateValidator Validator = new();
+    internal State CurrentState { get; private set; }
+
+    private KnowledgeDocument(KnowledgeDocumentId id, State state)
     {
         Id = id;
-        Reference = reference;
-        Kind = kind;
-        Markdown = markdown;
-        Title = title;
-        Description = description;
-        Tags = Array.AsReadOnly(tags);
-        Sources = Array.AsReadOnly(sources);
-        ConceptType = conceptType;
-        Lifecycle = lifecycle;
-        Revision = revision;
-        CreatedAt = createdAt;
-        UpdatedAt = updatedAt;
+        CurrentState = state;
     }
 
     public KnowledgeDocumentId Id { get; }
-    public KnowledgeReference Reference { get; private set; }
-    public KnowledgeDocumentKind Kind { get; }
-    public string Markdown { get; private set; }
-    public string Title { get; private set; }
-    public string Description { get; private set; }
-    public IReadOnlyList<string> Tags { get; private set; }
-    public IReadOnlyList<KnowledgeDocumentSource> Sources { get; private set; }
-    public string? ConceptType { get; private set; }
-    public KnowledgeDocumentLifecycle Lifecycle { get; private set; }
-    public int Revision { get; private set; }
-    public DateTimeOffset CreatedAt { get; }
-    public DateTimeOffset? UpdatedAt { get; private set; }
+    public KnowledgeReference Reference => CurrentState.Reference;
+    public KnowledgeDocumentKind Kind => CurrentState.Kind;
+    public string Markdown => CurrentState.Markdown;
+    public string Title => CurrentState.Title;
+    public string Description => CurrentState.Description;
+    public IReadOnlyList<string> Tags => CurrentState.Tags;
+    public IReadOnlyList<KnowledgeDocumentSource> Sources => CurrentState.Sources;
+    public string? ConceptType => CurrentState.ConceptType;
+    public KnowledgeDocumentLifecycle Lifecycle => CurrentState.Lifecycle;
+    public int Revision => CurrentState.Revision;
+    public DateTimeOffset CreatedAt => CurrentState.CreatedAt;
+    public DateTimeOffset? UpdatedAt => CurrentState.UpdatedAt;
 
     public static Result<KnowledgeDocument> New(
         KnowledgeDocumentId id,
@@ -68,77 +49,89 @@ public sealed class KnowledgeDocument
         if (id.Value == Guid.Empty)
             return Error.Validation("A knowledge document ID must not be empty.")
                 .ToFailureResult<KnowledgeDocument>();
-        if (!reference.IsValidForDocumentKind(kind))
-            return Error.Validation("A knowledge document reference must be valid for its kind.")
-                .ToFailureResult<KnowledgeDocument>();
-        if (!Enum.IsDefined(kind) || !Enum.IsDefined(lifecycle))
-            return Error.Validation("A knowledge document kind and lifecycle must be valid.")
-                .ToFailureResult<KnowledgeDocument>();
-        if (markdown is null || string.IsNullOrWhiteSpace(title) || description is null)
-            return Error.Validation("Knowledge Markdown, title, and description are required.")
-                .ToFailureResult<KnowledgeDocument>();
-        if ((kind == KnowledgeDocumentKind.Concept && string.IsNullOrWhiteSpace(conceptType))
-            || (conceptType is not null && string.IsNullOrWhiteSpace(conceptType)))
-            return Error.Validation("A concept document must have a nonempty type.")
-                .ToFailureResult<KnowledgeDocument>();
-        if (kind != KnowledgeDocumentKind.Concept
-            && ((tags?.Count ?? 0) > 0 || (sources?.Count ?? 0) > 0))
-            return Error.Validation("Only concept documents can have tags and sources.")
-                .ToFailureResult<KnowledgeDocument>();
-        if (revision < 1)
-            return Error.Validation("A knowledge document revision must be positive.")
-                .ToFailureResult<KnowledgeDocument>();
-        if (!IsUtcTime(createdAt) || (updatedAt.HasValue
-                && (!IsUtcTime(updatedAt.Value) || updatedAt.Value < createdAt)))
-            return Error.Validation("Knowledge document timestamps must be valid UTC times in order.")
-                .ToFailureResult<KnowledgeDocument>();
 
-        var tagsResult = CopyTags(tags);
-        if (!tagsResult.IsSuccessGetValue(out var tagSnapshot))
-            return tagsResult.Error.ToFailureResult<KnowledgeDocument>();
-        var sourcesResult = CopySources(sources);
-        if (!sourcesResult.IsSuccessGetValue(out var sourceSnapshot))
-            return sourcesResult.Error.ToFailureResult<KnowledgeDocument>();
-
-        return new KnowledgeDocument(
-            id, reference, kind, markdown, title, description, tagSnapshot, sourceSnapshot,
-            conceptType, lifecycle, revision, createdAt, updatedAt).ToResult();
+        var tagSnapshot = tags?.ToArray() ?? [];
+        var sourceSnapshot = sources?.ToArray() ?? [];
+        var state = new State(reference, kind, markdown, title, description, Array.AsReadOnly(tagSnapshot),
+            Array.AsReadOnly(sourceSnapshot), conceptType, lifecycle, revision, createdAt, updatedAt);
+        var validation = Validator.Validate(state).ToResult();
+        return validation.IsFailure
+            ? validation.Error.ToFailureResult<KnowledgeDocument>()
+            : new KnowledgeDocument(id, state).ToResult();
     }
 
-    internal void ApplyUpdate(
-        string markdown,
-        string title,
-        string description,
-        string[] tags,
-        KnowledgeDocumentSource[] sources,
-        string? conceptType,
-        KnowledgeDocumentLifecycle lifecycle,
-        int revision,
-        DateTimeOffset updatedAt)
+    internal Result<Unit> CommitState(State next)
     {
-        Markdown = markdown;
-        Title = title;
-        Description = description;
-        Tags = Array.AsReadOnly(tags);
-        Sources = Array.AsReadOnly(sources);
-        ConceptType = conceptType;
-        Lifecycle = lifecycle;
-        Revision = revision;
-        UpdatedAt = updatedAt;
+        var snapshot = next with
+        {
+            Tags = Array.AsReadOnly(next.Tags?.ToArray() ?? []),
+            Sources = Array.AsReadOnly(next.Sources?.ToArray() ?? [])
+        };
+        var validation = new StateValidator(CurrentState).Validate(snapshot).ToResult();
+        if (validation.IsFailure)
+            return validation;
+
+        CurrentState = snapshot;
+        return Result<Unit>.Success();
     }
 
-    internal void ApplyMove(KnowledgeReference reference, int revision, DateTimeOffset updatedAt)
+    internal readonly record struct State(
+        KnowledgeReference Reference,
+        KnowledgeDocumentKind Kind,
+        string Markdown,
+        string Title,
+        string Description,
+        IReadOnlyList<string> Tags,
+        IReadOnlyList<KnowledgeDocumentSource> Sources,
+        string? ConceptType,
+        KnowledgeDocumentLifecycle Lifecycle,
+        int Revision,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset? UpdatedAt);
+
+    private sealed class StateValidator : AbstractValidator<State>
     {
-        Reference = reference;
-        Revision = revision;
-        UpdatedAt = updatedAt;
+        public StateValidator()
+        {
+            ClassLevelCascadeMode = CascadeMode.Stop;
+            RuleFor(state => state).Must(state => state.Reference.IsValidForDocumentKind(state.Kind))
+                .WithMessage("A knowledge document reference must be valid for its kind.");
+            RuleFor(state => state).Must(state => Enum.IsDefined(state.Kind) && Enum.IsDefined(state.Lifecycle))
+                .WithMessage("A knowledge document kind and lifecycle must be valid.");
+            RuleFor(state => state).Must(state => state.Markdown is not null
+                && !string.IsNullOrWhiteSpace(state.Title) && state.Description is not null)
+                .WithMessage("Knowledge Markdown, title, and description are required.");
+            RuleFor(state => state).Must(state => state.ConceptType is null
+                ? state.Kind != KnowledgeDocumentKind.Concept : !string.IsNullOrWhiteSpace(state.ConceptType))
+                .WithMessage("A concept document must have a nonempty type.");
+            RuleFor(state => state).Must(state => state.Kind == KnowledgeDocumentKind.Concept
+                || (state.Tags.Count == 0 && state.Sources.Count == 0))
+                .WithMessage("Only concept documents can have tags and sources.");
+            RuleFor(state => state.Revision).GreaterThan(0)
+                .WithMessage("A knowledge document revision must be positive.");
+            RuleFor(state => state).Must(state => IsUtcTime(state.CreatedAt)
+                && (state.UpdatedAt is null || (IsUtcTime(state.UpdatedAt.Value) && state.UpdatedAt >= state.CreatedAt)))
+                .WithMessage("Knowledge document timestamps must be valid UTC times in order.");
+            RuleFor(state => state.Tags).Must(HasValidTags)
+                .WithMessage("Knowledge tags must be nonempty and unique.");
+            RuleFor(state => state.Sources).Must(HasValidSources)
+                .WithMessage("Knowledge sources must have nonempty resources and unique links.");
+        }
+
+        public StateValidator(State current) : this()
+        {
+            RuleFor(state => state).Must(state => current.Kind != KnowledgeDocumentKind.Source
+                && state.Kind == current.Kind && state.CreatedAt == current.CreatedAt
+                && (long)state.Revision == (long)current.Revision + 1
+                && state.UpdatedAt >= (current.UpdatedAt ?? current.CreatedAt))
+                .WithMessage("A knowledge document change must preserve its kind and creation time and advance its revision.");
+        }
     }
 
     internal static Result<string[]> CopyTags(IReadOnlyList<string>? tags)
     {
         var copy = tags?.ToArray() ?? [];
-        if (copy.Any(string.IsNullOrWhiteSpace)
-            || copy.Distinct(StringComparer.Ordinal).Count() != copy.Length)
+        if (!HasValidTags(copy))
             return Error.Validation("Knowledge tags must be nonempty and unique.")
                 .ToFailureResult<string[]>();
         return copy.ToResult();
@@ -148,14 +141,21 @@ public sealed class KnowledgeDocument
         IReadOnlyList<KnowledgeDocumentSource>? sources)
     {
         var copy = sources?.ToArray() ?? [];
-        if (copy.Any(source => source is null
-                || string.IsNullOrWhiteSpace(source.Resource)
-                || (source.CitationId is not null && string.IsNullOrWhiteSpace(source.CitationId)))
-            || copy.Select(source => source.Resource).Distinct(StringComparer.Ordinal).Count() != copy.Length)
+        if (!HasValidSources(copy))
             return Error.Validation("Knowledge sources must have nonempty resources and unique links.")
                 .ToFailureResult<KnowledgeDocumentSource[]>();
         return copy.ToResult();
     }
+
+    private static bool HasValidTags(IReadOnlyList<string>? tags) =>
+        tags is not null && !tags.Any(string.IsNullOrWhiteSpace)
+        && tags.Distinct(StringComparer.Ordinal).Count() == tags.Count;
+
+    private static bool HasValidSources(IReadOnlyList<KnowledgeDocumentSource>? sources) =>
+        sources is not null && !sources.Any(source => source is null
+            || string.IsNullOrWhiteSpace(source.Resource)
+            || (source.CitationId is not null && string.IsNullOrWhiteSpace(source.CitationId)))
+        && sources.Select(source => source.Resource).Distinct(StringComparer.Ordinal).Count() == sources.Count;
 
     internal static bool IsUtcTime(DateTimeOffset value) =>
         value != default && value.Offset == TimeSpan.Zero;

@@ -53,9 +53,11 @@ public static class KnowledgeRelationshipOperations
             return Error.Validation("The knowledge relationship revision cannot be increased further.")
                 .ToFailureResult<(KnowledgeRelationship, Event[])>();
 
-        var updated = KnowledgeRelationship.New(
+        var revisionResult = KnowledgeRelationship.New(
             relationship.Id, from, to, relation, origin, evidence,
-            relationship.Revision + 1, relationship.CreatedAt, context.Now).ToValueOrThrow();
+            relationship.Revision + 1, relationship.CreatedAt, context.Now);
+        if (!revisionResult.IsSuccessGetValue(out var updated))
+            return revisionResult.Error.ToFailureResult<(KnowledgeRelationship, Event[])>();
         Event[] events = [new KnowledgeRelationshipUpdated(relationship, updated, context)];
         return (updated, events).ToResult();
     }

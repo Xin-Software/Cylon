@@ -22,8 +22,10 @@ public sealed class SetWorkItemVerificationCriteriaHandler(IStore<WorkItem, Work
         var concurrencyError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion, item.Version);
         if (concurrencyError is not null)
             return concurrencyError.ToFailureResult<WorkItemIdResponse>();
-        var result = item.SetVerificationCriteria(
-            Array.ConvertAll(command.VerificationCriteria, static criterion => criterion.ToDomain()!), command.Context.ToDomain());
+        var criteriaResult = command.VerificationCriteria.ToDomain();
+        if (!criteriaResult.IsSuccessGetValue(out var criteria))
+            return criteriaResult.Error.ToFailureResult<WorkItemIdResponse>();
+        var result = item.SetVerificationCriteria(criteria, command.Context.ToDomain());
         if (!result.IsSuccessGetValue(out var changed))
             return result.Error.ToFailureResult<WorkItemIdResponse>();
         var saved = await items.SaveAsync(item, cancellationToken);

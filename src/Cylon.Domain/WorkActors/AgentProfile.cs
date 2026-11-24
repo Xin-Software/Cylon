@@ -2,7 +2,7 @@ using FluentValidation;
 
 namespace Cylon.Domain.WorkActors;
 
-public sealed class AgentProfile
+public sealed class AgentProfile : IAggregateRoot
 {
     public AgentProfileId Id { get; }
 

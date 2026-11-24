@@ -7,7 +7,7 @@ namespace Cylon.Domain.WorkItems;
 /// <summary>
 ///  Represents a work item within the system, encapsulating its state, dependencies, and verification criteria.
 /// </summary>
-public sealed class WorkItem
+public sealed class WorkItem : IAggregateRoot
 {
     private int _baseVersion;
     internal State CurrentState { get; private set; }
@@ -67,8 +67,8 @@ public sealed class WorkItem
             version,
             status,
             kind,
-            dependencies?.ToArray()!,
-            verificationCriteria?.ToArray()!,
+            dependencies is not null ? Array.AsReadOnly(dependencies.ToArray()) : null!,
+            verificationCriteria is not null ? Array.AsReadOnly(verificationCriteria.ToArray()) : null!,
             createdAt,
             updatedAt,
             currentExecutionId,
@@ -99,26 +99,62 @@ public sealed class WorkItem
         if (!result.IsSuccessGetValue(out var prepared))
             return result.Error.ToFailureResult<Unit>();
 
-        ApplyPreparedState(prepared);
+        prepared.Apply();
         return Result<Unit>.Success();
     }
 
-    internal Result<State> PrepareState(State next) => PrepareState(next, routingBlock: false);
+    internal Result<PreparedState> PrepareState(State next) => PrepareState(next, routingBlock: false);
 
-    private Result<State> PrepareState(State next, bool routingBlock)
+    private Result<PreparedState> PrepareState(State next, bool routingBlock) =>
+        PreparedState.Prepare(this, next, routingBlock);
+
+    internal sealed class PreparedState
     {
-        var identityError = ValidateIdentities(Id, ParentId, PlanId, next);
-        if (identityError is not null)
-            return identityError.ToFailureResult<State>();
+        private readonly WorkItem _owner;
+        private readonly State _previous;
+        private readonly State _next;
 
-        var validationResult = next.Validate(CurrentState, routingBlock);
-        if (validationResult.IsFailure)
-            return validationResult.Error.ToFailureResult<State>();
+        private PreparedState(WorkItem owner, State next)
+        {
+            _owner = owner;
+            _previous = owner.CurrentState;
+            _next = next;
+        }
 
-        return BumpVersion(next);
+        internal State Proposed => _next;
+
+        internal static Result<PreparedState> Prepare(WorkItem owner, State next, bool routingBlock)
+        {
+            var snapshot = CopyCollections(next);
+            var validation = snapshot.Validate(owner.CurrentState, routingBlock);
+            if (validation.IsFailure)
+                return validation.Error.ToFailureResult<PreparedState>();
+
+            var identityError = ValidateIdentities(owner.Id, owner.ParentId, owner.PlanId, snapshot);
+            if (identityError is not null)
+                return identityError.ToFailureResult<PreparedState>();
+
+            var bumped = owner.BumpVersion(snapshot);
+            return bumped.IsSuccessGetValue(out var state)
+                ? new PreparedState(owner, state).ToResult()
+                : bumped.Error.ToFailureResult<PreparedState>();
+        }
+
+        private static State CopyCollections(State state) => state with
+        {
+            Dependencies = state.Dependencies is not null ? Array.AsReadOnly(state.Dependencies.ToArray()) : null!,
+            VerificationCriteria = state.VerificationCriteria is not null
+                ? Array.AsReadOnly(state.VerificationCriteria.ToArray()) : null!
+        };
+
+        internal void Apply()
+        {
+            if (_owner.CurrentState != _previous)
+                throw new InvalidOperationException("The work item changed after preparation.");
+
+            _owner.CurrentState = _next;
+        }
     }
-
-    internal void ApplyPreparedState(State prepared) => CurrentState = prepared;
 
     private static ValidationError? ValidateIdentities(
         WorkItemId id, WorkItemId? parentId, PlanId? planId, State state)
@@ -131,15 +167,12 @@ public sealed class WorkItem
             return Error.Validation("Dependency IDs must not be empty.");
         if (state.Dependencies.Contains(id))
             return Error.Validation($"Work item {id.Value} cannot depend on itself.");
-        if (state.Dependencies.Distinct().Count() != state.Dependencies.Length)
+        if (state.Dependencies.Distinct().Count() != state.Dependencies.Count)
             return Error.Validation("Dependency IDs must be unique.");
-        if (state.VerificationCriteria.Any(criterion => criterion is null || criterion.Id.Value == Guid.Empty))
+        if (state.VerificationCriteria.Any(criterion => criterion is null))
             return Error.Validation("Verification criterion IDs must not be empty.");
-        if (state.VerificationCriteria.Any(criterion =>
-            !VerificationCriterion.IsValidContent(criterion.Description, criterion.VerificationMethod)))
-            return Error.Validation("Verification criteria require a description and a valid verification method.");
         if (state.VerificationCriteria.Select(criterion => criterion.Id).Distinct().Count()
-            != state.VerificationCriteria.Length)
+            != state.VerificationCriteria.Count)
             return Error.Validation("Verification criterion IDs must be unique.");
         return null;
     }
@@ -183,8 +216,8 @@ public sealed class WorkItem
         int Version,
         WorkItemStatus Status,
         WorkItemKind Kind,
-        WorkItemId[] Dependencies,
-        VerificationCriterion[] VerificationCriteria,
+        IReadOnlyList<WorkItemId> Dependencies,
+        IReadOnlyList<VerificationCriterion> VerificationCriteria,
         DateTimeOffset CreatedAt,
         DateTimeOffset? UpdatedAt,
         WorkExecutionId? CurrentExecutionId,

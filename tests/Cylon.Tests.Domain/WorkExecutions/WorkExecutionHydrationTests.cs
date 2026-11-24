@@ -98,6 +98,22 @@ public class WorkExecutionHydrationTests
     }
 
     [Fact]
+    public void CompletionPreparationRejectsInvalidProposedStateWithoutMutation()
+    {
+        var now = new DateTimeOffset(2026, 11, 9, 0, 0, 0, TimeSpan.Zero);
+        var execution = WorkExecution.New(new WorkExecutionId(Guid.NewGuid()), new WorkItemId(Guid.NewGuid()),
+            new WorkActorId(Guid.NewGuid()), WorkActorKind.Human, 1, null, null, 1, now, null, null, null)
+            .ToValueOrThrow();
+
+        var result = execution.PrepareCompletion(WorkExecutionOutcome.Succeeded, "Done", now, null!);
+
+        Assert.IsType<ValidationError>(result.Error);
+        Assert.False(execution.IsCompleted);
+        Assert.Equal(1, execution.Version);
+        Assert.Null(execution.CompletionAttribution);
+    }
+
+    [Fact]
     public void New_RejectsDefaultStartAndEndBeforeStart()
     {
         AssertFailure(NewExecution(startedAt: default(DateTimeOffset)));

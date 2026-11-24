@@ -84,6 +84,53 @@ public sealed class PlanCommandTests : IDisposable
             entries.Select(entry => entry.EventType.Split('.').Last()).ToArray());
     }
 
+    [Fact]
+    public async Task LegacyChecklistJsonHydratesThroughWriteAndReadStores()
+    {
+        using var provider = CreateProvider();
+        const string planId = "11111111-1111-4111-8111-111111111111";
+        const string itemId = "22222222-2222-4222-8222-222222222222";
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<IStore<Plan, PlanId>>();
+        var id = new PlanId(Guid.Parse(planId));
+        Assert.IsType<NotFoundError>((await store.LoadAsync(id)).Error);
+
+        using (var connection = new SqliteConnection($"Data Source={_database.Path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO plans (id, version, payload) VALUES ($id, 1, $payload)";
+            command.Parameters.AddWithValue("$id", planId);
+            command.Parameters.AddWithValue("$payload", $$"""
+                {
+                  "Id": {"Value": "{{planId}}"},
+                  "Title": "Original plan",
+                  "Body": "Original body",
+                  "Checklist": [{"Id": {"Value": "{{itemId}}"}, "Text": "Verify the plan", "IsChecked": true}],
+                  "Status": 10,
+                  "Version": 1,
+                  "Revision": 1,
+                  "CreatedAt": "2026-11-09T00:00:00+00:00"
+                }
+                """);
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        var plan = (await store.LoadAsync(id)).ToValueOrThrow();
+        var item = Assert.Single(plan.Checklist);
+        Assert.Equal(Guid.Parse(itemId), item.Id.Value);
+        Assert.Equal("Verify the plan", item.Text);
+        Assert.True(item.IsChecked);
+
+        var page = (await services.GetRequiredService<IPlanReadStore>()
+            .ReadPageAsync(0, 10, null)).ToValueOrThrow();
+        var readItem = Assert.Single(Assert.Single(page.Items).Checklist);
+        Assert.Equal(item.Id.Value, readItem.Id);
+        Assert.Equal(item.Text, readItem.Text);
+        Assert.Equal(item.IsChecked, readItem.IsChecked);
+    }
+
     [Theory]
     [InlineData(DomainAttributionKind.Human, "human caller")]
     [InlineData(DomainAttributionKind.Agent, "agent caller")]
