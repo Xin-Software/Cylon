@@ -64,15 +64,21 @@ public sealed class CylonApiClient(HttpClient httpClient)
         WorkItemKind? kind,
         CancellationToken cancellationToken = default)
     {
-        var firstPage = await ListWorkItemsAsync(status, kind, 1, cancellationToken);
-        var items = new List<WorkItemReadModel>(firstPage.Items);
-        for (var page = 2; page <= firstPage.TotalPages; page++)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var nextPage = await ListWorkItemsAsync(status, kind, page, cancellationToken);
-            items.AddRange(nextPage.Items);
+            var firstPage = await ListWorkItemsAsync(status, kind, 1, cancellationToken);
+            var items = new List<WorkItemReadModel>(firstPage.Items);
+            for (var page = 2; page <= firstPage.TotalPages; page++)
+            {
+                var nextPage = await ListWorkItemsAsync(status, kind, page, cancellationToken);
+                items.AddRange(nextPage.Items);
+            }
+
+            if (items.Select(item => item.Id).Distinct().Count() == items.Count && items.Count == firstPage.TotalCount)
+                return firstPage with { Items = items };
         }
 
-        return firstPage with { Items = items };
+        throw new InvalidOperationException("Work items changed while loading. Please retry.");
     }
 
     public async Task<Guid> CreateWorkItemAsync(

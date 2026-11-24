@@ -53,7 +53,7 @@
     public EventCallback<WorkItemReadModel> OnItemRefreshed { get; set; }
 
     [Parameter]
-    public EventCallback OnChanged { get; set; }
+    public EventCallback<Guid[]?> OnChanged { get; set; }
 
     private Guid? _lastItemId;
     private string _title = "";
@@ -105,9 +105,9 @@
             }
 
             requestStarted = true;
-            await Api.DecomposeWorkItemAsync(Item.Id, _title, _description, _kind, current.ETag);
+            var childIds = await Api.DecomposeWorkItemAsync(Item.Id, _title, _description, _kind, current.ETag);
             wrote = true;
-            await RefreshAuthoritativeStateAsync();
+            await RefreshAuthoritativeStateAsync(childIds);
             _title = "";
             _description = "";
             _kind = WorkItemKind.General;
@@ -175,11 +175,11 @@
         }
     }
 
-    private async Task RefreshAuthoritativeStateAsync()
+    private async Task RefreshAuthoritativeStateAsync(Guid[]? childIds = null)
     {
         var current = await Api.GetWorkItemAsync(Item.Id);
         await OnItemRefreshed.InvokeAsync(current.Value);
-        await OnChanged.InvokeAsync();
+        await OnChanged.InvokeAsync(childIds is null ? null : childIds.Append(Item.Id).ToArray());
     }
 
     private static string? GetDisabledReason(WorkItemReadModel item)

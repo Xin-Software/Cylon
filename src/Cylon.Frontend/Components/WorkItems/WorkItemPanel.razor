@@ -187,10 +187,10 @@
     public EventCallback OnClose { get; set; }
 
     [Parameter]
-    public EventCallback OnChanged { get; set; }
+    public EventCallback<Guid[]> OnChanged { get; set; }
 
     [Parameter]
-    public EventCallback OnChildChanged { get; set; }
+    public EventCallback<Guid[]?> OnChildChanged { get; set; }
 
     private ElementReference _panel;
     private IJSObjectReference? _module;

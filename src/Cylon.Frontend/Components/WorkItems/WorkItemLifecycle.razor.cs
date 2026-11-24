@@ -12,7 +12,7 @@ public partial class WorkItemLifecycle
 {
     [Inject] private CylonApiClient Api { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemReadModel Item { get; set; } = default!;
-    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback<Guid[]> OnChanged { get; set; }
     [Parameter] public EventCallback<WorkItemReadModel> OnItemRefreshed { get; set; }
     [Parameter] public IReadOnlyList<WorkItemReadModel> RelatedItems { get; set; } = [];
     [Parameter] public bool RelatedItemsLoaded { get; set; }
@@ -90,7 +90,7 @@ public partial class WorkItemLifecycle
         {
             await RefreshAsync();
             if (notifyParent)
-                await OnChanged.InvokeAsync();
+                await OnChanged.InvokeAsync([Item.Id]);
         }
         catch (Exception exception) when (IsRequestFailure(exception))
         {
@@ -125,7 +125,7 @@ public partial class WorkItemLifecycle
         await OnItemRefreshed.InvokeAsync(current.Value);
     }
 
-    private async Task MutateAsync(Func<Versioned<WorkItemReadModel>, Task> mutation)
+    private async Task MutateAsync(Func<Versioned<WorkItemReadModel>, Task> mutation, Guid[]? childIds = null)
     {
         if (Disabled)
             return;
@@ -133,6 +133,7 @@ public partial class WorkItemLifecycle
         _notice = null;
         _error = null;
         var wrote = false;
+        var changedIds = (childIds ?? []).Append(Item.Id).ToArray();
         try
         {
             await mutation(_current!);
@@ -163,7 +164,7 @@ public partial class WorkItemLifecycle
             try
             {
                 if (wrote)
-                    await OnChanged.InvokeAsync();
+                    await OnChanged.InvokeAsync(changedIds);
             }
             finally
             {
@@ -190,7 +191,8 @@ public partial class WorkItemLifecycle
         ? Api.ReviewFailedExecutionAndDecomposeAsync(Item.Id, current.Value.CurrentExecutionId!.Value, _cause,
             _recommendation, _reason, _resolutionIsClear, _children, current.ETag)
         : Api.ReviewFailedExecutionAsync(Item.Id, current.Value.CurrentExecutionId!.Value, _recovery,
-            _cause, _recommendation, _reason, current.ETag));
+            _cause, _recommendation, _reason, current.ETag),
+        _recovery == WorkRecoveryDecision.Decompose ? _children.Select(child => child.Id).ToArray() : null);
     private void SetChildren(WorkItemChildSpecification[] children) => _children = children;
     private void SetCriterionResult(Guid id, ChangeEventArgs args) =>
         _criterionResults[id] = bool.TryParse(args.Value?.ToString(), out var passed) ? passed : null;

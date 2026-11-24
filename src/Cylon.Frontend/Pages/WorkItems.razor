@@ -438,6 +438,8 @@
 
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _planLoads = new();
+    private long _snapshotRevision;
+    private readonly Dictionary<Guid, (long Revision, WorkItemReadModel Item)> _snapshotChanges = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
     private bool _relatedItemsLoaded;
@@ -558,7 +560,14 @@
             if (selectedItemChanged)
                 _openItemRefreshVersion++;
 
-            await LoadAsync();
+            if (refreshSelectedItem)
+                await LoadAsync();
+            else
+            {
+                try { await RefreshItemsAsync(changedItemIds); }
+                catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+                    or InvalidOperationException or JsonException or OperationCanceledException) { }
+            }
 
             if (selectedItemChanged)
                 _notice = "This work item changed elsewhere. Review its current details before continuing.";
@@ -568,21 +577,22 @@
     private async Task LoadAsyncCore(bool requireRelatedRefresh)
     {
         var request = _loads.Begin();
+        var snapshotRevision = _snapshotRevision;
+        var requestedSelectedId = _selectedItemId;
         var refreshed = false;
         _loading = true;
         _error = null;
         try
         {
             var result = await Api.ListAllWorkItemsAsync(null, null);
-            var totalCount = result.UnfilteredTotalCount ?? result.TotalCount;
             var plans = await Api.ListAllPlansAsync();
             var planTitles = plans.Items.ToDictionary(plan => plan.Id, plan => plan.Title);
             if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
                 throw new InvalidOperationException(
                     "The API did not return plan details for every linked work item. Please retry.");
-            var selectedItem = result.Items.FirstOrDefault(item => item.Id == _selectedItemId);
+            var selectedItem = result.Items.FirstOrDefault(item => item.Id == requestedSelectedId);
             var selectionWasRemoved = false;
-            if (selectedItem is null && _selectedItemId is { } selectedId)
+            if (selectedItem is null && requestedSelectedId is { } selectedId)
             {
                 try
                 {
@@ -595,12 +605,21 @@
             }
             var applied = _loads.TryApply(request, () =>
             {
-                _items = result.Items;
-                _relatedItems = result.Items;
+                _items = result.Items.Concat(_snapshotChanges.Values
+                        .Where(change => change.Revision > snapshotRevision)
+                        .Select(change => change.Item))
+                    .GroupBy(item => item.Id)
+                    .Select(group => group.OrderByDescending(item => item.Version).First())
+                    .ToArray();
+                _relatedItems = _items;
                 _relatedItemsLoaded = true;
-                _planTitles = planTitles;
-                _totalCount = totalCount;
-                _selectedWorkItem = selectionWasRemoved ? null : selectedItem;
+                _planTitles = _planTitles.Concat(planTitles)
+                    .GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
+                _totalCount = _items.Count;
+                _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
+                    ?? (_selectedItemId == requestedSelectedId ? selectedItem : null);
+                if (_selectedItemId != requestedSelectedId || _selectedWorkItem is not null)
+                    selectionWasRemoved = false;
                 if (selectionWasRemoved)
                 {
                     _selectedItemId = null;
@@ -645,32 +664,58 @@
             throw new HttpRequestException("The child list could not be refreshed.");
     }
 
-    private Task ReloadAfterLifecycleChangeAsync()
+    private async Task RefreshItemsAsync(IEnumerable<Guid> ids)
     {
-        _relatedItems = [];
-        _relatedItemsLoaded = false;
-        return LoadAsync();
+        try
+        {
+            foreach (var id in ids.Distinct())
+            {
+                var item = (await Api.GetWorkItemAsync(id)).Value;
+                if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
+                {
+                    var plan = (await Api.GetPlanAsync(planId)).Value;
+                    _planTitles = new Dictionary<Guid, string>(_planTitles) { [planId] = plan.Title };
+                }
+                var existing = _items.FirstOrDefault(candidate => candidate.Id == id);
+                if (existing is not null && existing.Version > item.Version)
+                    continue;
+                _snapshotChanges[id] = (++_snapshotRevision, item);
+                _items = existing is null
+                    ? _items.Append(item).ToArray()
+                    : _items.Select(candidate => candidate.Id == id ? item : candidate).ToArray();
+                _relatedItems = _items;
+                _relatedItemsLoaded = true;
+                _totalCount = _items.Count;
+                if (_selectedItemId == id)
+                    _selectedWorkItem = item;
+            }
+        }
+        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+            or InvalidOperationException or JsonException or OperationCanceledException)
+        {
+            _notice = "Work item updates could not be loaded. Please retry.";
+            throw;
+        }
     }
 
-    private async Task ReloadAfterChildChangeAsync()
-    {
-        _relatedItems = [];
-        _relatedItemsLoaded = false;
-        await LoadAsyncCore(true);
-    }
+    private Task ReloadAfterLifecycleChangeAsync(Guid[] changedIds) => RefreshItemsAsync(changedIds);
 
-    private async Task ChangeStatusFiltersAsync(IEnumerable<WorkItemStatus> statuses)
+    private Task ReloadAfterChildChangeAsync(Guid[]? childIds) =>
+        childIds is null ? LoadAsyncCore(true) :
+        RefreshItemsAsync(childIds);
+
+    private Task ChangeStatusFiltersAsync(IEnumerable<WorkItemStatus> statuses)
     {
         ViewState.SetStatusFilters(statuses);
         UpdateUrl();
-        await LoadAsync();
+        return Task.CompletedTask;
     }
 
-    private async Task ChangeKindFiltersAsync(IEnumerable<WorkItemKind> kinds)
+    private Task ChangeKindFiltersAsync(IEnumerable<WorkItemKind> kinds)
     {
         ViewState.SetKindFilters(kinds);
         UpdateUrl();
-        await LoadAsync();
+        return Task.CompletedTask;
     }
 
     private Task ChangeSearchAsync(string searchText)
@@ -694,13 +739,8 @@
         if (view != "tree")
             _planLoads.Invalidate();
 
-        var currentView = ViewState.Context.View;
-        var reload = (currentView == "tree") != (view == "tree") ||
-                     view == "board" && currentView != "board";
         ViewState.SetView(view);
         UpdateUrl();
-        if (reload)
-            await LoadAsync();
     }
 
     private void OpenCreateDialog()
@@ -740,8 +780,8 @@
         try
         {
             var createdId = await Api.CreateWorkItemAsync(_newTitle.Trim(), _newDescription.Trim(), _newKind);
+            await RefreshItemsAsync([createdId]);
             await CloseCreateDialog();
-            await LoadAsync();
             var createdItem = _items.FirstOrDefault(item => item.Id == createdId);
             if (_error is null && (createdItem is null || !ViewState.Matches(createdItem)))
             {
@@ -750,7 +790,6 @@
                 _searchCollapsedIds.Clear();
                 ApplyViewContext();
                 UpdateUrl();
-                await LoadAsync();
             }
         }
         catch (CylonApiException exception)
@@ -1028,25 +1067,10 @@
         if (previous.SearchText != ViewState.Context.SearchText)
             _searchCollapsedIds.Clear();
         ApplyViewContext();
-        var viewContextChanged = previous.View != ViewState.Context.View ||
-            !previous.StatusFilters.SetEquals(ViewState.Context.StatusFilters) ||
-            !previous.KindFilters.SetEquals(ViewState.Context.KindFilters) ||
-            previous.SearchText != ViewState.Context.SearchText;
         if (previous.SelectedItemId != _selectedItemId)
             _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
                 ?? _relatedItems.FirstOrDefault(item => item.Id == _selectedItemId);
-        if (viewContextChanged)
-        {
-            _ = InvokeAsync(async () =>
-            {
-                await LoadAsync();
-                StateHasChanged();
-            });
-        }
-        else
-        {
-            _ = InvokeAsync(StateHasChanged);
-        }
+        _ = InvokeAsync(StateHasChanged);
     }
 
     private int MatchingItemCount => ViewState.FilterItems(_items).Count;

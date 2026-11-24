@@ -162,6 +162,34 @@ public sealed class CylonApiClientTests
             requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ListAllWorkItems_RetriesOverlapOnce(bool remainsOverlapped)
+    {
+        var requests = 0;
+        using var http = CreateHttpClient(request =>
+        {
+            requests++;
+            var secondPage = request.RequestUri!.Query.Contains("page=2&", StringComparison.Ordinal);
+            var itemId = secondPage && requests > 2 && !remainsOverlapped
+                ? "22222222-2222-4222-8222-222222222222"
+                : "11111111-1111-4111-8111-111111111111";
+            return JsonResponse($$"""
+                {"page":1,"pageSize":100,"totalCount":2,"totalPages":2,
+                 "items":[{"id":"{{itemId}}","title":"Item","description":"","version":1,
+                 "status":"backlog","kind":"general","dependencies":[],"verificationCriteria":[],
+                 "createdAt":"2026-11-09T00:00:00Z","attemptCount":0}]}
+                """);
+        });
+        var client = new CylonApiClient(http);
+        if (remainsOverlapped)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.ListAllWorkItemsAsync(null, null));
+        else
+            Assert.Equal(2, (await client.ListAllWorkItemsAsync(null, null)).Items.Count);
+        Assert.Equal(4, requests);
+    }
+
     [Fact]
     public async Task ListPlans_UsesSelectedStatusAndExplicitPage()
     {

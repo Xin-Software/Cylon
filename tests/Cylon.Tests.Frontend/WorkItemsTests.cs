@@ -1407,7 +1407,9 @@ public sealed class WorkItemsTests
     [InlineData(12)]
     public async Task Board_ZeroMatchesShowsOnePageMessageAndKeepsFiltersAndTotals(int total)
     {
-        await using var board = new Board(_ => Task.FromResult(Response([], total)));
+        var items = Enumerable.Range(0, total).Select(_ => Item(WorkItemStatus.Ready)).ToArray();
+        await using var board = new Board(_ => Task.FromResult(Response(items)),
+            initialUri: "http://localhost/work-items?search=no-such-item");
         var html = await board.RenderAsync();
 
         Assert.Contains(total == 0 ? "No work items yet." : "No work items match the selected filters.", html);
@@ -1701,6 +1703,32 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task NotificationsAndFiltersUseTheLoadedSnapshot()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Before");
+        var current = item;
+        var listRequests = 0;
+        var detailRequests = 0;
+        await using var board = new Board(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/work-items")
+                listRequests++;
+            else if (request.RequestUri.AbsolutePath == $"/api/work-items/{item.Id:D}")
+                detailRequests++;
+            return Task.FromResult(DetailsResponse(request, [current]));
+        });
+        await board.RenderAsync();
+        current = item with { Title = "After", Version = item.Version + 1 };
+        var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id, item.Id }, false);
+        Assert.Contains("After", html);
+        Assert.Equal(1, listRequests);
+        Assert.Equal(1, detailRequests);
+        await board.InvokeAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Ready });
+        await board.InvokeAsync("ChangeView", "list");
+        Assert.Equal(1, listRequests);
+    }
+
+    [Fact]
     public async Task Toolbar_CreateWorkItemPostsAndRefreshesTheCurrentView()
     {
         var existing = Item(WorkItemStatus.Ready, title: "Existing item");
@@ -1719,7 +1747,7 @@ public sealed class WorkItemsTests
                 });
             }
 
-            return Task.FromResult(Response(createRequests == 0 ? [existing] : [existing, created]));
+            return Task.FromResult(DetailsResponse(request, createRequests == 0 ? [existing] : [existing, created]));
         });
 
         var html = await board.RenderAsync();
@@ -1762,9 +1790,7 @@ public sealed class WorkItemsTests
                 });
             }
 
-            var statusFiltered = request.RequestUri!.Query.Contains(
-                "status=done", StringComparison.OrdinalIgnoreCase);
-            return Task.FromResult(Response(statusFiltered ? [existing] : [existing, created]));
+            return Task.FromResult(DetailsResponse(request, createRequests == 0 ? [existing] : [existing, created]));
         }, initialUri: $"http://localhost/work-items?view=list&status=done&kind=bug&plan={Guid.NewGuid():D}&search=existing");
 
         await board.RenderAsync();
@@ -2093,8 +2119,8 @@ public sealed class WorkItemsTests
                     Content = JsonContent.Create(new { ids = new[] { child.Id } })
                 });
             }
-            if (request.RequestUri!.AbsolutePath == "/api/work-items" && failList
-                && (!filtered || !request.RequestUri.Query.Contains("status=", StringComparison.Ordinal)))
+            if (failList && (request.RequestUri!.AbsolutePath == $"/api/work-items/{child.Id:D}"
+                || request.RequestUri.AbsolutePath == "/api/work-items"))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
                 {
                     Content = JsonContent.Create(new { code = "list_failed", title = "List failed" })
@@ -2689,7 +2715,7 @@ public sealed class WorkItemsTests
         public Task<string> InvokeAsync(string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
-                var result = typeof(WorkItems).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+                var result = typeof(WorkItems).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
                     .Invoke(_activator.Page, args);
                 if (result is Task task)
                     await task;
@@ -2710,7 +2736,7 @@ public sealed class WorkItemsTests
         public Task InvokeActionAsync(string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
-                var result = typeof(WorkItems).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+                var result = typeof(WorkItems).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
                     .Invoke(_activator.Page, args);
                 if (result is Task task)
                     await task;
