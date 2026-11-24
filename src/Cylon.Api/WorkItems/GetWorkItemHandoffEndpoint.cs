@@ -48,7 +48,8 @@ internal static class GetWorkItemHandoffEndpoint
         if (item.Difficulty is not { } difficulty)
             return ApiProblems.Create(context, 409, "difficulty_required", "Save the work item difficulty before handoff.");
 
-        var settings = store.Read().Settings;
+        var snapshot = store.Read();
+        var settings = snapshot.Settings;
         var model = difficulty switch
         {
             WorkItemDifficulty.Low => settings.Low,
@@ -58,8 +59,9 @@ internal static class GetWorkItemHandoffEndpoint
             _ => throw new InvalidOperationException($"Unsupported work item difficulty: {difficulty}.")
         };
 
-        return TypedResults.Ok(new HandoffResponse(model, model is not null && settings.StrictModelEnforcement));
+        context.Response.Headers.ETag = $"\"{item.Version}\"";
+        return TypedResults.Ok(new HandoffResponse(model, model is not null && settings.StrictModelEnforcement, snapshot.Version));
     }
 
-    private sealed record HandoffResponse(string? Model, bool StrictModelEnforcement);
+    private sealed record HandoffResponse(string? Model, bool StrictModelEnforcement, int RoutingVersion);
 }

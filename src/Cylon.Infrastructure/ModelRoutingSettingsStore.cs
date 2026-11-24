@@ -40,6 +40,18 @@ public sealed class ModelRoutingSettingsStore
         return ReadSnapshot(connection, null);
     }
 
+    public async Task<T?> WithVersionAsync<T>(int expectedVersion, Func<Task<T>> action) where T : class
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var current = ReadSnapshot(connection, transaction);
+        if (current.Version != expectedVersion)
+            return null;
+
+        // Keep the settings snapshot stable until the work item write finishes.
+        return await action();
+    }
+
     public Snapshot? Update(ModelRoutingSettings settings, int expectedVersion, CallerAttribution caller)
     {
         using var connection = Open();

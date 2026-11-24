@@ -44,6 +44,20 @@ The task result delivered to the parent contained the answer without structured 
 The probe did not establish a way for the parent to inspect the JSONL signal before the child starts work.
 Strict model enforcement therefore lacks a verified pre-work confirmation mechanism for this surface.
 
+## Verify the Cylon handoff
+
+A separate Codex CLI smoke test used an isolated Cylon API and the installed work management skill.
+The test configured a High route for `gpt-5.6-luna` with strict model enforcement off.
+The orchestrator read the handoff and called the native delegation tool with its structured model argument.
+The child started one Cylon execution before it answered `2`.
+The orchestrator completed that execution and verified its history and the item’s Awaiting Review status.
+History kept the request and stored `unknown` as the actual model.
+This test made no repository changes.
+
+API lifecycle tests exercise confirmed mismatch completion and both recovery decisions.
+The live probes did not reproduce a transport timeout.
+The dispatch procedure requires reconciliation and pauses when the harness and Cylon leave the outcome uncertain.
+
 ## Reproduce the probes
 
 Run these commands from an empty temporary directory with the respective CLI already signed in.

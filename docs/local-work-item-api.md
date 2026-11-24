@@ -77,7 +77,9 @@ This read creates no execution.
 ### Record a routing blocker
 
 Use `POST /api/work-items/{id}/block-routing` when a model route prevents work from starting.
-Send `requestedModel`, `harness`, `reason`, caller attribution, and the current item ETag.
+Send `requestedModel`, `harness`, `reason`, and caller attribution.
+Use the handoff response's `routingVersion` and item ETag.
+Cylon returns 412 when the item or settings version changes.
 The operation accepts Ready or Rejected items with no current execution.
 Cylon records the blocker in audit history and preserves the attempt count.
 After the user resolves the reason, use the existing unblock operation.

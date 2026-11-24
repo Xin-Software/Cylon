@@ -27,7 +27,7 @@ public sealed class WorkItemLifecycleApiTests
         await MarkReadyAsync(client, itemId, "\"1\"");
 
         using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
-            """{"requestedModel":"model-alias","harness":"codex","reason":"Pre-work confirmation unavailable"}""", "\"2\"");
+            """{"requestedModel":"model-alias","harness":"codex","routingVersion":1,"reason":"Pre-work confirmation unavailable"}""", "\"2\"");
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -49,6 +49,41 @@ public sealed class WorkItemLifecycleApiTests
         using var unblock = Mutation(HttpMethod.Post, $"{Root}/{itemId}/unblock", "{}", "\"3\"");
         using var unblockResponse = await client.SendAsync(unblock);
         Assert.Equal(HttpStatusCode.OK, unblockResponse.StatusCode);
+        await AssertStatusAsync(client, itemId, "ready");
+    }
+
+    [Fact]
+    public async Task BlockRouting_RejectsChangedRoutingSettings()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var configure = Mutation(HttpMethod.Put, "/api/settings/model-routing",
+            """{"high":"model-alias","strictModelEnforcement":true,"attribution":{"kind":"human"}}""", "\"1\"");
+        using var configured = await client.SendAsync(configure);
+        configured.EnsureSuccessStatusCode();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        using var rate = Mutation(HttpMethod.Put, $"{Root}/{itemId}/difficulty",
+            """{"difficulty":"high"}""", "\"2\"");
+        using var rated = await client.SendAsync(rate);
+        rated.EnsureSuccessStatusCode();
+
+        using var handoff = await client.GetAsync($"{Root}/{itemId}/handoff");
+        handoff.EnsureSuccessStatusCode();
+        using var route = await JsonDocument.ParseAsync(await handoff.Content.ReadAsStreamAsync());
+        Assert.Equal("model-alias", route.RootElement.GetProperty("model").GetString());
+        Assert.Equal(2, route.RootElement.GetProperty("routingVersion").GetInt32());
+        Assert.Equal("\"3\"", handoff.Headers.ETag?.Tag);
+
+        using var clear = Mutation(HttpMethod.Put, "/api/settings/model-routing",
+            """{"strictModelEnforcement":false,"attribution":{"kind":"human"}}""", "\"2\"");
+        using var cleared = await client.SendAsync(clear);
+        cleared.EnsureSuccessStatusCode();
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
+            """{"requestedModel":"model-alias","harness":"codex","reason":"Unsupported model","routingVersion":2}""",
+            handoff.Headers.ETag?.Tag);
+        using var response = await client.SendAsync(request);
+        await AssertProblemAsync(response, HttpStatusCode.PreconditionFailed, "stale_routing_version");
         await AssertStatusAsync(client, itemId, "ready");
     }
 
@@ -81,7 +116,7 @@ public sealed class WorkItemLifecycleApiTests
         using var before = await client.GetAsync($"{Root}/{itemId}");
         var auditBefore = await ReadAuditAsync(factory);
         using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
-            """{"requestedModel":"model-alias","harness":"codex","reason":"Unsupported model"}""", version);
+            """{"requestedModel":"model-alias","harness":"codex","routingVersion":1,"reason":"Unsupported model"}""", version);
         using var response = await client.SendAsync(request);
         await AssertProblemAsync(response, expectedStatus, errorCode);
 
@@ -118,7 +153,7 @@ public sealed class WorkItemLifecycleApiTests
         await AssertStatusAsync(client, itemId, "rejected");
 
         using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
-            """{"requestedModel":"model-alias","harness":"codex","reason":"Unsupported model"}""", "\"6\"");
+            """{"requestedModel":"model-alias","harness":"codex","routingVersion":1,"reason":"Unsupported model"}""", "\"6\"");
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -667,6 +702,11 @@ public sealed class WorkItemLifecycleApiTests
 
         if (beforeCompletion)
         {
+            using var invalidEvidence = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
+                """{"actualModel":" Unknown ","attribution":{"kind":"agent"}}""", "\"3\"");
+            using var invalid = await client.SendAsync(invalidEvidence);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
             using var update = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
                 """{"actualModel":"observed-model","attribution":{"kind":"agent"}}""", "\"3\"");
             using var updated = await client.SendAsync(update);

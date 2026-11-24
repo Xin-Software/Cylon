@@ -126,8 +126,7 @@ public static class WorkExecutionOperations
         if (!executionResult.IsSuccessGetValue(out var preparedExecution))
             return executionResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         if (modelMismatch && (execution.RequestedModel is null
-            || string.IsNullOrWhiteSpace(preparedExecution.Model)
-            || string.Equals(preparedExecution.Model.Trim(), "unknown", StringComparison.OrdinalIgnoreCase)))
+            || !WorkExecution.IsKnownModel(preparedExecution.Model)))
             return Error.Validation("A model mismatch requires a routed execution and a known actual model.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 

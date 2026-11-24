@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Cylon.Application.Contracts.WorkItems;
+using Cylon.Infrastructure;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -28,7 +29,8 @@ internal static class BlockWorkItemRoutingEndpoint
     private static async Task<IResult> Handle(
         Guid id,
         HttpContext context,
-        ICommandBus commandBus)
+        ICommandBus commandBus,
+        ModelRoutingSettingsStore settings)
     {
         if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedVersion) is { } problem)
             return problem;
@@ -43,6 +45,9 @@ internal static class BlockWorkItemRoutingEndpoint
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
 
+        if (request.RoutingVersion is not > 0)
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A routing version is required.");
+
         var command = new BlockWorkItemRoutingCommand(
             id,
             request.RequestedModel ?? string.Empty,
@@ -50,16 +55,22 @@ internal static class BlockWorkItemRoutingEndpoint
             request.Reason ?? string.Empty,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
             expectedVersion);
-        var result = await commandBus.SendAsync<BlockWorkItemRoutingCommand, WorkItemIdResponse>(command, context.RequestAborted);
-        if (!result.IsSuccessGetValue(out var changedId))
-            return ApiProblems.FromError(context, result.Error);
-
-        return TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id));
+        var response = await settings.WithVersionAsync<IResult>(request.RoutingVersion.Value, async () =>
+        {
+            var result = await commandBus.SendAsync<BlockWorkItemRoutingCommand, WorkItemIdResponse>(
+                command, context.RequestAborted);
+            return result.IsSuccessGetValue(out var changedId)
+                ? TypedResults.Ok(new WorkItemIdApiResponse(changedId.Id))
+                : ApiProblems.FromError(context, result.Error);
+        });
+        return response ?? ApiProblems.Create(context, StatusCodes.Status412PreconditionFailed,
+            "stale_routing_version", "Model routing settings changed after handoff.");
     }
 
     private sealed record BlockWorkItemRoutingRequest(
         [property: Required] CallerAttributionRequest? Attribution,
         [property: Required] string? RequestedModel,
         [property: Required] string? Harness,
-        [property: Required] string? Reason);
+        [property: Required] string? Reason,
+        [property: Required] int? RoutingVersion);
 }

@@ -181,6 +181,7 @@ Use the ID of the work item you will delegate, including when it is a child.
 If Cylon rejects the handoff, read the item again before you decide how to proceed.
 When `model` is null, use the harness default without a model override or a model-selection prompt.
 A configured model carries the workspace's `strictModelEnforcement` setting.
+Keep the response ETag and `routingVersion` for that handoff.
 
 ## Dispatch the implementer
 
@@ -229,10 +230,11 @@ If dispatch is ambiguous, use [the reconciliation steps](#reconcile-an-uncertain
 To record a pre-dispatch block, read the item and execution history again.
 Use this operation only when the item is Ready or Rejected and has no current execution.
 Confirm that the handoff did not begin work.
-Send `POST /api/work-items/{id}/block-routing` with the current quoted ETag in `If-Match`.
-Include `requestedModel`, `harness`, `reason`, and root `attribution` in the JSON body.
+Send `POST /api/work-items/{id}/block-routing` with the handoff ETag in `If-Match`.
+Include `requestedModel`, `harness`, `reason`, `routingVersion`, and root `attribution` in the JSON body.
 For a confirmed substitution, include the selected model in the reason.
-After a stale version or uncertain write, read the item and execution history again before retrying.
+After a stale version or uncertain write, reconcile the item and execution history.
+Read the handoff again before you reassess any block.
 Read the item to confirm the Blocked status and report the reason to the user.
 After the user resolves the cause, use the existing `/unblock` transition with the current ETag.
 Read the handoff again before dispatch.
@@ -257,6 +259,9 @@ Ignore model names in prompts and child prose.
 For Copilot, correlate `model.call_start.model` or `assistant.message.model` through `parentToolCallId`.
 A correlated `subagent.completed.firstDispatchedModel` also identifies the first model used.
 Ignore the echoed `model` field in Copilot subagent lifecycle events.
+Use these Copilot signals when the active integration exposes the JSONL stream or equivalent child events.
+The native task result alone does not expose those signals.
+Keep the actual model unknown when the harness only returns the child answer.
 
 Record known evidence on an open routed attempt with `PUT /api/work-items/{id}/executions/{executionId}/model`.
 Send `actualModel`, root attribution, and the current item ETag.

@@ -113,17 +113,20 @@ public sealed class WorkExecution
             return Error.Validation("A completed execution is immutable.").ToFailureResult<ExecutionState>();
         if (actualModel is null)
             return _state.ToResult();
-        if (RequestedModel is null || string.IsNullOrWhiteSpace(actualModel) || actualModel == "unknown")
+        if (RequestedModel is null || !IsKnownModel(actualModel))
             return Error.Validation("Recording an actual model requires a routed execution and a known model.")
                 .ToFailureResult<ExecutionState>();
         if (Model == actualModel)
             return _state.ToResult();
-        if (Model != "unknown")
+        if (IsKnownModel(Model))
             return Error.Validation("The actual model is already recorded.").ToFailureResult<ExecutionState>();
         if (Version == _baseVersion && Version == int.MaxValue)
             return ExecutionVersionExhausted();
         return (_state with { Model = actualModel, Version = NextVersion }).ToResult();
     }
+
+    internal static bool IsKnownModel(string? model) =>
+        !string.IsNullOrWhiteSpace(model) && !string.Equals(model.Trim(), "unknown", StringComparison.OrdinalIgnoreCase);
 
     internal void ApplyPreparedState(ExecutionState prepared) => _state = prepared;
 
