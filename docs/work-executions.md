@@ -1,7 +1,8 @@
 # Work executions
 
 A `WorkExecution` records one attempt with immutable start attribution.
-Its identity, item link, attempt number, start time, and agent metadata remain fixed.
+Its identity, item link, attempt number, start time, provider, and requested model remain fixed.
+Cylon can record the actual model for a routed attempt while it is open or at completion.
 Completion records separate attribution and never replaces the start claim.
 Caller claims do not identify or authenticate an executor.
 The `human` and `agent` kinds and optional labels grant no permissions.
@@ -31,7 +32,8 @@ Supply every declared dependency exactly once.
 All dependencies must exist and be `Done`, including dependencies in other trees.
 Start rejects extra dependency items.
 
-Agent attempts require the actual provider and model, not profile defaults.
+For an agent attempt, supply the actual provider and model when known.
+Use `unknown` for unavailable values.
 Human attempts require null provider and model values.
 The execution and started event retain the supplied metadata without changes.
 
@@ -151,7 +153,7 @@ It requires completed dependencies.
 Completion loads the authoritative execution and checks its item link, current reference, and attempt number.
 A different caller can complete the current attempt, including a pending legacy execution.
 Neither command accepts actor activity flags or dependency snapshots.
-Start preserves the supplied provider and model exactly.
+Start records the supplied provider and model without changing their values.
 It never substitutes agent profile defaults.
 Human starts require null provider and model.
 
