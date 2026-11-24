@@ -271,7 +271,7 @@ internal static class WorkItemEndpointSupport
             operation.Responses["200"] = response;
             response.Headers.Add("ETag", new Microsoft.OpenApi.OpenApiHeader
             {
-                Description = "Quoted positive version of the returned work item.",
+                Description = "Quoted positive version of the work item.",
                 Schema = new Microsoft.OpenApi.OpenApiSchema
                 {
                     Type = Microsoft.OpenApi.JsonSchemaType.String,
