@@ -262,7 +262,14 @@ async (page) => {
                 element.querySelector("[data-inspector-description]")) & Node.DOCUMENT_POSITION_FOLLOWING));
         assert.ok(associatedPlanPrecedesDescription,
             "The associated plan must appear before the work item description.");
-        await workItemInspector.getByRole("button", { name: "Open plan Deep hierarchy fixture" }).click();
+        const treePlan = workItemInspector.locator("[data-inspector-plan-row]");
+        await treePlan.getByRole("button", { name: "Deep hierarchy fixture", exact: true }).waitFor();
+        const titleAddChild = workItemInspector.locator("header").getByRole("button", { name: "Add child" });
+        await titleAddChild.click();
+        assert.equal(await titleAddChild.getAttribute("aria-expanded"), "true", "Add child opens the form.");
+        assert.equal(await workItemInspector.locator("#work-item-inspector-add-child").isVisible(), true);
+        await titleAddChild.click();
+        await treePlan.getByRole("button", { name: "Deep hierarchy fixture", exact: true }).click();
         await planInspector.getByRole("tab", { name: "Content" }).waitFor();
         await planInspector.getByRole("button", { name: "Back to work item" }).click();
         await workItemInspector.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();

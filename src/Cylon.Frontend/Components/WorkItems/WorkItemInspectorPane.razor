@@ -75,6 +75,12 @@
                          Class="work-item-explorer-icon"
                          aria-hidden="true" />
                 <h2 id="work-item-heading" class="work-item-inspector-title page-heading">@item.Title</h2>
+                <button type="button" class="work-item-inspector-add-child"
+                        aria-expanded="@(_addChildOpen ? "true" : "false")"
+                        aria-controls="work-item-inspector-add-child" @onclick="ToggleAddChild">
+                    <MudIcon Icon="@Icons.Material.Outlined.Add" Class="work-item-explorer-icon" aria-hidden="true" />
+                    Add child
+                </button>
             </header>
 
             <div class="work-item-inspector-chips" data-inspector-chips>
@@ -121,96 +127,69 @@
             <section class="work-item-inspector-section" aria-labelledby="work-item-inspector-hierarchy">
                 <h3 id="work-item-inspector-hierarchy" class="work-item-inspector-section-heading">Hierarchy</h3>
                 <ul class="work-item-inspector-hierarchy-tree" aria-label="Work item hierarchy">
+                    @if (item.ParentId is null && item.PlanId is { } hierarchyPlanId)
+                    {
+                        <li data-inspector-plan-row>
+                            <button type="button" class="work-item-inspector-tree-row" @onclick="@(() => OpenPlanAsync(hierarchyPlanId))">
+                                <MudIcon Icon="@Icons.Material.Outlined.Assignment" Class="work-item-explorer-icon" aria-hidden="true" />
+                                <span>@PlanTitle</span>
+                            </button>
+                        </li>
+                    }
+                    else if (item.ParentId is { } parentId)
+                    {
+                        <li data-inspector-parent>
+                            @if (Parent is { } parent)
+                            {
+                                <button type="button" class="work-item-inspector-tree-row" data-inspector-parent-id="@parent.Id.ToString("N")" @onclick="@(() => NavigateAsync(parent))">
+                                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Class="work-item-explorer-icon" aria-hidden="true" />
+                                    <span>@parent.Title</span>
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="work-item-inspector-tree-row"><span class="technical-value">@ShortId(parentId)</span> <span>Unavailable</span></span>
+                            }
+                        </li>
+                    }
                     <li>
-                        <div class="work-item-inspector-row" data-inspector-parent>
-                            <span class="work-item-inspector-field-label">Parent</span>
-                            <div class="work-item-inspector-field-value">
-                                @if (Parent is { } parent)
-                                {
-                                    <button type="button"
-                                            class="work-item-inspector-row"
-                                            data-inspector-parent-id="@parent.Id.ToString("N")"
-                                            @onclick="@(() => NavigateAsync(parent))">
-                                        <span class="work-item-inspector-row-title">@parent.Title</span>
-                                        <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="work-item-explorer-icon" aria-hidden="true" />
-                                    </button>
-                                }
-                                else if (item.ParentId is { } parentId)
-                                {
-                                    <span class="technical-value" title="@parentId.ToString("D")">@ShortId(parentId)</span>
-                                }
-                                else
-                                {
-                                    <span class="work-item-inspector-muted">— (Root)</span>
-                                }
-                            </div>
+                        <div class="work-item-inspector-tree-row work-item-inspector-tree-current" data-inspector-current aria-current="true">
+                            @if (item.ParentId is not null || item.PlanId is not null)
+                            {
+                                <span class="work-item-inspector-tree-connector" aria-hidden="true">└─</span>
+                            }
+                            <MudIcon Icon="@(children.Count > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)" Class="work-item-explorer-icon" aria-hidden="true" />
+                            <span>@item.Title</span>
+                            <span class="work-item-inspector-id-chip technical-value" title="@item.Id.ToString("D")">@ShortId(item.Id)</span>
                         </div>
-                        <ul>
-                            <li>
-                                <div class="work-item-inspector-row work-item-inspector-row-current"
-                                     data-inspector-current
-                                     aria-current="true">
-                                    <MudIcon Icon="@(children.Count > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
-                                             Class="work-item-explorer-icon"
-                                             aria-hidden="true" />
-                                    <span class="work-item-inspector-row-title">@item.Title</span>
-                                    <span class="work-item-inspector-id-chip technical-value" title="@item.Id.ToString("D")">@ShortId(item.Id)</span>
-                                </div>
-                                <div class="work-item-inspector-subheading">
-                                    <h4 class="work-item-inspector-field-label">Children (@children.Count)</h4>
-                                    <button type="button"
-                                            class="work-item-inspector-add-child"
-                                            aria-expanded="@(_addChildOpen ? "true" : "false")"
-                                            aria-controls="work-item-inspector-add-child"
-                                            @onclick="ToggleAddChild">
-                                        <MudIcon Icon="@Icons.Material.Outlined.Add" Class="work-item-explorer-icon" aria-hidden="true" />
-                                        Add child
-                                    </button>
-                                </div>
-                                @if (!ItemsLoaded)
+                        @if (!ItemsLoaded)
+                        {
+                            <p class="work-item-inspector-muted">Related work items are unavailable.</p>
+                        }
+                        else if (children.Count > 0)
+                        {
+                            <ul aria-label="Children">
+                                @for (var index = 0; index < children.Count; index++)
                                 {
-                                    <p class="work-item-inspector-muted">Related work items are unavailable.</p>
+                                    var child = children[index];
+                                    var descendants = Tree.CountDescendants(child.Id);
+                                    <li @key="child.Id">
+                                        <button type="button" class="work-item-inspector-tree-row" data-inspector-child-id="@child.Id.ToString("N")" @onclick="@(() => NavigateAsync(child))">
+                                            <span class="work-item-inspector-tree-connector" aria-hidden="true">@((item.ParentId is not null || item.PlanId is not null) ? "  " : "")@(index == children.Count - 1 ? "└─" : "├─")</span>
+                                            <MudIcon Icon="@(descendants > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)" Class="work-item-explorer-icon" aria-hidden="true" />
+                                            <span class="work-item-inspector-row-title">@child.Title</span>
+                                            <span class="work-item-inspector-row-meta"><span class="@($"work-item-status-dot status-{child.Status.ToString().ToLowerInvariant()}")" aria-hidden="true"></span><span class="sr-only">@StatusLabel(child.Status), </span>@CountLabel(descendants, "item", "items")</span>
+                                        </button>
+                                    </li>
                                 }
-                                else if (children.Count == 0)
-                                {
-                                    <p class="work-item-inspector-muted">No children.</p>
-                                }
-                                else
-                                {
-                                    <ul class="work-item-inspector-list" aria-label="Children">
-                                        @foreach (var child in children)
-                                        {
-                                            var descendants = Tree.CountDescendants(child.Id);
-                                            <li @key="child.Id">
-                                                <button type="button"
-                                                        class="work-item-inspector-row"
-                                                        data-inspector-child-id="@child.Id.ToString("N")"
-                                                        @onclick="@(() => NavigateAsync(child))">
-                                                    <MudIcon Icon="@(descendants > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
-                                                             Class="work-item-explorer-icon"
-                                                             aria-hidden="true" />
-                                                    <span class="work-item-inspector-row-title">@child.Title</span>
-                                                    <span class="work-item-inspector-row-meta">
-                                                        <span class="@($"work-item-status-dot status-{child.Status.ToString().ToLowerInvariant()}")"
-                                                              aria-hidden="true"></span><span class="sr-only">@StatusLabel(child.Status), </span>@CountLabel(descendants, "item", "items")
-                                                    </span>
-                                                    <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="work-item-explorer-icon" aria-hidden="true" />
-                                                </button>
-                                            </li>
-                                        }
-                                    </ul>
-                                }
-                                <div id="work-item-inspector-add-child" hidden="@(!_addChildOpen)">
-                                    <WorkItemChildCreation @ref="_childCreation"
-                                                           @key="item.Id"
-                                                           Item="item"
-                                                           OnItemRefreshed="UpdateDisplayItem"
-                                                           OnChanged="OnChildChanged" />
-                                </div>
-                            </li>
-                        </ul>
+                            </ul>
+                        }
                     </li>
                 </ul>
+                <div id="work-item-inspector-add-child" hidden="@(!_addChildOpen)">
+                    <WorkItemChildCreation @ref="_childCreation" @key="item.Id" Item="item"
+                                           OnItemRefreshed="UpdateDisplayItem" OnChanged="OnChildChanged" />
+                </div>
             </section>
 
             <section class="work-item-inspector-section" aria-labelledby="work-item-inspector-dependencies">

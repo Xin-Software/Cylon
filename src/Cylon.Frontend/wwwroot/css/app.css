@@ -698,6 +698,7 @@
 }
 
 .work-item-inspector-header .work-item-inspector-title {
+    flex: 1 1 auto;
     min-width: 0;
     margin: 0;
     font-size: 1.125rem;
@@ -862,23 +863,6 @@ button.work-item-inspector-row:hover {
     margin: 0;
     padding: 0;
     list-style: none;
-}
-
-.work-item-inspector-hierarchy-tree > li > ul {
-    margin-inline-start: 0.75rem;
-    padding-inline-start: 0.5rem;
-    border-inline-start: 1px solid var(--mud-palette-divider);
-}
-
-.work-item-inspector-hierarchy-tree > li > ul > li > .work-item-inspector-list {
-    margin-inline-start: 0.75rem;
-}
-
-.work-item-inspector-hierarchy-tree [data-inspector-parent] {
-    display: grid;
-    grid-template-columns: 6rem minmax(0, 1fr);
-    align-items: center;
-    gap: 0.5rem;
 }
 
 .work-item-inspector-dependency-list > h4 {
@@ -1527,3 +1511,22 @@ button.work-item-inspector-row:hover {
     font-size: 0.875rem;
     margin: 12px 0 4px;
 }
+.work-item-inspector-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font: inherit;
+    text-align: start;
+}
+
+button.work-item-inspector-tree-row { cursor: pointer; }
+button.work-item-inspector-tree-row:hover { background: var(--mud-palette-action-default-hover); }
+button.work-item-inspector-tree-row:focus-visible { outline: 0.15rem solid var(--mud-palette-primary); }
+.work-item-inspector-tree-current { background: var(--mud-palette-action-default-hover); box-shadow: inset 0.2rem 0 var(--mud-palette-primary); }
+.work-item-inspector-tree-connector { color: var(--mud-palette-text-secondary); white-space: pre; font-family: monospace; }

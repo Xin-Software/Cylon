@@ -652,8 +652,11 @@ public sealed class WorkItemsTests
         Assert.Contains(">2</span>", Marked(inspector, "data-inspector-depth"));
         Assert.Contains("Inspected description", Marked(inspector, "data-inspector-description"));
         Assert.Contains("Inspector parent", InspectorRow(inspector, "data-inspector-parent-id", parent.Id));
+        Assert.DoesNotContain("data-inspector-plan-row", inspector);
+        Assert.DoesNotContain("Inspector root", Marked(inspector, "class=\"work-item-inspector-hierarchy-tree"));
         Assert.Contains("aria-current=\"true\"", Marked(inspector, "data-inspector-current"));
-        Assert.Contains("Children (2)", inspector);
+        Assert.Contains("work-item-inspector-tree-connector", inspector);
+        Assert.DoesNotContain("Children (2)", inspector);
         Assert.Contains("1 item", InspectorRow(inspector, "data-inspector-child-id", branchChild.Id));
         Assert.Contains("0 items", InspectorRow(inspector, "data-inspector-child-id", leafChild.Id));
         Assert.DoesNotContain(grandchild.Title, inspector);
@@ -672,11 +675,13 @@ public sealed class WorkItemsTests
 
         inspector = Inspector(await board.NavigateInspectorAsync(root));
 
-        Assert.Contains("— (Root)", Marked(inspector, "data-inspector-parent"));
+        Assert.Contains("data-inspector-plan-row", inspector);
         Assert.Contains(">0</span>", Marked(inspector, "data-inspector-depth"));
         Assert.Contains("aria-current=\"true\"", inspector);
 
         inspector = Inspector(await board.NavigateInspectorAsync(dependent));
+        Assert.DoesNotContain("data-inspector-plan-row", inspector);
+        Assert.DoesNotContain("data-inspector-parent", inspector);
 
         Assert.Contains("Inspected item", DependencyList(inspector, "depends-on"));
         Assert.Contains("No work items depend on this item.", DependencyList(inspector, "required-by"));
@@ -780,7 +785,7 @@ public sealed class WorkItemsTests
         html = await board.CreateChildAsync("Inspector new child");
 
         Assert.Equal(($"/api/work-items/{parent.Id:D}/decomposition", "\"1\""), posts[0]);
-        Assert.Contains("Children (1)", Inspector(html));
+        Assert.Contains("work-item-inspector-tree-connector", Inspector(html));
         Assert.Contains($"data-inspector-child-id=\"{child.Id:N}\"", Inspector(html));
 
         await board.InvokeLifecycleAsync("MarkReadyAsync");
