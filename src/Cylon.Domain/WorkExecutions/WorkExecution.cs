@@ -8,7 +8,7 @@ namespace Cylon.Domain.WorkExecutions;
 public sealed class WorkExecution
 {
     private readonly int _baseVersion;
-    private CompletionState _completion;
+    private ExecutionState _state;
 
     public WorkExecutionId Id { get; }
     public WorkItemId WorkItemId { get; }
@@ -24,20 +24,21 @@ public sealed class WorkExecution
     public WorkActorKind ExecutorKind => LegacyExecutorKind
         ?? throw new InvalidOperationException("A caller-attributed execution has no legacy executor kind.");
     public CallerAttribution StartAttribution { get; }
-    public CallerAttribution? CompletionAttribution => _completion.Attribution;
+    public CallerAttribution? CompletionAttribution => _state.Attribution;
     public int AttemptNumber { get; }
     public string? Provider { get; }
-    public string? Model { get; }
+    public string? Model => _state.Model;
+    public string? RequestedModel { get; }
     public DateTimeOffset StartedAt { get; }
-    public int Version => _completion.Version;
-    public DateTimeOffset? CompletedAt => _completion.CompletedAt;
-    public WorkExecutionOutcome? Outcome => _completion.Outcome;
-    public string? Summary => _completion.Summary;
+    public int Version => _state.Version;
+    public DateTimeOffset? CompletedAt => _state.CompletedAt;
+    public WorkExecutionOutcome? Outcome => _state.Outcome;
+    public string? Summary => _state.Summary;
     public bool IsCompleted => CompletedAt.HasValue;
 
     private WorkExecution(WorkExecutionId id, WorkItemId workItemId, CallerAttribution startAttribution,
         WorkActorId? executorId, WorkActorKind? executorKind, int attemptNumber, string? provider,
-        string? model, DateTimeOffset startedAt, CompletionState completion)
+        DateTimeOffset startedAt, ExecutionState state, string? requestedModel)
     {
         Id = id;
         WorkItemId = workItemId;
@@ -46,10 +47,10 @@ public sealed class WorkExecution
         StartAttribution = startAttribution;
         AttemptNumber = attemptNumber;
         Provider = provider;
-        Model = model;
+        RequestedModel = requestedModel;
         StartedAt = startedAt;
-        _baseVersion = completion.Version;
-        _completion = completion;
+        _baseVersion = state.Version;
+        _state = state;
     }
 
     public static Result<WorkExecution> New(WorkExecutionId id, WorkItemId workItemId,
@@ -66,11 +67,11 @@ public sealed class WorkExecution
         CallerAttribution startAttribution, int attemptNumber, string? provider, string? model,
         int version, DateTimeOffset startedAt, DateTimeOffset? completedAt,
         WorkExecutionOutcome? outcome, string? summary, CallerAttribution? completionAttribution,
-        WorkActorId? legacyExecutorId = null, WorkActorKind? legacyExecutorKind = null)
+        WorkActorId? legacyExecutorId = null, WorkActorKind? legacyExecutorKind = null, string? requestedModel = null)
     {
         var execution = new WorkExecution(id, workItemId, startAttribution, legacyExecutorId,
-            legacyExecutorKind, attemptNumber, provider, model, startedAt,
-            new CompletionState(version, completedAt, outcome, summary, completionAttribution));
+            legacyExecutorKind, attemptNumber, provider, startedAt,
+            new ExecutionState(version, completedAt, outcome, summary, completionAttribution, model), requestedModel);
         var result = Validator.Validate(execution).ToResult();
         if (result.IsFailure)
             return result.Error.ToFailureResult<WorkExecution>();
@@ -78,30 +79,62 @@ public sealed class WorkExecution
         return execution.ToResult();
     }
 
-    internal Result<CompletionState> PrepareCompletion(
-        WorkExecutionOutcome outcome, string summary, DateTimeOffset completedAt, CallerAttribution attribution)
+    internal Result<ExecutionState> PrepareCompletion(
+        WorkExecutionOutcome outcome, string summary, DateTimeOffset completedAt, CallerAttribution attribution,
+        string? actualModel = null)
     {
         if (IsCompleted)
-            return Error.Validation("A completed execution is immutable.").ToFailureResult<CompletionState>();
+            return Error.Validation("A completed execution is immutable.").ToFailureResult<ExecutionState>();
         if (!Enum.IsDefined(outcome) || string.IsNullOrWhiteSpace(summary))
             return Error.Validation("A valid execution outcome and summary are required.")
-                .ToFailureResult<CompletionState>();
+                .ToFailureResult<ExecutionState>();
         if (completedAt == default || completedAt < StartedAt)
             return Error.Validation("Completion must not precede the execution start.")
-                .ToFailureResult<CompletionState>();
-        if (Version <= _baseVersion && Version == int.MaxValue)
-            return Error.Validation("The execution version cannot be increased further.")
-                .ToFailureResult<CompletionState>();
+                .ToFailureResult<ExecutionState>();
+        var evidence = PrepareActualModel(actualModel);
+        if (!evidence.IsSuccessGetValue(out var prepared))
+            return evidence.Error.ToFailureResult<ExecutionState>();
+        if (Version == _baseVersion && Version == int.MaxValue)
+            return ExecutionVersionExhausted();
 
-        return new CompletionState(Version > _baseVersion ? Version : Version + 1,
-            completedAt, outcome, summary, attribution).ToResult();
+        return (prepared with
+        {
+            Version = NextVersion,
+            CompletedAt = completedAt,
+            Outcome = outcome,
+            Summary = summary,
+            Attribution = attribution
+        }).ToResult();
     }
 
-    internal void ApplyPreparedCompletion(CompletionState prepared) => _completion = prepared;
+    internal Result<ExecutionState> PrepareActualModel(string? actualModel)
+    {
+        if (IsCompleted)
+            return Error.Validation("A completed execution is immutable.").ToFailureResult<ExecutionState>();
+        if (actualModel is null)
+            return _state.ToResult();
+        if (RequestedModel is null || string.IsNullOrWhiteSpace(actualModel) || actualModel == "unknown")
+            return Error.Validation("Recording an actual model requires a routed execution and a known model.")
+                .ToFailureResult<ExecutionState>();
+        if (Model == actualModel)
+            return _state.ToResult();
+        if (Model != "unknown")
+            return Error.Validation("The actual model is already recorded.").ToFailureResult<ExecutionState>();
+        if (Version == _baseVersion && Version == int.MaxValue)
+            return ExecutionVersionExhausted();
+        return (_state with { Model = actualModel, Version = NextVersion }).ToResult();
+    }
 
-    internal readonly record struct CompletionState(
+    internal void ApplyPreparedState(ExecutionState prepared) => _state = prepared;
+
+    private int NextVersion => Version > _baseVersion ? Version : Version + 1;
+
+    private static Result<ExecutionState> ExecutionVersionExhausted() =>
+        Error.Validation("The execution version cannot be increased further.").ToFailureResult<ExecutionState>();
+
+    internal readonly record struct ExecutionState(
         int Version, DateTimeOffset? CompletedAt, WorkExecutionOutcome? Outcome, string? Summary,
-        CallerAttribution? Attribution);
+        CallerAttribution? Attribution, string? Model);
 
     private sealed class ExecutionValidator : AbstractValidator<WorkExecution>
     {
@@ -125,6 +158,10 @@ public sealed class WorkExecution
             RuleFor(x => x.StartedAt).NotEmpty();
             RuleFor(x => x.Provider).NotEmpty().When(x => x.StartAttribution?.Kind == AttributionKind.Agent);
             RuleFor(x => x.Model).NotEmpty().When(x => x.StartAttribution?.Kind == AttributionKind.Agent);
+            RuleFor(x => x.RequestedModel)
+                .Must((execution, requested) => requested is null
+                    || execution.StartAttribution?.Kind == AttributionKind.Agent && !string.IsNullOrWhiteSpace(requested))
+                .WithMessage("A requested model must be nonblank and belong to an agent execution.");
             RuleFor(x => x.Provider).Null().When(x => x.StartAttribution?.Kind == AttributionKind.Human);
             RuleFor(x => x.Model).Null().When(x => x.StartAttribution?.Kind == AttributionKind.Human);
             RuleFor(x => x.CompletedAt)

@@ -15,6 +15,7 @@ public sealed record WorkExecutionStarted : WorkDomainEvent
         AttemptNumber = execution.AttemptNumber;
         Provider = execution.Provider;
         Model = execution.Model;
+        RequestedModel = execution.RequestedModel;
         StartedAt = execution.StartedAt;
     }
 
@@ -25,6 +26,7 @@ public sealed record WorkExecutionStarted : WorkDomainEvent
     public int AttemptNumber { get; }
     public string? Provider { get; }
     public string? Model { get; }
+    public string? RequestedModel { get; }
     public DateTimeOffset StartedAt { get; }
 }
 
@@ -41,6 +43,7 @@ public sealed record WorkExecutionCompleted : WorkDomainEvent
         AttemptNumber = execution.AttemptNumber;
         Provider = execution.Provider;
         Model = execution.Model;
+        RequestedModel = execution.RequestedModel;
         StartedAt = execution.StartedAt;
         CompletedAt = execution.CompletedAt!.Value;
         Outcome = execution.Outcome!.Value;
@@ -55,8 +58,24 @@ public sealed record WorkExecutionCompleted : WorkDomainEvent
     public int AttemptNumber { get; }
     public string? Provider { get; }
     public string? Model { get; }
+    public string? RequestedModel { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset CompletedAt { get; }
     public WorkExecutionOutcome Outcome { get; }
     public string Summary { get; }
+}
+
+public sealed record WorkExecutionModelRecorded : WorkDomainEvent
+{
+    public WorkExecutionModelRecorded(WorkExecution execution, MutationContext context)
+        : base(execution.Id.Value, nameof(WorkExecution), context, execution.Version)
+    {
+        WorkItemId = execution.WorkItemId;
+        RequestedModel = execution.RequestedModel!;
+        Model = execution.Model!;
+    }
+
+    public WorkItemId WorkItemId { get; }
+    public string RequestedModel { get; }
+    public string Model { get; }
 }

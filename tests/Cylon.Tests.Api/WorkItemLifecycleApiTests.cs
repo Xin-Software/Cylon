@@ -318,6 +318,94 @@ public sealed class WorkItemLifecycleApiTests
         Assert.Equal("caller", execution.GetProperty("completionAttribution").GetProperty("source").GetString());
     }
 
+    [Fact]
+    public async Task RoutedExecution_StartPreservesRequestedModelSeparatelyFromActualModel()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var path = $"{Root}/{itemId}/executions";
+        using var start = Mutation(HttpMethod.Post, path,
+            """{"provider":"test-provider","model":"unknown","requestedModel":"route-alias","attribution":{"kind":"agent"}}""",
+            "\"2\"");
+        using var started = await client.SendAsync(start);
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+
+        using var history = await client.GetAsync(path);
+        using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("route-alias", execution.GetProperty("requestedModel").GetString());
+        Assert.Equal("unknown", execution.GetProperty("model").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RoutedExecution_PersistsActualModelBeforeOrAtCompletion(bool beforeCompletion)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var path = $"{Root}/{itemId}/executions";
+        using var start = Mutation(HttpMethod.Post, path,
+            """{"provider":"test-provider","model":"unknown","requestedModel":"route-alias","attribution":{"kind":"agent"}}""",
+            "\"2\"");
+        using var started = await client.SendAsync(start);
+        var executionId = await ReadIdAsync(started);
+
+        if (beforeCompletion)
+        {
+            using var update = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
+                """{"actualModel":"observed-model","attribution":{"kind":"agent"}}""", "\"3\"");
+            using var updated = await client.SendAsync(update);
+            Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+            using var repeatedUpdate = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
+                """{"actualModel":"observed-model","attribution":{"kind":"agent"}}""", "\"3\"");
+            using var repeated = await client.SendAsync(repeatedUpdate);
+            Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+
+            using var conflictingUpdate = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
+                """{"actualModel":"other-model","attribution":{"kind":"agent"}}""", "\"3\"");
+            using var conflict = await client.SendAsync(conflictingUpdate);
+            Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);
+
+            using var auditScope = factory.Services.CreateScope();
+            var audit = auditScope.ServiceProvider.GetRequiredService<IAuditLog>();
+            var evidence = Assert.Single((await audit.ReadAllAsync())
+                .Where(entry => entry.EventType.EndsWith(".WorkExecutionModelRecorded", StringComparison.Ordinal)));
+            Assert.Equal(executionId, evidence.AggregateId);
+            using var payload = JsonDocument.Parse(evidence.SerializedPayload);
+            Assert.Equal("observed-model", payload.RootElement.GetProperty("Model").GetString());
+
+            using var activeHistory = await client.GetAsync(path);
+            using var activeJson = await JsonDocument.ParseAsync(await activeHistory.Content.ReadAsStreamAsync());
+            var active = Assert.Single(activeJson.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal("observed-model", active.GetProperty("model").GetString());
+            Assert.Equal(JsonValueKind.Null, active.GetProperty("completedAt").ValueKind);
+        }
+
+        var completion = beforeCompletion
+            ? """{"outcome":"succeeded","summary":"The attempt passed."}"""
+            : """{"outcome":"succeeded","summary":"The attempt passed.","actualModel":"observed-model"}""";
+        using var complete = Mutation(HttpMethod.Post, $"{path}/{executionId}/complete", completion, "\"3\"");
+        using var completed = await client.SendAsync(complete);
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+
+        using var lateUpdate = Mutation(HttpMethod.Put, $"{path}/{executionId}/model",
+            """{"actualModel":"late-model","attribution":{"kind":"agent"}}""", "\"4\"");
+        using var rejected = await client.SendAsync(lateUpdate);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+
+        using var history = await client.GetAsync(path);
+        using var json = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var execution = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("route-alias", execution.GetProperty("requestedModel").GetString());
+        Assert.Equal("observed-model", execution.GetProperty("model").GetString());
+        Assert.Equal("succeeded", execution.GetProperty("outcome").GetString());
+    }
+
     [Theory]
     [InlineData("unknown", "unknown")]
     [InlineData("test-provider", "unknown")]

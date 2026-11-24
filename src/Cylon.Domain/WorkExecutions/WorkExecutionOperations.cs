@@ -7,12 +7,12 @@ public static class WorkExecutionOperations
 {
     public static Result<(WorkItem, WorkExecution, Event[])> StartExecution(
         this WorkItem item, IEnumerable<WorkItem> dependencies,
-        string? provider, string? model, MutationContext context)
+        string? provider, string? model, MutationContext context, string? requestedModel = null)
     {
         if (context?.Attribution is null)
             return Error.Validation("Caller attribution is required.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        return StartCore(item, dependencies, provider, model, context);
+        return StartCore(item, dependencies, provider, model, context, requestedModel: requestedModel);
     }
 
     // Legacy callers retain their actor checks until application handlers migrate.
@@ -31,7 +31,8 @@ public static class WorkExecutionOperations
 
     private static Result<(WorkItem, WorkExecution, Event[])> StartCore(
         WorkItem item, IEnumerable<WorkItem> dependencies,
-        string? provider, string? model, MutationContext context, WorkActor? legacyExecutor = null)
+        string? provider, string? model, MutationContext context, WorkActor? legacyExecutor = null,
+        string? requestedModel = null)
     {
         var contextError = ValidateContext(item, context);
         if (contextError is not null)
@@ -60,7 +61,7 @@ public static class WorkExecutionOperations
         var executionId = new WorkExecutionId(GuidFactory.New());
         var createResult = legacyExecutor is null
             ? WorkExecution.New(executionId, item.Id, context.Attribution!, item.AttemptCount + 1,
-                provider, model, 1, context.Now, null, null, null, null)
+                provider, model, 1, context.Now, null, null, null, null, requestedModel: requestedModel)
             : WorkExecution.New(executionId, item.Id, legacyExecutor.Id, legacyExecutor.Kind,
                 item.AttemptCount + 1, provider, model, 1, context.Now, null, null, null);
         if (!createResult.IsSuccessGetValue(out var execution))
@@ -87,12 +88,12 @@ public static class WorkExecutionOperations
 
     public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
         this WorkItem item, WorkExecution execution,
-        WorkExecutionOutcome outcome, string summary, MutationContext context)
+        WorkExecutionOutcome outcome, string summary, MutationContext context, string? actualModel = null)
     {
         if (context?.Attribution is null)
             return Error.Validation("Caller attribution is required.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        return CompleteCore(item, execution, outcome, summary, context);
+        return CompleteCore(item, execution, outcome, summary, context, actualModel);
     }
 
     public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
@@ -109,18 +110,18 @@ public static class WorkExecutionOperations
     }
 
     private static Result<(WorkItem, WorkExecution, Event[])> CompleteCore(
-        WorkItem item, WorkExecution execution, WorkExecutionOutcome outcome, string summary, MutationContext context)
+        WorkItem item, WorkExecution execution, WorkExecutionOutcome outcome, string summary, MutationContext context,
+        string? actualModel = null)
     {
         var contextError = ValidateContext(item, context);
         if (contextError is not null)
             return contextError.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        if (execution is null || item.Status != WorkItemStatus.InProgress || execution.WorkItemId != item.Id
-            || item.CurrentExecutionId != execution.Id || item.AttemptCount != execution.AttemptNumber)
+        if (!IsCurrentAttempt(item, execution))
             return Error.Validation("The execution must match the item's current attempt.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
         var executionResult = execution.PrepareCompletion(outcome, summary, context.Now,
-            context.Attribution ?? CallerAttribution.UnknownLegacy());
+            context.Attribution ?? CallerAttribution.UnknownLegacy(), actualModel);
         if (!executionResult.IsSuccessGetValue(out var preparedExecution))
             return executionResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
         var itemResult = item.PrepareState(item.CurrentState with
@@ -132,7 +133,7 @@ public static class WorkExecutionOperations
             return itemResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
 
         // Both changes are validated before either aggregate changes.
-        execution.ApplyPreparedCompletion(preparedExecution);
+        execution.ApplyPreparedState(preparedExecution);
         item.ApplyPreparedState(preparedItem);
         Event[] events = [
             new WorkExecutionCompleted(execution, context),
@@ -140,6 +141,31 @@ public static class WorkExecutionOperations
         ];
         return (item, execution, events).ToResult();
     }
+
+    public static Result<Event[]> RecordExecutionModel(
+        this WorkItem item, WorkExecution execution, string actualModel, MutationContext context)
+    {
+        var contextError = ValidateContext(item, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<Event[]>();
+        if (context.Attribution is null)
+            return Error.Validation("Caller attribution is required.").ToFailureResult<Event[]>();
+        if (!IsCurrentAttempt(item, execution))
+            return Error.Validation("The execution must match the item's current attempt.").ToFailureResult<Event[]>();
+        var evidence = execution.PrepareActualModel(actualModel);
+        if (!evidence.IsSuccessGetValue(out var prepared))
+            return evidence.Error.ToFailureResult<Event[]>();
+        if (execution.Model == prepared.Model)
+            return Array.Empty<Event>().ToResult();
+
+        execution.ApplyPreparedState(prepared);
+        Event[] events = [new WorkExecutionModelRecorded(execution, context)];
+        return events.ToResult();
+    }
+
+    private static bool IsCurrentAttempt(WorkItem item, WorkExecution execution) =>
+        execution is not null && item.Status == WorkItemStatus.InProgress && execution.WorkItemId == item.Id
+        && item.CurrentExecutionId == execution.Id && item.AttemptCount == execution.AttemptNumber;
 
     private static ValidationError? ValidateLegacyExecutor(WorkActor? executor, MutationContext? context)
     {

@@ -32,7 +32,7 @@ public sealed class CompleteWorkExecutionHandler(
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkExecutionIdResponse>();
         var completion = item.CompleteExecution(
-            execution, command.Outcome.ToDomain(), command.Summary, command.Context.ToDomain());
+            execution, command.Outcome.ToDomain(), command.Summary, command.Context.ToDomain(), command.ActualModel);
         if (!completion.IsSuccessGetValue(out var completed))
             return completion.Error.ToFailureResult<WorkExecutionIdResponse>();
         var savedItem = await items.SaveAsync(item, cancellationToken);

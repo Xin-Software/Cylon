@@ -36,7 +36,8 @@ public sealed class StartWorkExecutionHandler(
                 return dependency.Error.ToFailureResult<WorkExecutionIdResponse>();
             dependencies.Add(loaded);
         }
-        var start = item.StartExecution(dependencies, command.Provider, command.Model, command.Context.ToDomain());
+        var start = item.StartExecution(dependencies, command.Provider, command.Model, command.Context.ToDomain(),
+            command.RequestedModel);
         if (!start.IsSuccessGetValue(out var started))
             return start.Error.ToFailureResult<WorkExecutionIdResponse>();
         var (_, execution, events) = started;

@@ -168,6 +168,7 @@ The JSON contract uses camel-case property names, GUID strings, and string-only 
 | `PUT /api/work-items/{id}/verification-criteria` | Replace verification criteria. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/decomposition` | Create child items. | 200, `{ "ids": ["..."] }`. |
 | `POST /api/work-items/{id}/executions` | Start an attempt. | 200, `{ "id": "..." }`. |
+| `PUT /api/work-items/{id}/executions/{executionId}/model` | Record the actual model for the current routed attempt. | 200, `{ "id": "..." }`. |
 | `POST /api/work-items/{id}/executions/{executionId}/complete` | Record an attempt outcome. | 200, `{ "id": "..." }`. |
 | `GET /api/work-items/{id}/executions` | Read execution history. | 200 with an `items` array. |
 | `POST /api/work-items/{id}/executions/{executionId}/review/success` | Record criterion results. | 200, `{ "id": "..." }`. |
@@ -254,12 +255,24 @@ Include a root `attribution` object in every start and completion request.
 Use lowercase `human` or `agent` for `attribution.kind`.
 The optional `label` must contain non-whitespace text.
 An agent start must include the actual provider and model for that attempt.
-The server stores both supplied values unchanged as immutable attempt snapshots.
-A human start may omit both metadata fields or send both as null.
+Use `unknown` for values the harness cannot confirm.
+For routed attempts, send the configured identifier or alias as `requestedModel`.
+Start attribution, provider, and requested model remain fixed for the attempt.
+A human start may omit the metadata fields or send null.
 The API records an attempt; it does not run an execution provider or worker.
+
+To record a known model during a routed attempt, send `actualModel` and root caller attribution to the model route.
+Supply the current work item version in `If-Match`.
+The model route advances execution history without changing the work item version.
+Use the harness evidence for the actual model.
+Keep the model `unknown` until that evidence is available.
+Repeating the same evidence leaves the execution unchanged.
+The server rejects any attempt to replace a known actual model.
 
 Complete an attempt with `outcome` set to `succeeded`, `failed`, or `abandoned`.
 Include a nonblank `summary`.
+For a routed attempt, include `actualModel` if actual model evidence is available at completion.
+Completion freezes the execution record.
 Use completion attribution that describes this caller, not the starting caller.
 The caller can differ from the start claim.
 The current execution ID, item ID, and attempt number must match.
@@ -298,6 +311,7 @@ Historical reviews preserve their stored reviewer ID and self-review value.
 
 History responses contain an `items` array.
 Execution entries include nullable legacy executor fields, attempt metadata, outcome, and summary.
+Read the configured request from `requestedModel` and the actual model from `model`.
 Each execution entry includes separate `startAttribution` and nullable `completionAttribution` objects.
 Old completed executions without a reliable completion claim expose `unknown` legacy attribution.
 Review entries preserve nullable legacy executor and reviewer IDs plus historical `isSelfReview`.

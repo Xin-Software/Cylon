@@ -26,15 +26,18 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
     }
 
     protected override Result<Unit> ValidateChange(WorkExecution item, WorkExecution original) =>
-        !original.IsCompleted && item.IsCompleted
+        !original.IsCompleted && (item.IsCompleted || item.Model != original.Model)
         && item.WorkItemId == original.WorkItemId
         && item.LegacyExecutorId == original.LegacyExecutorId
         && item.LegacyExecutorKind == original.LegacyExecutorKind
         && item.StartAttribution == original.StartAttribution
         && item.AttemptNumber == original.AttemptNumber
-        && item.Provider == original.Provider && item.Model == original.Model && item.StartedAt == original.StartedAt
+        && item.RequestedModel == original.RequestedModel
+        && item.Provider == original.Provider && item.StartedAt == original.StartedAt
+        && (item.Model == original.Model || original.RequestedModel is not null && original.Model == "unknown"
+            && !string.IsNullOrWhiteSpace(item.Model) && item.Model != "unknown")
             ? Result<Unit>.Success()
-            : Error.Validation("Only completion can change an execution; its identity and snapshots are immutable.").ToFailureResult<Unit>();
+            : Error.Validation("Only completion or actual model evidence can change an open execution.").ToFailureResult<Unit>();
 
     protected override StoredSnapshot? Current(Guid id) =>
         Context.WorkExecutions.AsNoTracking().Where(execution => execution.Id == id.ToString())
@@ -80,7 +83,7 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
         return WorkExecution.New(data.Id, data.WorkItemId, startAttribution,
             data.AttemptNumber, data.Provider, data.Model, data.Version, data.StartedAt,
             data.CompletedAt, data.Outcome, data.Summary, completionAttribution,
-            data.ExecutorId, data.ExecutorKind).Value
+            data.ExecutorId, data.ExecutorKind, data.RequestedModel).Value
             ?? throw new InvalidOperationException("The stored execution is invalid.");
     }
 
@@ -106,7 +109,8 @@ internal sealed class SqliteWorkExecutionStore(SqliteTransaction transaction)
         DateTimeOffset? CompletedAt,
         WorkExecutionOutcome? Outcome,
         string? Summary,
-        AttributionSnapshot? CompletionAttribution);
+        AttributionSnapshot? CompletionAttribution,
+        string? RequestedModel);
 
     private sealed record AttributionSnapshot(
         AttributionKind Kind,

@@ -9,15 +9,20 @@ public sealed record WorkExecutionIdResponse(Guid Id);
 /// Starts an attempt with caller attribution and supplied provider/model snapshots, without actor or profile lookup.
 /// </summary>
 public sealed record StartWorkExecutionCommand(
-    Guid WorkItemId, string? Provider, string? Model, MutationContext Context, int? ExpectedVersion = null)
-    : ICommand<WorkExecutionIdResponse>;
+    Guid WorkItemId, string? Provider, string? Model, MutationContext Context, int? ExpectedVersion = null,
+    string? RequestedModel = null) : ICommand<WorkExecutionIdResponse>;
 
 /// <summary>
 /// Completes the current attempt with a separate caller claim, which can differ from its start attribution.
 /// </summary>
 public sealed record CompleteWorkExecutionCommand(
     Guid WorkItemId, Guid ExecutionId, WorkExecutionOutcome Outcome,
-    string Summary, MutationContext Context, int? ExpectedVersion = null) : ICommand<WorkExecutionIdResponse>;
+    string Summary, MutationContext Context, int? ExpectedVersion = null, string? ActualModel = null)
+    : ICommand<WorkExecutionIdResponse>;
+
+public sealed record RecordWorkExecutionModelCommand(
+    Guid WorkItemId, Guid ExecutionId, string ActualModel, MutationContext Context, int? ExpectedVersion = null)
+    : ICommand<WorkExecutionIdResponse>;
 
 public sealed record GetWorkExecutionHistoryQuery(Guid WorkItemId) : IQuery<WorkExecutionReadModel[]>;
 
@@ -35,7 +40,8 @@ public sealed record WorkExecutionReadModel(
     WorkExecutionOutcome? Outcome,
     string? Summary,
     CallerAttribution StartAttribution,
-    CallerAttribution? CompletionAttribution = null);
+    CallerAttribution? CompletionAttribution = null,
+    string? RequestedModel = null);
 
 public enum WorkExecutionOutcome
 {

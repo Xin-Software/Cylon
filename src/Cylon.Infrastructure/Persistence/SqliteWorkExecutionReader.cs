@@ -46,7 +46,7 @@ internal sealed class SqliteWorkExecutionReader(SqlitePersistenceContext context
         return WorkExecution.New(data.Id, data.WorkItemId, startAttribution,
             data.AttemptNumber, data.Provider, data.Model, data.Version, data.StartedAt,
             data.CompletedAt, data.Outcome, data.Summary, completionAttribution,
-            data.ExecutorId, data.ExecutorKind).Value
+            data.ExecutorId, data.ExecutorKind, data.RequestedModel).Value
             ?? throw new InvalidOperationException("The stored execution is invalid.");
     }
 
@@ -65,7 +65,7 @@ internal sealed class SqliteWorkExecutionReader(SqlitePersistenceContext context
             execution.AttemptNumber, execution.Provider,
             execution.Model, execution.Version, execution.StartedAt, execution.CompletedAt,
             execution.Outcome?.ToContract(), execution.Summary,
-            execution.StartAttribution.ToContract(), execution.CompletionAttribution?.ToContract());
+            execution.StartAttribution.ToContract(), execution.CompletionAttribution?.ToContract(), execution.RequestedModel);
 
     private sealed record Snapshot(
         WorkExecutionId Id,
@@ -81,7 +81,8 @@ internal sealed class SqliteWorkExecutionReader(SqlitePersistenceContext context
         DateTimeOffset? CompletedAt,
         DomainExecutionOutcome? Outcome,
         string? Summary,
-        AttributionSnapshot? CompletionAttribution);
+        AttributionSnapshot? CompletionAttribution,
+        string? RequestedModel);
 
     private sealed record AttributionSnapshot(
         AttributionKind Kind,

@@ -35,7 +35,14 @@
                     @(execution.CompletedAt is null ? "not recorded for this open attempt" : "unavailable").
                 </MudText>
             }
-            @if (execution.Provider is not null || execution.Model is not null)
+            @if (execution.RequestedModel is not null)
+            {
+                <MudText Typo="Typo.body2">
+                    Execution metadata (unverified): provider @(execution.Provider ?? "unknown") ·
+                    requested model @execution.RequestedModel · actual model @(execution.Model ?? "unknown")
+                </MudText>
+            }
+            else if (execution.Provider is not null || execution.Model is not null)
             {
                 <MudText Typo="Typo.body2">
                     Execution metadata (unverified): provider @(execution.Provider ?? "not recorded") · model @(execution.Model ?? "not recorded")
