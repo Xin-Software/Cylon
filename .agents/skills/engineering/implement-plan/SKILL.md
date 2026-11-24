@@ -11,7 +11,7 @@ If work items are missing, direct the user to [to-work-items](../to-work-items/S
 
 1. Read the dependency graph. Identify all ready items whose dependencies are done.
 2. Create an integration branch for the plan.
-3. [Confirm difficulty before delegation](../../cylon/cylon-work-management/SKILL.md#confirm-difficulty-before-delegation).
+3. [Confirm difficulty](../../cylon/cylon-work-management/SKILL.md#confirm-difficulty-before-delegation) and [resolve the model route](../../cylon/cylon-work-management/SKILL.md#resolve-the-model-route-at-handoff) before delegation.
 4. Assign each eligible item to an implementer in a dedicated branch and worktree based on the integration branch. Pass record IDs, criteria, and evidence pointers.
 5. Start or validate each assigned execution before work begins. Run independent items in parallel where possible.
 6. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.

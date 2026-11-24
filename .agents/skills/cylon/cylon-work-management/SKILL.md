@@ -172,6 +172,14 @@ If another caller saved a rating, use that value.
 If the item is still unrated and eligible, use its current scope and ETag before you retry.
 Pause handoff if Cylon cannot confirm a saved rating or the item is no longer eligible.
 
+## Resolve the model route at handoff
+
+After you confirm the saved difficulty, read `GET /api/work-items/{id}/handoff`.
+Use the ID of the work item you will delegate, including when it is a child.
+If Cylon rejects the handoff, read the item again before you decide how to proceed.
+When `model` is null, use the harness default without a model override or a model-selection prompt.
+A configured model carries the workspace's `strictModelEnforcement` setting.
+
 ## Start, complete, and review an execution
 
 Execution starts require a ready or rejected item without a pending execution or review.

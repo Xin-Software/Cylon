@@ -11,6 +11,7 @@ internal static class WorkItemEndpointRegistration
         CreateWorkItemEndpoint.Map(group);
         WorkItemChangesEndpoint.Map(group);
         GetWorkItemEndpoint.Map(group);
+        GetWorkItemHandoffEndpoint.Map(group);
         ListWorkItemsEndpoint.Map(group);
         MarkWorkItemReadyEndpoint.Map(group);
         UnblockWorkItemEndpoint.Map(group);

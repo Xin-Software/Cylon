@@ -58,6 +58,22 @@ Cylon stores settings revisions in a SQLite file beside the shared work database
 Each changed revision preserves the settings, caller claim, and write time together.
 These revisions form a separate settings history.
 
+## Resolve the model route at handoff
+
+Use `GET /api/work-items/{id}/handoff` immediately before each work item delegation.
+Use the child's ID when you delegate a child.
+The response uses the item's saved difficulty and the current model routing settings.
+
+The item must be Ready or Rejected.
+It must have a saved difficulty and no pending execution or review.
+All its dependencies must be Done.
+The API returns 409 if the item fails these checks.
+
+A response with a configured `model` includes the workspace's `strictModelEnforcement` setting.
+A null `model` selects the harness default and sets `strictModelEnforcement` to false.
+Use the harness default without a model override or a model-selection prompt.
+This read creates no execution.
+
 ## Optional lifecycle control
 
 Set a non-empty `Cylon__Api__ControlToken` value to expose the lifecycle routes.

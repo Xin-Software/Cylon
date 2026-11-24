@@ -100,6 +100,7 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/cancel", "post", "200"),
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/difficulty", "put", "200"),
+            ("/api/work-items/{id}/handoff", "get", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
             ("/api/work-items/{id}/decomposition", "post", "200"),
             ("/api/work-actors/humans", "post", "410"),

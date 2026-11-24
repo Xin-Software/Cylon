@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,6 +17,113 @@ namespace Cylon.Tests.Api;
 public sealed class WorkItemLifecycleApiTests
 {
     private const string Root = "/api/work-items";
+
+    [Fact]
+    public async Task HandoffRequiresAnEligibleItemWithCompletedDependencies()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var dependencyId = await CreateItemAsync(client, "Dependency");
+        var itemId = await CreateItemAsync(client, "Dependent");
+        var path = $"{Root}/{itemId}/handoff";
+
+        using var backlog = await client.GetAsync(path);
+        await AssertProblemAsync(backlog, HttpStatusCode.Conflict, "handoff_ineligible");
+
+        using var dependencies = Mutation(HttpMethod.Put, $"{Root}/{itemId}/dependencies",
+            $$"""{"dependencies":["{{dependencyId}}"]}""", "\"1\"");
+        using var saved = await client.SendAsync(dependencies);
+        saved.EnsureSuccessStatusCode();
+        await MarkReadyAsync(client, itemId, "\"2\"");
+
+        using var unfinished = await client.GetAsync(path);
+        await AssertProblemAsync(unfinished, HttpStatusCode.Conflict, "handoff_ineligible");
+
+        await MarkReadyAsync(client, dependencyId, "\"1\"");
+        var dependencyExecution = await StartAsync(client, dependencyId, "\"2\"");
+        await CompleteAsync(client, dependencyId, dependencyExecution, "\"3\"");
+        using var review = AttributedMutation(HttpMethod.Post,
+            $"{Root}/{dependencyId}/executions/{dependencyExecution}/review/success",
+            """{"criterionResults":[]}""", "\"4\"", "agent", "handoff test");
+        using var reviewed = await client.SendAsync(review);
+        reviewed.EnsureSuccessStatusCode();
+
+        using var ready = await client.GetAsync(path);
+        ready.EnsureSuccessStatusCode();
+
+        var execution = await StartAsync(client, itemId, "\"3\"");
+        using var running = await client.GetAsync(path);
+        await AssertProblemAsync(running, HttpStatusCode.Conflict, "handoff_ineligible");
+
+        await CompleteAsync(client, itemId, execution, "\"4\"");
+        using var awaitingReview = await client.GetAsync(path);
+        await AssertProblemAsync(awaitingReview, HttpStatusCode.Conflict, "handoff_ineligible");
+    }
+
+    [Fact]
+    public async Task ChildHandoffUsesItsOwnSavedDifficultyAndCurrentSettings()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var parentId = await CreateItemAsync(client, "Parent", difficulty: "low");
+        using var decompose = Mutation(HttpMethod.Post, $"{Root}/{parentId}/decomposition",
+            $$$"""
+            {"children":[{"referenceId":"{{{Guid.NewGuid()}}}","parentId":"{{{parentId}}}",
+            "title":"Child","description":"Child scope","kind":"general","difficulty":"high",
+            "dependencies":[],"verificationCriteria":[]}],"attribution":{"kind":"agent"}}
+            """, "\"1\"");
+        using var decomposed = await client.SendAsync(decompose);
+        decomposed.EnsureSuccessStatusCode();
+        var children = await decomposed.Content.ReadFromJsonAsync<JsonElement>();
+        var itemId = Assert.Single(children.GetProperty("ids").EnumerateArray()).GetGuid();
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        const string settingsPath = "/api/settings/model-routing";
+        using var initial = await client.GetAsync(settingsPath);
+        using var configure = Mutation(HttpMethod.Put, settingsPath,
+            """{"low":"fast","high":"deep","strictModelEnforcement":true,"attribution":{"kind":"human"}}""",
+            initial.Headers.ETag!.Tag);
+        using var configured = await client.SendAsync(configure);
+        configured.EnsureSuccessStatusCode();
+
+        var path = $"{Root}/{itemId}/handoff";
+        var routed = await client.GetFromJsonAsync<JsonElement>(path);
+        Assert.Equal("deep", routed.GetProperty("model").GetString());
+        Assert.True(routed.GetProperty("strictModelEnforcement").GetBoolean());
+
+        using var clear = Mutation(HttpMethod.Put, settingsPath,
+            """{"low":"fast","strictModelEnforcement":true,"attribution":{"kind":"human"}}""",
+            configured.Headers.ETag!.Tag);
+        using var cleared = await client.SendAsync(clear);
+        cleared.EnsureSuccessStatusCode();
+
+        var fallback = await client.GetFromJsonAsync<JsonElement>(path);
+        Assert.Equal(JsonValueKind.Null, fallback.GetProperty("model").ValueKind);
+        Assert.False(fallback.GetProperty("strictModelEnforcement").GetBoolean());
+        var item = await client.GetFromJsonAsync<JsonElement>($"{Root}/{itemId}");
+        Assert.Equal("ready", item.GetProperty("status").GetString());
+        Assert.Equal(0, item.GetProperty("attemptCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task HandoffRequiresTheDifficultyToBeSaved()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client, difficulty: null);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+
+        var path = $"{Root}/{itemId}/handoff";
+        using var unrated = await client.GetAsync(path);
+        await AssertProblemAsync(unrated, HttpStatusCode.Conflict, "difficulty_required");
+
+        using var rate = Mutation(HttpMethod.Put, $"{Root}/{itemId}/difficulty",
+            """{"difficulty":"veryHigh"}""", "\"2\"");
+        using var rated = await client.SendAsync(rate);
+        rated.EnsureSuccessStatusCode();
+
+        using var handoff = await client.GetAsync(path);
+        handoff.EnsureSuccessStatusCode();
+    }
 
     [Fact]
     public async Task RateDifficulty_PersistsTheRatingAndRejectsASecondRating()
