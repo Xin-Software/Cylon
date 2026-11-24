@@ -1295,3 +1295,23 @@ button.work-item-inspector-tree-row:focus-visible { outline: 0.15rem solid var(-
     text-align: left;
     cursor: pointer;
 }
+
+.work-item-details-dialog {
+    width: min(48rem, calc(100vw - 2rem));
+    max-width: none;
+    max-height: calc(100dvh - 2rem);
+    padding: 0;
+    border: 0;
+    background: var(--mud-palette-surface);
+}
+
+.work-item-details-dialog::backdrop {
+    background: rgb(0 0 0 / 0.5);
+}
+
+.work-item-details-dialog .work-item-panel {
+    position: static;
+    width: auto;
+    height: auto;
+    max-height: calc(100dvh - 2rem);
+}

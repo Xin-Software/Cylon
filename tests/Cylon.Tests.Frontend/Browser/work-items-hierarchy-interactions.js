@@ -353,9 +353,22 @@ async (page) => {
         const parentPath = flatList.locator(`[data-work-item-id="${targetIdN}"] .work-item-parent-path`);
         assert.equal(await parentPath.getByRole("button").count(), 6,
             "The deep item's parent path must include all six ancestors.");
+        const title = flatList.getByRole("button", { name: "Show details for Level 0 branch", exact: true });
+        const boundsBefore = await flatList.boundingBox();
+        await title.click();
+        const dialog = page.getByRole("dialog", { name: "Work item details" });
+        await dialog.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
+        const boundsAfter = await flatList.boundingBox();
+        assert.equal(boundsAfter.width, boundsBefore.width, "Opening details must preserve table width.");
+        await dialog.getByRole("tab", { name: "Children" }).click();
+        await dialog.getByRole("button", { name: /Level 1 branch/ }).click();
+        await dialog.getByRole("heading", { name: "Level 1 branch", exact: true }).waitFor();
+        await dialog.getByRole("button", { name: "Close work item details" }).click();
+        await dialog.waitFor({ state: "detached" });
+        await page.waitForFunction(element => document.activeElement === element, await title.elementHandle());
         await parentPath.getByRole("button", { name: "Level 2 branch", exact: true }).click();
-        await page.getByRole("complementary", { name: "Work item details" })
-            .getByRole("heading", { name: "Level 2 branch", exact: true }).waitFor();
+        await dialog.getByRole("heading", { name: "Level 2 branch", exact: true }).waitFor();
+        await dialog.getByRole("button", { name: "Close work item details" }).click();
 
         await viewControls.Hierarchy.click();
         await row(1).click();

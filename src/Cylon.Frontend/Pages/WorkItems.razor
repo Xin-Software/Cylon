@@ -365,6 +365,22 @@
     </dialog>
 }
 
+@if (ShowListDialog && _selectedWorkItem is { } listItem)
+{
+    <dialog @ref="_listDialog" class="work-item-details-dialog" aria-label="Work item details">
+        <WorkItemPanel Item="listItem"
+                       Items="_relatedItems"
+                       ItemsLoaded="_relatedItemsLoaded"
+                       NotificationVersion="_openItemRefreshVersion"
+                       PlanTitle="@PlanTitle(listItem)"
+                       ReturnFocusItemId="_listReturnFocusItemId"
+                       OnNavigate="NavigateDetails"
+                       OnClose="CloseDetails"
+                       OnChanged="ReloadAfterLifecycleChangeAsync"
+                       OnChildChanged="ReloadAfterChildChangeAsync" />
+    </dialog>
+}
+
 @if (ShowDockedPanel && _selectedWorkItem is { } selected)
 {
     <WorkItemPanel Item="selected"
@@ -416,6 +432,9 @@
     private IJSObjectReference? _viewStateModule;
     private IJSObjectReference? _createDialogModule;
     private ElementReference _createDialog;
+    private ElementReference _listDialog;
+    private bool _listDialogShown;
+    private Guid? _listReturnFocusItemId;
     private int _totalCount;
     private bool _loading = true;
     private bool _createDialogOpen;
@@ -498,6 +517,17 @@
                 throw new InvalidOperationException("The work item dialog module did not load.");
             await _createDialogModule.InvokeVoidAsync("open", _createDialog);
             _createDialogShown = true;
+        }
+
+        if (ShowListDialog && !_listDialogShown)
+        {
+            _createDialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+            await _createDialogModule.InvokeVoidAsync("open", _listDialog);
+            _listDialogShown = true;
+        }
+        else if (!ShowListDialog)
+        {
+            _listDialogShown = false;
         }
 
         if (_pendingStageFocus is { } selectors && _viewStateModule is not null)
@@ -747,6 +777,8 @@
             return;
         }
 
+        if (ViewState.Context.View == "list")
+            _listReturnFocusItemId = item.Id;
         SetSelectedDetails(item);
         StateHasChanged();
         await EnsureRelatedItemsAsync();
@@ -1030,7 +1062,8 @@
         Inspector
     }
 
-    private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View != "tree";
+    private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View == "board";
+    private bool ShowListDialog => _selectedWorkItem is not null && ViewState.Context.View == "list";
 
     private bool HasActiveFilters =>
         !ViewState.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters) ||

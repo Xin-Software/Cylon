@@ -184,6 +184,9 @@
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
+    public Guid? ReturnFocusItemId { get; set; }
+
+    [Parameter]
     public EventCallback OnClose { get; set; }
 
     [Parameter]
@@ -276,7 +279,7 @@
         if (_module is not null)
         {
             await _module.InvokeVoidAsync("releasePanel", _panel);
-            await _module.InvokeVoidAsync("restoreWorkItemFocus", Item.Id.ToString("D"));
+            await _module.InvokeVoidAsync("restoreWorkItemFocus", (ReturnFocusItemId ?? Item.Id).ToString("D"));
         }
         await OnClose.InvokeAsync();
     }
