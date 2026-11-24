@@ -607,6 +607,10 @@ public sealed class WorkItemLifecycleApiTests
         await ExpectAsync($"{attemptPath}/complete", completion, "\"4\"", HttpStatusCode.BadRequest);
         var recoveryPath = $"{attemptPath}/model-mismatch/recover";
         var recovery = JsonSerializer.Serialize(new { decision, attribution = new { kind = "human", label = "recovery operator" } });
+        await ExpectAsync(recoveryPath, recovery, null, HttpStatusCode.PreconditionRequired);
+        await ExpectAsync(recoveryPath, """{"decision":"review"}""", "\"4\"", HttpStatusCode.BadRequest);
+        await ExpectAsync(recoveryPath, """{"decision":"review","attribution":{"kind":"agent"}}""",
+            "\"4\"", HttpStatusCode.BadRequest);
         await ExpectAsync(recoveryPath, recovery, "\"3\"", HttpStatusCode.PreconditionFailed);
         await ExpectAsync($"{historyPath}/{Guid.NewGuid()}/model-mismatch/recover", recovery, "\"4\"", HttpStatusCode.BadRequest);
         await ExpectAsync(recoveryPath, recovery, "\"4\"", HttpStatusCode.OK);
@@ -637,7 +641,7 @@ public sealed class WorkItemLifecycleApiTests
         else
             Assert.NotEqual(executionId, await StartAsync(client, itemId, "\"5\""));
 
-        async Task ExpectAsync(string path, string body, string etag, HttpStatusCode expected)
+        async Task ExpectAsync(string path, string body, string? etag, HttpStatusCode expected)
         {
             using var request = Mutation(HttpMethod.Post, path, body, etag);
             using var response = await client.SendAsync(request);

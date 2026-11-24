@@ -14,7 +14,9 @@ It does not replace the implementation plan or add an approval step.
 Every audited write uses one top-level `attribution` object in its JSON body.
 The object does not identify or authenticate a person, agent, or permission.
 Its unverified kind and label grant no permissions.
-Human and agent callers have the same application permissions.
+Caller attribution does not grant application permissions.
+Model mismatch recovery accepts a human claim for the recovery decision.
+Cylon records that claim without verifying the caller’s identity.
 Neither caller kind requires registration or actor selection.
 
 ```json

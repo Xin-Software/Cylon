@@ -194,6 +194,11 @@ public static class WorkItemMutations
             return contextError.ToFailureResult<(WorkItem, Event[])>();
 
         var current = workItem.CurrentState;
+        if (current.Status != status && current.CurrentExecutionId.HasValue
+            && (status == WorkItemStatus.Blocked || current.Status == WorkItemStatus.Blocked))
+            return Error.Validation("A routing block with an execution requires an execution or recovery operation.")
+                .ToFailureResult<(WorkItem, Event[])>();
+
         return CommitMutation(workItem, context, current with { Status = status }, current.Status != status,
             () => new WorkItemStatusChanged(workItem, context, current.Status, status));
     }

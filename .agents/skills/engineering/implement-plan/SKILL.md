@@ -18,7 +18,9 @@ If work items are missing, direct the user to [to-work-items](../to-work-items/S
    Pass the record IDs, criteria, and evidence pointers. Run independent items in parallel where possible.
 6. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.
    Follow [model mismatch completion](../../cylon/cylon-work-management/SKILL.md#complete-and-recover-a-model-mismatch) when the harness confirms a mismatch after dispatch.
-7. Review each completed attempt independently against repository standards and its criteria using [code review](../code-review/SKILL.md). Record the result through the API.
+7. Review each attempt in Awaiting Review using [code review](../code-review/SKILL.md).
+   Wait for the user’s decision when a model mismatch blocks an attempt.
+   Record each review result through the API.
 8. Integrate reviewed commits. Refresh the ready items as dependencies complete. Repeat from step 3 for each new handoff. Retry rejected work after addressing findings. Report any blockers that prevent completion.
 9. Review the integration diff against the plan and run its final checks. Record checklist progress after verification.
 10. Close the plan when its work and checklist are complete. Report the integration branch and remove temporary worktrees.

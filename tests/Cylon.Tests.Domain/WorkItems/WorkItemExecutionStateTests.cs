@@ -41,6 +41,17 @@ public class WorkItemExecutionStateTests
         Assert.Equal(2, NewItem(status, null, 2).ToValueOrThrow().AttemptCount);
     }
 
+    [Fact]
+    public void TransitionStatus_CannotBypassRecoveryForBlockedAttempt()
+    {
+        var item = NewItem(WorkItemStatus.Blocked, ExecutionId, 1).ToValueOrThrow();
+        var context = new MutationContext(ActorId, Now);
+
+        Assert.True(item.TransitionStatus(WorkItemStatus.AwaitingReview, context).IsFailure);
+        Assert.Equal(WorkItemStatus.Blocked, item.Status);
+        Assert.Equal(ExecutionId, item.CurrentExecutionId);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

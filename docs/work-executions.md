@@ -56,9 +56,10 @@ The item must remain `InProgress`.
 
 Ordinary completion sets `AwaitingReview`.
 A confirmed model mismatch sets `Blocked` with the completed execution still linked.
-`CurrentExecutionId` remains present until review because it identifies the attempt awaiting review.
+`CurrentExecutionId` identifies the attempt awaiting review or mismatch recovery.
 Completed executions reject further completion.
-No new attempt can start before review.
+An ordinary attempt requires review before a retry.
+For a model mismatch, the user can authorize a fresh attempt.
 Only an approved review sets `Done`.
 
 Completion emits `WorkExecutionCompleted` and `WorkItemExecutionCompleted`, in that order.
