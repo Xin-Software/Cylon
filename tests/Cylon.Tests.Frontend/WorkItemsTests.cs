@@ -2038,9 +2038,11 @@ public sealed class WorkItemsTests
         fail = true;
         var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, true);
         Assert.Contains("Read failed [read_failed].", html);
+        Assert.Contains("Retry", html);
         fail = false;
         html = await board.InvokeAsync("LoadAsync");
         Assert.DoesNotContain("Read failed [read_failed].", html);
+        Assert.DoesNotContain("Retry", html);
         Assert.Equal(item.Id, board.SelectedItem?.Id);
     }
 
