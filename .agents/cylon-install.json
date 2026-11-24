@@ -9,7 +9,8 @@
   "baselines": {
     ".agents/skills/cylon/cylon-knowledge/SKILL.md": "1893ea410639d944058163b76fb2d68a8d6ad71c018eeff6168650ebdbb78ced",
     ".agents/skills/cylon/cylon-planning/SKILL.md": "5f5ddbe23d4d05479eef49c3111c1514af0ca69e09c37c4b1bd579e39098761b",
-    ".agents/skills/cylon/cylon-work-management/SKILL.md": "8417bb814745ee3d31f0196d06ab7ba0c3042b8634a2507e005fc1172c3021f3",
+    ".agents/skills/cylon/cylon-work-management/SKILL.md": "0824f3559d5914b85353e45d19aa2889bd20fa271771f1baf08a22f94235b441",
+    ".agents/skills/cylon/cylon-work-management/references/work-item-retrospective.md": "c77341f1a5810b2a42f7667ea316cb57739ec2e381ffd5535b31d221d1b3c674",
     ".agents/skills/cylon/using-cylon/SKILL.md": "0b63b864942b51a69a6784fa1aae1c4e1de8e06b91ed49fc99e8c9cb0dbf6f23",
     ".agents/skills/cylon/using-cylon/references/http.md": "ee6cfb044c5d5c7958fc278760da2e8b768d4b54f92bc80d42b3f5c56527edf7",
     ".agents/skills/engineering/README.md": "ab98a1c56166e9de0c3aeb49a2a552aac45bf3d5698942680bf5eaf64a7bb127",
@@ -34,7 +35,7 @@
     ".agents/skills/engineering/grill-with-docs/SKILL.md": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe",
     ".agents/skills/engineering/grill-with-docs/agents/openai.yaml": "94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9",
     ".agents/skills/engineering/implement-plan/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
-    ".agents/skills/engineering/implement-plan/SKILL.md": "37999648c160b5954d55d817d9066a7f445a9fdcd460d7dd859581281a04e903",
+    ".agents/skills/engineering/implement-plan/SKILL.md": "6805f797565ab2f0be0658568c00a2aa38448f579d7dcbab5d6ad5f2626b4d27",
     ".agents/skills/engineering/implement-plan/agents/openai.yaml": "ff80165b0b031613f48c1f3fc4483ab882458a55708e4320fe7d040e7a137e1a",
     ".agents/skills/engineering/implement/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     ".agents/skills/engineering/implement/SKILL.md": "895821de43b280abdffe86c88eb1eebf74feefef2075e5bcf99cb4084bd82c19",
