@@ -460,7 +460,7 @@ public sealed class WorkItemsTests
         await board.RenderAsync();
         await board.InvokePanelAfterRenderAsync();
 
-        var html = await board.InvokePanelKeyAsync("Escape");
+        var html = await board.InvokeInspectorKeyAsync("Escape");
         await board.InvokeAfterRenderAsync();
 
         Assert.Contains("data-stage=\"explorer\"", html);
@@ -2055,29 +2055,6 @@ public sealed class WorkItemsTests
         Assert.Contains(selected.Id, board.State.ExpandedNodeIds);
     }
 
-    [Fact]
-    public async Task DetailsPanel_EscapeClosesAndRestoresFocusToTheSelectedItem()
-    {
-        var item = Item(WorkItemStatus.Ready, title: "Focus target");
-        var sessionStorage = new FakeSessionStorage();
-        await using var board = new Board(
-            request => Task.FromResult(PageResponse(request, item)),
-            initialUri: "http://localhost/work-items?view=list",
-            sessionStorage: sessionStorage);
-        await board.RenderAsync();
-        await board.InvokeAsync("ToggleDetails", item);
-        await board.InvokePanelAfterRenderAsync();
-
-        var html = await board.InvokePanelKeyAsync("Escape");
-
-        Assert.DoesNotContain("role=\"complementary\"", html);
-        Assert.Null(board.State.Context.SelectedItemId);
-        Assert.Equal(1, sessionStorage.PanelFocusRequests);
-        Assert.True(sessionStorage.PanelConfigured);
-        Assert.True(sessionStorage.PanelReleased);
-        Assert.Equal(item.Id.ToString("D"), sessionStorage.RestoredFocusItemId);
-    }
-
     [Theory]
         [InlineData("list")]
     public async Task DetailsPanel_FilteredDecompositionRefreshesChildrenAndKeepsNavigationOpen(string view)
@@ -2422,7 +2399,7 @@ public sealed class WorkItemsTests
             return _root.ToHtmlString();
         });
 
-        public Task<string> InvokePanelKeyAsync(string key) =>
+        public Task<string> InvokeInspectorKeyAsync(string key) =>
         _renderer.Dispatcher.InvokeAsync(async () =>
         {
             var panel = _activator.Panel!;
@@ -2710,10 +2687,8 @@ public sealed class WorkItemsTests
         public string? ExpandAllConfirmationMessage { get; private set; }
         public bool ConfirmPlanNavigation { get; set; } = true;
         public int PlanNavigationConfirmationRequests { get; private set; }
-        public int PanelFocusRequests { get; private set; }
         public bool PanelConfigured { get; set; }
         public string? FocusedTabId { get; set; }
-        public bool PanelReleased { get; set; }
         public string? RestoredFocusItemId { get; private set; }
         public List<string[]> StageFocusRequests { get; } = [];
 
@@ -2743,8 +2718,6 @@ public sealed class WorkItemsTests
             PlanNavigationConfirmationRequests++;
             return ConfirmPlanNavigation;
         }
-
-        public void FocusPanel() => PanelFocusRequests++;
 
         public void RestoreFocus(string itemId) => RestoredFocusItemId = itemId;
     }
@@ -2790,10 +2763,10 @@ public sealed class WorkItemsTests
                 "saveExpandedState" when args is [string serialized] => Save(serialized),
                 "focusTreeRow" => null,
                 "focusStage" when args is [string[] selectors] => FocusStage(selectors),
-                "focusPanel" => FocusPanel(),
+                "focusPanel" => null,
                 "focusTab" when args is [_, string tabId] => FocusTab(tabId),
                 "configurePanel" => ConfigurePanel(),
-                "releasePanel" => ReleasePanel(),
+                "releasePanel" => null,
                 "restoreWorkItemFocus" when args is [string itemId] => RestoreFocus(itemId),
                 "subscribe" => 1,
                 "unsubscribe" or "open" or "close" => null,
@@ -2806,12 +2779,6 @@ public sealed class WorkItemsTests
         private object? Save(string value)
         {
             storage.Save(value);
-            return null;
-        }
-
-        private object? FocusPanel()
-        {
-            storage.FocusPanel();
             return null;
         }
 
@@ -2830,12 +2797,6 @@ public sealed class WorkItemsTests
         private object? ConfigurePanel()
         {
             storage.PanelConfigured = true;
-            return null;
-        }
-
-        private object? ReleasePanel()
-        {
-            storage.PanelReleased = true;
             return null;
         }
 

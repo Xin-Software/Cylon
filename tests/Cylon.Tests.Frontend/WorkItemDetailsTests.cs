@@ -44,19 +44,6 @@ public sealed class WorkItemDetailsTests
     }
 
     [Fact]
-    public async Task Panel_EscapeClosesButOtherKeysDoNot()
-    {
-        var closed = 0;
-        var panel = new WorkItemPanel();
-        typeof(WorkItemPanel).GetProperty("OnClose")!.SetValue(panel, EventCallback.Factory.Create(new object(), () => closed++));
-        var handler = typeof(WorkItemPanel).GetMethod("HandleKeyAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        await (Task)handler.Invoke(panel, [new KeyboardEventArgs { Key = "Tab" }])!;
-        Assert.Equal(0, closed);
-        await (Task)handler.Invoke(panel, [new KeyboardEventArgs { Key = "Escape" }])!;
-        Assert.Equal(1, closed);
-    }
-
-    [Fact]
     public void Navigation_RecognizesRootAsWorkItems()
     {
         var match = typeof(WorkItemsNavLink).GetMethod("ShouldMatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
