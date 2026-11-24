@@ -31,20 +31,24 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Theory]
-    [InlineData(3, 1, 1, "attemptCount")]
-    [InlineData(1, 31, 0, "executionDuration")]
-    [InlineData(2, 31, 1, "executionDuration")]
-    [InlineData(3, 31, 1, "attemptCount", "executionDuration")]
-    [InlineData(2, 30, 30)]
+    [InlineData(3, 1, 1, null, "attemptCount")]
+    [InlineData(1, 31, 0, null, "executionDuration")]
+    [InlineData(2, 31, 1, null, "executionDuration")]
+    [InlineData(3, 31, 1, null, "attemptCount", "executionDuration")]
+    // These fixed IDs fall in buckets 29 and 30, on either side of the sample cutoff.
+    [InlineData(2, 30, 30, "00000000-0000-0000-0000-0000000000ac", "sample")]
+    [InlineData(2, 30, 30, "00000000-0000-0000-0000-000000000011")]
     public async Task RetrospectiveEligibility_EvaluatesCompletedAttempts(
-        int attemptCount, int firstAttemptMinutes, int laterAttemptMinutes, params string[] automaticReasons)
+        int attemptCount, int firstAttemptMinutes, int laterAttemptMinutes, string? fixedId, params string[] expectedReasons)
     {
         using var factory = new ApiFactory();
         var clock = new RetrospectiveTestClock();
         using var host = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
         using var client = host.CreateClient();
-        var itemId = await CreateItemAsync(client);
+        var itemId = fixedId is null
+            ? await CreateItemAsync(client)
+            : await SeedRetrospectiveSampleItemAsync(host.Services, Guid.Parse(fixedId), clock.GetUtcNow());
         await MarkReadyAsync(client, itemId, "\"1\"");
 
         for (var attempt = 0; attempt < attemptCount; attempt++)
@@ -68,11 +72,23 @@ public sealed class WorkItemLifecycleApiTests
 
         var reasons = await ReadRetrospectiveReasonsAsync(client, itemId);
 
-        if (automaticReasons.Length > 0)
-            Assert.Equal(automaticReasons, reasons);
-        else
-            Assert.All(reasons, reason => Assert.Equal("sample", reason));
+        Assert.Equal(expectedReasons, reasons);
         Assert.Equal(reasons, await ReadRetrospectiveReasonsAsync(client, itemId));
+    }
+
+    private static async Task<Guid> SeedRetrospectiveSampleItemAsync(
+        IServiceProvider services, Guid itemId, DateTimeOffset createdAt)
+    {
+        using var scope = services.CreateScope();
+        var items = scope.ServiceProvider.GetRequiredService<IStore<WorkItem, WorkItemId>>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var created = WorkItem.New(new WorkItemId(itemId), null, "Sample item", "Stable sampling fixture",
+            1, WorkItemStatus.Backlog, WorkItemKind.General, [], [], createdAt, null, null, 0);
+        Assert.True(created.IsSuccessGetValue(out var item));
+
+        var stored = await unitOfWork.ExecuteAsync(_ => Task.FromResult(items.Add(item)));
+        Assert.True(stored.IsSuccess);
+        return itemId;
     }
 
     private sealed class RetrospectiveTestClock : TimeProvider
