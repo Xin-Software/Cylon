@@ -7,6 +7,7 @@
 /.cylon/
 /src/Cylon.Api/Data/work-items.sqlite
 /src/Cylon.Api/Data/work-items.sqlite-*
+/src/Cylon.Api/Data/work-items.sqlite.model-routing.json
 
 # User-specific files
 *.rsuser

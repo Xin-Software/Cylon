@@ -5,6 +5,7 @@ using Cylon.Application.Knowledge;
 using Cylon.Application.WorkItems;
 using Cylon.Api;
 using Cylon.Api.Knowledge;
+using Cylon.Api.ModelRouting;
 using Cylon.Api.Plans;
 using Cylon.Api.WorkItems;
 using Cylon.Api.WorkActors;
@@ -42,6 +43,8 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+    builder.Services.AddSingleton(_ => new ModelRoutingSettingsStore(
+        Path.GetFullPath(databasePath) + ".model-routing.json"));
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
         UriKind.Absolute);
@@ -117,12 +120,14 @@ try
         .WithSummary("Read the main knowledge workspace ID");
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
+    app.MapModelRoutingEndpoints();
     app.MapWorkActorsEndpoints();
     app.MapLocalApiControlEndpoints(controlToken);
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
     app.MapFallbackToFile("/knowledge", "index.html");
+    app.MapFallbackToFile("/settings/model-routing", "index.html");
 
     if (addressFile is null)
     {

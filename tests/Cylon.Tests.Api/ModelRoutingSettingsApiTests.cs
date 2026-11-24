@@ -1,0 +1,78 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Cylon.Tests.Api;
+
+public sealed class ModelRoutingSettingsApiTests
+{
+    private const string SettingsPath = "/api/settings/model-routing";
+
+    [Fact]
+    public async Task Routes_DefaultOff_AndPersistAcrossApiRestarts()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-model-routing-");
+        try
+        {
+            await VerifyPersistedSettingsAsync(Path.Combine(directory.FullName, "work-items.sqlite"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task VerifyPersistedSettingsAsync(string databasePath)
+    {
+        using (var factory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))
+        {
+            using var client = factory.CreateClient();
+            using var defaults = await client.GetAsync(SettingsPath);
+            defaults.EnsureSuccessStatusCode();
+            var settings = await defaults.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.False(settings.GetProperty("strictModelEnforcement").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, settings.GetProperty("high").ValueKind);
+
+            using var update = await UpdateAsync(client, defaults.Headers.ETag!.Tag, "model/alias.v2", strict: true);
+            update.EnsureSuccessStatusCode();
+            using var stale = await UpdateAsync(client, defaults.Headers.ETag.Tag, "other", strict: false);
+            Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        }
+
+        using var restarted = new ApiFactory(databasePath);
+        using var reopened = restarted.CreateClient();
+        using var saved = await reopened.GetAsync(SettingsPath);
+        saved.EnsureSuccessStatusCode();
+        var stored = await saved.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(stored.GetProperty("strictModelEnforcement").GetBoolean());
+        Assert.Equal("fast", stored.GetProperty("low").GetString());
+        Assert.Equal("balanced", stored.GetProperty("medium").GetString());
+        Assert.Equal("model/alias.v2", stored.GetProperty("high").GetString());
+        Assert.Equal("deep", stored.GetProperty("veryHigh").GetString());
+
+        using var clear = await UpdateAsync(reopened, saved.Headers.ETag!.Tag, null, strict: true);
+        clear.EnsureSuccessStatusCode();
+        var cleared = await reopened.GetFromJsonAsync<JsonElement>(SettingsPath);
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("high").ValueKind);
+        Assert.Equal("balanced", cleared.GetProperty("medium").GetString());
+        Assert.True(cleared.GetProperty("strictModelEnforcement").GetBoolean());
+    }
+
+    private static async Task<HttpResponseMessage> UpdateAsync(HttpClient client, string etag, string? high, bool strict)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, SettingsPath)
+        {
+            Content = JsonContent.Create(new
+            {
+                low = "fast",
+                medium = "balanced",
+                high,
+                veryHigh = "deep",
+                strictModelEnforcement = strict,
+                attribution = new { kind = "human" }
+            })
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", etag);
+        return await client.SendAsync(request);
+    }
+}

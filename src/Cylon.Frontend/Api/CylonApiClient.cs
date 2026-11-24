@@ -7,6 +7,7 @@ using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkReviews;
 using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Contracts.ModelRouting;
 
 namespace Cylon.Frontend.Api;
 
@@ -16,6 +17,32 @@ public sealed class CylonApiClient(HttpClient httpClient)
     private const int PageSize = 100;
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    private const string ModelRoutingPath = "api/settings/model-routing";
+
+    public Task<Versioned<ModelRoutingSettings>> GetModelRoutingSettingsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetVersionedAsync<ModelRoutingSettings>(ModelRoutingPath, cancellationToken);
+
+    public async Task<Versioned<ModelRoutingSettings>> SaveModelRoutingSettingsAsync(
+        ModelRoutingSettings settings, string etag, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, ModelRoutingPath)
+        {
+            Content = JsonContent.Create(new
+            {
+                settings.Low,
+                settings.Medium,
+                settings.High,
+                settings.VeryHigh,
+                settings.StrictModelEnforcement,
+                attribution = HumanAttribution
+            }, options: JsonOptions)
+        };
+        request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return await ReadVersionedAsync<ModelRoutingSettings>(response, cancellationToken);
+    }
 
     public async Task<ApiPage<WorkItemReadModel>> ListWorkItemsAsync(
         WorkItemStatus? status,
@@ -312,6 +339,12 @@ public sealed class CylonApiClient(HttpClient httpClient)
         CancellationToken cancellationToken)
     {
         using var response = await httpClient.GetAsync(path, cancellationToken);
+        return await ReadVersionedAsync<T>(response, cancellationToken);
+    }
+
+    private static async Task<Versioned<T>> ReadVersionedAsync<T>(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
         await EnsureSuccessAsync(response, cancellationToken);
         var value = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The API returned an empty response.");

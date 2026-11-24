@@ -105,6 +105,8 @@ public sealed class ApiDocumentationTests
             ("/api/work-actors/{id}", "get", "200"),
             ("/api/work-actors/browser", "get", "410"),
             ("/api/work-actors/browser", "put", "410"),
+            ("/api/settings/model-routing", "get", "200"),
+            ("/api/settings/model-routing", "put", "200"),
             ("/api/plans", "get", "200"),
             ("/api/plans", "post", "201"),
             ("/api/plans/{id}", "get", "200"),
@@ -184,6 +186,9 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/difficulty", "put", [("difficulty", "string", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/decomposition", "post", [("children", "array", true), ("attribution", "object", true)]),
+            ("/api/settings/model-routing", "put", [("low", "string", false), ("medium", "string", false),
+                ("high", "string", false), ("veryHigh", "string", false), ("strictModelEnforcement", "boolean", true),
+                ("attribution", "object", true)]),
             ("/api/plans", "post", [("title", "string", true), ("body", "string", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/body", "put", [("body", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
@@ -253,6 +258,7 @@ public sealed class ApiDocumentationTests
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/settings/model-routing", "put", requiresIfMatch: true);
         foreach (var (path, method) in new[]
         {
             ("/api/work-items/{id}/ready", "post"),
@@ -345,6 +351,8 @@ public sealed class ApiDocumentationTests
             return ["items"];
         if (path.StartsWith("/api/work-items/", StringComparison.Ordinal))
             return ["id"];
+        if (path == "/api/settings/model-routing")
+            return ["low", "medium", "high", "veryHigh", "strictModelEnforcement"];
         if (path == "/api/plans")
             return method == "get"
                 ? ["page", "pageSize", "totalCount", "totalPages", "items"]
