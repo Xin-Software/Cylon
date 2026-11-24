@@ -141,6 +141,12 @@ async (page) => {
             "The plan group control must expand or collapse rows only.");
         assert.equal(planDetailReads, 0,
             "Expanding the plan group must not select or load its plan.");
+        await page.getByRole("button", { name: "Expand all", exact: true }).click();
+        assert.equal(await page.locator(".work-item-tree-row").count(), hierarchy.length,
+            "Expand all must open closed plan groups and nested branches.");
+        await page.getByRole("button", { name: "Collapse all", exact: true }).click();
+        assert.equal(await page.locator(".work-item-tree-row").count(), 0,
+            "Collapse all must close plan groups and nested branches.");
         await planGroupToggle().click();
         assert.equal(await page.locator(".work-item-tree-row").count(), 1);
 
@@ -173,9 +179,15 @@ async (page) => {
             assert.ok(offset <= 1, `${item.title}: the connector must align within 1px of its parent chevron.`);
         }
         await page.getByRole("button", { name: "Collapse all", exact: true }).click();
-        assert.equal(await page.locator(".work-item-tree-row").count(), 1);
+        assert.equal(await page.locator(".work-item-tree-row").count(), 0);
+        await planGroupToggle().click();
 
         await page.getByRole("textbox", { name: "Search work items" }).fill(targetTitle);
+        await page.locator(`#work-item-tree-row-${targetIdN}`).waitFor();
+        await page.getByRole("button", { name: "Collapse all", exact: true }).click();
+        assert.equal(await page.locator(".work-item-tree-row").count(), 0,
+            "Collapse all must close the plan group during search.");
+        await page.getByRole("button", { name: "Expand all", exact: true }).click();
         await page.locator(`#work-item-tree-row-${targetIdN}`).waitFor();
         assert.equal(await page.locator(".work-item-tree-row").count(), 7,
             "Filtering must retain the target and its six ancestors only.");

@@ -1206,6 +1206,8 @@
         }
 
         var expandableIds = HierarchyScopeExpandableIds(entries);
+        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
+            ViewState.SetSectionExpanded(HierarchySectionId(planId), true);
         _searchCollapsedIds.ExceptWith(expandableIds);
         ViewState.SetScopeExpanded(expandableIds, true);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
@@ -1217,6 +1219,8 @@
         var entries = HierarchyScopeEntries();
         var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
         var expandableIds = HierarchyScopeExpandableIds(entries);
+        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
+            ViewState.SetSectionExpanded(HierarchySectionId(planId), false);
         _searchCollapsedIds.UnionWith(expandableIds);
         ViewState.SetScopeExpanded(expandableIds, false);
         _focusedTreeItemId = entries

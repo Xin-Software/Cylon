@@ -930,6 +930,8 @@ public sealed class WorkItemsTests
         Assert.True(board.State.IsExpanded(unrelatedRoot.Id));
         Assert.DoesNotContain(matchingChild.Title, html);
         Assert.DoesNotContain(secondMatchingChild.Title, html);
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)firstPlan);
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)secondPlan);
         Assert.Contains("aria-expanded=\"false\"", TreeRow(html, matchingRoot.Id));
         Assert.Contains("aria-expanded=\"false\"", TreeRow(html, secondMatchingRoot.Id));
 
@@ -940,6 +942,7 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain(matchingChild.Title, html);
         Assert.DoesNotContain(secondMatchingChild.Title, html);
 
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (Guid?)firstPlan);
         html = await board.InvokeAsync("ChangeSearchAsync", "Scoped child A");
         Assert.Contains(matchingChild.Title, html);
         Assert.Contains("aria-expanded=\"true\"", TreeRow(html, matchingRoot.Id));
@@ -968,6 +971,7 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain(parent.Title, html);
         Assert.DoesNotContain(match.Title, html);
 
+        html = await board.InvokeAsync("ToggleHierarchyGroup", (object?)null);
         html = await board.InvokeAsync("ToggleTreeItem", root.Id, false);
         Assert.Contains(parent.Title, html);
         Assert.Contains("aria-expanded=\"false\"", TreeRow(html, parent.Id));
