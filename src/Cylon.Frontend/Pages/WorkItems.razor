@@ -14,28 +14,29 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-<PageTitle>Work Items | Cylon</PageTitle>
+<PageTitle>Plans &amp; Work Items | Cylon</PageTitle>
 
-<div class="@($"work-items-layout{(ShowDockedPanel ? " work-items-layout-with-panel" : "")}")">
+<div class="work-items-layout">
     <main class="work-items-content">
         <MudStack Spacing="2">
     <header class="work-items-heading">
         <div class="work-items-title">
-            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">WORK ITEMS</MudText>
-            <span class="work-items-tagline">Explore · Decompose · Execute</span>
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">PLANS &amp; WORK ITEMS</MudText>
         </div>
         @if (!_loading && _error is null)
         {
             <ul class="work-items-counts" aria-label="Work item counts">
                 <li>@MatchingItemCount MATCHING</li>
                 <li>@_totalCount TOTAL</li>
-                @foreach (var status in CountedStatuses)
-                {
-                    <li data-status-count="@status.ToString().ToLowerInvariant()">
-                        <span class="@($"work-item-status-dot status-{status.ToString().ToLowerInvariant()}")"
-                              aria-hidden="true"></span>@StatusCount(status) @StatusLabel(status).ToUpperInvariant()
-                    </li>
-                }
+                <li data-status-count="idle">
+                    <span class="work-item-status-dot status-idle" aria-hidden="true"></span>@IdleCount IDLE
+                </li>
+                <li data-status-count="working">
+                    <span class="work-item-status-dot status-working" aria-hidden="true"></span>@WorkingCount WORKING
+                </li>
+                <li data-status-count="blocked">
+                    <span class="work-item-status-dot status-blocked" aria-hidden="true"></span>@BlockedCount BLOCKED
+                </li>
             </ul>
         }
     </header>
@@ -108,10 +109,6 @@
                     <MudIcon Icon="@Icons.Material.Outlined.AccountTree" />
                     Hierarchy
                 </MudToggleItem>
-                <MudToggleItem Value="@("board")">
-                    <MudIcon Icon="@Icons.Material.Outlined.GridView" />
-                    Board
-                </MudToggleItem>
                 <MudToggleItem Value="@("list")">
                     <MudIcon Icon="@Icons.Material.Outlined.ViewList" />
                     Flat List
@@ -156,43 +153,6 @@
     {
         @switch (ViewState.Context.View)
         {
-            case "board":
-                var boardTree = WorkItemTree.Build(_items);
-                var boardGroups = PlanGroups(boardTree);
-                <div class="work-item-board" aria-label="Work items grouped by plan">
-                    @foreach (var group in boardGroups)
-                    {
-                        <section @key="group.PlanId"
-                                 class="work-item-board-column"
-                                 aria-labelledby="@PlanHeadingId(group.PlanId)">
-                            <h2 id="@PlanHeadingId(group.PlanId)" class="work-item-board-heading work-item-plan-heading page-heading">
-                                @group.Title
-                            </h2>
-                            <MudStack Spacing="2">
-                                @foreach (var status in Statuses)
-                                {
-                                    var statusItems = ItemsFor(group.Items, status);
-                                    @if (statusItems.Count > 0)
-                                    {
-                                        <WorkItemStatusSection @key="SectionId(group.PlanId, status)"
-                                                               SectionId="@SectionId(group.PlanId, status)"
-                                                               PlanTitle="@group.Title"
-                                                               Status="status"
-                                                               Items="statusItems"
-                                                               Tree="boardTree"
-                                                               ExpandedItemIds="ViewState.ExpandedNodeIds"
-                                                               Expanded="@IsSectionExpanded(group.PlanId, status)"
-                                                               OnToggle="@(() => ToggleSection(group.PlanId, status))"
-                                                               OnItemToggled="ToggleBoardItem"
-                                                               SelectedItemId="@_selectedItemId"
-                                                               OnItemSelected="ToggleDetails" />
-                                    }
-                                }
-                            </MudStack>
-                        </section>
-                    }
-                </div>
-                break;
             case "list":
                 var flatListTree = WorkItemTree.Build(_items);
                 <div class="work-item-flat-list-scroll">
@@ -311,7 +271,7 @@
             @if (!_loading && _error is null)
             {
                 var workspaceTree = WorkItemTree.Build(_items);
-                <WorkItemExplorer Groups="HierarchyGroups(workspaceTree)"
+                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="_plans" Groups="HierarchyGroups(workspaceTree)"
                                   SelectedBranchId="@ViewState.Context.BranchId"
                                   FocusedItemId="@_focusedTreeItemId"
                                   OnSelect="SelectExplorerItem"
@@ -322,6 +282,12 @@
                                   OnFocusItem="SetFocusedTreeItem"
                                   OnExpandAll="ExpandAllHierarchyAsync"
                                   OnCollapseAll="CollapseAllHierarchy" />
+            }
+            @if (!_loading && _error is null)
+            {
+                <div class="work-items-divider" role="separator" tabindex="0"
+                     aria-label="Resize explorer and inspector" aria-orientation="vertical"
+                     aria-valuemin="240" aria-valuemax="320" aria-valuenow="320"></div>
             }
             <WorkItemInspectorPane @ref="_inspectorPane"
                                    Item="_selectedWorkItem"
@@ -405,18 +371,22 @@
     </dialog>
 }
 
-@if (ShowDockedPanel && _selectedWorkItem is { } selected)
+@if (ShowListDialog && _selectedWorkItem is { } listItem)
 {
-    <WorkItemPanel Item="selected"
-                   Items="_relatedItems"
-                   ItemsLoaded="_relatedItemsLoaded"
-                   NotificationVersion="_openItemRefreshVersion"
-                   PlanTitle="@PlanTitle(selected)"
-                   OnNavigate="NavigateDetails"
-                   OnClose="CloseDetails"
-                   OnChanged="ReloadAfterLifecycleChangeAsync"
-                   OnChildChanged="ReloadAfterChildChangeAsync" />
+    <dialog @ref="_listDialog" class="work-item-details-dialog" aria-label="Work item details" @onkeydown="HandleListDialogKeyDown">
+        <WorkItemPanel Item="listItem"
+                       Items="_relatedItems"
+                       ItemsLoaded="_relatedItemsLoaded"
+                       NotificationVersion="_openItemRefreshVersion"
+                       PlanTitle="@PlanTitle(listItem)"
+                       ReturnFocusItemId="_listReturnFocusItemId"
+                       OnNavigate="NavigateDetails"
+                       OnClose="CloseDetails"
+                       OnChanged="ReloadAfterLifecycleChangeAsync"
+                       OnChildChanged="ReloadAfterChildChangeAsync" />
+    </dialog>
 }
+
 </div>
 
 @code {
@@ -434,18 +404,12 @@
         WorkItemStatus.Cancelled
     ];
 
-    private static readonly WorkItemStatus[] CountedStatuses =
-    [
-        WorkItemStatus.Ready,
-        WorkItemStatus.InProgress,
-        WorkItemStatus.Blocked,
-        WorkItemStatus.Cancelled
-    ];
-
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _planLoads = new();
     private long _snapshotRevision;
     private readonly Dictionary<Guid, (long Revision, WorkItemReadModel Item)> _snapshotChanges = [];
+    private string _explorer = "work-items";
+    private IReadOnlyList<PlanReadModel> _plans = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
     private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
     private bool _relatedItemsLoaded;
@@ -464,6 +428,9 @@
     private IJSObjectReference? _viewStateModule;
     private IJSObjectReference? _createDialogModule;
     private ElementReference _createDialog;
+    private ElementReference _listDialog;
+    private bool _listDialogShown;
+    private Guid? _listReturnFocusItemId;
     private int _totalCount;
     private bool _loading = true;
     private bool _createDialogOpen;
@@ -549,6 +516,17 @@
             _createDialogShown = true;
         }
 
+        if (ShowListDialog && !_listDialogShown)
+        {
+            _createDialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+            await _createDialogModule.InvokeVoidAsync("open", _listDialog);
+            _listDialogShown = true;
+        }
+        else if (!ShowListDialog)
+        {
+            _listDialogShown = false;
+        }
+
         if (_pendingStageFocus is { } selectors && _viewStateModule is not null)
         {
             _pendingStageFocus = null;
@@ -620,6 +598,8 @@
                     .ToArray();
                 _relatedItems = _items;
                 _relatedItemsLoaded = true;
+                _plans = _plans.Concat(plans.Items)
+                    .GroupBy(plan => plan.Id).Select(group => group.Last()).ToArray();
                 _planTitles = _planTitles.Concat(planTitles)
                     .GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
                 _totalCount = _items.Count;
@@ -694,6 +674,7 @@
                 if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
                 {
                     var plan = (await Api.GetPlanAsync(planId)).Value;
+                    _plans = _plans.Where(candidate => candidate.Id != planId).Append(plan).ToArray();
                     _planTitles = new Dictionary<Guid, string>(_planTitles) { [planId] = plan.Title };
                 }
                 var existing = _items.FirstOrDefault(candidate => candidate.Id == id);
@@ -872,6 +853,8 @@
             return;
         }
 
+        if (ViewState.Context.View == "list")
+            _listReturnFocusItemId = item.Id;
         SetSelectedDetails(item);
         StateHasChanged();
         await EnsureRelatedItemsAsync();
@@ -898,6 +881,8 @@
         SetSelectedDetails(item);
         return Task.CompletedTask;
     }
+
+    private void ChangeExplorer(string explorer) => _explorer = explorer;
 
     private async Task SelectPlanAsync(Guid planId)
     {
@@ -941,7 +926,11 @@
     private void UpdateSelectedPlan(PlanReadModel updatedPlan)
     {
         if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
+        {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
+            _plans = _plans.Select(plan => plan.Id == updatedPlan.Id ? updatedPlan : plan).ToArray();
+            _planTitles = new Dictionary<Guid, string>(_planTitles) { [updatedPlan.Id] = updatedPlan.Title };
+        }
     }
 
     private Task<bool> CanNavigateAwayFromPlanAsync() =>
@@ -1019,6 +1008,15 @@
         }
     }
 
+    private async Task HandleListDialogKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape")
+            return;
+        if (_listReturnFocusItemId is { } itemId && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("restoreWorkItemFocus", itemId.ToString("D"));
+        await CloseDetails();
+    }
+
     private async Task CloseDetails()
     {
         if (!await CanNavigateAwayFromPlanAsync())
@@ -1040,21 +1038,10 @@
         }
         _selectedWorkItem = null;
         _selectedItemId = null;
+        _listReturnFocusItemId = null;
         ViewState.SetSelectedItem(null);
         UpdateUrl();
     }
-
-    private Task ToggleSection(Guid? planId, WorkItemStatus status)
-    {
-        var key = SectionId(planId, status);
-        ViewState.SetSectionExpanded(key, !IsSectionExpanded(planId, status));
-        return Task.CompletedTask;
-    }
-
-    private bool IsSectionExpanded(Guid? planId, WorkItemStatus status) =>
-        ViewState.IsSectionExpanded(
-            SectionId(planId, status),
-            status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled));
 
     private async Task SaveExpandedStateAsync()
     {
@@ -1121,7 +1108,11 @@
 
     private int MatchingItemCount => ViewState.FilterItems(_items).Count;
 
-    private int StatusCount(WorkItemStatus status) => _items.Count(item => item.Status == status);
+    private int IdleCount => _items.Count(item => item.Status is
+        WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected);
+    private int WorkingCount => _items.Count(item => item.Status is
+        WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview);
+    private int BlockedCount => _items.Count(item => item.Status == WorkItemStatus.Blocked);
 
     private string[] ExplorerFocusSelectors(Guid? itemId) =>
         itemId is { } focusedItemId
@@ -1142,7 +1133,7 @@
         Inspector
     }
 
-    private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View != "tree";
+    private bool ShowListDialog => _selectedWorkItem is not null && ViewState.Context.View == "list";
 
     private bool HasActiveFilters =>
         !ViewState.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters) ||
@@ -1311,12 +1302,6 @@
         _focusedTreeItemId = itemId;
     }
 
-    private void ToggleBoardItem(Guid itemId)
-    {
-        ViewState.SetExpanded(itemId, !ViewState.IsExpanded(itemId));
-        _focusedTreeItemId = itemId;
-    }
-
     private async Task ExpandAllHierarchyAsync()
     {
         var entries = HierarchyScopeEntries();
@@ -1330,6 +1315,8 @@
         }
 
         var expandableIds = HierarchyScopeExpandableIds(entries);
+        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
+            ViewState.SetSectionExpanded(HierarchySectionId(planId), true);
         _searchCollapsedIds.ExceptWith(expandableIds);
         ViewState.SetScopeExpanded(expandableIds, true);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
@@ -1341,6 +1328,8 @@
         var entries = HierarchyScopeEntries();
         var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
         var expandableIds = HierarchyScopeExpandableIds(entries);
+        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
+            ViewState.SetSectionExpanded(HierarchySectionId(planId), false);
         _searchCollapsedIds.UnionWith(expandableIds);
         ViewState.SetScopeExpanded(expandableIds, false);
         _focusedTreeItemId = entries
@@ -1468,56 +1457,8 @@
             ? "No plan"
             : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
 
-    private string PlanHeadingId(Guid? planId) =>
-    $"work-item-plan-{planId?.ToString("N") ?? "unplanned"}";
-
     private static string HierarchySectionId(Guid? planId) =>
         $"work-item-tree-{planId?.ToString("N") ?? "unplanned"}";
-
-    private IReadOnlyList<WorkItemReadModel> ItemsFor(
-    IReadOnlyList<WorkItemReadModel> items,
-    WorkItemStatus status) =>
-    items.Where(item => item.Status == status).ToArray();
-
-    private IReadOnlyList<PlanGroup> PlanGroups(WorkItemTree tree)
-    {
-        var matchingItems = ViewState.FilterItems(_items);
-        var matchingIds = matchingItems.Select(item => item.Id).ToHashSet();
-        var roots = matchingItems
-            .Where(item => !HasMatchingAncestor(item, matchingIds, tree.ItemsById));
-
-        return roots.GroupBy(item => item.PlanId)
-            .Select(group => new PlanGroup(
-                group.Key,
-                group.Key is { } planId ? _planTitles[planId] : "No plan",
-                group.ToArray()))
-            .OrderBy(group => group.PlanId is null)
-            .ThenBy(group => group.Title, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(group => group.PlanId)
-            .ToArray();
-    }
-
-    private static bool HasMatchingAncestor(
-        WorkItemReadModel item,
-        IReadOnlySet<Guid> matchingIds,
-        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
-    {
-        var visited = new HashSet<Guid> { item.Id };
-        var parentId = item.ParentId;
-        while (parentId is { } id &&
-               visited.Add(id) &&
-               itemsById.TryGetValue(id, out var parent))
-        {
-            if (matchingIds.Contains(id))
-                return true;
-            parentId = parent.ParentId;
-        }
-
-        return false;
-    }
-
-    private static string SectionId(Guid? planId, WorkItemStatus status) =>
-        $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
 
     private static string StatusLabel(WorkItemStatus status) => status switch
     {
@@ -1533,7 +1474,6 @@
         return $"{exception.Message} [{exception.Code}].{details}{trace}";
     }
 
-    private sealed record PlanGroup(Guid? PlanId, string Title, IReadOnlyList<WorkItemReadModel> Items);
 
     public async ValueTask DisposeAsync()
     {

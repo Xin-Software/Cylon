@@ -1,9 +1,15 @@
+@using Cylon.Application.Contracts.Plans
 @using Cylon.Application.Contracts.WorkItems
 @using Cylon.Frontend.WorkItems
 
 <section class="work-items-pane work-item-explorer" aria-labelledby="work-item-explorer-heading">
     <header class="work-items-pane-header">
-        <h2 id="work-item-explorer-heading" class="work-items-pane-title page-heading" tabindex="-1">Work Item Explorer</h2>
+        <select id="work-item-explorer-heading" class="work-items-pane-title work-item-explorer-select" aria-label="Explorer" value="@Explorer" @onchange="@(e => OnExplorerChanged.InvokeAsync(e.Value?.ToString() ?? "work-items"))">
+            <option value="work-items">Work Item Explorer</option>
+            <option value="plans">Plan Explorer</option>
+        </select>
+        @if (Explorer == "work-items")
+        {
         <div class="work-item-hierarchy-controls" role="group" aria-label="Hierarchy expansion">
             <MudIconButton Icon="@Icons.Material.Outlined.UnfoldMore"
                            Size="Size.Small"
@@ -16,7 +22,21 @@
                            title="Collapse all"
                            OnClick="OnCollapseAll" />
         </div>
+        }
     </header>
+    @if (Explorer == "plans")
+    {
+        <div class="work-items-hierarchy work-items-pane-body" aria-label="Plans">
+            @foreach (var plan in Plans.OrderBy(plan => plan.Title, StringComparer.OrdinalIgnoreCase))
+            {
+                <button type="button" class="plan-explorer-item" @onclick="@(() => OnSelectPlan.InvokeAsync(plan.Id))">
+                    <span>@plan.Title</span><span>@plan.Status</span>
+                </button>
+            }
+        </div>
+    }
+    else
+    {
     <div class="work-items-hierarchy work-items-pane-body" aria-label="Work item hierarchy">
         @foreach (var group in Groups)
         {
@@ -135,9 +155,14 @@
             </section>
         }
     </div>
+    }
 </section>
 
 @code {
+    [Parameter] public string Explorer { get; set; } = "work-items";
+    [Parameter] public EventCallback<string> OnExplorerChanged { get; set; }
+    [Parameter] public IReadOnlyList<PlanReadModel> Plans { get; set; } = [];
+
     [Parameter, EditorRequired]
     public IReadOnlyList<WorkItemExplorerGroup> Groups { get; set; } = [];
 

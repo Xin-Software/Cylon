@@ -9,8 +9,7 @@
        class="work-item-panel"
        role="complementary"
        aria-label="Work item details"
-       tabindex="-1"
-       @onkeydown="HandleKeyAsync">
+       tabindex="-1">
     <header class="work-item-panel-header">
         <div>
             <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">
@@ -184,6 +183,9 @@
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
+    public Guid? ReturnFocusItemId { get; set; }
+
+    [Parameter]
     public EventCallback OnClose { get; set; }
 
     [Parameter]
@@ -271,15 +273,12 @@
         }
     }
 
-    private Task HandleKeyAsync(KeyboardEventArgs args) =>
-        args.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
-
     private async Task CloseAsync()
     {
         if (_module is not null)
         {
             await _module.InvokeVoidAsync("releasePanel", _panel);
-            await _module.InvokeVoidAsync("restoreWorkItemFocus", Item.Id.ToString("D"));
+            await _module.InvokeVoidAsync("restoreWorkItemFocus", (ReturnFocusItemId ?? Item.Id).ToString("D"));
         }
         await OnClose.InvokeAsync();
     }

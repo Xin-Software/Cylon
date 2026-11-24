@@ -5,7 +5,7 @@ namespace Cylon.Frontend.WorkItems;
 
 public sealed class WorkItemViewState
 {
-    private static readonly string[] SupportedViews = ["tree", "board", "list"];
+    private static readonly string[] SupportedViews = ["tree", "list"];
     private readonly HashSet<Guid> _expandedNodeIds = [];
     private readonly HashSet<string> _expandedSectionKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedSectionKeys = new(StringComparer.Ordinal);

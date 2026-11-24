@@ -29,40 +29,27 @@ async (page) => {
         await page.goto(`${origin}/work-items?view=list`);
         const row = page.locator(`[data-work-item-id="${item.id.replaceAll("-", "")}"]`).first();
         await row.getByRole("button", { name: `Show details for ${item.title}`, exact: true }).click();
-        const panel = page.locator("#work-item-detail-panel");
-        await page.waitForFunction(() => document.querySelector("#work-item-detail-panel")?.getAttribute("role") === "complementary");
+        const dialog = page.getByRole("dialog", { name: "Work item details" });
+        await dialog.waitFor({ state: "visible" });
         for (const width of [320, 390, 767, 768, 1440]) {
             await page.setViewportSize({ width, height: 900 });
-            const mobile = width < 768;
-            await page.waitForFunction(expected =>
-                document.querySelector("#work-item-detail-panel")?.getAttribute("role") === expected,
-                mobile ? "dialog" : "complementary");
-            check(await panel.getAttribute("aria-modal") === (mobile ? "true" : null), `Modal semantics at ${width}`);
-            check(await page.locator(".work-items-content").evaluate(element => !!element.closest("[inert]")) === mobile,
-                `Page isolation at ${width}`);
-            check(await page.locator("header, .app-bar").first().evaluate(element => !!element.closest("[inert]")) === mobile,
-                `Header isolation at ${width}`);
-            if (mobile) {
-                const controls = panel.locator(
-                    ":is(button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]):not([tabindex='-1']):visible");
-                check(await controls.count() > 1, `Visible controls at ${width}`);
-                await controls.last().focus();
-                check(await controls.last().evaluate(element => element === document.activeElement), "The last control must take focus.");
-                await page.keyboard.press("Tab");
-                check(await controls.first().evaluate(element => element === document.activeElement), "Tab must wrap to first control.");
-                await page.keyboard.press("Shift+Tab");
-                check(await controls.last().evaluate(element => element === document.activeElement), "Shift+Tab must wrap to last control.");
-            }
+            check(await dialog.evaluate(element => element.matches(":modal")), `Native modal at ${width}`);
+            check(await dialog.locator('[role="dialog"]').count() === 0, `One modal owner at ${width}`);
+            const title = row.getByRole("button", { name: `Show details for ${item.title}`, exact: true });
+            check(await title.evaluate(element => !element.matches(":focus")), `Background focus at ${width}`);
+            await title.evaluate(element => element.focus());
+            check(!await title.evaluate(element => element === document.activeElement), `Background isolation at ${width}`);
         }
         await page.setViewportSize({ width: 390, height: 900 });
-        await page.waitForFunction(() => document.querySelector("#work-item-detail-panel")?.getAttribute("role") === "dialog");
         await page.keyboard.press("Escape");
-        await panel.waitFor({ state: "detached" });
-        await page.waitForFunction(expected =>
-            document.activeElement?.closest("[data-work-item-id]")?.dataset.workItemId === expected,
-            item.id.replaceAll("-", ""));
-        check(await page.locator("[inert]").count() === 0, "Closing must restore the background.");
-        return "PASS: desktop non-modal; mobile dialog, inert background, Tab wrapping, Escape and focus restoration.";
+        await dialog.waitFor({ state: "detached" });
+        const title = row.getByRole("button", { name: `Show details for ${item.title}`, exact: true });
+        await page.waitForFunction(element => document.activeElement === element, await title.elementHandle());
+        await title.click();
+        await dialog.waitFor({ state: "visible" });
+        await dialog.getByRole("button", { name: "Close work item details" }).click();
+        await dialog.waitFor({ state: "detached" });
+        return "PASS: native modal at all widths, background isolation, Escape, focus restoration and reopen.";
     } finally {
         await page.unroute("**/api/**", handler);
     }

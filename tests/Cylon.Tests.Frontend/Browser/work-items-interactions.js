@@ -66,11 +66,6 @@ async (page) => {
             json: { page: 1, pageSize: 100, totalCount: 1, totalPages: 1, items: [plan] }
         });
     };
-    const sectionId = (status, linked = true) =>
-        `work-items-${linked ? planId.replaceAll("-", "") : "unplanned"}-${status}`;
-    const section = (status, linked = true) => page.locator(`button[aria-controls="${sectionId(status, linked)}"]`);
-    const expanded = async (status, expected, linked = true) =>
-        assert.equal(await section(status, linked).getAttribute("aria-expanded"), String(expected), status);
     const expectDetails = async item => {
         const panel = page.locator("#work-item-detail-panel");
         await panel.waitFor({ state: "visible" });
@@ -84,41 +79,23 @@ async (page) => {
     await page.route("**/api/plans**", planHandler);
     try {
         await page.goto(`${origin.origin}/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled&kind=implementation`);
-        await section("Done", true).waitFor();
-        await section("Cancelled", false).waitFor();
-        await expanded("Ready", true, true);
-        await expanded("Done", false, true);
-        await expanded("Cancelled", false, false);
-        assert.equal(await page.locator(".work-item-board-entry").count(), 1);
-        assert.equal(await page.locator(".work-item-card-plan").first().textContent(), "Interaction plan");
-
-        await section("Done", true).press("Enter");
-        await expanded("Done", true, true);
-        await expanded("Ready", true, true);
-        await expanded("Cancelled", false, false);
-        await page.getByRole("button", { name: `Show details for ${items[1].title}`, exact: true }).press("Enter");
-        await expectDetails(items[1]);
-
-        await section("Done", true).press("Space");
-        await expanded("Done", false, true);
-        assert.equal(await page.locator(`#${sectionId("Done", true)} .work-item-board-entry`).count(), 0);
-        assert.equal(await section("Done", true).textContent().then(text => text.trim().replace(/\s+/g, " ")), "Done 1");
-
-        await section("Cancelled", false).press("Space");
-        await expanded("Cancelled", true, false);
-        await expanded("Done", false, true);
-        await page.getByRole("button", { name: `Show details for ${items[2].title}`, exact: true }).press("Space");
-        await expectDetails(items[2]);
-
+        const explorer = page.getByRole("combobox", { name: "Explorer", exact: true });
+        await explorer.waitFor();
+        assert.equal(await explorer.inputValue(), "work-items");
+        assert.equal(await page.title(), "Plans & Work Items | Cylon");
+        assert.equal(await page.getByRole("heading", { name: "PLANS & WORK ITEMS", exact: true }).count(), 1);
+        assert.equal(await page.getByRole("link", { name: "Plans & Work Items", exact: true }).count(), 1);
+        assert.equal(await page.getByText("Explore · Decompose · Execute", { exact: true }).count(), 0);
+        assert.equal(await page.getByRole("checkbox", { name: "Board", exact: true }).count(), 0);
+        await page.getByRole("checkbox", { name: "Flat List", exact: true }).press("Enter");
         await page.getByRole("button", { name: `Show details for ${items[0].title}`, exact: true }).click();
         await expectDetails(items[0]);
         return {
             result: "PASS",
             checks: [
-                "Rendered section controls support Enter and Space and toggle independently.",
-                "Collapsed section labels and counts remain visible.",
-                "Plan groups and item plan subtitles distinguish linked and unplanned work.",
-                "Enter, Space, and mouse activation open details with the selected title and full identifier."
+                "The page and navigation show Plans & Work Items without a subtitle.",
+                "The removed Board URL opens the explorer and the selector omits Board.",
+                "Flat List opens item details."
             ]
         };
     } finally {
