@@ -193,7 +193,7 @@ public sealed class ApiDocumentationTests
         {
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
-            ("/api/work-items/{id}/retrospective/start", "post", [("selectionReasons", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/retrospective/start", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/retrospective/complete", "post", [("criteria", "array", true), ("missingEvidence", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/retrospective/fail", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),

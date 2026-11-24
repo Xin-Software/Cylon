@@ -1,7 +1,6 @@
 using Cylon.Application.Contracts.WorkItemRetrospectives;
 using Cylon.Application.WorkExecutions;
 using Cylon.Application.WorkItems;
-using Cylon.Application.Contracts.WorkItems;
 using System.Text.Json;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
@@ -27,16 +26,9 @@ public sealed class WorkItemRetrospectiveService(
         return record.ToResult();
     }
 
-    public Task<Result<WorkItemRetrospective>> StartAsync(Guid workItemId, string[]? selectionReasons,
+    public Task<Result<WorkItemRetrospective>> StartAsync(Guid workItemId,
         CallerAttribution attribution, CancellationToken cancellationToken)
     {
-        if (selectionReasons is not { Length: > 0 }
-            || selectionReasons.Any(reason => reason is not ("attemptCount" or "executionDuration" or "sample"))
-            || selectionReasons.Distinct().Count() != selectionReasons.Length
-            || (selectionReasons.Contains("sample") && selectionReasons.Length != 1))
-            return Task.FromResult(Error.Validation("Valid selection reasons are required.")
-                .ToFailureResult<WorkItemRetrospective>());
-
         return unitOfWork.ExecuteAsync(async token =>
         {
             var loaded = await items.LoadAsync(new WorkItemId(workItemId), token);
@@ -47,8 +39,7 @@ public sealed class WorkItemRetrospectiveService(
             if (await retrospectives.ReadAsync(workItemId, token) is not null)
                 return Conflict("A work item retrospective has already started.");
 
-            var eligibility = await new GetRetrospectiveEligibilityHandler(items, executions)
-                .HandleAsync(new GetRetrospectiveEligibilityQuery(workItemId), token);
+            var eligibility = await GetRetrospectiveEligibilityHandler.CalculateAsync(item, executions, token);
             if (!eligibility.IsSuccessGetValue(out var selection))
                 return eligibility.Error.ToFailureResult<WorkItemRetrospective>();
             if (!selection.Selected)

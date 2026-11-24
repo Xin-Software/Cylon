@@ -48,8 +48,7 @@ internal static class WorkItemRetrospectiveEndpoints
         if (id == Guid.Empty)
             return InvalidId(context);
         var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<StartRequest>(context);
-        return request.Error ?? ToResponse(context, await retrospectives.StartAsync(id, request.Body?.SelectionReasons,
-            request.Attribution!, context.RequestAborted));
+        return request.Error ?? ToResponse(context, await retrospectives.StartAsync(id, request.Attribution!, context.RequestAborted));
     }
 
     private static async Task<IResult> Complete(Guid id, HttpContext context, WorkItemRetrospectiveService retrospectives)
@@ -81,8 +80,7 @@ internal static class WorkItemRetrospectiveEndpoints
     private static IResult ToResponse(HttpContext context, Result<WorkItemRetrospective> result) =>
         result.IsSuccessGetValue(out var record) ? TypedResults.Ok(record) : ApiProblems.FromError(context, result.Error, "work item retrospective");
 
-    private sealed record StartRequest([property: Required] string[]? SelectionReasons,
-        [property: Required] CallerAttributionRequest? Attribution);
+    private sealed record StartRequest([property: Required] CallerAttributionRequest? Attribution);
 
     private sealed record CompleteRequest([property: Required] RetrospectiveAssessment[]? Criteria,
         [property: Required] RetrospectiveEvidenceGap[]? MissingEvidence,

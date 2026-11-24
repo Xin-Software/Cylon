@@ -28,7 +28,7 @@ public sealed class WorkItemLifecycleApiTests
         var itemId = await SeedRetrospectiveSampleItemAsync(factory.Services, Guid.Parse(id), DateTimeOffset.UtcNow);
         await ApproveRetrospectiveTestItemAsync(client, itemId);
         using var response = await client.SendAsync(Mutation(HttpMethod.Post, $"{Root}/{itemId}/retrospective/start",
-            """{"selectionReasons":["attemptCount"]}"""));
+            "{}"));
         Assert.Equal(selected ? HttpStatusCode.OK : HttpStatusCode.Conflict, response.StatusCode);
         if (selected)
         {
@@ -47,7 +47,7 @@ public sealed class WorkItemLifecycleApiTests
         using var missing = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
-        const string startBody = """{"selectionReasons":["sample"]}""";
+        const string startBody = "{}";
         using var premature = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start", startBody));
         Assert.Equal(HttpStatusCode.Conflict, premature.StatusCode);
         await ApproveRetrospectiveTestItemAsync(client, itemId);
@@ -95,7 +95,7 @@ public sealed class WorkItemLifecycleApiTests
             using var upgradedClient = upgraded.CreateClient();
             var path = $"{Root}/{itemId}/retrospective";
             using var start = await upgradedClient.SendAsync(Mutation(HttpMethod.Post, $"{path}/start",
-                """{"selectionReasons":["sample"]}"""));
+                "{}"));
             start.EnsureSuccessStatusCode();
             using var read = await upgradedClient.GetFromJsonAsync<JsonDocument>(path);
             Assert.Equal("active", read!.RootElement.GetProperty("status").GetString());
@@ -117,7 +117,7 @@ public sealed class WorkItemLifecycleApiTests
         var executionId = await ApproveRetrospectiveTestItemAsync(client, itemId);
         var path = $"{Root}/{itemId}/retrospective";
         using var started = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start",
-            """{"selectionReasons":["attemptCount","executionDuration"]}"""));
+            "{}"));
         started.EnsureSuccessStatusCode();
 
         using var incomplete = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/complete",

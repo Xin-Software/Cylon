@@ -24,10 +24,16 @@ public sealed class GetRetrospectiveEligibilityHandler(
         var itemResult = await items.LoadAsync(new WorkItemId(query.WorkItemId), cancellationToken);
         if (!itemResult.IsSuccessGetValue(out var item))
             return itemResult.Error.ToFailureResult<RetrospectiveEligibilityResponse>();
+        return await CalculateAsync(item, executions, cancellationToken);
+    }
+
+    public static async Task<Result<RetrospectiveEligibilityResponse>> CalculateAsync(
+        WorkItem item, IWorkExecutionReadStore executions, CancellationToken cancellationToken)
+    {
         if (item.Status != WorkItemStatus.Done)
             return new RetrospectiveEligibilityResponse(false, []).ToResult();
 
-        var history = await executions.ReadForWorkItemAsync(query.WorkItemId, cancellationToken);
+        var history = await executions.ReadForWorkItemAsync(item.Id.Value, cancellationToken);
         if (!history.IsSuccessGetValue(out var attempts))
             return history.Error.ToFailureResult<RetrospectiveEligibilityResponse>();
 
@@ -37,7 +43,7 @@ public sealed class GetRetrospectiveEligibilityHandler(
         if (attempts.Any(attempt => attempt.CompletedAt is { } completedAt
             && completedAt - attempt.StartedAt > ExecutionDurationThreshold))
             reasons.Add(RetrospectiveSelectionReason.ExecutionDuration);
-        if (reasons.Count == 0 && IsInSample(query.WorkItemId))
+        if (reasons.Count == 0 && IsInSample(item.Id.Value))
             reasons.Add(RetrospectiveSelectionReason.Sample);
 
         return new RetrospectiveEligibilityResponse(reasons.Count > 0, reasons.ToArray()).ToResult();
