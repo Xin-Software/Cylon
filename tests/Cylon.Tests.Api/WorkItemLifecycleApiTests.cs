@@ -61,19 +61,15 @@ public sealed class WorkItemLifecycleApiTests
             """{"high":"model-alias","strictModelEnforcement":true,"attribution":{"kind":"human"}}""", "\"1\"");
         using var configured = await client.SendAsync(configure);
         configured.EnsureSuccessStatusCode();
-        var itemId = await CreateItemAsync(client);
+        var itemId = await CreateItemAsync(client, difficulty: "high");
         await MarkReadyAsync(client, itemId, "\"1\"");
-        using var rate = Mutation(HttpMethod.Put, $"{Root}/{itemId}/difficulty",
-            """{"difficulty":"high"}""", "\"2\"");
-        using var rated = await client.SendAsync(rate);
-        rated.EnsureSuccessStatusCode();
 
         using var handoff = await client.GetAsync($"{Root}/{itemId}/handoff");
         handoff.EnsureSuccessStatusCode();
         using var route = await JsonDocument.ParseAsync(await handoff.Content.ReadAsStreamAsync());
         Assert.Equal("model-alias", route.RootElement.GetProperty("model").GetString());
         Assert.Equal(2, route.RootElement.GetProperty("routingVersion").GetInt32());
-        Assert.Equal("\"3\"", handoff.Headers.ETag?.Tag);
+        Assert.Equal("\"2\"", handoff.Headers.ETag?.Tag);
 
         using var clear = Mutation(HttpMethod.Put, "/api/settings/model-routing",
             """{"strictModelEnforcement":false,"attribution":{"kind":"human"}}""", "\"2\"");
