@@ -152,6 +152,8 @@ public static class WorkExecutionOperations
             return Error.Validation("Caller attribution is required.").ToFailureResult<Event[]>();
         if (!IsCurrentAttempt(item, execution))
             return Error.Validation("The execution must match the item's current attempt.").ToFailureResult<Event[]>();
+        if (actualModel is null)
+            return Error.Validation("An actual model is required.").ToFailureResult<Event[]>();
         var evidence = execution.PrepareActualModel(actualModel);
         if (!evidence.IsSuccessGetValue(out var prepared))
             return evidence.Error.ToFailureResult<Event[]>();

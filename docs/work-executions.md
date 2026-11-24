@@ -168,7 +168,8 @@ Execution callers do not need provisioning.
 
 `AddSqlitePersistence` registers `IStore` instances for executions, items, actors, profiles, and immutable reviews.
 The stores validate hydration, loaded-instance provenance, identity, and version.
-Changed execution saves allow completion only and use version-plus-payload compare-and-swap.
+Execution updates record model evidence while the attempt is open or record completion.
+Updates use version-plus-payload compare-and-swap.
 Unchanged repeated saves are no-ops.
 Execution snapshots preserve all identity, model, timing, outcome, and summary fields.
 Execution snapshots also preserve separate start and completion attribution.
@@ -301,7 +302,10 @@ Every existing-item mutation requires the item's current quoted version in `If-M
 Start, completion, and all three review routes require root `attribution`.
 These routes ignore `X-Cylon-Client` and do not look up actors or profiles.
 Agent starts require nonblank `provider` and `model` values.
-The server stores those supplied values as immutable attempt snapshots.
+The server stores the provider and model at execution start.
+Routed attempts also store the requested model.
+Record an actual model when harness evidence becomes available during an open routed attempt or at completion.
+Completion freezes the execution record.
 Human starts may omit `provider` and `model`, or send both as null.
 Human starts reject non-null provider or model values.
 Completion accepts `outcome`, a nonblank `summary`, and a separate caller claim.
