@@ -225,7 +225,7 @@ public sealed class WorkItemLifecycleTests
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(1, writes);
-        Assert.Equal(0, notifications);
+        Assert.Equal(1, notifications);
         Assert.Null(Field<string?>(component, "_notice"));
         Assert.True(Field<bool>(component, "_refreshRequired"));
     }
@@ -263,7 +263,7 @@ public sealed class WorkItemLifecycleTests
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(1, writes);
-        Assert.Equal(0, notifications);
+        Assert.Equal(1, notifications);
         Assert.True(Field<bool>(component, "_refreshRequired"));
         Assert.False(Field<bool>(component, "_busy"));
         Assert.Null(Field<string?>(component, "_notice"));
@@ -271,7 +271,7 @@ public sealed class WorkItemLifecycleTests
 
         await Invoke(component, "ReloadAsync");
 
-        Assert.Equal(1, notifications);
+        Assert.Equal(2, notifications);
         Assert.False(Field<bool>(component, "_refreshRequired"));
         Assert.Null(Field<string?>(component, "_error"));
         Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
@@ -404,6 +404,10 @@ public sealed class WorkItemLifecycleTests
             }));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
         await Invoke(component, "MarkReadyAsync");
+        Assert.True(Field<bool>(component, "_refreshRequired"));
+        Assert.Contains("accepted", Field<string>(component, "_error"));
+        await (Task)typeof(WorkItemLifecycle).GetMethod("LoadCurrentAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(component, [false])!;
         Assert.True(Field<bool>(component, "_refreshRequired"));
         Assert.Contains("accepted", Field<string>(component, "_error"));
         await Invoke(component, "ReloadAsync");

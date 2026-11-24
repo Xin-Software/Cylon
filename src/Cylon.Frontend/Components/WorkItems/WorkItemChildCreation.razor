@@ -107,10 +107,10 @@
             requestStarted = true;
             var childIds = await Api.DecomposeWorkItemAsync(Item.Id, _title, _description, _kind, current.ETag);
             wrote = true;
-            await RefreshAuthoritativeStateAsync(childIds);
             _title = "";
             _description = "";
             _kind = WorkItemKind.General;
+            await RefreshAuthoritativeStateAsync(childIds);
             _notice = "Child created. Current item and children are refreshed.";
         }
         catch (WorkItemDecompositionResponseException)

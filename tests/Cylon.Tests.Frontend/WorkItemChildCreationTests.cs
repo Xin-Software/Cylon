@@ -159,7 +159,7 @@ public sealed class WorkItemChildCreationTests
         Assert.True(GetField<bool>(component, "_refreshRequired"));
         Assert.Contains("child was created", GetField<string?>(component, "_error"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("refresh_failed", GetField<string?>(component, "_error"));
-        Assert.Equal("New child", GetField<string>(component, "_title"));
+        Assert.Equal("", GetField<string>(component, "_title"));
         await InvokeAsync(component, "CreateAsync");
         Assert.Equal(1, posts);
         await InvokeAsync(component, "ReloadAsync");

@@ -36,6 +36,7 @@ public partial class WorkItemLifecycle
     private Guid[]? _pendingChangedIds;
     private bool _pendingRecovery;
     private bool _busy;
+    private bool _notificationPending;
     private bool _refreshRequired = true;
     private string? _error;
     private string? _notice;
@@ -76,6 +77,11 @@ public partial class WorkItemLifecycle
     {
         if (HasDraft)
             return;
+        if (_busy)
+        {
+            _notificationPending = true;
+            return;
+        }
         await LoadCurrentAsync(false);
         // The parent calls this outside an event handler, so no render follows automatically.
         StateHasChanged();
@@ -86,14 +92,19 @@ public partial class WorkItemLifecycle
         if (_busy)
             return;
         _busy = true;
-        _error = null;
-        _notice = null;
+        if (notifyParent || (_pendingChangedIds is null && !_pendingRecovery))
+        {
+            _error = null;
+            _notice = null;
+        }
         try
         {
             await RefreshAsync();
+            if (!notifyParent && (_pendingChangedIds is not null || _pendingRecovery))
+                _refreshRequired = true;
             if (notifyParent)
             {
-                await OnChanged.InvokeAsync(_pendingRecovery ? null : _pendingChangedIds ?? [Item.Id]);
+                await OnChanged.InvokeAsync(_pendingRecovery ? null : _pendingChangedIds);
                 _pendingChangedIds = null;
                 _pendingRecovery = false;
             }
@@ -106,7 +117,16 @@ public partial class WorkItemLifecycle
         finally
         {
             _busy = false;
+            await DrainNotificationAsync();
         }
+    }
+
+    private async Task DrainNotificationAsync()
+    {
+        if (!_notificationPending || HasDraft)
+            return;
+        _notificationPending = false;
+        await RefreshFromNotificationAsync();
     }
 
     private async Task RefreshAsync()
@@ -131,7 +151,7 @@ public partial class WorkItemLifecycle
         await OnItemRefreshed.InvokeAsync(current.Value);
     }
 
-    private async Task MutateAsync(Func<Versioned<WorkItemReadModel>, Task> mutation, Guid[]? childIds = null)
+    private async Task MutateAsync(Func<Versioned<WorkItemReadModel>, Task> mutation, bool needsRecovery = false)
     {
         if (Disabled)
             return;
@@ -139,16 +159,15 @@ public partial class WorkItemLifecycle
         _notice = null;
         _error = null;
         var wrote = false;
-        var changedIds = (childIds ?? []).Append(Item.Id).ToArray();
+        Guid[] changedIds = [Item.Id];
         try
         {
             await mutation(_current!);
             wrote = true;
             _refreshRequired = true;
             _pendingChangedIds = changedIds;
+            _pendingRecovery = needsRecovery;
             await RefreshAsync();
-            await OnChanged.InvokeAsync(changedIds);
-            _pendingChangedIds = null;
             _criterionResults.Clear();
             _children = [];
             _resolutionIsClear = false;
@@ -160,7 +179,7 @@ public partial class WorkItemLifecycle
         catch (Exception exception) when (IsRequestFailure(exception))
         {
             var uncertain = exception is not CylonApiException api || (int)api.StatusCode >= 500;
-            _pendingRecovery = !wrote && uncertain && childIds is not null;
+            _pendingRecovery = needsRecovery && (wrote || uncertain);
             _refreshRequired = wrote || uncertain
                 || exception is CylonApiException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed };
             _error = wrote
@@ -171,7 +190,32 @@ public partial class WorkItemLifecycle
         }
         finally
         {
-            _busy = false;
+            try
+            {
+                if (wrote)
+                {
+                    try
+                    {
+                        await OnChanged.InvokeAsync(_pendingRecovery ? null : changedIds);
+                        if (!_refreshRequired)
+                        {
+                            _pendingChangedIds = null;
+                            _pendingRecovery = false;
+                        }
+                    }
+                    catch (Exception exception) when (IsRequestFailure(exception))
+                    {
+                        _refreshRequired = true;
+                        _notice = null;
+                        _error ??= $"The action was accepted, but refresh failed. Reload current state. {Describe(exception)}";
+                    }
+                }
+            }
+            finally
+            {
+                _busy = false;
+                await DrainNotificationAsync();
+            }
         }
     }
 
@@ -194,7 +238,7 @@ public partial class WorkItemLifecycle
             _recommendation, _reason, _resolutionIsClear, _children, current.ETag)
         : Api.ReviewFailedExecutionAsync(Item.Id, current.Value.CurrentExecutionId!.Value, _recovery,
             _cause, _recommendation, _reason, current.ETag),
-        _recovery == WorkRecoveryDecision.Decompose ? _children.Select(child => child.Id).ToArray() : null);
+        _recovery == WorkRecoveryDecision.Decompose);
     private void SetChildren(WorkItemChildSpecification[] children) => _children = children;
     private void SetCriterionResult(Guid id, ChangeEventArgs args) =>
         _criterionResults[id] = bool.TryParse(args.Value?.ToString(), out var passed) ? passed : null;

@@ -1761,6 +1761,39 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task LifecycleNotificationDuringRefreshLoadsTheLatestVersion()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Original");
+        var current = item;
+        var hold = false;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var board = new Board(request =>
+        {
+            if (hold && request.RequestUri!.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal))
+            {
+                hold = false;
+                started.SetResult();
+                return release.Task;
+            }
+            return Task.FromResult(DetailsResponse(request, [current]));
+        });
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", item);
+        current = item with { Version = 2, Title = "Earlier" };
+        hold = true;
+        var reload = board.InvokeLifecycleAsync("ReloadAsync");
+        await started.Task;
+        current = item with { Version = 3, Title = "Newest" };
+        await board.InvokeLifecycleAsync("RefreshFromNotificationAsync");
+        release.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = JsonContent.Create(new { items = Array.Empty<object>() }) });
+        var html = await reload;
+        Assert.Contains("Newest", html);
+        Assert.DoesNotContain("Earlier", html);
+    }
+
+    [Fact]
     public async Task Toolbar_CreateWorkItemPostsAndRefreshesTheCurrentView()
     {
         var existing = Item(WorkItemStatus.Ready, title: "Existing item");
@@ -2850,7 +2883,7 @@ public sealed class WorkItemsTests
         private Task<string> InvokeComponentAsync(object component, string method, params object?[] args) =>
             _renderer.Dispatcher.InvokeAsync(async () =>
             {
-                var result = component.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+                var result = component.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
                     .Invoke(component, args);
                 if (result is Task task)
                     await task;
@@ -2945,7 +2978,7 @@ public sealed class WorkItemsTests
                     ["_resolutionIsClear"] = true,
                     ["_children"] = new WorkItemChildSpecification[]
                     {
-                        new(child.Id, child.ParentId!.Value, child.Title, child.Description, child.Kind, [], [])
+                        new(Guid.NewGuid(), child.ParentId!.Value, child.Title, child.Description, child.Kind, [], [])
                     }
                 };
                 foreach (var (name, value) in fields)
