@@ -60,6 +60,7 @@
     private string _description = "";
     private WorkItemKind _kind = WorkItemKind.General;
     private bool _busy;
+    private Guid[]? _pendingChildIds;
     private bool _refreshRequired;
     private string? _error;
     private string? _notice;
@@ -107,10 +108,12 @@
             requestStarted = true;
             var childIds = await Api.DecomposeWorkItemAsync(Item.Id, _title, _description, _kind, current.ETag);
             wrote = true;
+            _pendingChildIds = childIds;
             _title = "";
             _description = "";
             _kind = WorkItemKind.General;
             await RefreshAuthoritativeStateAsync(childIds);
+            _pendingChildIds = null;
             _notice = "Child created. Current item and children are refreshed.";
         }
         catch (WorkItemDecompositionResponseException)
@@ -160,7 +163,8 @@
         _notice = null;
         try
         {
-            await RefreshAuthoritativeStateAsync();
+            await RefreshAuthoritativeStateAsync(_pendingChildIds);
+            _pendingChildIds = null;
             _refreshRequired = false;
             _notice = "Current item and children were reloaded. Check them before another attempt.";
         }

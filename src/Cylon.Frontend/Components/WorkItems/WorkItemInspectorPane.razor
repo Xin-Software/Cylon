@@ -533,7 +533,8 @@
         if (_refreshFromNotification && Item is not null)
         {
             _refreshFromNotification = false;
-            if (_lifecycle is { HasDraft: false } && _childCreation is { HasDraft: false })
+            if (_lifecycle is { } lifecycle && (lifecycle.IsBusy || !lifecycle.HasDraft)
+                && _childCreation is { HasDraft: false })
                 await _lifecycle.RefreshFromNotificationAsync();
         }
     }

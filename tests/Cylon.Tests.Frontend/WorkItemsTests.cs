@@ -1761,6 +1761,32 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task NotificationBatch_ContinuesAfterOneItemFails()
+    {
+        var first = Item(WorkItemStatus.Ready, title: "First");
+        var second = Item(WorkItemStatus.Ready, title: "Second");
+        var fail = false;
+        var secondReads = 0;
+        await using var board = new Board(request =>
+        {
+            if (fail && request.RequestUri!.AbsolutePath == $"/api/work-items/{first.Id:D}")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            if (fail && request.RequestUri!.AbsolutePath == $"/api/work-items/{second.Id:D}")
+            {
+                secondReads++;
+                return Task.FromResult(DetailsResponse(request, [second with { Version = 2, Title = "Updated second" }]));
+            }
+            return Task.FromResult(DetailsResponse(request, [first, second]));
+        });
+        await board.RenderAsync();
+        fail = true;
+        var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { first.Id, second.Id }, false);
+        Assert.Equal(1, secondReads);
+        Assert.Contains("Updated second", html);
+        Assert.Contains("Reload work items", html);
+    }
+
+    [Fact]
     public async Task LifecycleNotificationDuringRefreshLoadsTheLatestVersion()
     {
         var item = Item(WorkItemStatus.Ready, title: "Original");
@@ -1770,6 +1796,9 @@ public sealed class WorkItemsTests
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var board = new Board(request =>
         {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new { id = item.Id }) });
             if (hold && request.RequestUri!.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal))
             {
                 hold = false;
@@ -1780,9 +1809,10 @@ public sealed class WorkItemsTests
         });
         await board.RenderAsync();
         await board.InvokeAsync("ToggleDetails", item);
+        await board.SetLifecycleFieldAsync("_reason", "Pending draft");
         current = item with { Version = 2, Title = "Earlier" };
         hold = true;
-        var reload = board.InvokeLifecycleAsync("ReloadAsync");
+        var reload = board.InvokeLifecycleAsync("MarkReadyAsync");
         await started.Task;
         current = item with { Version = 3, Title = "Newest" };
         await board.InvokeLifecycleAsync("RefreshFromNotificationAsync");

@@ -140,6 +140,7 @@ public sealed class WorkItemChildCreationTests
     {
         var reads = 0;
         var posts = 0;
+        Guid[]? refreshedIds = null;
         using var http = CreateHttpClient(request =>
         {
             if (request.Method == HttpMethod.Post)
@@ -152,6 +153,8 @@ public sealed class WorkItemChildCreationTests
                 : WorkItemResponse(12);
         });
         var component = CreateComponent(http);
+        typeof(WorkItemChildCreation).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create<Guid[]?>(new object(), ids => refreshedIds = ids));
         SetField(component, "_title", "New child");
 
         await InvokeAsync(component, "CreateAsync");
@@ -164,6 +167,7 @@ public sealed class WorkItemChildCreationTests
         Assert.Equal(1, posts);
         await InvokeAsync(component, "ReloadAsync");
         Assert.False(GetField<bool>(component, "_refreshRequired"));
+        Assert.Contains(Guid.Parse("33333333-3333-4333-8333-333333333333"), refreshedIds!);
     }
 
     [Theory]

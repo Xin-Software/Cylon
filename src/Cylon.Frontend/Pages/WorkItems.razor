@@ -676,6 +676,8 @@
         await LoadAsync();
         if (_error is null)
         {
+            if (_selectedItemId is not null)
+                _openItemRefreshVersion++;
             _refreshFailed = false;
             _notice = null;
         }
@@ -683,9 +685,10 @@
 
     private async Task RefreshItemsAsync(IEnumerable<Guid> ids)
     {
-        try
+        Exception? failure = null;
+        foreach (var id in ids.Distinct())
         {
-            foreach (var id in ids.Distinct())
+            try
             {
                 var item = (await Api.GetWorkItemAsync(id)).Value;
                 if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
@@ -706,13 +709,17 @@
                 if (_selectedItemId == id)
                     _selectedWorkItem = item;
             }
+            catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+                or InvalidOperationException or JsonException or OperationCanceledException)
+            {
+                failure ??= exception;
+            }
         }
-        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
-            or InvalidOperationException or JsonException or OperationCanceledException)
+        if (failure is not null)
         {
             _refreshFailed = true;
             _notice = "Work item updates could not be loaded. Reload work items to recover.";
-            throw;
+            throw new HttpRequestException("Work item updates could not be loaded.", failure);
         }
     }
 

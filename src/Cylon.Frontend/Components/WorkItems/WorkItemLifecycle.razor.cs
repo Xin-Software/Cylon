@@ -44,6 +44,7 @@ public partial class WorkItemLifecycle
     private bool Disabled => _busy || _refreshRequired || _current is null;
     private WorkExecutionReadModel? CurrentExecution =>
         _executions.FirstOrDefault(execution => execution.Id == _current?.Value.CurrentExecutionId);
+    public bool IsBusy => _busy;
     public bool HasDraft => _criterionResults.Count > 0 || _children.Length > 0
         || _outcome != WorkExecutionOutcome.Succeeded || _recovery != WorkRecoveryDecision.Retry
         || _resolutionIsClear || !string.IsNullOrEmpty(_summary) || !string.IsNullOrEmpty(_cause)
@@ -75,13 +76,13 @@ public partial class WorkItemLifecycle
 
     public async Task RefreshFromNotificationAsync()
     {
-        if (HasDraft)
-            return;
         if (_busy)
         {
             _notificationPending = true;
             return;
         }
+        if (HasDraft)
+            return;
         await LoadCurrentAsync(false);
         // The parent calls this outside an event handler, so no render follows automatically.
         StateHasChanged();
