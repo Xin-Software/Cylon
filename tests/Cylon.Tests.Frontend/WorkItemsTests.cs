@@ -28,6 +28,121 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
+    public async Task Snapshot_SupersededFullLoadCannotPublishItems()
+    {
+        var first = new TaskCompletionSource<HttpResponseMessage>();
+        var count = 0;
+        var oldItem = Item(WorkItemStatus.Ready, title: "Old");
+        var newItem = Item(WorkItemStatus.Ready, title: "New");
+        var api = new CylonApiClient(new HttpClient(new Handler(request =>
+            request.RequestUri!.AbsolutePath == "/api/plans"
+                ? Task.FromResult(PlansResponse([]))
+                : Interlocked.Increment(ref count) == 1 ? first.Task : Task.FromResult(Response([newItem]))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+
+        var older = snapshot.LoadAsync(null);
+        var newer = await snapshot.LoadAsync(null);
+        first.SetResult(Response([oldItem]));
+        var superseded = await older;
+
+        Assert.True(newer.Applied);
+        Assert.False(superseded.Applied);
+        Assert.Equal("New", Assert.Single(snapshot.Items).Title);
+    }
+
+    [Fact]
+    public async Task Snapshot_SupersededFailureCannotReportAnError()
+    {
+        var first = new TaskCompletionSource<HttpResponseMessage>();
+        var count = 0;
+        var api = new CylonApiClient(new HttpClient(new Handler(request =>
+            request.RequestUri!.AbsolutePath == "/api/plans"
+                ? Task.FromResult(PlansResponse([]))
+                : Interlocked.Increment(ref count) == 1 ? first.Task : Task.FromResult(Response([]))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+        var older = snapshot.LoadAsync(null);
+        Assert.True((await snapshot.LoadAsync(null)).Applied);
+        first.SetException(new HttpRequestException("Old failure"));
+
+        var result = await older;
+
+        Assert.False(result.Applied);
+        Assert.Null(result.Error);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, true)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task Snapshot_DistinguishesMissingSelectionFromFailedLookup(HttpStatusCode status, bool missing)
+    {
+        var api = new CylonApiClient(new HttpClient(new Handler(request => Task.FromResult(
+            request.RequestUri!.AbsolutePath == "/api/plans" ? PlansResponse([]) :
+            request.RequestUri.AbsolutePath == "/api/work-items" ? Response([]) : new HttpResponseMessage(status))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+
+        var result = await snapshot.LoadAsync(Guid.NewGuid());
+
+        Assert.True(result.Applied);
+        Assert.Equal(missing, result.SelectionMissing);
+        Assert.Equal(!missing, result.Error is not null);
+    }
+
+    [Fact]
+    public async Task Page_SelectionChangedDuringFullLoadRemainsSelected()
+    {
+        var first = Item(WorkItemStatus.Ready, title: "First");
+        var second = Item(WorkItemStatus.Ready, title: "Second");
+        var delayed = new TaskCompletionSource<HttpResponseMessage>();
+        await using var board = new Board(_ => Task.FromResult(Response([first, second])));
+        await board.RenderAsync();
+        await board.InvokeAsync("SelectExplorerItem", first);
+        board.Send = _ => delayed.Task;
+        var pending = board.InvokeActionAsync("LoadAsync");
+        await board.InvokeAsync("SelectExplorerItem", second);
+        delayed.SetResult(Response([first, second]));
+        await pending;
+
+        Assert.Equal(second.Id, board.SelectedItem?.Id);
+        Assert.Contains($"item={second.Id:D}", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task PlanEditor_SavedTitleUpdatesExplorerWithoutRefresh()
+    {
+        var planId = Guid.NewGuid();
+        var plan = Plan(planId, "Original title");
+        var item = Item(WorkItemStatus.Ready, planId);
+        var lists = 0;
+        await using var board = new Board(
+            _ => Task.FromResult(Response([item])),
+            request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/plans")
+                {
+                    lists++;
+                    return Task.FromResult(PlansResponse([plan]));
+                }
+                if (request.Method == HttpMethod.Put)
+                {
+                    plan = plan with { Title = "Saved title" };
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                }
+                return Task.FromResult(PlanDetailResponse(plan));
+            });
+        await board.RenderAsync();
+        await board.SelectPlanAsync(planId);
+        board.SetPlanEditorField("_titleDraft", "Saved title");
+
+        var html = await board.InvokePlanEditorAsync("SaveTitleAsync");
+
+        Assert.Contains("Open plan Saved title", html);
+        Assert.Equal(1, lists);
+    }
+
+    [Fact]
     public async Task Summary_GroupsWorkItemsByIdleWorkingAndBlockedStatus()
     {
         await using var board = new Board(_ => Task.FromResult(Response([
@@ -2622,6 +2737,8 @@ public sealed class WorkItemsTests
 
         public Task<string> OpenPlanFromInspectorAsync(Guid planId) =>
             InvokeComponentAsync(_activator.Panel!, "OpenPlanAsync", planId);
+
+        public Task<string> InvokePlanEditorAsync(string method) => InvokeComponentAsync(_activator.PlanEditor!, method);
 
         public Task<string> InvokePlanEditorBackAsync() =>
             InvokeComponentAsync(_activator.PlanEditor!, "NavigateBackAsync");

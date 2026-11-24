@@ -404,10 +404,8 @@
         WorkItemStatus.Cancelled
     ];
 
-    private readonly LatestRequest _loads = new();
+    private WorkItemSnapshot _snapshot = null!;
     private readonly LatestRequest _planLoads = new();
-    private long _snapshotRevision;
-    private readonly Dictionary<Guid, (long Revision, WorkItemReadModel Item)> _snapshotChanges = [];
     private string _explorer = "work-items";
     private IReadOnlyList<PlanReadModel> _plans = [];
     private IReadOnlyList<WorkItemReadModel> _items = [];
@@ -450,6 +448,7 @@
 
     protected override Task OnInitializedAsync()
     {
+        _snapshot = new WorkItemSnapshot(Api);
         Navigation.LocationChanged += HandleLocationChanged;
         ViewState.ExpandedStateChanged += PersistExpandedState;
         ViewState.ReadUrl(Navigation.Uri);
@@ -561,93 +560,50 @@
 
     private async Task LoadAsyncCore(bool requireRelatedRefresh)
     {
-        var request = _loads.Begin();
-        var snapshotRevision = _snapshotRevision;
+        _snapshot ??= new WorkItemSnapshot(Api);
         var requestedSelectedId = _selectedItemId;
-        var refreshed = false;
         _loading = true;
         _error = null;
-        try
+        var result = await _snapshot.LoadAsync(requestedSelectedId);
+        if (!result.Applied)
         {
-            var result = await Api.ListAllWorkItemsAsync(null, null);
-            var plans = await Api.ListAllPlansAsync();
-            var planTitles = plans.Items.ToDictionary(plan => plan.Id, plan => plan.Title);
-            if (result.Items.Any(item => item.PlanId is { } planId && !planTitles.ContainsKey(planId)))
-                throw new InvalidOperationException(
-                    "The API did not return plan details for every linked work item. Please retry.");
-            var selectedItem = result.Items.FirstOrDefault(item => item.Id == requestedSelectedId);
-            var selectionWasRemoved = false;
-            if (selectedItem is null && requestedSelectedId is { } selectedId)
+            if (requireRelatedRefresh)
+                throw new HttpRequestException("The child list could not be refreshed.");
+            return;
+        }
+        _loading = false;
+        if (result.Error is { } error)
+        {
+            _error = error switch
             {
-                try
-                {
-                    selectedItem = (await Api.GetWorkItemAsync(selectedId)).Value;
-                }
-                catch (CylonApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
-                {
-                    selectionWasRemoved = true;
-                }
-            }
-            var applied = _loads.TryApply(request, () =>
-            {
-                _items = result.Items.Concat(_snapshotChanges.Values
-                        .Where(change => change.Revision > snapshotRevision)
-                        .Select(change => change.Item))
-                    .GroupBy(item => item.Id)
-                    .Select(group => group.OrderByDescending(item => item.Version).First())
-                    .ToArray();
-                _relatedItems = _items;
-                _relatedItemsLoaded = true;
-                _plans = _plans.Concat(plans.Items)
-                    .GroupBy(plan => plan.Id).Select(group => group.Last()).ToArray();
-                _planTitles = _planTitles.Concat(planTitles)
-                    .GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
-                _totalCount = _items.Count;
-                _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
-                    ?? (_selectedItemId == requestedSelectedId ? selectedItem : null);
-                if (_selectedItemId != requestedSelectedId || _selectedWorkItem is not null)
-                    selectionWasRemoved = false;
-                if (selectionWasRemoved)
-                {
-                    _selectedItemId = null;
-                    ViewState.SetSelectedItem(null);
-                }
-            });
-            if (applied && selectionWasRemoved)
-                UpdateUrl();
-            if (applied && selectedItem is not null)
-                await EnsureRelatedItemsAsync();
-            if (requireRelatedRefresh && applied && selectedItem is not null)
-                _loads.TryApply(request, () => refreshed = true);
+                CylonApiException apiError => FormatError(apiError),
+                JsonException => "The API returned invalid work item or plan data. Please retry.",
+                InvalidOperationException invalid => invalid.Message,
+                HttpRequestException => "The API could not be reached. Check the local server and retry.",
+                OperationCanceledException => "The API request timed out. Please retry.",
+                _ => throw error
+            };
+            if (requireRelatedRefresh)
+                throw new HttpRequestException("The child list could not be refreshed.", error);
+            return;
         }
-        catch (CylonApiException exception)
+        _items = _snapshot.Items;
+        _relatedItems = _items;
+        _relatedItemsLoaded = true;
+        _plans = _snapshot.Plans;
+        _planTitles = _snapshot.PlanTitles;
+        _totalCount = _items.Count;
+        _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
+            ?? (_selectedItemId == requestedSelectedId ? result.SelectedItem : null);
+        if (result.SelectionMissing && _selectedItemId == requestedSelectedId && _selectedWorkItem is null)
         {
-            _loads.TryApply(request, () => _error = FormatError(exception));
+            _selectedItemId = null;
+            ViewState.SetSelectedItem(null);
+            UpdateUrl();
         }
-        catch (JsonException)
-        {
-            _loads.TryApply(request, () =>
-                _error = "The API returned invalid work item or plan data. Please retry.");
-        }
-        catch (InvalidOperationException exception)
-        {
-            _loads.TryApply(request, () => _error = exception.Message);
-        }
-        catch (HttpRequestException)
-        {
-            _loads.TryApply(request, () =>
-                _error = "The API could not be reached. Check the local server and retry.");
-        }
-        catch (OperationCanceledException)
-        {
-            _loads.TryApply(request, () =>
-                _error = "The API request timed out. Please retry.");
-        }
-        finally
-        {
-            _loads.TryApply(request, () => _loading = false);
-        }
-        if (requireRelatedRefresh && !refreshed)
+        if (result.SelectedItem is not null)
+            await EnsureRelatedItemsAsync();
+        if (requireRelatedRefresh && result.SelectedItem is null)
             throw new HttpRequestException("The child list could not be refreshed.");
     }
 
@@ -674,13 +630,14 @@
                 if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
                 {
                     var plan = (await Api.GetPlanAsync(planId)).Value;
-                    _plans = _plans.Where(candidate => candidate.Id != planId).Append(plan).ToArray();
-                    _planTitles = new Dictionary<Guid, string>(_planTitles) { [planId] = plan.Title };
+                    _snapshot.UpdatePlan(plan);
+                    _plans = _snapshot.Plans;
+                    _planTitles = _snapshot.PlanTitles;
                 }
                 var existing = _items.FirstOrDefault(candidate => candidate.Id == id);
                 if (existing is not null && existing.Version > item.Version)
                     continue;
-                _snapshotChanges[id] = (++_snapshotRevision, item);
+                _snapshot.ApplyTargeted(item);
                 _items = existing is null
                     ? _items.Append(item).ToArray()
                     : _items.Select(candidate => candidate.Id == id ? item : candidate).ToArray();
@@ -928,8 +885,9 @@
         if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
-            _plans = _plans.Select(plan => plan.Id == updatedPlan.Id ? updatedPlan : plan).ToArray();
-            _planTitles = new Dictionary<Guid, string>(_planTitles) { [updatedPlan.Id] = updatedPlan.Title };
+            _snapshot.UpdatePlan(updatedPlan);
+            _plans = _snapshot.Plans;
+            _planTitles = _snapshot.PlanTitles;
         }
     }
 
