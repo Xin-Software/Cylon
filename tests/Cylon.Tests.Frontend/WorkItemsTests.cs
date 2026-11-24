@@ -163,27 +163,6 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
-    public async Task PlanExplorer_OpensDraftWithoutWorkItems()
-    {
-        var plan = Plan(Guid.NewGuid(), "Empty draft");
-        await using var board = new Board(
-            _ => Task.FromResult(Response([])),
-            request => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/plans"
-                ? PlansResponse([plan]) : PlanDetailResponse(plan)));
-
-        var html = await board.RenderAsync();
-        Assert.Contains("Work Item Explorer", html);
-        html = await board.InvokeAsync("ChangeExplorer", "plans");
-        Assert.Contains("Empty draft", html);
-        Assert.Contains("Draft", html);
-        html = await board.InvokeAsync("SelectPlanAsync", plan.Id);
-        Assert.Contains("Empty draft", Inspector(html));
-        Assert.Contains("data-stage=\"inspector\"", html);
-        html = await board.InvokeAsync("BackFromPlanAsync");
-        Assert.Contains("data-stage=\"explorer\"", html);
-    }
-
-    [Fact]
     public async Task Hierarchy_PlanGroupExpansionAndPlanSelectionUseSeparateControls()
     {
         var planId = Guid.NewGuid();

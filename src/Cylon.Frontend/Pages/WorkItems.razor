@@ -815,6 +815,7 @@
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
             _plans = _plans.Select(plan => plan.Id == updatedPlan.Id ? updatedPlan : plan).ToArray();
+            _planTitles = _plans.ToDictionary(plan => plan.Id, plan => plan.Title);
         }
     }
 

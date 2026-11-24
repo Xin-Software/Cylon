@@ -153,6 +153,7 @@ async (page) => {
         await inspector.getByRole("status").getByText(/Changes saved/).waitFor();
         assert.equal(planDetailReads, 2, "A successful edit must reload authoritative plan detail.");
         assert.equal(mutations.length, 1, "The browser must send one controlled mock edit.");
+        await page.getByRole("treegrid", { name: "Updated plan inspector fixture work item hierarchy" }).waitFor();
 
         await inspector.getByRole("tab", { name: "Checklist" }).click();
         await inspector.getByRole("tabpanel").getByText(/ACCEPTANCE · 0 OF 0/).waitFor();
