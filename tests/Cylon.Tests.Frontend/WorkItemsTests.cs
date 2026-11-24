@@ -28,6 +28,33 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
+    public async Task Summary_GroupsWorkItemsByIdleWorkingAndBlockedStatus()
+    {
+        await using var board = new Board(_ => Task.FromResult(Response([
+            Item(WorkItemStatus.Backlog),
+            Item(WorkItemStatus.Ready),
+            Item(WorkItemStatus.Rejected),
+            Item(WorkItemStatus.InProgress),
+            Item(WorkItemStatus.AwaitingReview),
+            Item(WorkItemStatus.Blocked),
+            Item(WorkItemStatus.Done),
+            Item(WorkItemStatus.Cancelled)
+        ])));
+
+        var html = await board.RenderAsync();
+
+        Assert.Contains("6 MATCHING", html);
+        Assert.Contains("8 TOTAL", html);
+        Assert.Contains("data-status-count=\"idle\"", html);
+        Assert.Contains("3 IDLE", html);
+        Assert.Contains("data-status-count=\"working\"", html);
+        Assert.Contains("2 WORKING", html);
+        Assert.Contains("data-status-count=\"blocked\"", html);
+        Assert.Contains("1 BLOCKED", html);
+        Assert.DoesNotContain("data-status-count=\"cancelled\"", html);
+    }
+
+    [Fact]
     public async Task Board_RendersOnlyPopulatedSectionsInLifecycleOrder()
     {
         await using var board = new Board(_ => Task.FromResult(Response(
@@ -471,10 +498,9 @@ public sealed class WorkItemsTests
         Assert.Contains("Explore · Decompose · Execute", html);
         Assert.Contains("1 MATCHING", html);
         Assert.Contains("6 TOTAL", html);
-        Assert.Contains("2 READY", html);
-        Assert.Contains("1 IN PROGRESS", html);
+        Assert.Contains("2 IDLE", html);
+        Assert.Contains("1 WORKING", html);
         Assert.Contains("1 BLOCKED", html);
-        Assert.Contains("1 CANCELLED", html);
     }
 
     [Fact]

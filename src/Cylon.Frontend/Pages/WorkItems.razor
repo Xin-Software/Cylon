@@ -29,13 +29,15 @@
             <ul class="work-items-counts" aria-label="Work item counts">
                 <li>@MatchingItemCount MATCHING</li>
                 <li>@_totalCount TOTAL</li>
-                @foreach (var status in CountedStatuses)
-                {
-                    <li data-status-count="@status.ToString().ToLowerInvariant()">
-                        <span class="@($"work-item-status-dot status-{status.ToString().ToLowerInvariant()}")"
-                              aria-hidden="true"></span>@StatusCount(status) @StatusLabel(status).ToUpperInvariant()
-                    </li>
-                }
+                <li data-status-count="idle">
+                    <span class="work-item-status-dot status-idle" aria-hidden="true"></span>@IdleCount IDLE
+                </li>
+                <li data-status-count="working">
+                    <span class="work-item-status-dot status-working" aria-hidden="true"></span>@WorkingCount WORKING
+                </li>
+                <li data-status-count="blocked">
+                    <span class="work-item-status-dot status-blocked" aria-hidden="true"></span>@BlockedCount BLOCKED
+                </li>
             </ul>
         }
     </header>
@@ -425,14 +427,6 @@
         WorkItemStatus.AwaitingReview,
         WorkItemStatus.Rejected,
         WorkItemStatus.Done,
-        WorkItemStatus.Cancelled
-    ];
-
-    private static readonly WorkItemStatus[] CountedStatuses =
-    [
-        WorkItemStatus.Ready,
-        WorkItemStatus.InProgress,
-        WorkItemStatus.Blocked,
         WorkItemStatus.Cancelled
     ];
 
@@ -1051,7 +1045,11 @@
 
     private int MatchingItemCount => ViewState.FilterItems(_items).Count;
 
-    private int StatusCount(WorkItemStatus status) => _items.Count(item => item.Status == status);
+    private int IdleCount => _items.Count(item => item.Status is
+        WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected);
+    private int WorkingCount => _items.Count(item => item.Status is
+        WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview);
+    private int BlockedCount => _items.Count(item => item.Status == WorkItemStatus.Blocked);
 
     private string[] ExplorerFocusSelectors(Guid? itemId) =>
         itemId is { } focusedItemId

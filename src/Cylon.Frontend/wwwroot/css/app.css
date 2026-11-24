@@ -1227,6 +1227,7 @@ button.work-item-inspector-row:hover {
 }
 
 .status-inprogress,
+.status-working,
 .status-rejected {
     background: #c93238;
 }
