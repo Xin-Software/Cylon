@@ -28,15 +28,18 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
-    public void Snapshot_EditingAnUnlistedPlanUpdatesItsTitleWithoutAddingItToTheList()
+    public async Task Snapshot_EditingAnUnlistedPlanUpdatesItsTitleWithoutAddingItToTheList()
     {
-        var api = new CylonApiClient(new HttpClient());
-        var snapshot = new WorkItemSnapshot(api);
         var edited = Plan(Guid.NewGuid(), "Edited plan");
         var discovered = Plan(Guid.NewGuid(), "Discovered plan");
+        var item = Item(WorkItemStatus.Ready, planId: discovered.Id);
+        var api = new CylonApiClient(new HttpClient(new Handler(request => Task.FromResult(
+            request.RequestUri!.AbsolutePath.StartsWith("/api/plans/") ? PlanDetailResponse(discovered) : WorkItemResponse(item))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
 
         snapshot.UpdateEditedPlan(edited);
-        snapshot.UpdatePlan(discovered);
+        await snapshot.RefreshAsync([item.Id]);
 
         Assert.Equal("Edited plan", snapshot.PlanTitles[edited.Id]);
         Assert.Equal(discovered.Id, Assert.Single(snapshot.Plans).Id);
@@ -148,6 +151,28 @@ public sealed class WorkItemsTests
 
         Assert.Equal("Updated", Assert.Single(snapshot.Items).Title);
         Assert.Equal("Updated", Assert.Single(snapshot.RelatedItems).Title);
+    }
+
+    [Fact]
+    public async Task Snapshot_NewerFullLoadVersionWinsOverOverlappingTargetedUpdate()
+    {
+        var original = Item(WorkItemStatus.Ready, title: "Original") with { Version = 1 };
+        var targeted = original with { Version = 2, Title = "Targeted" };
+        var newest = original with { Version = 3, Title = "Newest" };
+        var delayed = new TaskCompletionSource<HttpResponseMessage>();
+        var api = new CylonApiClient(new HttpClient(new Handler(request =>
+            request.RequestUri!.AbsolutePath == "/api/work-items" ? delayed.Task :
+            Task.FromResult(request.RequestUri.AbsolutePath == "/api/plans" ? PlansResponse([]) : WorkItemResponse(targeted))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+
+        var loading = snapshot.LoadAsync(null);
+        await snapshot.RefreshAsync([original.Id]);
+        delayed.SetResult(Response([newest]));
+        await loading;
+
+        Assert.Equal("Newest", Assert.Single(snapshot.Items).Title);
+        Assert.Equal("Newest", Assert.Single(snapshot.RelatedItems).Title);
     }
 
     [Fact]
@@ -788,9 +813,9 @@ public sealed class WorkItemsTests
         Assert.Contains("No dependencies.", DependencyList(inspector, "depends-on"));
         Assert.Contains("No work items depend on this item.", DependencyList(inspector, "required-by"));
 
-        board.SetSnapshotProperty("RelatedItems", (IReadOnlyList<WorkItemReadModel>)[]);
-        board.SetSnapshotProperty("RelatedItemsLoaded", false);
-        inspector = Inspector(await board.NavigateInspectorAsync(selected));
+        await using var unavailable = new Board(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        await unavailable.RenderAsync();
+        inspector = Inspector(await unavailable.InvokeAsync("SelectExplorerItem", selected));
         Assert.Contains("Related work items are unavailable.", inspector);
         Assert.Contains("Dependency items are unavailable.", DependencyList(inspector, "depends-on"));
         Assert.Contains("Items that depend on this item are unavailable.", DependencyList(inspector, "required-by"));
@@ -2005,15 +2030,17 @@ public sealed class WorkItemsTests
         var fail = false;
         await using var board = new Board(request => Task.FromResult(
             fail && request.RequestUri!.AbsolutePath == "/api/work-items"
-                ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : DetailsResponse(request, [item])));
+                ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                { Content = JsonContent.Create(new { title = "Read failed", code = "read_failed" }) }
+                : DetailsResponse(request, [item])));
         await board.RenderAsync();
         await board.InvokeAsync("ToggleDetails", item);
         fail = true;
         var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, true);
-        Assert.Contains("error", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Read failed [read_failed].", html);
         fail = false;
-        html = await board.InvokeAsync("RecoverUpdatesAsync");
-        Assert.DoesNotContain("The API could not be reached", html);
+        html = await board.InvokeAsync("LoadAsync");
+        Assert.DoesNotContain("Read failed [read_failed].", html);
         Assert.Equal(item.Id, board.SelectedItem?.Id);
     }
 
@@ -2987,13 +3014,6 @@ public sealed class WorkItemsTests
                 await Task.Yield();
                 await _root.QuiescenceTask;
             });
-
-        public void SetSnapshotProperty<T>(string name, T value)
-        {
-            var snapshot = (WorkItemSnapshot)typeof(WorkItems)
-                .GetField("_snapshot", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_activator.Page)!;
-            typeof(WorkItemSnapshot).GetProperty(name)!.SetValue(snapshot, value);
-        }
 
         public void SetPageField<T>(string name, T value) =>
             typeof(WorkItems).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!

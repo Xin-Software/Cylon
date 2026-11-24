@@ -44,7 +44,7 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
             });
             return new(applied, selected, missing, null);
         }
-        catch (Exception exception) when (exception is CylonApiException or HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
+        catch (Exception exception) when (IsLoadFailure(exception))
         {
             var applied = _loads.TryApply(request, () => { });
             return new(applied, null, false, applied ? exception : null);
@@ -72,9 +72,10 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
         var applied = 0;
         foreach (var id in ids.Distinct())
         {
+            WorkItemReadModel item;
             try
             {
-                var item = (await api.GetWorkItemAsync(id)).Value;
+                item = (await api.GetWorkItemAsync(id)).Value;
                 if (item.PlanId is { } planId && !PlanTitles.ContainsKey(planId))
                     UpdatePlan((await api.GetPlanAsync(planId)).Value);
                 var existing = Items.FirstOrDefault(candidate => candidate.Id == id);
@@ -83,9 +84,13 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
                 RelatedItems = Items;
                 RelatedItemsLoaded = true;
                 applied++;
-                onApplied?.Invoke(item);
             }
-            catch (Exception exception) when (IsLoadFailure(exception)) { failure ??= exception; }
+            catch (Exception exception) when (IsLoadFailure(exception))
+            {
+                failure ??= exception;
+                continue;
+            }
+            onApplied?.Invoke(item);
         }
         return new(applied, failure);
     }
@@ -93,7 +98,7 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
     private static bool IsLoadFailure(Exception exception) => exception is CylonApiException or HttpRequestException
         or InvalidOperationException or JsonException or OperationCanceledException;
 
-    public void ApplyTargeted(WorkItemReadModel item)
+    private void ApplyTargeted(WorkItemReadModel item)
     {
         _changes[item.Id] = (++_revision, item);
         Items = Items.Any(candidate => candidate.Id == item.Id)
@@ -107,7 +112,7 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
         PlanTitles = new Dictionary<Guid, string>(PlanTitles) { [plan.Id] = plan.Title };
     }
 
-    public void UpdatePlan(PlanReadModel plan)
+    private void UpdatePlan(PlanReadModel plan)
     {
         Plans = Plans.Any(candidate => candidate.Id == plan.Id)
             ? Plans.Select(candidate => candidate.Id == plan.Id ? plan : candidate).ToArray()

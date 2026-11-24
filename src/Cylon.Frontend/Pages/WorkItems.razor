@@ -430,7 +430,7 @@
     private ElementReference _listDialog;
     private bool _listDialogShown;
     private Guid? _listReturnFocusItemId;
-    private int _totalCount;
+    private int _totalCount => Snapshot.Items.Count;
     private bool _loading = true;
     private bool _createDialogOpen;
     private bool _createDialogShown;
@@ -586,7 +586,6 @@
                 throw new HttpRequestException("The child list could not be refreshed.", error);
             return;
         }
-        _totalCount = _items.Count;
         _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
             ?? (_selectedItemId == requestedSelectedId ? result.SelectedItem : null);
         if (result.SelectionMissing && _selectedItemId == requestedSelectedId && _selectedWorkItem is null)
@@ -620,8 +619,6 @@
             if (_selectedItemId == item.Id)
                 _selectedWorkItem = item;
         });
-        _totalCount = _items.Count;
-        _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId) ?? _selectedWorkItem;
         if (result.Error is { } failure)
         {
             _refreshFailed = true;
@@ -855,8 +852,6 @@
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
             Snapshot.UpdateEditedPlan(updatedPlan);
-
-
         }
     }
 
