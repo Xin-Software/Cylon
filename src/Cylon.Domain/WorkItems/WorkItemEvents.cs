@@ -93,6 +93,7 @@ public sealed record WorkItemExecutionCompleted : WorkDomainEvent
         AttemptNumber = execution.AttemptNumber;
         Outcome = execution.Outcome!.Value;
         Summary = execution.Summary!;
+        NewStatus = item.Status;
     }
 
     public WorkExecutionId ExecutionId { get; }
@@ -101,7 +102,23 @@ public sealed record WorkItemExecutionCompleted : WorkDomainEvent
     public WorkExecutionOutcome Outcome { get; }
     public string Summary { get; }
     public WorkItemStatus OldStatus => WorkItemStatus.InProgress;
-    public WorkItemStatus NewStatus => WorkItemStatus.AwaitingReview;
+    public WorkItemStatus NewStatus { get; }
+    public bool ModelMismatch => NewStatus == WorkItemStatus.Blocked;
+}
+
+public sealed record WorkItemModelMismatchRecovered : WorkDomainEvent
+{
+    public WorkItemModelMismatchRecovered(WorkItem item, WorkExecution execution, MutationContext context)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
+    {
+        ExecutionId = execution.Id;
+        NewStatus = item.Status;
+    }
+
+    public WorkExecutionId ExecutionId { get; }
+    public WorkItemStatus OldStatus => WorkItemStatus.Blocked;
+    public WorkItemStatus NewStatus { get; }
+    public string Decision => NewStatus == WorkItemStatus.Ready ? "retry" : "review";
 }
 
 public sealed record WorkItemTitleChanged : WorkDomainEvent

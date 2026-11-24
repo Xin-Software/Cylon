@@ -31,6 +31,7 @@ Creation does not require `If-Match`.
 | `POST /api/work-items/{id}/decomposition` | Create child items. |
 | `POST /api/work-items/{id}/executions` | Start an execution. |
 | `POST /api/work-items/{id}/executions/{executionId}/complete` | Complete an execution. |
+| `POST /api/work-items/{id}/executions/{executionId}/model-mismatch/recover` | Resolve a completed attempt’s model mismatch. |
 | `GET /api/work-items/{id}/executions` | Read execution history. |
 | `POST /api/work-items/{id}/executions/{executionId}/review/success` | Review a successful execution. |
 | `POST /api/work-items/{id}/executions/{executionId}/review/failure` | Review a failed execution. |
@@ -262,7 +263,8 @@ Send `actualModel`, root attribution, and the current item ETag.
 Read history to verify the stored model.
 If evidence first arrives at completion, include `actualModel` in the completion request for the routed attempt.
 Keep the model `unknown` when no qualifying evidence is available.
-Report the observed model and requested model if they differ.
+Use harness rules to resolve alias compatibility.
+Follow [model mismatch completion](#complete-and-recover-a-model-mismatch) when harness evidence confirms an incompatible model.
 
 ## Start, complete, and review an execution
 
@@ -314,7 +316,8 @@ curl -i --silent --show-error -X POST \
 ```
 
 Completion attribution is separate from start attribution.
-Every completion outcome moves the item to `awaitingReview`.
+Ordinary completion moves the item to `awaitingReview`.
+For a confirmed mismatch, follow [model mismatch completion](#complete-and-recover-a-model-mismatch).
 Read the item and execution history after completion.
 Confirm the item is `awaitingReview` and history stores the outcome, summary, and completion attribution.
 Execution completion and review use separate operations.
@@ -408,3 +411,21 @@ Optional filters are `status`, `kind`, and `parentId`.
 Use only the operations in the running OpenAPI contract.
 Report the item ID, current status, and missing capability for unsupported transitions.
 Do not change storage directly.
+
+### Complete and recover a model mismatch
+
+Let the routed attempt finish when harness evidence confirms a mismatch after work starts.
+Use the newest item ETag to complete the same attempt with its actual outcome and summary.
+Set `modelMismatch` to `true` in that completion request.
+Include `actualModel` if the known evidence is new.
+Use the coordinator's own caller attribution when the coordinator completes the attempt.
+Read the item and execution history after completion.
+Confirm the item is `blocked` and its current execution ID identifies the completed attempt.
+Confirm history preserves the outcome and both model values.
+Wait for the user to choose retry or review.
+
+The user can choose either action in the work item lifecycle panel.
+The recovery route takes a fresh item ETag, human caller attribution, and `decision`.
+Use `retry` to return to `ready` for a fresh attempt.
+Use `review` to restore the same completed attempt to `awaitingReview`.
+Confirm the normal review operation uses the original execution ID.

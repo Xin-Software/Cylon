@@ -28,16 +28,18 @@ public sealed class WorkItemLifecycleTests
     [InlineData(WorkItemStatus.AwaitingReview, WorkExecutionOutcome.Failed, "Record failure review")]
     [InlineData(WorkItemStatus.AwaitingReview, WorkExecutionOutcome.Abandoned, "Record failure review")]
     [InlineData(WorkItemStatus.Blocked, null, "Unblock to ready")]
+    [InlineData(WorkItemStatus.Blocked, WorkExecutionOutcome.Succeeded, "Review this attempt")]
     [InlineData(WorkItemStatus.Done, null, "This state is terminal.")]
     [InlineData(WorkItemStatus.Cancelled, null, "This state is terminal.")]
     public async Task CurrentStatus_RendersSupportedActionAndPreventsUnsafeCancellation(
         WorkItemStatus status, WorkExecutionOutcome? outcome, string expected)
     {
         var executionId = Guid.NewGuid();
+        var mismatch = status == WorkItemStatus.Blocked && outcome.HasValue;
         var item = Item() with
         {
             Status = status,
-            CurrentExecutionId = status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview ? executionId : null,
+            CurrentExecutionId = mismatch || status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview ? executionId : null,
             VerificationCriteria = [new(Guid.NewGuid(), "Verify the result", VerificationMethod.Manual, null)]
         };
         using var http = Http(request =>
@@ -46,11 +48,11 @@ public sealed class WorkItemLifecycleTests
                 return Task.FromResult(Json(new { items = new[]
                 {
                     new WorkExecutionReadModel(executionId, item.Id, Guid.NewGuid(),
-                        Cylon.Application.Contracts.WorkActors.WorkActorKind.Human, 1, null, null, 1,
+                        Cylon.Application.Contracts.WorkActors.WorkActorKind.Human, 1, null, mismatch ? "observed-model" : null, 1,
                         DateTimeOffset.UtcNow, outcome is null ? null : DateTimeOffset.UtcNow, outcome,
                         outcome is null ? null : "Attempt complete",
                         new(Cylon.Application.Contracts.AttributionKind.Human, null,
-                            Cylon.Application.Contracts.AttributionSource.Caller))
+                            Cylon.Application.Contracts.AttributionSource.Caller), RequestedModel: mismatch ? "route-alias" : null)
                 } }));
             if (request.RequestUri.AbsolutePath.EndsWith("/reviews"))
                 return Task.FromResult(Json(new { items = Array.Empty<object>() }));
@@ -74,6 +76,16 @@ public sealed class WorkItemLifecycleTests
         });
 
         Assert.Contains(expected, html);
+        if (mismatch)
+        {
+            Assert.Contains("Authorize retry", html);
+            Assert.Contains("route-alias", html);
+            Assert.Contains("observed-model", html);
+            Assert.DoesNotContain("Unblock to ready", html);
+            Assert.DoesNotContain("Cancel work item", html);
+            Assert.DoesNotContain("Record criterion review", html);
+        }
+
         Assert.Contains("EXECUTION HISTORY", html);
         Assert.Contains("REVIEW HISTORY", html);
         Assert.Contains("Lifecycle actions send an unverified human caller claim and do not require actor setup.", html);

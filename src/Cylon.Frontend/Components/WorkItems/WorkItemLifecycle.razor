@@ -108,9 +108,20 @@
                 }
                 @if (item.Status == WorkItemStatus.Blocked)
                 {
-                    <MudButton Disabled="@Disabled" Color="Color.Primary" OnClick="UnblockAsync">Unblock to ready</MudButton>
+                    @if (item.CurrentExecutionId is null)
+                    {
+                        <MudButton Disabled="@Disabled" Color="Color.Primary" OnClick="UnblockAsync">Unblock to ready</MudButton>
+                    }
+                    else if (CurrentExecution is { } blockedAttempt)
+                    {
+                        <MudText>Requested model @blockedAttempt.RequestedModel</MudText>
+                        <MudText>Actual model @blockedAttempt.Model</MudText>
+                        <MudButton Disabled="@Disabled" OnClick="@(() => RecoverModelMismatchAsync(ModelMismatchRecoveryDecision.Retry))">Authorize retry</MudButton>
+                        <MudButton Disabled="@Disabled" OnClick="@(() => RecoverModelMismatchAsync(ModelMismatchRecoveryDecision.Review))">Review this attempt</MudButton>
+                    }
                 }
-                @if (item.Status is WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected or WorkItemStatus.Blocked)
+                @if (item.Status is WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected
+                    || item.Status == WorkItemStatus.Blocked && item.CurrentExecutionId is null)
                 {
                     <MudTextField T="string" Label="Cancellation reason" @bind-Value="_reason" Immediate="true" Disabled="@Disabled" />
                     <MudButton Disabled="@(Disabled || string.IsNullOrWhiteSpace(_reason))" Color="Color.Error" OnClick="CancelAsync">Cancel work item</MudButton>

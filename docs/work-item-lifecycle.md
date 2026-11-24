@@ -21,7 +21,8 @@ Repeated ready or unblocked intents return a no-op without changing the version 
 No public status setter exists.
 Execution operations prevalidate aggregate states together before they apply either change.
 `StartExecution` sets `InProgress` and records the current execution and attempt number.
-`CompleteExecution` sets `AwaitingReview` for every outcome.
+Ordinary execution completion sets `AwaitingReview`.
+Completion with a confirmed model mismatch sets `Blocked` and retains the completed attempt.
 The current execution reference remains present during pending review.
 Review operations clear the reference only after they record a review.
 Successful reviews approve to `Done` when every criterion passes.
@@ -69,7 +70,8 @@ They do not require a reviewer actor or compare caller claims.
 Start requires a `Ready` or `Rejected` item and completed dependencies.
 Agent starts require provider and model snapshots in the request.
 Human starts omit provider and model, or send both as null.
-Every completion outcome requires review before another attempt can start.
+Ordinary completion outcomes require review before another attempt can start.
+The user can resolve a completed attempt with a model mismatch by choosing review or a fresh attempt.
 Any caller can complete the current attempt with a separate attribution claim.
 The execution, item, and attempt must match.
 Successful review reaches `Done` only after all criteria pass and every child branch closes.
@@ -101,7 +103,8 @@ The panel does not create actors or select caller identities.
 | InProgress | Complete the attempt with an outcome and summary. |
 | AwaitingReview after success | Select Pass or Fail for every criterion, then record the review. |
 | AwaitingReview after failure or abandonment | Record the cause, recommendation, and recovery decision. |
-| Blocked | Unblock to Ready, or cancel with a reason. |
+| Blocked after a completed model mismatch | Review this attempt or retry with a fresh attempt. |
+| Other Blocked items | Unblock to Ready, or cancel with a reason. |
 | Done or Cancelled | Inspect details and history only. |
 
 The successful review closes the item as Done.

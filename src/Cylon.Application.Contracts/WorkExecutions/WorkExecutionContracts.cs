@@ -17,8 +17,19 @@ public sealed record StartWorkExecutionCommand(
 /// </summary>
 public sealed record CompleteWorkExecutionCommand(
     Guid WorkItemId, Guid ExecutionId, WorkExecutionOutcome Outcome,
-    string Summary, MutationContext Context, int? ExpectedVersion = null, string? ActualModel = null)
+    string Summary, MutationContext Context, int? ExpectedVersion = null, string? ActualModel = null,
+    bool ModelMismatch = false)
     : ICommand<WorkExecutionIdResponse>;
+
+public sealed record RecoverWorkExecutionModelMismatchCommand(
+    Guid WorkItemId, Guid ExecutionId, ModelMismatchRecoveryDecision Decision, MutationContext Context, int ExpectedVersion)
+    : ICommand<WorkExecutionIdResponse>;
+
+public enum ModelMismatchRecoveryDecision
+{
+    Retry = 10,
+    Review = 20
+}
 
 public sealed record RecordWorkExecutionModelCommand(
     Guid WorkItemId, Guid ExecutionId, string ActualModel, MutationContext Context, int? ExpectedVersion = null)

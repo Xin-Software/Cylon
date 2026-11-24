@@ -30,8 +30,23 @@ internal static class WorkExecutionEndpointRegistration
         group.MapPost("/{id}/executions/{executionId}/complete", Complete)
             .WithName("CompleteWorkExecution")
             .WithSummary("Complete a work item execution")
-            .WithDescription("Complete an attempt with separate caller attribution. Finish recording model evidence with optional actualModel. Every outcome moves the item to awaiting review.")
+            .WithDescription("Complete an attempt with separate caller attribution. Finish recording model evidence with optional actualModel. A confirmed modelMismatch blocks the item with the completed routed attempt and requires known actual model evidence. Other completions move to awaiting review.")
             .Accepts<CompleteWorkExecutionRequest>("application/json")
+            .Produces<WorkExecutionIdResponse>()
+            .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status412PreconditionFailed, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status428PreconditionRequired, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
+            .DescribeCallerIfMatch();
+
+        group.MapPost("/{id}/executions/{executionId}/model-mismatch/recover", RecoverModelMismatch)
+            .WithName("RecoverWorkExecutionModelMismatch")
+            .WithSummary("Resolve a completed attempt's model mismatch")
+            .WithDescription("Supply human caller attribution and the current item version in If-Match. Use retry to return the item to ready or review to restore the same attempt to awaiting review.")
+            .Accepts<RecoverModelMismatchRequest>("application/json")
             .Produces<WorkExecutionIdResponse>()
             .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
@@ -164,8 +179,35 @@ internal static class WorkExecutionEndpointRegistration
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request",
                 "A valid outcome and nonblank summary are required.");
         var command = new CompleteWorkExecutionCommand(id, executionId, outcome, request.Summary,
-            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), expectedVersion, request.ActualModel);
+            WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!), expectedVersion, request.ActualModel,
+            request.ModelMismatch);
         var result = await commandBus.SendAsync<CompleteWorkExecutionCommand, WorkExecutionIdResponse>(
+            command, context.RequestAborted);
+        return result.IsSuccessGetValue(out var execution)
+            ? TypedResults.Ok(execution)
+            : WorkItemLifecycleApiProblems.FromError(context, result.Error);
+    }
+
+    private static async Task<IResult> RecoverModelMismatch(
+        Guid id,
+        Guid executionId,
+        HttpContext context,
+        ICommandBus commandBus)
+    {
+        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedVersion) is { } problem)
+            return problem;
+        if (id == Guid.Empty || executionId == Guid.Empty)
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "The work item and execution IDs must not be empty.");
+        var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<RecoverModelMismatchRequest>(context);
+        if (request.Error is not null)
+            return request.Error;
+        if (!WorkItemEndpointSupport.TryEnum<ModelMismatchRecoveryDecision>(request.Body?.Decision, out var decision))
+            return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request",
+                "The recovery decision must be retry or review.");
+
+        var command = new RecoverWorkExecutionModelMismatchCommand(id, executionId, decision,
+            WorkItemEndpointSupport.CreateMutationContext(context, request.Attribution!), expectedVersion);
+        var result = await commandBus.SendAsync<RecoverWorkExecutionModelMismatchCommand, WorkExecutionIdResponse>(
             command, context.RequestAborted);
         return result.IsSuccessGetValue(out var execution)
             ? TypedResults.Ok(execution)
@@ -226,7 +268,12 @@ internal static class WorkExecutionEndpointRegistration
         [property: Required] CallerAttributionRequest? Attribution,
         [property: Required] string? Outcome,
         [property: Required] string? Summary,
-        string? ActualModel = null);
+        string? ActualModel = null,
+        bool ModelMismatch = false);
+
+    private sealed record RecoverModelMismatchRequest(
+        [property: Required] CallerAttributionRequest? Attribution,
+        [property: Required] string? Decision);
 
     private sealed record RecordWorkExecutionModelRequest(
         [property: Required] CallerAttributionRequest? Attribution,

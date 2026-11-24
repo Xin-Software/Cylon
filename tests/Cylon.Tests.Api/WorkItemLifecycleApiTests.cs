@@ -564,6 +564,88 @@ public sealed class WorkItemLifecycleApiTests
     }
 
     [Theory]
+    [InlineData("retry", "ready")]
+    [InlineData("review", "awaitingReview")]
+    public async Task ConfirmedModelMismatch_BlocksCompletionUntilRecovery(string decision, string status)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var itemPath = $"{Root}/{itemId}";
+        var historyPath = $"{itemPath}/executions";
+        using var start = Mutation(HttpMethod.Post, historyPath,
+            """{"provider":"test-provider","model":"unknown","requestedModel":"route-alias","attribution":{"kind":"agent"}}""",
+            "\"2\"");
+        using var started = await client.SendAsync(start);
+        var executionId = await ReadIdAsync(started);
+        var attemptPath = $"{historyPath}/{executionId}";
+        const string completion = """
+            {"outcome":"succeeded","summary":"The attempt passed.","actualModel":"observed-model",
+             "modelMismatch":true,"attribution":{"kind":"agent","label":"coordinator"}}
+            """;
+        await ExpectAsync($"{attemptPath}/complete",
+            """{"outcome":"succeeded","summary":"Missing evidence","modelMismatch":true}""",
+            "\"3\"", HttpStatusCode.BadRequest);
+        await ExpectAsync($"{attemptPath}/complete",
+            """{"outcome":"succeeded","summary":"Matching evidence","actualModel":"route-alias","modelMismatch":true}""",
+            "\"3\"", HttpStatusCode.BadRequest);
+        await ExpectAsync($"{attemptPath}/complete", completion, "\"2\"", HttpStatusCode.PreconditionFailed);
+        await ExpectAsync($"{attemptPath}/complete", completion, "\"3\"", HttpStatusCode.OK);
+        using var blocked = await client.GetFromJsonAsync<JsonDocument>(itemPath);
+        Assert.Equal("blocked", blocked!.RootElement.GetProperty("status").GetString());
+        Assert.Equal(executionId, blocked.RootElement.GetProperty("currentExecutionId").GetGuid());
+        using var before = await client.GetFromJsonAsync<JsonDocument>(historyPath);
+        var attempt = Assert.Single(before!.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("succeeded", attempt.GetProperty("outcome").GetString());
+        Assert.Equal("route-alias", attempt.GetProperty("requestedModel").GetString());
+        Assert.Equal("observed-model", attempt.GetProperty("model").GetString());
+
+        await ExpectAsync($"{itemPath}/unblock", "{}", "\"4\"", HttpStatusCode.BadRequest);
+        await ExpectAsync(historyPath, "{}", "\"4\"", HttpStatusCode.BadRequest);
+        await ExpectAsync($"{attemptPath}/review/success", """{"criterionResults":[],"attribution":{"kind":"human"}}""", "\"4\"", HttpStatusCode.BadRequest);
+        await ExpectAsync($"{attemptPath}/complete", completion, "\"4\"", HttpStatusCode.BadRequest);
+        var recoveryPath = $"{attemptPath}/model-mismatch/recover";
+        var recovery = JsonSerializer.Serialize(new { decision, attribution = new { kind = "human", label = "recovery operator" } });
+        await ExpectAsync(recoveryPath, recovery, "\"3\"", HttpStatusCode.PreconditionFailed);
+        await ExpectAsync($"{historyPath}/{Guid.NewGuid()}/model-mismatch/recover", recovery, "\"4\"", HttpStatusCode.BadRequest);
+        await ExpectAsync(recoveryPath, recovery, "\"4\"", HttpStatusCode.OK);
+        await ExpectAsync(recoveryPath, recovery, "\"5\"", HttpStatusCode.BadRequest);
+
+        using var recovered = await client.GetFromJsonAsync<JsonDocument>(itemPath);
+        Assert.Equal(status, recovered!.RootElement.GetProperty("status").GetString());
+        var current = recovered.RootElement.GetProperty("currentExecutionId");
+        if (decision == "review")
+            Assert.Equal(executionId, current.GetGuid());
+        else
+            Assert.Equal(JsonValueKind.Null, current.ValueKind);
+        using var after = await client.GetFromJsonAsync<JsonDocument>(historyPath);
+        Assert.Equal(before.RootElement.GetRawText(), after!.RootElement.GetRawText());
+
+        using var auditScope = factory.Services.CreateScope();
+        var audit = auditScope.ServiceProvider.GetRequiredService<IAuditLog>();
+        var recorded = Assert.Single(await audit.ReadAllAsync(),
+            entry => entry.EventType.EndsWith(".WorkItemModelMismatchRecovered", StringComparison.Ordinal));
+        Assert.Equal(itemId, recorded.AggregateId);
+        using var payload = JsonDocument.Parse(recorded.SerializedPayload);
+        Assert.Equal(decision, payload.RootElement.GetProperty("Decision").GetString());
+        Assert.Equal("recovery operator", payload.RootElement.GetProperty("Attribution").GetProperty("Label").GetString());
+
+        if (decision == "review")
+            await ExpectAsync($"{attemptPath}/review/success",
+                """{"criterionResults":[],"attribution":{"kind":"human"}}""", "\"5\"", HttpStatusCode.OK);
+        else
+            Assert.NotEqual(executionId, await StartAsync(client, itemId, "\"5\""));
+
+        async Task ExpectAsync(string path, string body, string etag, HttpStatusCode expected)
+        {
+            using var request = Mutation(HttpMethod.Post, path, body, etag);
+            using var response = await client.SendAsync(request);
+            Assert.Equal(expected, response.StatusCode);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RoutedExecution_PersistsActualModelBeforeOrAtCompletion(bool beforeCompletion)

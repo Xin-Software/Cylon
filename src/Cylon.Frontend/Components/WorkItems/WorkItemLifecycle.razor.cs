@@ -58,6 +58,8 @@ public partial class WorkItemLifecycle
         WorkItemStatus.Rejected => "The criterion review rejected this item. A new execution can address the failed criteria.",
         WorkItemStatus.InProgress => "An attempt is active. Complete it before review, cancellation, or another attempt.",
         WorkItemStatus.AwaitingReview => "The attempt is complete. Record its review before another attempt or cancellation.",
+        WorkItemStatus.Blocked when _current?.Value.CurrentExecutionId is not null =>
+            "The completed attempt used a model that did not match the requested route.",
         WorkItemStatus.Blocked => "Recovery remains unresolved. Unblock this item when the cause is resolved, or cancel it.",
         WorkItemStatus.Done => "The review approved this item. This state is terminal.",
         WorkItemStatus.Cancelled => "This item was cancelled. This state is terminal.",
@@ -176,6 +178,10 @@ public partial class WorkItemLifecycle
     private Task CancelAsync() => MutateAsync(current => Api.CancelWorkItemAsync(Item.Id, _reason, current.ETag));
     private Task CompleteAsync() => MutateAsync(current => Api.CompleteWorkExecutionAsync(Item.Id,
         current.Value.CurrentExecutionId!.Value, _outcome, _summary, current.ETag));
+    private Task RecoverModelMismatchAsync(ModelMismatchRecoveryDecision decision) =>
+        MutateAsync(current => Api.RecoverWorkExecutionModelMismatchAsync(Item.Id,
+            current.Value.CurrentExecutionId!.Value, decision, current.ETag));
+
     private Task ReviewSuccessAsync() => MutateAsync(current => Api.ReviewSuccessfulExecutionAsync(Item.Id,
         current.Value.CurrentExecutionId!.Value, current.Value.VerificationCriteria
             .Select(criterion => new WorkReviewCriterionInput(criterion.Id, _criterionResults[criterion.Id]!.Value)).ToArray(),

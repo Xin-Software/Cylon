@@ -88,12 +88,13 @@ public static class WorkExecutionOperations
 
     public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
         this WorkItem item, WorkExecution execution,
-        WorkExecutionOutcome outcome, string summary, MutationContext context, string? actualModel = null)
+        WorkExecutionOutcome outcome, string summary, MutationContext context, string? actualModel = null,
+        bool modelMismatch = false)
     {
         if (context?.Attribution is null)
             return Error.Validation("Caller attribution is required.")
                 .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
-        return CompleteCore(item, execution, outcome, summary, context, actualModel);
+        return CompleteCore(item, execution, outcome, summary, context, actualModel, modelMismatch);
     }
 
     public static Result<(WorkItem, WorkExecution, Event[])> CompleteExecution(
@@ -111,7 +112,7 @@ public static class WorkExecutionOperations
 
     private static Result<(WorkItem, WorkExecution, Event[])> CompleteCore(
         WorkItem item, WorkExecution execution, WorkExecutionOutcome outcome, string summary, MutationContext context,
-        string? actualModel = null)
+        string? actualModel = null, bool modelMismatch = false)
     {
         var contextError = ValidateContext(item, context);
         if (contextError is not null)
@@ -124,9 +125,19 @@ public static class WorkExecutionOperations
             context.Attribution ?? CallerAttribution.UnknownLegacy(), actualModel);
         if (!executionResult.IsSuccessGetValue(out var preparedExecution))
             return executionResult.Error.ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+        if (modelMismatch && (execution.RequestedModel is null
+            || string.IsNullOrWhiteSpace(preparedExecution.Model)
+            || string.Equals(preparedExecution.Model.Trim(), "unknown", StringComparison.OrdinalIgnoreCase)))
+            return Error.Validation("A model mismatch requires a routed execution and a known actual model.")
+                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+
+        if (modelMismatch && string.Equals(execution.RequestedModel, preparedExecution.Model, StringComparison.Ordinal))
+            return Error.Validation("The requested and actual models match.")
+                .ToFailureResult<(WorkItem, WorkExecution, Event[])>();
+
         var itemResult = item.PrepareState(item.CurrentState with
         {
-            Status = WorkItemStatus.AwaitingReview,
+            Status = modelMismatch ? WorkItemStatus.Blocked : WorkItemStatus.AwaitingReview,
             UpdatedAt = context.Now
         });
         if (!itemResult.IsSuccessGetValue(out var preparedItem))
@@ -140,6 +151,34 @@ public static class WorkExecutionOperations
             new WorkItemExecutionCompleted(item, execution, context)
         ];
         return (item, execution, events).ToResult();
+    }
+
+    public static Result<Event[]> RecoverModelMismatch(
+        this WorkItem item, WorkExecution execution, bool restoreReview, MutationContext context)
+    {
+        var contextError = ValidateContext(item, context);
+        if (contextError is not null)
+            return contextError.ToFailureResult<Event[]>();
+        if (context.Attribution is not { Kind: AttributionKind.Human, Source: AttributionSource.Caller })
+            return Error.Validation("Model mismatch recovery requires human caller attribution.")
+                .ToFailureResult<Event[]>();
+        if (item.Status != WorkItemStatus.Blocked || !MatchesAttempt(item, execution) || !execution.IsCompleted
+            || execution.RequestedModel is null)
+            return Error.Validation("The execution must match the item's blocked model mismatch.")
+                .ToFailureResult<Event[]>();
+
+        var recovery = item.PrepareState(item.CurrentState with
+        {
+            Status = restoreReview ? WorkItemStatus.AwaitingReview : WorkItemStatus.Ready,
+            CurrentExecutionId = restoreReview ? execution.Id : null,
+            UpdatedAt = context.Now
+        });
+        if (!recovery.IsSuccessGetValue(out var prepared))
+            return recovery.Error.ToFailureResult<Event[]>();
+
+        item.ApplyPreparedState(prepared);
+        Event[] events = [new WorkItemModelMismatchRecovered(item, execution, context)];
+        return events.ToResult();
     }
 
     public static Result<Event[]> RecordExecutionModel(
@@ -166,7 +205,10 @@ public static class WorkExecutionOperations
     }
 
     private static bool IsCurrentAttempt(WorkItem item, WorkExecution execution) =>
-        execution is not null && item.Status == WorkItemStatus.InProgress && execution.WorkItemId == item.Id
+        item.Status == WorkItemStatus.InProgress && MatchesAttempt(item, execution);
+
+    private static bool MatchesAttempt(WorkItem item, WorkExecution execution) =>
+        execution is not null && execution.WorkItemId == item.Id
         && item.CurrentExecutionId == execution.Id && item.AttemptCount == execution.AttemptNumber;
 
     private static ValidationError? ValidateLegacyExecutor(WorkActor? executor, MutationContext? context)

@@ -197,6 +197,11 @@ public sealed class CylonApiClient(HttpClient httpClient)
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/complete",
             new { outcome, summary, attribution = HumanAttribution }, etag, cancellationToken);
 
+    public Task RecoverWorkExecutionModelMismatchAsync(Guid id, Guid executionId, ModelMismatchRecoveryDecision decision,
+        string etag, CancellationToken cancellationToken = default) =>
+        MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/model-mismatch/recover",
+            new { decision, attribution = HumanAttribution }, etag, cancellationToken);
+
     public Task ReviewSuccessfulExecutionAsync(Guid id, Guid executionId, WorkReviewCriterionInput[] criterionResults,
         string etag, CancellationToken cancellationToken = default) =>
         MutatePlanAsync(HttpMethod.Post, $"api/work-items/{id:D}/executions/{executionId:D}/review/success",

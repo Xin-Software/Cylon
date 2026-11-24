@@ -300,8 +300,13 @@ Completion freezes the execution record.
 Use completion attribution that describes this caller, not the starting caller.
 The caller can differ from the start claim.
 The current execution ID, item ID, and attempt number must match.
-All outcomes move the item to `AwaitingReview`.
-The item retains its current execution ID until a review succeeds.
+Ordinary completion moves the item to `AwaitingReview`.
+If harness evidence confirms a model mismatch during a routed attempt, include `modelMismatch: true` at completion.
+Cylon retains the completed attempt and moves the work item to `Blocked`.
+Use `POST /api/work-items/{id}/executions/{executionId}/model-mismatch/recover` to resolve this blocker.
+Send the current item ETag, human caller attribution, and `decision`.
+Use `review` to return the same attempt to `AwaitingReview`.
+Use `retry` to return the item to `Ready` for a fresh attempt.
 Do not retry an attempt after an uncertain response.
 Read the item and execution history before deciding whether to repeat an operation.
 

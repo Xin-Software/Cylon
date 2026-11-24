@@ -170,7 +170,8 @@ public sealed class WorkItem
                 or WorkItemStatus.Blocked
                 or WorkItemStatus.Cancelled,
             WorkItemStatus.Rejected => nextStatus is WorkItemStatus.InProgress or WorkItemStatus.Cancelled,
-            WorkItemStatus.Blocked => nextStatus is WorkItemStatus.Ready or WorkItemStatus.Cancelled,
+            WorkItemStatus.Blocked => nextStatus is WorkItemStatus.Ready or WorkItemStatus.Cancelled
+                or WorkItemStatus.AwaitingReview,
             WorkItemStatus.Cancelled => false,
             WorkItemStatus.Done => false,
             _ => false
@@ -207,8 +208,8 @@ public sealed class WorkItem
                 RuleFor(x => x.CurrentExecutionId)
                     .Must((state, executionId) => state.Status is WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview
                         ? executionId.HasValue && state.AttemptCount > 0
-                        : !executionId.HasValue)
-                    .WithMessage("Active executions and pending reviews require a current execution ID and a positive attempt count.");
+                        : !executionId.HasValue || state.Status == WorkItemStatus.Blocked && state.AttemptCount > 0)
+                    .WithMessage("Active executions, pending reviews, and blocked attempts require a current execution ID and a positive attempt count.");
                 RuleFor(x => x.Dependencies).NotNull();
                 RuleFor(x => x.VerificationCriteria).NotNull();
                 RuleFor(x => x.CreatedAt).NotEmpty();

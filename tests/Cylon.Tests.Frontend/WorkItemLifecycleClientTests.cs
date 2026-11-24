@@ -47,6 +47,8 @@ public sealed class WorkItemLifecycleClientTests
             [new(Guid.NewGuid(), item, "Child", "Resolve the failure", WorkItemKind.Implementation, [], [])], "\"7\"");
         await client.UnblockWorkItemAsync(item, "\"7\"");
         await client.CancelWorkItemAsync(item, "Stopped", "\"7\"");
+        await client.RecoverWorkExecutionModelMismatchAsync(item, execution, ModelMismatchRecoveryDecision.Retry, "\"7\"");
+        await client.RecoverWorkExecutionModelMismatchAsync(item, execution, ModelMismatchRecoveryDecision.Review, "\"7\"");
 
         Assert.Equal(new[]
         {
@@ -57,7 +59,9 @@ public sealed class WorkItemLifecycleClientTests
             $"/api/work-items/{item}/executions/{execution}/review/failure",
             $"/api/work-items/{item}/executions/{execution}/review/decompose",
             $"/api/work-items/{item}/unblock",
-            $"/api/work-items/{item}/cancel"
+            $"/api/work-items/{item}/cancel",
+            $"/api/work-items/{item}/executions/{execution}/model-mismatch/recover",
+            $"/api/work-items/{item}/executions/{execution}/model-mismatch/recover"
         }, requests.Select(request => request.Path));
         using var completion = JsonDocument.Parse(requests[2].Body);
         Assert.Equal("abandoned", completion.RootElement.GetProperty("outcome").GetString());
@@ -66,6 +70,10 @@ public sealed class WorkItemLifecycleClientTests
         using var recovery = JsonDocument.Parse(requests[5].Body);
         Assert.True(recovery.RootElement.GetProperty("resolutionIsClear").GetBoolean());
         Assert.Equal(item, recovery.RootElement.GetProperty("children")[0].GetProperty("parentId").GetGuid());
+        using var retry = JsonDocument.Parse(requests[8].Body);
+        Assert.Equal("retry", retry.RootElement.GetProperty("decision").GetString());
+        using var restoreReview = JsonDocument.Parse(requests[9].Body);
+        Assert.Equal("review", restoreReview.RootElement.GetProperty("decision").GetString());
     }
 
     [Fact]

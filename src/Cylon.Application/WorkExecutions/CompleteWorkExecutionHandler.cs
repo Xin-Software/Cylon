@@ -20,6 +20,9 @@ public sealed class CompleteWorkExecutionHandler(
         var versionError = WorkItemConcurrency.ValidateExpectedVersion(command.ExpectedVersion);
         if (versionError is not null)
             return versionError.ToFailureResult<WorkExecutionIdResponse>();
+        if (command.ModelMismatch && !command.ExpectedVersion.HasValue)
+            return Error.Validation("An expected item version is required for model mismatch completion.")
+                .ToFailureResult<WorkExecutionIdResponse>();
         if (command.Context?.Attribution is null)
             return Error.Validation("Caller attribution is required.").ToFailureResult<WorkExecutionIdResponse>();
         var itemResult = await items.LoadAsync(new WorkItemId(command.WorkItemId), cancellationToken);
@@ -32,7 +35,8 @@ public sealed class CompleteWorkExecutionHandler(
         if (!executionResult.IsSuccessGetValue(out var execution))
             return executionResult.Error.ToFailureResult<WorkExecutionIdResponse>();
         var completion = item.CompleteExecution(
-            execution, command.Outcome.ToDomain(), command.Summary, command.Context.ToDomain(), command.ActualModel);
+            execution, command.Outcome.ToDomain(), command.Summary, command.Context.ToDomain(), command.ActualModel,
+            command.ModelMismatch);
         if (!completion.IsSuccessGetValue(out var completed))
             return completion.Error.ToFailureResult<WorkExecutionIdResponse>();
         var savedItem = await items.SaveAsync(item, cancellationToken);

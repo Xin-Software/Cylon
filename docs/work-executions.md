@@ -54,7 +54,8 @@ Completion needs no actor, profile, or ownership lookup.
 The item's current execution reference and attempt number must match the execution.
 The item must remain `InProgress`.
 
-Every outcome sets `AwaitingReview`.
+Ordinary completion sets `AwaitingReview`.
+A confirmed model mismatch sets `Blocked` with the completed execution still linked.
 `CurrentExecutionId` remains present until review because it identifies the attempt awaiting review.
 Completed executions reject further completion.
 No new attempt can start before review.
@@ -312,6 +313,8 @@ Human starts may omit `provider` and `model`, or send both as null.
 Human starts reject non-null `provider`, `model`, or `requestedModel`.
 Use `PUT /api/work-items/{id}/executions/{executionId}/model` with `actualModel` to record evidence for an open routed attempt.
 Completion accepts `outcome`, a nonblank `summary`, optional `actualModel`, and a separate caller claim.
+Set `modelMismatch` when harness evidence confirms a different model for the routed attempt.
+For recovery, use the model mismatch route to choose review of the same attempt or a fresh attempt.
 Any caller can complete the current attempt, including a pending legacy attempt.
 The current execution, item, and attempt must match.
 Successful review accepts `criterionResults`.

@@ -31,7 +31,6 @@ public class WorkItemExecutionStateTests
     [InlineData(WorkItemStatus.Backlog)]
     [InlineData(WorkItemStatus.Ready)]
     [InlineData(WorkItemStatus.Rejected)]
-    [InlineData(WorkItemStatus.Blocked)]
     [InlineData(WorkItemStatus.Done)]
     [InlineData(WorkItemStatus.Cancelled)]
     public void New_OtherStatusesDisallowCurrentExecutionButRetainAttemptHistory(WorkItemStatus status)
