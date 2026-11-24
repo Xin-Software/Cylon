@@ -438,7 +438,8 @@
 
 @media (min-width: 768px) {
     .work-items-workspace {
-        grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr);
+        grid-template-columns: clamp(15rem, var(--explorer-width, 20rem), calc(100% - 21rem)) 0.75rem minmax(20rem, 1fr);
+        gap: 0;
     }
 
     .work-items-layout-with-panel > .work-item-panel {
@@ -501,9 +502,21 @@
     }
 }
 
-@media (min-width: 1280px) {
-    .work-items-workspace {
-        grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+.work-items-divider {
+    display: none;
+}
+
+@media (min-width: 768px) {
+    .work-items-divider {
+        display: block;
+        cursor: col-resize;
+        touch-action: none;
+    }
+
+    .work-items-divider:hover,
+    .work-items-divider:focus-visible {
+        background: var(--mud-palette-primary);
+        outline: none;
     }
 }
 
