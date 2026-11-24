@@ -19,6 +19,80 @@ public sealed class WorkItemLifecycleApiTests
     private const string Root = "/api/work-items";
 
     [Fact]
+    public async Task RetrospectiveEligibility_DoesNotSelectUnfinishedWork()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+
+        var reasons = await ReadRetrospectiveReasonsAsync(client, itemId);
+
+        Assert.Empty(reasons);
+    }
+
+    [Theory]
+    [InlineData(3, 1, 1, "attemptCount")]
+    [InlineData(1, 31, 0, "executionDuration")]
+    [InlineData(2, 31, 1, "executionDuration")]
+    [InlineData(3, 31, 1, "attemptCount", "executionDuration")]
+    [InlineData(2, 30, 30)]
+    public async Task RetrospectiveEligibility_EvaluatesCompletedAttempts(
+        int attemptCount, int firstAttemptMinutes, int laterAttemptMinutes, params string[] automaticReasons)
+    {
+        using var factory = new ApiFactory();
+        var clock = new RetrospectiveTestClock();
+        using var host = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        using var client = host.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+
+        for (var attempt = 0; attempt < attemptCount; attempt++)
+        {
+            var version = 2 + attempt * 3;
+            var executionId = await StartAsync(client, itemId, $"\"{version}\"");
+            clock.Advance(TimeSpan.FromMinutes(attempt == 0 ? firstAttemptMinutes : laterAttemptMinutes));
+            var finalAttempt = attempt == attemptCount - 1;
+            await CompleteWithAttributionAsync(client, itemId, executionId, $"\"{version + 1}\"",
+                finalAttempt ? "succeeded" : "failed", "human", "retrospective test");
+            using var review = AttributedMutation(HttpMethod.Post,
+                $"{Root}/{itemId}/executions/{executionId}/review/{(finalAttempt ? "success" : "failure")}",
+                finalAttempt
+                    ? """{"criterionResults":[]}"""
+                    : """{"recoveryDecision":"retry","cause":"Failure","recommendation":"Retry"}""",
+                $"\"{version + 2}\"", "human", "retrospective test");
+            using var response = await client.SendAsync(review);
+            response.EnsureSuccessStatusCode();
+            clock.Advance(TimeSpan.FromHours(1));
+        }
+
+        var reasons = await ReadRetrospectiveReasonsAsync(client, itemId);
+
+        if (automaticReasons.Length > 0)
+            Assert.Equal(automaticReasons, reasons);
+        else
+            Assert.All(reasons, reason => Assert.Equal("sample", reason));
+        Assert.Equal(reasons, await ReadRetrospectiveReasonsAsync(client, itemId));
+    }
+
+    private sealed class RetrospectiveTestClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan span) => _now += span;
+    }
+
+    private static async Task<string[]> ReadRetrospectiveReasonsAsync(HttpClient client, Guid itemId)
+    {
+        using var response = await client.GetAsync($"{Root}/{itemId}/retrospective-eligibility");
+        response.EnsureSuccessStatusCode();
+        using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        var reasons = body.RootElement.GetProperty("reasons").Deserialize<string[]>()!;
+        Assert.Equal(reasons.Length > 0, body.RootElement.GetProperty("selected").GetBoolean());
+        return reasons;
+    }
+
+    [Fact]
     public async Task BlockRouting_ReadyItemRecordsDecisionWithoutStartingAnAttempt()
     {
         using var factory = new ApiFactory();

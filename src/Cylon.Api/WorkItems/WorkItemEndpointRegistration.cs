@@ -12,6 +12,7 @@ internal static class WorkItemEndpointRegistration
         WorkItemChangesEndpoint.Map(group);
         GetWorkItemEndpoint.Map(group);
         GetWorkItemHandoffEndpoint.Map(group);
+        GetRetrospectiveEligibilityEndpoint.Map(group);
         ListWorkItemsEndpoint.Map(group);
         MarkWorkItemReadyEndpoint.Map(group);
         BlockWorkItemRoutingEndpoint.Map(group);
