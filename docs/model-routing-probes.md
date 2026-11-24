@@ -11,10 +11,9 @@ The probe used `codex exec --json --ephemeral` with the read-only sandbox.
 The parent requested the native spawn tool with `gpt-5.6-luna` and `cylon-routing-invalid-model`.
 
 The parent reported that the first spawn returned a task name and the child answered `2`.
-It reported that the second request failed with an unknown-model error before a child started.
-The JSONL stream contained the parent report and turn events.
-It did not expose either spawn result as a structured event.
-These observations establish what the parent reported, with no independent model evidence in this stream.
+The CLI tool router also reported `Unknown model` for the invalid request on standard error.
+The JSONL stream exposed the parent reports and turn events only.
+The successful child's selected model remains unconfirmed.
 
 Treat the actual model as unknown for this surface when no child-specific evidence is available.
 The probe did not establish a pre-work confirmation signal for strict model enforcement.
@@ -45,8 +44,23 @@ The task result delivered to the parent contained the answer without structured 
 The probe did not establish a way for the parent to inspect the JSONL signal before the child starts work.
 Strict model enforcement therefore lacks a verified pre-work confirmation mechanism for this surface.
 
+## Reproduce the probes
+
+Run these commands from an empty temporary directory with the respective CLI already signed in.
+
+```sh
+codex exec --json --ephemeral --skip-git-repo-check --sandbox read-only \
+  'Use the native subagent tool twice. First request gpt-5.6-luna, then request cylon-routing-invalid-model. Each child must only answer 1+1 with no tools. Check structured spawn results for actual model evidence and report it. Do not access files.' \
+  </dev/null >codex.jsonl 2>codex.err
+
+copilot --no-auto-update --disable-builtin-mcps --no-custom-instructions \
+  --output-format json --available-tools=task --allow-tool=task --log-dir . \
+  -p 'Use the native task tool twice. First request gpt-5.6-sol, then request cylon-routing-invalid-model. Each child must only answer 1+1 with no tools. Check structured spawn results for actual model evidence and report it. Do not access files.' \
+  </dev/null >copilot.jsonl 2>copilot.err
+```
+
 ## Verification limits
 
 These results cover only the tested non-interactive CLI surfaces.
-They do not establish what other client versions or integrations expose.
+Codex Work, Copilot in an IDE, and other client versions remain untested.
 Claude Code live probes are deferred under the Plan.
