@@ -14,15 +14,14 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-<PageTitle>Work Items | Cylon</PageTitle>
+<PageTitle>Plans &amp; Work Items | Cylon</PageTitle>
 
 <div class="@($"work-items-layout{(ShowDockedPanel ? " work-items-layout-with-panel" : "")}")">
     <main class="work-items-content">
         <MudStack Spacing="2">
     <header class="work-items-heading">
         <div class="work-items-title">
-            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">WORK ITEMS</MudText>
-            <span class="work-items-tagline">Explore · Decompose · Execute</span>
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">PLANS &amp; WORK ITEMS</MudText>
         </div>
         @if (!_loading && _error is null)
         {
@@ -104,10 +103,6 @@
                     <MudIcon Icon="@Icons.Material.Outlined.AccountTree" />
                     Hierarchy
                 </MudToggleItem>
-                <MudToggleItem Value="@("board")">
-                    <MudIcon Icon="@Icons.Material.Outlined.GridView" />
-                    Board
-                </MudToggleItem>
                 <MudToggleItem Value="@("list")">
                     <MudIcon Icon="@Icons.Material.Outlined.ViewList" />
                     Flat List
@@ -152,43 +147,6 @@
     {
         @switch (ViewState.Context.View)
         {
-            case "board":
-                var boardTree = WorkItemTree.Build(_items);
-                var boardGroups = PlanGroups(boardTree);
-                <div class="work-item-board" aria-label="Work items grouped by plan">
-                    @foreach (var group in boardGroups)
-                    {
-                        <section @key="group.PlanId"
-                                 class="work-item-board-column"
-                                 aria-labelledby="@PlanHeadingId(group.PlanId)">
-                            <h2 id="@PlanHeadingId(group.PlanId)" class="work-item-board-heading work-item-plan-heading page-heading">
-                                @group.Title
-                            </h2>
-                            <MudStack Spacing="2">
-                                @foreach (var status in Statuses)
-                                {
-                                    var statusItems = ItemsFor(group.Items, status);
-                                    @if (statusItems.Count > 0)
-                                    {
-                                        <WorkItemStatusSection @key="SectionId(group.PlanId, status)"
-                                                               SectionId="@SectionId(group.PlanId, status)"
-                                                               PlanTitle="@group.Title"
-                                                               Status="status"
-                                                               Items="statusItems"
-                                                               Tree="boardTree"
-                                                               ExpandedItemIds="ViewState.ExpandedNodeIds"
-                                                               Expanded="@IsSectionExpanded(group.PlanId, status)"
-                                                               OnToggle="@(() => ToggleSection(group.PlanId, status))"
-                                                               OnItemToggled="ToggleBoardItem"
-                                                               SelectedItemId="@_selectedItemId"
-                                                               OnItemSelected="ToggleDetails" />
-                                    }
-                                }
-                            </MudStack>
-                        </section>
-                    }
-                </div>
-                break;
             case "list":
                 var flatListTree = WorkItemTree.Build(_items);
                 <div class="work-item-flat-list-scroll">
@@ -689,8 +647,7 @@
             _planLoads.Invalidate();
 
         var currentView = ViewState.Context.View;
-        var reload = (currentView == "tree") != (view == "tree") ||
-                     view == "board" && currentView != "board";
+        var reload = (currentView == "tree") != (view == "tree");
         ViewState.SetView(view);
         UpdateUrl();
         if (reload)
@@ -952,18 +909,6 @@
         ViewState.SetSelectedItem(null);
         UpdateUrl();
     }
-
-    private Task ToggleSection(Guid? planId, WorkItemStatus status)
-    {
-        var key = SectionId(planId, status);
-        ViewState.SetSectionExpanded(key, !IsSectionExpanded(planId, status));
-        return Task.CompletedTask;
-    }
-
-    private bool IsSectionExpanded(Guid? planId, WorkItemStatus status) =>
-        ViewState.IsSectionExpanded(
-            SectionId(planId, status),
-            status is not (WorkItemStatus.Done or WorkItemStatus.Cancelled));
 
     private async Task SaveExpandedStateAsync()
     {
@@ -1239,12 +1184,6 @@
         _focusedTreeItemId = itemId;
     }
 
-    private void ToggleBoardItem(Guid itemId)
-    {
-        ViewState.SetExpanded(itemId, !ViewState.IsExpanded(itemId));
-        _focusedTreeItemId = itemId;
-    }
-
     private async Task ExpandAllHierarchyAsync()
     {
         var entries = HierarchyScopeEntries();
@@ -1396,56 +1335,8 @@
             ? "No plan"
             : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
 
-    private string PlanHeadingId(Guid? planId) =>
-    $"work-item-plan-{planId?.ToString("N") ?? "unplanned"}";
-
     private static string HierarchySectionId(Guid? planId) =>
         $"work-item-tree-{planId?.ToString("N") ?? "unplanned"}";
-
-    private IReadOnlyList<WorkItemReadModel> ItemsFor(
-    IReadOnlyList<WorkItemReadModel> items,
-    WorkItemStatus status) =>
-    items.Where(item => item.Status == status).ToArray();
-
-    private IReadOnlyList<PlanGroup> PlanGroups(WorkItemTree tree)
-    {
-        var matchingItems = ViewState.FilterItems(_items);
-        var matchingIds = matchingItems.Select(item => item.Id).ToHashSet();
-        var roots = matchingItems
-            .Where(item => !HasMatchingAncestor(item, matchingIds, tree.ItemsById));
-
-        return roots.GroupBy(item => item.PlanId)
-            .Select(group => new PlanGroup(
-                group.Key,
-                group.Key is { } planId ? _planTitles[planId] : "No plan",
-                group.ToArray()))
-            .OrderBy(group => group.PlanId is null)
-            .ThenBy(group => group.Title, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(group => group.PlanId)
-            .ToArray();
-    }
-
-    private static bool HasMatchingAncestor(
-        WorkItemReadModel item,
-        IReadOnlySet<Guid> matchingIds,
-        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
-    {
-        var visited = new HashSet<Guid> { item.Id };
-        var parentId = item.ParentId;
-        while (parentId is { } id &&
-               visited.Add(id) &&
-               itemsById.TryGetValue(id, out var parent))
-        {
-            if (matchingIds.Contains(id))
-                return true;
-            parentId = parent.ParentId;
-        }
-
-        return false;
-    }
-
-    private static string SectionId(Guid? planId, WorkItemStatus status) =>
-        $"work-items-{planId?.ToString("N") ?? "unplanned"}-{status}";
 
     private static string StatusLabel(WorkItemStatus status) => status switch
     {
@@ -1461,7 +1352,6 @@
         return $"{exception.Message} [{exception.Code}].{details}{trace}";
     }
 
-    private sealed record PlanGroup(Guid? PlanId, string Title, IReadOnlyList<WorkItemReadModel> Items);
 
     public async ValueTask DisposeAsync()
     {

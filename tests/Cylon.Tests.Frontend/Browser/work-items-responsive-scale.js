@@ -196,18 +196,6 @@ async (page) => {
         await tree.waitFor();
 
         const viewGroup = page.getByRole("group", { name: "Work item view", exact: true });
-        const boardView = viewGroup.getByRole("checkbox", { name: "Board", exact: true });
-        await boardView.press("Enter");
-        const board = page.locator(".work-item-board");
-        await board.waitFor();
-        assert.equal(await boardView.getAttribute("aria-checked"), "true",
-            "The keyboard-selected Board view must be marked selected.");
-        assert.equal(await viewGroup.getByRole("checkbox", { checked: true }).count(), 1,
-            "Only one view may stay selected.");
-        assert.equal(await board.locator(".work-item-board-root").count(), roots.length,
-            "Board must render every root once.");
-        await assertNoHorizontalPageOverflow("Board");
-
         const flatListView = viewGroup.getByRole("checkbox", { name: "Flat List", exact: true });
         await flatListView.press("Enter");
         const flatList = page.getByRole("table", { name: "Flat list of work items" });
@@ -289,7 +277,7 @@ async (page) => {
                 view: "Hierarchy plan inspector",
                 ...(await assertScrollablePanel(".work-item-inspector-pane > .work-item-panel", "Long plan inspector"))
             });
-            const finalPlanControl = planInspector.locator("button").last();
+            const finalPlanControl = planInspector.locator("button:visible").last();
             await finalPlanControl.scrollIntoViewIfNeeded();
             const planControlReachability = await finalPlanControl.evaluate(control => {
                 const panel = control.closest(".work-item-panel");
@@ -311,29 +299,6 @@ async (page) => {
             } else {
                 await page.getByRole("button", { name: "Close work item details", exact: true }).click();
             }
-
-            const viewGroupForBoard = page.getByRole("group", { name: "Work item view", exact: true });
-            await viewGroupForBoard.getByRole("checkbox", { name: "Board", exact: true }).press("Enter");
-            const boardPanel = page.locator(".work-item-board");
-            await boardPanel.waitFor();
-            viewportMeasurements.push(await assertDocumentFits("Board", viewport.width, viewport.height));
-            panelMeasurements.push({
-                view: "Board",
-                ...(await assertScrollablePanel(".work-item-board-column", "Board column"))
-            });
-            await boardPanel.getByRole("button", {
-                name: `Show details for ${roots[0].title}`,
-                exact: true
-            }).click();
-            const boardInspector = page.locator("#work-item-detail-panel");
-            await boardInspector.waitFor({ state: "visible" });
-            viewportMeasurements.push(await assertDocumentFits("Board with item inspector", viewport.width, viewport.height));
-            panelMeasurements.push({
-                view: "Board item inspector",
-                ...(await assertScrollablePanel("#work-item-detail-panel", "Board item inspector"))
-            });
-            await boardInspector.getByRole("button", { name: "Close work item details", exact: true }).click();
-            await boardInspector.waitFor({ state: "detached" });
 
             const viewGroupForList = page.getByRole("group", { name: "Work item view", exact: true });
             await viewGroupForList.getByRole("checkbox", { name: "Flat List", exact: true }).press("Enter");
@@ -363,7 +328,7 @@ async (page) => {
             viewportMeasurements,
             panelMeasurements,
             checks: [
-                "344 work items render in Hierarchy, Board, and Flat List at 390px.",
+                "344 work items render in Hierarchy and Flat List at 390px.",
                 "At 390px, Hierarchy shows the explorer or inspector, and selection opens the inspector directly.",
                 "The inspector Back control restores keyboard focus to the selected explorer row.",
                 "A branch and item deep link opens the inspector stage at 390px.",

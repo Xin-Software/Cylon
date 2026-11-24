@@ -343,10 +343,6 @@
         flex: 1 1 0;
     }
 
-    .work-item-board {
-        grid-auto-columns: minmax(16rem, 85vw);
-    }
-
     .work-item-create-content {
         padding: 1rem;
     }
@@ -364,49 +360,6 @@
     .work-items-flat-list {
         min-width: 42rem;
     }
-}
-
-.status-accent {
-    border-inline-start: 0.2rem solid var(--status-accent);
-}
-
-.work-item-section-heading {
-    margin: 0;
-    font-size: 1.125rem;
-}
-
-.work-item-plan-heading {
-    margin: 0;
-}
-
-.work-item-section-toggle {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    padding: 0.5rem;
-    border: 0;
-    border-radius: var(--mud-default-borderradius);
-    background: transparent;
-    color: var(--mud-palette-text-primary);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-}
-
-.work-item-section-toggle:hover {
-    background: var(--mud-palette-action-default-hover);
-}
-
-.work-item-section-toggle:focus-visible {
-    outline: 0.15rem solid var(--mud-palette-primary);
-    outline-offset: 0.15rem;
-}
-
-.work-item-section-count {
-    margin-inline-start: auto;
-    color: var(--mud-palette-text-secondary);
-    font-size: 0.875rem;
 }
 
 .work-items-heading {
@@ -427,12 +380,6 @@
 .work-items-title h1 {
     margin: 0;
     letter-spacing: 0.06em;
-}
-
-.work-items-tagline {
-    color: var(--mud-palette-text-secondary);
-    font-size: 0.875rem;
-    letter-spacing: 0.04em;
 }
 
 .work-items-counts {
@@ -877,149 +824,6 @@ button.work-item-inspector-row:hover {
     min-width: 0;
 }
 
-.work-item-board {
-    display: grid;
-    grid-auto-columns: minmax(18rem, 0.8fr);
-    grid-auto-flow: column;
-    grid-template-rows: minmax(0, 1fr);
-    flex: 1 1 auto;
-    align-items: stretch;
-    gap: 1rem;
-    min-height: 0;
-    overflow-x: auto;
-    overflow-y: auto;
-    padding-block-end: 0.5rem;
-    contain: paint;
-}
-
-.work-item-board-column {
-    min-width: 0;
-    min-height: 0;
-    padding: 1rem;
-    border: 1px solid var(--mud-palette-divider);
-    border-radius: var(--mud-default-borderradius);
-    background: var(--mud-palette-background-gray);
-    overflow-y: auto;
-    contain: paint;
-}
-
-.work-item-board-heading {
-    margin: 0 0 0.75rem;
-    overflow-wrap: anywhere;
-}
-
-.work-item-board-entry {
-    min-width: 0;
-    padding: 0.65rem;
-    border: 1px solid var(--mud-palette-divider);
-    border-radius: var(--mud-default-borderradius);
-    background: var(--mud-palette-surface);
-}
-
-.work-item-board-child {
-    margin-block-start: 0.2rem;
-    padding: 0.35rem 0 0.35rem 0.5rem;
-    border-inline-start: 1px solid var(--mud-palette-divider);
-}
-
-.work-item-board-entry-row {
-    display: grid;
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 0.35rem;
-    min-width: 0;
-}
-
-.work-item-board-expander,
-.work-item-board-expander-placeholder {
-    width: 1.75rem;
-    min-height: 2rem;
-}
-
-.work-item-board-expander {
-    border: 0;
-    background: transparent;
-    color: var(--mud-palette-text-primary);
-    font: inherit;
-    font-size: 1.1rem;
-    cursor: pointer;
-}
-
-.work-item-board-select {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.15rem;
-    min-width: 0;
-    padding: 0.2rem 0.35rem;
-    border: 1px solid transparent;
-    border-radius: var(--mud-default-borderradius);
-    background: transparent;
-    color: var(--mud-palette-text-primary);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-}
-
-.work-item-board-select:hover {
-    background: var(--mud-palette-action-default-hover);
-}
-
-.work-item-board-expander:focus-visible,
-.work-item-board-select:focus-visible {
-    outline: 0.15rem solid var(--mud-palette-primary);
-    outline-offset: 0.15rem;
-}
-
-.work-item-board-item-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-}
-
-.work-item-board-status,
-.work-item-board-short-id,
-.work-item-board-child-count,
-.work-item-board-progress {
-    color: var(--mud-palette-text-secondary);
-    font-size: 0.75rem;
-}
-
-.work-item-board-short-id {
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-    font-variant-numeric: tabular-nums;
-}
-
-.work-item-board-child-count {
-    align-self: center;
-    white-space: nowrap;
-}
-
-.work-item-board-progress {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0.35rem 0 0 2.1rem;
-}
-
-.work-item-board-progress progress {
-    width: 100%;
-    height: 0.35rem;
-    accent-color: var(--mud-palette-primary);
-}
-
-.work-item-board-children {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    min-width: 0;
-    margin: 0.35rem 0 0 1.2rem;
-    padding-inline-start: 0.35rem;
-    border-inline-start: 1px solid var(--mud-palette-divider);
-}
-
 .work-items-hierarchy {
     display: flex;
     flex-direction: column;
@@ -1389,59 +1193,6 @@ button.work-item-inspector-row:hover {
     overflow-y: auto;
     background: var(--mud-palette-surface);
     color: var(--mud-palette-text-primary);
-}
-
-.work-item-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
-    width: 100%;
-    min-width: 0;
-    padding: 1rem;
-    border: 1px solid var(--mud-palette-divider);
-    border-radius: var(--mud-default-borderradius);
-    background: transparent;
-    color: var(--mud-palette-text-primary);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-}
-
-.work-item-card:hover {
-    background: var(--mud-palette-action-default-hover);
-    border-color: var(--mud-palette-text-secondary);
-}
-
-.work-item-card-selected {
-    background: var(--mud-palette-action-default-hover);
-    border-color: var(--mud-palette-primary);
-    box-shadow: inset 0.2rem 0 var(--mud-palette-primary);
-}
-
-.work-item-card:focus-visible {
-    outline: 0.15rem solid var(--mud-palette-primary);
-    outline-offset: 0.15rem;
-}
-
-.work-item-card-title {
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    font-size: 1.0625rem;
-    font-weight: 600;
-    line-height: 1.5;
-}
-
-.work-item-card-kind {
-    color: var(--mud-palette-text-secondary);
-    font-size: 0.75rem;
-    line-height: 1.5;
-}
-
-.work-item-card-plan {
-    color: var(--mud-palette-text-secondary);
-    font-size: 0.8125rem;
-    line-height: 1.5;
 }
 
 .corner-cut {

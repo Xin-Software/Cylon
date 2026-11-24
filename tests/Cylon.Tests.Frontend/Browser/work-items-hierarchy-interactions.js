@@ -315,11 +315,10 @@ async (page) => {
         const viewGroup = page.getByRole("group", { name: "Work item view", exact: true });
         const viewControls = {
             Hierarchy: viewGroup.getByRole("checkbox", { name: "Hierarchy", exact: true }),
-            Board: viewGroup.getByRole("checkbox", { name: "Board", exact: true }),
             "Flat List": viewGroup.getByRole("checkbox", { name: "Flat List", exact: true })
         };
-        assert.equal(await viewGroup.getByRole("checkbox").count(), 3,
-            "The view selector must contain three named choices.");
+        assert.equal(await viewGroup.getByRole("checkbox").count(), 2,
+            "The view selector must contain two named choices.");
         const assertSelectedView = async selected => {
             for (const [view, control] of Object.entries(viewControls))
                 assert.equal(await control.getAttribute("aria-checked"), String(view === selected),
@@ -328,25 +327,8 @@ async (page) => {
         await assertSelectedView("Hierarchy");
         await viewControls.Hierarchy.focus();
         await page.keyboard.press("Tab");
-        assert.equal(await viewControls.Board.evaluate(element => element === document.activeElement),
-            true, "Keyboard focus must move from Hierarchy to Board.");
-        await page.keyboard.press("Enter");
-        const board = page.locator(".work-item-board");
-        await board.waitFor();
-        assert.equal(new URL(page.url()).searchParams.get("view"), "board",
-            "Selecting Board must preserve its URL view state.");
-        await assertSelectedView("Board");
-        assert.equal(await board.locator(".work-item-board-root").count(), 1,
-            "The Board must show the matching branch root once.");
-        await board.getByRole("button", { name: "Expand Level 0 branch", exact: true }).click();
-        await board.getByText("Level 1 branch", { exact: true }).waitFor();
-        assert.equal(await board.locator(".work-item-board-entry").count(), 2,
-            "Board expansion must reveal direct children without duplicating descendants.");
-
-        await viewControls.Board.focus();
-        await page.keyboard.press("Tab");
         assert.equal(await viewControls["Flat List"].evaluate(element => element === document.activeElement),
-            true, "Keyboard focus must move from Board to Flat List.");
+            true, "Keyboard focus must move from Hierarchy to Flat List.");
         await page.keyboard.press("Enter");
         const flatList = page.getByRole("table", { name: "Flat list of work items" });
         await flatList.waitFor();
@@ -389,7 +371,7 @@ async (page) => {
                 "At 1440px, explorer selection opens the inspector and preserves the selected row in the URL.",
                 "Inspector links update the inspected item without changing the selected explorer row.",
                 "The labeled toggle group keeps one view selected and switches views with keyboard controls.",
-                "Board expansion and Flat List render distinct views.",
+                "Hierarchy and Flat List render distinct views.",
                 "Child creation submits decomposition and refreshes the hierarchy from the item list."
             ]
         };

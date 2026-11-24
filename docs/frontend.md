@@ -1,15 +1,15 @@
 # Cylon frontend
 
 The Cylon API serves its Blazor WebAssembly interface from the same loopback origin.
-Open `/` or `/work-items` for Work Items.
+Open `/` or `/work-items` for Plans & Work Items.
 Open `/knowledge` to read knowledge documents.
 
-The header provides Work Items and Knowledge icon links.
+The header provides Plans & Work Items and Knowledge icon links.
 Each link has an accessible name, a tooltip, and a current-page indicator.
 The interface has no left navigation drawer.
 
-The Work Items page provides Hierarchy, Board, and Flat List views.
-The page header shows the title, a tagline, and the matching and total item counts.
+The Plans & Work Items page provides Hierarchy and Flat List views.
+The page header shows the title and the matching and total item counts.
 It also shows the Ready, In Progress, Blocked, and Cancelled counts for all loaded items.
 The toolbar contains search, status and kind multi-select filters, a view switch, and New work item.
 Status and kind filters match any selected value and combine with search using AND.
@@ -21,7 +21,7 @@ Legacy single-value status and kind URL values remain readable.
 Repeated status and kind URL values restore multiple selections.
 Empty URL values preserve explicit empty selections.
 The page removes retired plan-filter URL values without filtering results.
-The view switch uses one single-selection MudToggleGroup for Hierarchy, Board, and Flat List.
+The view switch uses one single-selection MudToggleGroup for Hierarchy and Flat List.
 Exactly one view remains selected, and the URL retains the selected view.
 The page loads every required API page and shows matching and unfiltered totals.
 The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
@@ -91,17 +91,13 @@ Checklist shows acceptance items, progress, and checklist editing controls.
 It shows plan revision, version, and agreement information.
 It keeps the editor's ETag, revision, reload, failure, and draft safeguards.
 Closed and abandoned plans remain read-only.
-The Board groups branch roots by plan and lifecycle status.
-Active filters select board roots; expanded children keep their own statuses.
-Expand a root to inspect its children and their own lifecycle statuses.
-Root cards show descendant progress without duplicating children across statuses.
 The Flat List shows matching items in a compact table.
 Sort by title, short ID, parent path, kind, status, plan, or updated time.
 Select a parent path link to open that ancestor in the details panel.
 Use New work item to create a work item.
-In Board and Flat List views, selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
+In Flat List view, selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
 The panel stays beside the current view and preserves its view, filters, search, and expansion state.
-On narrower screens, the Board and Flat List panel becomes a modal dialog and covers the full screen.
+On narrower screens, the Flat List panel becomes a modal dialog and covers the full screen.
 The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
 Resizing to desktop restores the non-modal panel and background interaction.
 The panel links to available parents, ancestors, children, dependencies, and items that depend on the selected item.
@@ -127,10 +123,9 @@ Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
 The browser returns keyboard focus to the selected item's Show details button when the panel closes.
 Work Items uses viewport-based sizing without changing Knowledge page sizing.
-The Work Items explorer, inspector, Board columns, Flat List, and item panels scroll independently.
+The Work Items explorer, inspector, Flat List, and item panels scroll independently.
 The layout keeps the document within one CSS pixel of the viewport dimensions.
 Explorer status dots keep a fixed 0.45rem width and height and do not shrink.
-Board keeps plan groups, status sections, child expansion, and item details.
 Flat List keeps its plan column, sorting, item details, and parent-path navigation.
 Both views preserve the shared status, kind, and search filters.
 The Knowledge page keeps its existing read-only document browser.
@@ -139,14 +134,14 @@ Run responsive focus unit tests with `node --test tests/Cylon.Tests.Frontend/Bro
 Run `tests/Cylon.Tests.Frontend/Browser/work-item-panel-accessibility.js` through Playwright against the worktree's loopback application.
 The panel browser test intercepts API reads and does not mutate repository records.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-interactions.js` through Playwright against the worktree's loopback application.
-This read-only scenario checks Board section toggles and detail panel activation by keyboard and mouse.
+This read-only scenario checks detail panel activation by keyboard and mouse.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-hierarchy-interactions.js` through Playwright against the worktree's loopback application.
-This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, inspector navigation, Board, and Flat List views.
+This read-only scenario mocks API GET requests and verifies deep hierarchy filtering, inspector navigation and Flat List views.
 At 1440 pixels, it also checks direct explorer selection, the static inspector tree, and dependencies.
 Inspector navigation must preserve the selected explorer row.
 Run `tests/Cylon.Tests.Frontend/Browser/work-items-responsive-scale.js` through Playwright against the worktree's loopback application.
 This scenario mocks API reads, rejects non-GET requests, and checks 344 items, keyboard access, and panel scrolling.
-It checks Hierarchy, Board, Flat List, and open item inspectors at 390x844, 1024x768, 1440x900, and 1440x600.
+It checks Hierarchy, Flat List, and open item inspectors at 390x844, 1024x768, 1440x900, and 1440x600.
 Every measured document dimension may exceed its viewport by no more than one CSS pixel.
 It also checks direct Hierarchy selection, Back focus restoration, a deep link, and status-dot geometry.
 At 1440 pixels, it checks the explorer and inspector panes side by side.
