@@ -661,15 +661,13 @@
 }
 
 .work-item-inspector-top,
-.work-item-inspector-header,
-.work-item-inspector-subheading {
+.work-item-inspector-header {
     display: flex;
     align-items: center;
     gap: 0.5rem;
 }
 
-.work-item-inspector-top,
-.work-item-inspector-subheading {
+.work-item-inspector-top {
     justify-content: space-between;
 }
 
@@ -763,31 +761,6 @@
     text-transform: uppercase;
 }
 
-.work-item-inspector-field {
-    display: grid;
-    grid-template-columns: 6rem minmax(0, 1fr);
-    align-items: center;
-    gap: 0.5rem;
-}
-
-.work-item-inspector-field-value {
-    min-width: 0;
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--mud-palette-divider);
-    border-radius: var(--mud-default-borderradius);
-}
-
-.work-item-inspector-field-value .work-item-inspector-row {
-    padding: 0;
-    border: 0;
-}
-
-.work-item-inspector-subheading h4 {
-    margin: 0;
-    font-size: 0.8125rem;
-    font-weight: 600;
-}
-
 .work-item-inspector-add-child {
     display: inline-flex;
     align-items: center;
@@ -834,10 +807,6 @@ button.work-item-inspector-row {
 
 button.work-item-inspector-row:hover {
     background: var(--mud-palette-action-default-hover);
-}
-
-.work-item-inspector-row-current {
-    box-shadow: inset 0.2rem 0 var(--mud-palette-primary);
 }
 
 .work-item-inspector-row-title {

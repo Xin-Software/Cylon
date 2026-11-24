@@ -62,11 +62,26 @@ async (page) => {
         updatedAt: null
     };
     let planDetailReads = 0;
+    let creationCount = 0;
+    let listReadsAfterCreation = 0;
     const handler = async route => {
         const request = route.request();
-        assert.equal(request.method(), "GET", "This browser scenario must remain read-only.");
         const path = new URL(request.url()).pathname;
+        if (request.method() === "POST") {
+            assert.equal(path, `/api/work-items/${itemId(1)}/decomposition`);
+            assert.equal(request.headers()["if-match"], '"1"');
+            const body = request.postDataJSON();
+            assert.equal(body.children.length, 1);
+            assert.equal(body.children[0].title, "Browser created child");
+            hierarchy.push({ ...hierarchy[0], id: itemId(9), parentId: itemId(1),
+                title: "Browser created child", status: "backlog" });
+            creationCount++;
+            await route.fulfill({ json: { ids: [itemId(9)] } });
+            return;
+        }
+        assert.equal(request.method(), "GET");
         if (path === "/api/work-items") {
+            if (creationCount) listReadsAfterCreation++;
             await route.fulfill({
                 json: {
                     page: 1,
@@ -187,6 +202,14 @@ async (page) => {
         "Unknown dependency IDs must remain visible.");
         await panel.locator('[data-dependency-list="required-by"]')
             .getByRole("button", { name: /Unmatched sibling/ }).waitFor();
+        await panel.locator('[data-dependency-list="required-by"]')
+            .getByRole("button", { name: /Unmatched sibling/ }).click();
+        await panel.getByRole("heading", { name: "Unmatched sibling", exact: true }).waitFor();
+        await panel.locator('[data-dependency-list="depends-on"]')
+            .getByRole("button", { name: /Deep match target/ }).click();
+        await panel.getByRole("heading", { name: targetTitle, exact: true }).waitFor();
+        await staticTree.getByRole("button", { name: "Level 5 branch", exact: true }).click();
+        await panel.getByRole("heading", { name: "Level 5 branch", exact: true }).waitFor();
         await panel.getByRole("navigation", { name: "Work item ancestors" })
             .getByRole("button", { name: "Level 3 branch", exact: true }).click();
         await panel.getByRole("heading", { name: "Level 3 branch", exact: true }).waitFor();
@@ -262,6 +285,19 @@ async (page) => {
                 element.querySelector("[data-inspector-description]")) & Node.DOCUMENT_POSITION_FOLLOWING));
         assert.ok(associatedPlanPrecedesDescription,
             "The associated plan must appear before the work item description.");
+        await page.setViewportSize({ width: 390, height: 844 });
+        for (const selector of ["[data-inspector-plan-row] .work-item-inspector-row-title",
+            "[data-inspector-current] .work-item-inspector-row-title"]) {
+            const fits = await workItemInspector.locator(selector).evaluate(element => {
+                const original = element.textContent;
+                element.textContent = "UnbrokenTitle".repeat(20);
+                const fits = element.scrollWidth <= element.clientWidth;
+                element.textContent = original;
+                return fits;
+            });
+            assert.ok(fits, `${selector} must wrap long titles at narrow widths.`);
+        }
+        await page.setViewportSize({ width: 1440, height: 900 });
         const treePlan = workItemInspector.locator("[data-inspector-plan-row]");
         await treePlan.getByRole("button", { name: "Deep hierarchy fixture", exact: true }).waitFor();
         const titleAddChild = workItemInspector.locator("header").getByRole("button", { name: "Add child" });
@@ -327,6 +363,21 @@ async (page) => {
         await page.getByRole("complementary", { name: "Work item details" })
             .getByRole("heading", { name: "Level 2 branch", exact: true }).waitFor();
 
+        await viewControls.Hierarchy.click();
+        await row(1).click();
+        const creationInspector = page.getByRole("complementary", { name: "Work item details" });
+        await creationInspector.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
+        await creationInspector.locator("header").getByRole("button", { name: "Add child" }).click();
+        const form = creationInspector.getByRole("region", { name: "Add child work item" });
+        await form.getByLabel("Title", { exact: true }).fill("Browser created child");
+        await form.getByLabel("Title", { exact: true }).press("Tab");
+        await form.getByRole("button", { name: "Add child", exact: true }).click();
+        await form.getByRole("status").getByText("Child created. Current item and children are refreshed.").waitFor();
+        await creationInspector.locator(`[data-inspector-child-id="${itemId(9).replaceAll("-", "")}"]`)
+            .getByText("Browser created child", { exact: true }).waitFor();
+        assert.equal(creationCount, 1, "The form must submit one decomposition request.");
+        assert.ok(listReadsAfterCreation > 0, "The tree must refresh from the authoritative item list.");
+
         return {
             result: "PASS",
             checks: [
@@ -338,7 +389,8 @@ async (page) => {
                 "At 1440px, explorer selection opens the inspector and preserves the selected row in the URL.",
                 "Inspector links update the inspected item without changing the selected explorer row.",
                 "The labeled toggle group keeps one view selected and switches views with keyboard controls.",
-                "Board expansion and Flat List render distinct views without API mutations."
+                "Board expansion and Flat List render distinct views.",
+                "Child creation submits decomposition and refreshes the hierarchy from the item list."
             ]
         };
     } finally {

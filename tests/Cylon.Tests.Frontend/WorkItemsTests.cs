@@ -743,6 +743,7 @@ public sealed class WorkItemsTests
         board.SetPageField("_relatedItems", (IReadOnlyList<WorkItemReadModel>)[]);
         board.SetPageField("_relatedItemsLoaded", false);
         inspector = Inspector(await board.NavigateInspectorAsync(selected));
+        Assert.Contains("Related work items are unavailable.", inspector);
         Assert.Contains("Dependency items are unavailable.", DependencyList(inspector, "depends-on"));
         Assert.Contains("Items that depend on this item are unavailable.", DependencyList(inspector, "required-by"));
     }

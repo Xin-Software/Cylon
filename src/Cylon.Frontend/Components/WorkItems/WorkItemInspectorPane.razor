@@ -132,7 +132,7 @@
                         <li data-inspector-plan-row>
                             <button type="button" class="work-item-inspector-tree-row" @onclick="@(() => OpenPlanAsync(hierarchyPlanId))">
                                 <MudIcon Icon="@Icons.Material.Outlined.Assignment" Class="work-item-explorer-icon" aria-hidden="true" />
-                                <span>@PlanTitle</span>
+                                <span class="work-item-inspector-row-title">@PlanTitle</span>
                             </button>
                         </li>
                     }
@@ -143,7 +143,7 @@
                             {
                                 <button type="button" class="work-item-inspector-tree-row" data-inspector-parent-id="@parent.Id.ToString("N")" @onclick="@(() => NavigateAsync(parent))">
                                     <MudIcon Icon="@Icons.Material.Outlined.Folder" Class="work-item-explorer-icon" aria-hidden="true" />
-                                    <span>@parent.Title</span>
+                                    <span class="work-item-inspector-row-title">@parent.Title</span>
                                 </button>
                             }
                             else
@@ -159,7 +159,7 @@
                                 <span class="work-item-inspector-tree-connector" aria-hidden="true">└─</span>
                             }
                             <MudIcon Icon="@(children.Count > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)" Class="work-item-explorer-icon" aria-hidden="true" />
-                            <span>@item.Title</span>
+                            <span class="work-item-inspector-row-title">@item.Title</span>
                             <span class="work-item-inspector-id-chip technical-value" title="@item.Id.ToString("D")">@ShortId(item.Id)</span>
                         </div>
                         @if (!ItemsLoaded)
