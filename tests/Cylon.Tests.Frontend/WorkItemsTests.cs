@@ -28,6 +28,22 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
+    public void Snapshot_EditingAnUnlistedPlanUpdatesItsTitleWithoutAddingItToTheList()
+    {
+        var api = new CylonApiClient(new HttpClient());
+        var snapshot = new WorkItemSnapshot(api);
+        var edited = Plan(Guid.NewGuid(), "Edited plan");
+        var discovered = Plan(Guid.NewGuid(), "Discovered plan");
+
+        snapshot.UpdateEditedPlan(edited);
+        snapshot.UpdatePlan(discovered);
+
+        Assert.Equal("Edited plan", snapshot.PlanTitles[edited.Id]);
+        Assert.Equal(discovered.Id, Assert.Single(snapshot.Plans).Id);
+        Assert.Equal("Discovered plan", snapshot.PlanTitles[discovered.Id]);
+    }
+
+    [Fact]
     public async Task Snapshot_SupersededFullLoadCannotPublishItems()
     {
         var first = new TaskCompletionSource<HttpResponseMessage>();

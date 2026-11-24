@@ -57,6 +57,12 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
             : Items.Append(item).ToArray();
     }
 
+    public void UpdateEditedPlan(PlanReadModel plan)
+    {
+        Plans = Plans.Select(candidate => candidate.Id == plan.Id ? plan : candidate).ToArray();
+        PlanTitles = new Dictionary<Guid, string>(PlanTitles) { [plan.Id] = plan.Title };
+    }
+
     public void UpdatePlan(PlanReadModel plan)
     {
         Plans = Plans.Any(candidate => candidate.Id == plan.Id)

@@ -882,7 +882,7 @@
         if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
-            Snapshot.UpdatePlan(updatedPlan);
+            Snapshot.UpdateEditedPlan(updatedPlan);
             _plans = Snapshot.Plans;
             _planTitles = Snapshot.PlanTitles;
         }
