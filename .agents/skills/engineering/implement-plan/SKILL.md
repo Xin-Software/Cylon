@@ -23,4 +23,14 @@ If work items are missing, direct the user to [to-work-items](../to-work-items/S
    Record each review result through the API.
 8. Integrate reviewed commits. Refresh the ready items as dependencies complete. Repeat from step 3 for each new handoff. Retry rejected work after addressing findings. Report any blockers that prevent completion.
 9. Review the integration diff against the plan and run its final checks. Record checklist progress after verification.
-10. Close the plan when its work and checklist are complete. Report the integration branch and remove temporary worktrees.
+10. Close the plan when its work and checklist are complete. Remove temporary worktrees.
+11. Run the roundup below before reporting the run. Run it also when blockers or unfinished work prevent completion.
+
+## Roundup
+
+1. List all work items for the plan. Follow every page of `GET /api/work-items` and filter by `planId`.
+   Read each item's current status. Summarize the statuses and identify unfinished items and blockers.
+2. For each `done` item, follow [check eligibility and start](../../cylon/cylon-work-management/references/work-item-retrospective.md#check-eligibility-and-start).
+   Start only selected retrospectives with no existing record. Report active and failed retrospectives separately.
+   Do not retry failed retrospectives or wait for active reviewers. Reviewers can submit after the plan run ends.
+3. Report the integration branch, work item summary, retrospective status, and any unresolved errors.
