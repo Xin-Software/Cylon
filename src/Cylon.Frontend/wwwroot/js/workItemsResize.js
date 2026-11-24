@@ -10,6 +10,10 @@
         divider.setAttribute('aria-valuemax', String(max));
         divider.setAttribute('aria-valuenow', String(Math.round(width)));
     };
+    document.addEventListener('focusin', event => {
+        const divider = event.target.closest(selector);
+        if (divider) resize(divider, divider.previousElementSibling.getBoundingClientRect().width);
+    });
     document.addEventListener('keydown', event => {
         const divider = event.target.closest(selector);
         if (!divider || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
