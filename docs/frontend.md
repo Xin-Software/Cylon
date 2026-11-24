@@ -95,11 +95,9 @@ The Flat List shows matching items in a compact table.
 Sort by title, short ID, parent path, kind, status, plan, or updated time.
 Select a parent path link to open that ancestor in the details panel.
 Use New work item to create a work item.
-In Flat List view, selecting a work item opens a non-modal right-side panel on screens 768 pixels wide or larger.
-The panel stays beside the current view and preserves its view, filters, search, and expansion state.
-On narrower screens, the Flat List panel becomes a modal dialog and covers the full screen.
-The mobile dialog keeps keyboard focus inside and isolates the obscured page from interaction and assistive technology.
-Resizing to desktop restores the non-modal panel and background interaction.
+In Flat List view, selecting a work item opens a modal dialog.
+The dialog preserves the table width, view, filters, search, and expansion state.
+The dialog keeps keyboard focus inside and prevents background interaction.
 The panel links to available parents, ancestors, children, dependencies, and items that depend on the selected item.
 Use the Details tab for descriptions, record values, dependencies, and verification criteria.
 Use the Children tab for direct children and progress across direct children and all descendants.
@@ -121,7 +119,7 @@ Accepted changes also refresh related items when the detail refresh fails.
 Successful manual reloads refresh related items again.
 Use the close button or Escape to close the panel.
 The panel moves focus to itself when it opens or changes selection.
-The browser returns keyboard focus to the selected item's Show details button when the panel closes.
+The browser returns keyboard focus to the opening item's Show details button when the dialog closes.
 Work Items uses viewport-based sizing without changing Knowledge page sizing.
 The Work Items explorer, inspector, Flat List, and item panels scroll independently.
 The layout keeps the document within one CSS pixel of the viewport dimensions.

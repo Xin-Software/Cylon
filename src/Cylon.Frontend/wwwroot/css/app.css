@@ -119,12 +119,6 @@
     min-height: 0;
 }
 
-.work-items-layout-with-panel {
-    grid-template-columns: minmax(0, 1fr) minmax(20rem, 38vw);
-    gap: 1rem;
-    min-height: 0;
-}
-
 .work-items-content {
     display: flex;
     flex-direction: column;
@@ -317,10 +311,6 @@
         height: calc(100dvh - var(--mud-appbar-height, 3.5rem) - 2rem);
     }
 
-    .work-items-layout-with-panel {
-        display: block;
-    }
-
     .work-item-panel {
         position: fixed;
         z-index: 1400;
@@ -440,14 +430,6 @@
     .work-items-workspace {
         grid-template-columns: clamp(240px, var(--explorer-width, 320px), calc(100% - 332px)) 12px minmax(320px, 1fr);
         gap: 0;
-    }
-
-    .work-items-layout-with-panel > .work-item-panel {
-        position: static;
-        width: auto;
-        height: 100%;
-        min-height: 0;
-        contain: paint;
     }
 }
 

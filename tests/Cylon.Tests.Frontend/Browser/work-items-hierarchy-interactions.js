@@ -353,10 +353,12 @@ async (page) => {
         const parentPath = flatList.locator(`[data-work-item-id="${targetIdN}"] .work-item-parent-path`);
         assert.equal(await parentPath.getByRole("button").count(), 6,
             "The deep item's parent path must include all six ancestors.");
+        const dialog = page.getByRole("dialog", { name: "Work item details" });
+        if (await dialog.isVisible())
+            await dialog.getByRole("button", { name: "Close work item details" }).click();
         const title = flatList.getByRole("button", { name: "Show details for Level 0 branch", exact: true });
         const boundsBefore = await flatList.boundingBox();
         await title.click();
-        const dialog = page.getByRole("dialog", { name: "Work item details" });
         await dialog.getByRole("heading", { name: "Level 0 branch", exact: true }).waitFor();
         const boundsAfter = await flatList.boundingBox();
         assert.equal(boundsAfter.width, boundsBefore.width, "Opening details must preserve table width.");

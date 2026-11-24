@@ -16,7 +16,7 @@
 
 <PageTitle>Plans &amp; Work Items | Cylon</PageTitle>
 
-<div class="@($"work-items-layout{(ShowDockedPanel ? " work-items-layout-with-panel" : "")}")">
+<div class="work-items-layout">
     <main class="work-items-content">
         <MudStack Spacing="2">
     <header class="work-items-heading">
@@ -367,12 +367,13 @@
 
 @if (ShowListDialog && _selectedWorkItem is { } listItem)
 {
-    <dialog @ref="_listDialog" class="work-item-details-dialog" aria-label="Work item details">
+    <dialog @ref="_listDialog" class="work-item-details-dialog" aria-label="Work item details" @onkeydown="HandleListDialogKeyDown">
         <WorkItemPanel Item="listItem"
                        Items="_relatedItems"
                        ItemsLoaded="_relatedItemsLoaded"
                        NotificationVersion="_openItemRefreshVersion"
                        PlanTitle="@PlanTitle(listItem)"
+                       IsModal="true"
                        ReturnFocusItemId="_listReturnFocusItemId"
                        OnNavigate="NavigateDetails"
                        OnClose="CloseDetails"
@@ -381,18 +382,6 @@
     </dialog>
 }
 
-@if (ShowDockedPanel && _selectedWorkItem is { } selected)
-{
-    <WorkItemPanel Item="selected"
-                   Items="_relatedItems"
-                   ItemsLoaded="_relatedItemsLoaded"
-                   NotificationVersion="_openItemRefreshVersion"
-                   PlanTitle="@PlanTitle(selected)"
-                   OnNavigate="NavigateDetails"
-                   OnClose="CloseDetails"
-                   OnChanged="ReloadAfterLifecycleChangeAsync"
-                   OnChildChanged="ReloadAfterChildChangeAsync" />
-}
 </div>
 
 @code {
@@ -932,6 +921,15 @@
         }
     }
 
+    private async Task HandleListDialogKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape")
+            return;
+        if (_listReturnFocusItemId is { } itemId && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("restoreWorkItemFocus", itemId.ToString("D"));
+        await CloseDetails();
+    }
+
     private async Task CloseDetails()
     {
         if (!await CanNavigateAwayFromPlanAsync())
@@ -953,6 +951,7 @@
         }
         _selectedWorkItem = null;
         _selectedItemId = null;
+        _listReturnFocusItemId = null;
         ViewState.SetSelectedItem(null);
         UpdateUrl();
     }
@@ -1062,7 +1061,6 @@
         Inspector
     }
 
-    private bool ShowDockedPanel => _selectedWorkItem is not null && ViewState.Context.View == "board";
     private bool ShowListDialog => _selectedWorkItem is not null && ViewState.Context.View == "list";
 
     private bool HasActiveFilters =>

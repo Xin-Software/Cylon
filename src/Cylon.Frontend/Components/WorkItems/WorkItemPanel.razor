@@ -184,6 +184,9 @@
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
+    public bool IsModal { get; set; }
+
+    [Parameter]
     public Guid? ReturnFocusItemId { get; set; }
 
     [Parameter]
@@ -252,7 +255,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
-        await _module.InvokeVoidAsync("configurePanel", _panel);
+        await _module.InvokeVoidAsync("configurePanel", _panel, IsModal);
         if (_focusPanel)
         {
             await _module.InvokeVoidAsync("focusPanel", _panel);
@@ -272,7 +275,7 @@
     }
 
     private Task HandleKeyAsync(KeyboardEventArgs args) =>
-        args.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
+        args.Key == "Escape" && !IsModal ? CloseAsync() : Task.CompletedTask;
 
     private async Task CloseAsync()
     {

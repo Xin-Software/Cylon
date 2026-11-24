@@ -19,7 +19,7 @@ export function focusTab(panel, tabId) {
 
 const panels = new WeakMap();
 
-export function configurePanel(panel) {
+export function configurePanel(panel, isModal = false) {
     if (panels.has(panel)) {
         panels.get(panel).update();
         return;
@@ -32,8 +32,8 @@ export function configurePanel(panel) {
     };
     const update = () => {
         restore();
-        panel.setAttribute("role", media.matches ? "dialog" : "complementary");
-        if (media.matches) {
+        panel.setAttribute("role", !isModal && media.matches ? "dialog" : "complementary");
+        if (!isModal && media.matches) {
             panel.setAttribute("aria-modal", "true");
             for (let branch = panel; branch.parentElement; branch = branch.parentElement) {
                 for (const sibling of branch.parentElement.children) {
@@ -54,7 +54,7 @@ export function configurePanel(panel) {
             ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
             event.preventDefault();
         }
-        if (!media.matches || event.key !== "Tab") return;
+        if (isModal || !media.matches || event.key !== "Tab") return;
         const controls = Array.from(panel.querySelectorAll(
             "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])"))
             .filter(element => element.getAttribute("tabindex") !== "-1" &&
