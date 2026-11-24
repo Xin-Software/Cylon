@@ -9,8 +9,7 @@
        class="work-item-panel"
        role="complementary"
        aria-label="Work item details"
-       tabindex="-1"
-       @onkeydown="HandleKeyAsync">
+       tabindex="-1">
     <header class="work-item-panel-header">
         <div>
             <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">
@@ -184,9 +183,6 @@
     public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
 
     [Parameter]
-    public bool IsModal { get; set; }
-
-    [Parameter]
     public Guid? ReturnFocusItemId { get; set; }
 
     [Parameter]
@@ -255,7 +251,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
-        await _module.InvokeVoidAsync("configurePanel", _panel, IsModal);
+        await _module.InvokeVoidAsync("configurePanel", _panel);
         if (_focusPanel)
         {
             await _module.InvokeVoidAsync("focusPanel", _panel);
@@ -273,9 +269,6 @@
                 await _lifecycle.RefreshFromNotificationAsync();
         }
     }
-
-    private Task HandleKeyAsync(KeyboardEventArgs args) =>
-        args.Key == "Escape" && !IsModal ? CloseAsync() : Task.CompletedTask;
 
     private async Task CloseAsync()
     {
