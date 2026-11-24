@@ -180,14 +180,65 @@ If Cylon rejects the handoff, read the item again before you decide how to proce
 When `model` is null, use the harness default without a model override or a model-selection prompt.
 A configured model carries the workspace's `strictModelEnforcement` setting.
 
+## Dispatch the implementer
+
+1. Read the active harness's delegation tool schema and available named agent configurations.
+   Pass the configured identifier or alias through a supported structured model argument.
+   Alternatively, select a named agent whose active configuration verifies the requested model.
+   A provider name alone does not confirm capability.
+   For a null route, use the default delegation call without a model override or model prompt.
+2. If neither mechanism supports a configured route, report the requested model and missing capability.
+   Apply the configured routing policy separately.
+3. Read the item and its execution history before dispatch.
+   Keep the quoted ETag, attempt count, and existing execution IDs.
+   Give the handoff a unique start attribution label.
+   Pass the item ID and this label to the implementer.
+   For a routed attempt, pass the requested model as execution record metadata.
+4. Invoke the native delegation tool.
+   Keep the tool call ID and child ID when available.
+   Require the implementer to [start and verify its execution](#start-complete-and-review-an-execution) before it changes any files.
+   The implementer must stop if another execution is already current.
+   Require the implementer to return its execution ID, result, and verification evidence.
+   The orchestrator records completion after checking model evidence.
+
+### Reconcile an uncertain dispatch
+
+After a timeout or lost response, check harness status or events for the original call and child.
+Read the Cylon item and execution history for a start with the handoff label.
+A start write confirms an execution only.
+If the harness confirms acceptance, continue with the existing child.
+If the harness confirms no launch, check that no execution started before you consider retrying.
+Recheck eligibility and the model route before retrying.
+If either check leaves dispatch uncertain, report the available call, child, item, and execution IDs.
+Wait for evidence without retrying or changing item status.
+
+### Record delegated model evidence
+
+Use structured harness evidence that identifies the model used by this child or delegation call.
+An accepted override or verified named agent establishes the request only.
+Ignore model names in prompts and child prose.
+For Copilot, correlate `model.call_start.model` or `assistant.message.model` through `parentToolCallId`.
+A correlated `subagent.completed.firstDispatchedModel` also identifies the first model used.
+Ignore the echoed `model` field in Copilot subagent lifecycle events.
+
+Record known evidence on an open routed attempt with `PUT /api/work-items/{id}/executions/{executionId}/model`.
+Send `actualModel`, root attribution, and the current item ETag.
+Read history to verify the stored model.
+If evidence first arrives at completion, include `actualModel` in the completion request for the routed attempt.
+Keep the model `unknown` when no qualifying evidence is available.
+Report the observed model and requested model if they differ.
+
 ## Start, complete, and review an execution
 
 Execution starts require a ready or rejected item without a pending execution or review.
 Dependencies must be complete before an execution starts.
 Agent starts require nonblank `provider` and `model` strings.
-Use the actual provider and model values selected for this run.
+Use the provider for this run when known.
+Use `model: "unknown"` for delegated work unless structured evidence already identifies the child's actual model.
+For routed attempts, add the configured identifier or alias as `requestedModel` to the start body.
+Omit `requestedModel` on the default path.
+For other executions, use the confirmed model when known.
 Send the literal `unknown` for each unavailable value.
-Keep a known value when the other value is unknown.
 Do not infer values from profile defaults or `Auto`.
 Use `Auto` only when the user explicitly approved that value.
 Human starts may omit provider and model or send them as `null`.
@@ -207,6 +258,13 @@ Do not submit placeholder text as execution metadata.
 Starting an execution moves the item to `inProgress`.
 Read the item and execution history after the start.
 Confirm the stored status is `inProgress` and the current execution ID matches.
+Confirm history stores the expected attempt number and start metadata.
+
+After an ambiguous start write, compare the item and history with the reads taken before the write.
+Use the new current and open execution if its attempt number, unique start label, and metadata identify this start.
+Retry only if you establish that the first write did not commit and cannot still commit.
+Before retrying, recheck eligibility and handoff and use the current ETag.
+If you cannot establish the outcome, report uncertainty and wait before dispatch.
 
 Complete the current execution using the newest item `ETag`:
 
@@ -223,6 +281,12 @@ Every completion outcome moves the item to `awaitingReview`.
 Read the item and execution history after completion.
 Confirm the item is `awaitingReview` and history stores the outcome, summary, and completion attribution.
 Execution completion and review use separate operations.
+
+After an ambiguous model or completion write, read the item and history for the same execution ID.
+Compare the stored model or completion fields with the submitted values.
+Accept a confirmed match.
+Retry only if you establish that the write did not take effect and the intended change remains valid.
+If you cannot establish the outcome, report uncertainty and wait.
 
 Review a successful execution with exactly one result per current criterion:
 

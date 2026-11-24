@@ -13,8 +13,9 @@ If work items are missing, direct the user to [to-work-items](../to-work-items/S
 2. Create an integration branch for the plan.
 3. [Confirm difficulty](../../cylon/cylon-work-management/SKILL.md#confirm-difficulty-before-delegation) before delegation.
    [Resolve the model route](../../cylon/cylon-work-management/SKILL.md#resolve-the-model-route-at-handoff) for the confirmed work item.
-4. Assign each eligible item to an implementer in a dedicated branch and worktree based on the integration branch. Pass record IDs, criteria, and evidence pointers.
-5. Start or validate each assigned execution before work begins. Run independent items in parallel where possible.
+4. Prepare a dedicated branch and worktree for each eligible item. Use the integration branch as the base.
+5. [Dispatch the implementer](../../cylon/cylon-work-management/SKILL.md#dispatch-the-implementer).
+   Pass the record IDs, criteria, and evidence pointers. Run independent items in parallel where possible.
 6. Have implementers use [TDD](../tdd/SKILL.md), bring in the latest integration changes, and rerun relevant checks. Record each completed attempt with its commit and evidence.
 7. Review each completed attempt independently against repository standards and its criteria using [code review](../code-review/SKILL.md). Record the result through the API.
 8. Integrate reviewed commits. Refresh the ready items as dependencies complete. Repeat from step 3 for each new handoff. Retry rejected work after addressing findings. Report any blockers that prevent completion.
