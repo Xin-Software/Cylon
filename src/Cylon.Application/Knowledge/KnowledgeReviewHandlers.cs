@@ -4,17 +4,17 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class ListKnowledgeReviewQueueHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class ListKnowledgeReviewQueueHandler(IKnowledgeReader reader)
     : IQueryHandler<ListKnowledgeReviewQueueQuery, KnowledgeReviewQueuePage>
 {
     public Task<Result<KnowledgeReviewQueuePage>> HandleAsync(
         ListKnowledgeReviewQueueQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.ListReviewQueueAsync(query.PageSize, query.ContinuationToken, cancellationToken);
+        reader.ListReviewQueueAsync(query.PageSize, query.ContinuationToken, cancellationToken);
 }
 
 public sealed class RecordKnowledgeReviewHandler(
-    IKnowledgeCorpusStore corpusStore,
+    IKnowledgeReviewStore reviewStore,
     IUnitOfWork unitOfWork)
     : ICommandHandler<RecordKnowledgeReviewCommand, KnowledgeReviewRecord>
 {
@@ -38,6 +38,6 @@ public sealed class RecordKnowledgeReviewHandler(
                     || string.IsNullOrWhiteSpace(finding.Evidence)))
                 return Error.Validation("A review requires a document, revision, outcome, summary, and complete findings.")
                     .ToFailureResult<KnowledgeReviewRecord>();
-            return await corpusStore.RecordReviewAsync(command, ct);
+            return await reviewStore.RecordReviewAsync(command, ct);
         }, cancellationToken);
 }

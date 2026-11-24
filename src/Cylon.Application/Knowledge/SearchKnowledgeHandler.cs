@@ -5,7 +5,7 @@ using Xin.Libs.Results;
 namespace Cylon.Application.Knowledge;
 
 public sealed class SearchKnowledgeHandler(
-    IKnowledgeCorpusStore corpusStore,
+    IKnowledgeReader reader,
     IKnowledgeEmbeddingService? embeddingService = null)
     : IQueryHandler<SearchKnowledgeQuery, KnowledgeSearchResponse>
 {
@@ -14,7 +14,7 @@ public sealed class SearchKnowledgeHandler(
         CancellationToken cancellationToken = default)
     {
         if (query.Mode is not (KnowledgeSearchMode.Semantic or KnowledgeSearchMode.Hybrid))
-            return await corpusStore.SearchAsync(
+            return await reader.SearchAsync(
                 query,
                 embeddingModel: embeddingService?.Model,
                 cancellationToken: cancellationToken);
@@ -29,7 +29,7 @@ public sealed class SearchKnowledgeHandler(
         if (embedding.IsFailure)
             return embedding.Error.ToFailureResult<KnowledgeSearchResponse>();
 
-        return await corpusStore.SearchAsync(
+        return await reader.SearchAsync(
             query,
             embedding.Value,
             embeddingService.Model,

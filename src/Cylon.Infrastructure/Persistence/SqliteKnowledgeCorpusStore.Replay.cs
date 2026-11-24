@@ -57,7 +57,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore
         context.SaveChanges();
         RefreshFts(state.Id, document);
         QueueIndexingJob(state.Id, state.Revision, document, updated ?? created);
-        AddChange("replayed", state.Reference, state.Revision, "content", updated ?? created);
+        SqliteKnowledgeRows.AddChange(
+            context, "replayed", state.Reference, state.Revision, "content", updated ?? created);
         context.ChangeTracker.Clear();
     }
 

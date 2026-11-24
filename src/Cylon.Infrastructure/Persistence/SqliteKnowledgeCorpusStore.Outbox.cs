@@ -9,11 +9,12 @@ internal sealed partial class SqliteKnowledgeCorpusStore
     {
         var id = documentId.ToString("D");
         var row = transaction.Context.KnowledgeDocuments.AsNoTracking().Single(d => d.Id == id);
-        var document = ToStoredDocument(row);
+        var document = SqliteKnowledgeRows.ToStoredDocument(transaction.Context, row);
         var aliases = transaction.Context.KnowledgeAliases.AsNoTracking().Where(a => a.DocumentId == id)
             .OrderBy(a => a.OldReference).Select(a => new WorkspaceAliasState(a.OldReference, a.CreatedAt)).ToArray();
         var relationships = transaction.Context.KnowledgeEdges.AsNoTracking().Where(e => e.FromReference == row.Reference)
-            .OrderBy(e => e.Id).AsEnumerable().Select(e => new WorkspaceRelationshipState(ToRelationshipReadModel(e), e.CreatedAt))
+            .OrderBy(e => e.Id).AsEnumerable()
+            .Select(e => new WorkspaceRelationshipState(SqliteKnowledgeRows.ToRelationshipReadModel(e), e.CreatedAt))
             .ToArray();
         return new WorkspaceDocumentState(documentId, row.Reference, row.Kind, row.Markdown, row.Title, row.Description,
             row.Lifecycle, row.Revision, row.CreatedAt, row.UpdatedAt, row.ContentHash, document.ConceptType,

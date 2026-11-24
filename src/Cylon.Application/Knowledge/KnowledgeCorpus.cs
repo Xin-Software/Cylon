@@ -38,61 +38,6 @@ public interface IKnowledgeCorpusStore
         string relation,
         string actor,
         CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeDocumentReadModel>> GetAsync(
-        string reference,
-        int? revision = null,
-        int? firstLine = null,
-        int? lastLine = null,
-        string? continuationToken = null,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeDocumentPage>> ListAsync(
-        string? pathPrefix,
-        string? sourcePath,
-        string? tag,
-        int pageSize,
-        string? continuationToken,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeReviewQueuePage>> ListReviewQueueAsync(
-        int pageSize,
-        string? continuationToken,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeReviewRecord>> RecordReviewAsync(
-        RecordKnowledgeReviewCommand command,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeSearchResponse>> SearchAsync(
-        SearchKnowledgeQuery query,
-        float[]? queryVector = null,
-        string? embeddingModel = null,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeRelationshipPage>> GetRelationshipsAsync(
-        GetKnowledgeRelationshipsQuery query,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeRelationshipHistoryPage>> GetRelationshipHistoryAsync(
-        GetKnowledgeRelationshipHistoryQuery query,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeSourceImpactResponse>> GetSourceImpactAsync(
-        GetKnowledgeSourceImpactQuery query,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgePathResponse>> GetPathAsync(
-        GetKnowledgePathQuery query,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeSharedSourcePage>> GetSharedSourcesAsync(
-        GetKnowledgeSharedSourcesQuery query,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeRevisionPage>> GetHistoryAsync(
-        string reference,
-        CancellationToken cancellationToken = default);
 }
 
 public sealed record KnowledgeIndexingJob(

@@ -4,11 +4,11 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class GetKnowledgePathHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class GetKnowledgePathHandler(IKnowledgeReader reader)
     : IQueryHandler<GetKnowledgePathQuery, KnowledgePathResponse>
 {
     public Task<Result<KnowledgePathResponse>> HandleAsync(
         GetKnowledgePathQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.GetPathAsync(query, cancellationToken);
+        reader.GetPathAsync(query, cancellationToken);
 }

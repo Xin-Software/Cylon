@@ -4,11 +4,11 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class GetKnowledgeSharedSourcesHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class GetKnowledgeSharedSourcesHandler(IKnowledgeReader reader)
     : IQueryHandler<GetKnowledgeSharedSourcesQuery, KnowledgeSharedSourcePage>
 {
     public Task<Result<KnowledgeSharedSourcePage>> HandleAsync(
         GetKnowledgeSharedSourcesQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.GetSharedSourcesAsync(query, cancellationToken);
+        reader.GetSharedSourcesAsync(query, cancellationToken);
 }

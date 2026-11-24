@@ -4,11 +4,11 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class GetKnowledgeRelationshipsHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class GetKnowledgeRelationshipsHandler(IKnowledgeReader reader)
     : IQueryHandler<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>
 {
     public Task<Result<KnowledgeRelationshipPage>> HandleAsync(
         GetKnowledgeRelationshipsQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.GetRelationshipsAsync(query, cancellationToken);
+        reader.GetRelationshipsAsync(query, cancellationToken);
 }

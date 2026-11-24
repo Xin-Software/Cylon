@@ -191,13 +191,13 @@ public sealed partial class InitCommandTests
     {
         using var provider = new ServiceCollection().AddSqlitePersistence(shared, _ => workspace).BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var corpus = scope.ServiceProvider.GetRequiredService<IKnowledgeCorpusStore>();
-        var hit = await corpus.SearchAsync(new SearchKnowledgeQuery("SearchableGitSource"));
+        var reader = scope.ServiceProvider.GetRequiredService<IKnowledgeReader>();
+        var hit = await reader.SearchAsync(new SearchKnowledgeQuery("SearchableGitSource"));
         Assert.Equal("source:src/Example.cs", Assert.Single(hit.Value!.Results).Reference);
         Assert.Contains("unavailable_sources:1", hit.Value.Diagnostics.Warnings);
-        var outside = await corpus.SearchAsync(new SearchKnowledgeQuery("OutsideSourceSentinel"));
+        var outside = await reader.SearchAsync(new SearchKnowledgeQuery("OutsideSourceSentinel"));
         Assert.Empty(outside.Value!.Results);
-        var missing = await corpus.SearchAsync(new SearchKnowledgeQuery("src/Missing.cs", KnowledgeSearchMode.Literal, "source:"));
+        var missing = await reader.SearchAsync(new SearchKnowledgeQuery("src/Missing.cs", KnowledgeSearchMode.Literal, "source:"));
         Assert.Contains("source:missing", Assert.Single(missing.Value!.Results).Warnings);
     }
 

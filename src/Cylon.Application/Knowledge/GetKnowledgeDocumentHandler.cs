@@ -4,13 +4,13 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class GetKnowledgeDocumentHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class GetKnowledgeDocumentHandler(IKnowledgeReader reader)
     : IQueryHandler<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>
 {
     public Task<Result<KnowledgeDocumentReadModel>> HandleAsync(
         GetKnowledgeDocumentQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.GetAsync(
+        reader.GetAsync(
             query.Reference,
             query.Revision,
             query.FirstLine,

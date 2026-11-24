@@ -4,11 +4,11 @@ using Xin.Libs.Results;
 
 namespace Cylon.Application.Knowledge;
 
-public sealed class GetKnowledgeHistoryHandler(IKnowledgeCorpusStore corpusStore)
+public sealed class GetKnowledgeHistoryHandler(IKnowledgeReader reader)
     : IQueryHandler<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>
 {
     public Task<Result<KnowledgeRevisionPage>> HandleAsync(
         GetKnowledgeHistoryQuery query,
         CancellationToken cancellationToken = default) =>
-        corpusStore.GetHistoryAsync(query.Reference, cancellationToken);
+        reader.GetHistoryAsync(query.Reference, cancellationToken);
 }

@@ -54,7 +54,8 @@ internal sealed partial class SqliteKnowledgeCorpusStore
             context.KnowledgeFts.Where(f => f.DocumentId == stale.Id).ExecuteDelete();
             context.KnowledgeRevisions.Where(r => r.DocumentId == stale.Id).ExecuteDelete();
             context.KnowledgeDocuments.Where(d => d.Id == stale.Id).ExecuteDelete();
-            AddChange("source_removed", stale.Reference, null, "content", DateTimeOffset.UtcNow);
+            SqliteKnowledgeRows.AddChange(
+                context, "source_removed", stale.Reference, null, "content", DateTimeOffset.UtcNow);
         }
     }
 
