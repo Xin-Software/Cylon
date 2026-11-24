@@ -351,6 +351,13 @@ The review records `done` only when every result passes and all child branches m
 Caller kind, label, and matching values do not prove independent review.
 Read the item, execution history, and review history after each review.
 Report `done` only after those reads confirm the valid review and stored item status.
+
+An approved review with confirmed `done` status signals the orchestrator.
+Send the work item ID to the orchestrator if another caller recorded the review.
+If the orchestrator consumes `GET /api/work-items/changes`, use a committed change for a tracked item as a signal to re-read it.
+The change event contains the item ID and version. Confirm `done` and the approval from Cylon before acting.
+For a confirmed approval that moved the item to `done`, [run the retrospective handoff](references/work-item-retrospective.md).
+Continue after the handoff without waiting for the reviewer.
 An item rejected after a failed criterion review can start another execution.
 
 Use `/review/failure` for failed or abandoned executions.
