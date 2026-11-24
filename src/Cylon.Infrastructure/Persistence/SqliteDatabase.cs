@@ -375,12 +375,19 @@ internal sealed class SqliteDatabase
             command.ExecuteNonQuery();
             version = 14;
         }
-        else if (version is not (14 or 15))
+        else if (version is not (14 or 15 or 16))
             throw new InvalidOperationException($"Unsupported SQLite schema version: {version}.");
         if (newSharedDatabase)
         {
             RetireLegacyKnowledge(command);
             version = 15;
+        }
+        if (version is 14 or 15)
+        {
+            ValidateSchema(command, version);
+            command.CommandText = ExpectedTableSql("work_item_retrospectives", 16) + "; PRAGMA user_version = 16;";
+            command.ExecuteNonQuery();
+            version = 16;
         }
         ValidateSchema(command, version);
         if (foreignKeysDisabled)
@@ -409,9 +416,12 @@ internal sealed class SqliteDatabase
     internal static void RetireLegacyKnowledge(SqliteCommand command)
     {
         // Drop dependents before their referenced tables. Preserve the shared append-only audit trail.
-        ValidateSchema(command, 14);
+        var hasRetrospectives = HasTable(command, "work_item_retrospectives");
+        ValidateSchema(command, hasRetrospectives ? 16 : 14);
         command.CommandText = "DROP TABLE knowledge_reviews;" + string.Join(";", StructuredKnowledgeTables
-            .Reverse().Select(name => $"DROP TABLE {name}")) + "; PRAGMA user_version = 15;";
+            .Reverse().Select(name => $"DROP TABLE {name}"));
+        if (!hasRetrospectives)
+            command.CommandText += "; PRAGMA user_version = 15;";
         command.ExecuteNonQuery();
     }
 
@@ -444,9 +454,12 @@ internal sealed class SqliteDatabase
                 ("work_reviews", "reviews_no_replace")
             ]);
         }
-        if (version == 15)
+        var hasLegacyKnowledge = version == 16 && HasTable(command, "knowledge_documents");
+        if (version == 16)
+            tables.Add("work_item_retrospectives");
+        if (version == 15 || (version == 16 && !hasLegacyKnowledge))
             tables.Add("plans");
-        if (version is >= 4 and <= 14)
+        if (version is >= 4 and <= 14 || hasLegacyKnowledge)
         {
             var hasKnowledgeSchema = HasTable(command, "knowledge_documents");
             var hasPlansSchema = HasTable(command, "plans");
@@ -486,7 +499,7 @@ internal sealed class SqliteDatabase
         }
         if (version == 11)
             tables.AddRange(["knowledge_import_previews", "knowledge_import_provenance"]);
-        if (version == 14)
+        if (version == 14 || hasLegacyKnowledge)
         {
             tables.Add("knowledge_reviews");
             triggers.AddRange([
@@ -542,6 +555,12 @@ internal sealed class SqliteDatabase
 
     private static string ExpectedTableSql(string name, int version) => name switch
     {
+        "work_item_retrospectives" => """
+            CREATE TABLE work_item_retrospectives (
+                work_item_id TEXT PRIMARY KEY NOT NULL REFERENCES work_items(id),
+                payload TEXT NOT NULL
+            )
+            """,
         "knowledge_import_previews" => """
             CREATE TABLE knowledge_import_previews (
                 submission_id TEXT PRIMARY KEY NOT NULL,

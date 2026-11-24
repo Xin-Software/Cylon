@@ -2668,7 +2668,7 @@ public sealed partial class KnowledgeCorpusTests
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE knowledge_reviews; PRAGMA user_version = 13;";
+            command.CommandText = "DROP TABLE work_item_retrospectives; DROP TABLE knowledge_reviews; PRAGMA user_version = 13;";
             command.ExecuteNonQuery();
         }
         SqliteDatabaseInitializer.Initialize(database.Path);
@@ -2689,7 +2689,7 @@ public sealed partial class KnowledgeCorpusTests
         Assert.Equal(2, reader.GetInt32(1));
         Assert.Equal(1, reader.GetInt32(2));
         Assert.Equal(1, reader.GetInt32(3));
-        Assert.Equal(14, reader.GetInt32(4));
+        Assert.Equal(16, reader.GetInt32(4));
     }
 
     private static Guid ReadDocumentId(string databasePath, string reference)

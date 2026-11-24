@@ -1,3 +1,4 @@
+using Cylon.Api.WorkItemRetrospectives;
 using Cylon.Api.WorkExecutions;
 using Cylon.Api.WorkReviews;
 
@@ -19,6 +20,7 @@ internal static class WorkItemEndpointRegistration
         CancelWorkItemEndpoint.Map(group);
         WorkExecutionEndpointRegistration.Map(group);
         WorkReviewEndpointRegistration.Map(group);
+        WorkItemRetrospectiveEndpoints.Map(group);
         SetWorkItemDependenciesEndpoint.Map(group);
         SetWorkItemDifficultyEndpoint.Map(group);
         SetWorkItemVerificationCriteriaEndpoint.Map(group);

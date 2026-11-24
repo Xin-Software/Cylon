@@ -26,7 +26,9 @@ public static class KnowledgeBaselineMigration
         using var db = Open(sharedPath, SqliteOpenMode.ReadOnly);
         using var version = db.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        if (Convert.ToInt32(version.ExecuteScalar()) == 15) return null;
+        var sharedVersion = Convert.ToInt32(version.ExecuteScalar());
+        if (sharedVersion == 15 || (sharedVersion == 16 && !HasLegacyKnowledge(version)))
+            return null;
         return Process(registry, workspaceId, sharedPath, migrate: false, cutover: true);
     }
 
@@ -42,8 +44,9 @@ public static class KnowledgeBaselineMigration
         using var schema = source.CreateCommand();
         schema.Transaction = sourceLock;
         schema.CommandText = "PRAGMA user_version";
-        if (Convert.ToInt32(schema.ExecuteScalar()) != 14)
-            throw new InvalidOperationException("Migration requires a legacy shared database with schema version 14.");
+        var sharedVersion = Convert.ToInt32(schema.ExecuteScalar());
+        if (sharedVersion is not (14 or 16) || !HasLegacyKnowledge(schema))
+            throw new InvalidOperationException("Migration requires a legacy shared knowledge database.");
         var original = ReadCorpus(source, sourceLock);
         var baseline = KnowledgeEventReplay.Replay(original.Events);
         if (!DocumentHashes(baseline).SetEquals(original.Events.Select(e => e.Id)))
@@ -104,6 +107,12 @@ public static class KnowledgeBaselineMigration
         }
         destinationLock.Commit();
         return new(backup, original.Fingerprint, original.Events.Length, original.Relationships, original.Reviews.Length);
+    }
+
+    private static bool HasLegacyKnowledge(SqliteCommand command)
+    {
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_documents'";
+        return Convert.ToInt32(command.ExecuteScalar()) != 0;
     }
 
     private static HashSet<string> DocumentHashes(KnowledgeReplayResult replay) => replay.Documents.Values

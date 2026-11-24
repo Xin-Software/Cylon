@@ -14,6 +14,7 @@ internal sealed class SqlitePersistenceContext(DbContextOptions<SqlitePersistenc
     public DbSet<WorkActorModel> WorkActors => Set<WorkActorModel>();
     public DbSet<WorkExecutionModel> WorkExecutions => Set<WorkExecutionModel>();
     public DbSet<WorkReviewModel> WorkReviews => Set<WorkReviewModel>();
+    public DbSet<WorkItemRetrospectiveModel> WorkItemRetrospectives => Set<WorkItemRetrospectiveModel>();
     public DbSet<AuditEntryModel> AuditEntries => Set<AuditEntryModel>();
     public DbSet<PlanModel> Plans => Set<PlanModel>();
     public DbSet<KnowledgeDocumentModel> KnowledgeDocuments => Set<KnowledgeDocumentModel>();

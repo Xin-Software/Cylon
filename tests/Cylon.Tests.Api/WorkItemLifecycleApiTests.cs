@@ -19,6 +19,152 @@ public sealed class WorkItemLifecycleApiTests
     private const string Root = "/api/work-items";
 
     [Fact]
+    public async Task Retrospective_StartsOnceForDoneItemWithoutChangingItsStatus()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        var path = $"{Root}/{itemId}/retrospective";
+        using var missing = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        const string startBody = """{"selectionReasons":["sample"]}""";
+        using var premature = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start", startBody));
+        Assert.Equal(HttpStatusCode.Conflict, premature.StatusCode);
+        await ApproveRetrospectiveTestItemAsync(client, itemId);
+
+        using var started = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start", startBody));
+        started.EnsureSuccessStatusCode();
+        using var duplicate = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start", startBody));
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        using var report = await client.GetFromJsonAsync<JsonDocument>(path);
+        Assert.Equal("active", report!.RootElement.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, report.RootElement.GetProperty("endedAt").ValueKind);
+        Assert.Equal("sample", report.RootElement.GetProperty("selectionReasons")[0].GetString());
+        await AssertStatusAsync(client, itemId, "done");
+    }
+
+    [Theory]
+    [InlineData(14)]
+    [InlineData(15)]
+    public async Task Retrospective_UpgradesExistingTaskDatabase(int previousVersion)
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"cylon-retrospective-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            if (previousVersion == 14)
+                Cylon.Infrastructure.Persistence.SqliteDatabaseInitializer.Initialize(databasePath);
+            Guid itemId;
+            using (var initial = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))
+            using (var client = initial.CreateClient())
+            {
+                itemId = await CreateItemAsync(client);
+                await ApproveRetrospectiveTestItemAsync(client, itemId);
+            }
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = previousVersion == 14
+                    ? "DROP TABLE work_item_retrospectives; PRAGMA user_version = 14;"
+                    : "DROP TABLE work_item_retrospectives; PRAGMA user_version = 15;";
+                command.ExecuteNonQuery();
+            }
+
+            using var upgraded = new ApiFactory(databasePath, deleteDatabaseOnDispose: false);
+            using var upgradedClient = upgraded.CreateClient();
+            var path = $"{Root}/{itemId}/retrospective";
+            using var start = await upgradedClient.SendAsync(Mutation(HttpMethod.Post, $"{path}/start",
+                """{"selectionReasons":["sample"]}"""));
+            start.EnsureSuccessStatusCode();
+            using var read = await upgradedClient.GetFromJsonAsync<JsonDocument>(path);
+            Assert.Equal("active", read!.RootElement.GetProperty("status").GetString());
+        }
+        finally
+        {
+            File.Delete(databasePath);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retrospective_EndsOnceAndStoresOnlyACompletedReport(bool completes)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        var executionId = await ApproveRetrospectiveTestItemAsync(client, itemId);
+        var path = $"{Root}/{itemId}/retrospective";
+        using var started = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/start",
+            """{"selectionReasons":["attemptCount","executionDuration"]}"""));
+        started.EnsureSuccessStatusCode();
+
+        using var incomplete = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/complete",
+            """{"criteria":[],"missingEvidence":[]}"""));
+        Assert.Equal(HttpStatusCode.BadRequest, incomplete.StatusCode);
+
+        var criteria = new[]
+        {
+            "taskDefinition", "planning", "executionApproach", "executionEfficiency", "contextAcquisition",
+            "knowledgeUtilisation", "toolUtilisation", "skillEffectiveness", "failureAndRecovery",
+            "reviewEffectiveness", "outcome"
+        }.Select(name => new
+        {
+            criterion = name,
+            rating = "insufficientEvidence",
+            explanation = "The recorded summary does not describe this criterion.",
+            evidenceReferences = new[] { $"execution:{executionId}" }
+        }).ToArray();
+        string ReportBody(Guid id) => JsonSerializer.Serialize(new
+        {
+            criteria,
+            missingEvidence = new[] { new { executionId = id, description = "Dialogue unavailable." } },
+            rawToolCalls = "Do not store this content."
+        });
+
+        using var wrongExecution = await client.SendAsync(Mutation(HttpMethod.Post, $"{path}/complete",
+            ReportBody(Guid.NewGuid())));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongExecution.StatusCode);
+        using var ended = await client.SendAsync(Mutation(HttpMethod.Post,
+            $"{path}/{(completes ? "complete" : "fail")}", completes ? ReportBody(executionId) : "{}"));
+        ended.EnsureSuccessStatusCode();
+
+        using var overwrite = await client.SendAsync(Mutation(HttpMethod.Post,
+            $"{path}/{(completes ? "fail" : "complete")}", completes ? "{}" : ReportBody(executionId)));
+        Assert.Equal(HttpStatusCode.Conflict, overwrite.StatusCode);
+
+        using var saved = await client.GetFromJsonAsync<JsonDocument>(path);
+        var record = saved!.RootElement;
+        Assert.Equal(completes ? "completed" : "failed", record.GetProperty("status").GetString());
+        Assert.True(record.GetProperty("endedAt").GetDateTimeOffset() >= record.GetProperty("startedAt").GetDateTimeOffset());
+        var report = record.GetProperty("report");
+        if (completes)
+        {
+            Assert.Equal(11, report.GetProperty("criteria").GetArrayLength());
+            Assert.Equal(executionId, report.GetProperty("missingEvidence")[0].GetProperty("executionId").GetGuid());
+            Assert.False(report.TryGetProperty("rawToolCalls", out _));
+        }
+        else
+            Assert.Equal(JsonValueKind.Null, report.ValueKind);
+
+        await AssertStatusAsync(client, itemId, "done");
+    }
+
+    private static async Task<Guid> ApproveRetrospectiveTestItemAsync(HttpClient client, Guid itemId)
+    {
+        await MarkReadyAsync(client, itemId, "\"1\"");
+        var executionId = await StartAsync(client, itemId, "\"2\"");
+        await CompleteAsync(client, itemId, executionId, "\"3\"");
+        using var approval = await client.SendAsync(Mutation(HttpMethod.Post,
+            $"{Root}/{itemId}/executions/{executionId}/review/success",
+            """{"criterionResults":[],"attribution":{"kind":"human"}}""", "\"4\""));
+        approval.EnsureSuccessStatusCode();
+        return executionId;
+    }
+
+    [Fact]
     public async Task BlockRouting_ReadyItemRecordsDecisionWithoutStartingAnAttempt()
     {
         using var factory = new ApiFactory();
