@@ -1,0 +1,54 @@
+ƒx@d90e89f708196a3f9e3ed6dbe5fffa06a1dadd2376df0ff693f380506665956ax$b5ed7fae-9fd0-4e29-845f-90cc062186b1x&concept:domain/aggregate-state-patterngConcepty¨# Structure
+
+Use `IAggregateRoot` for a domain object with an independent write boundary.
+Use `IEntity` for an object that belongs to a root.
+Give both kinds of object a typed validator and validated construction.
+Use the state transition pattern below for mutable roots.
+
+[WorkItem](/knowledge?document=concept%3Adomain%2Fwork-item) and [WorkActor](/knowledge?document=concept%3Adomain%2Fwork-actors) use the same structure.[^workitem][^actor]
+
+| Part                          | Rule                                                              |
+|-------------------------------|-------------------------------------------------------------------|
+| Aggregate class               | `sealed class`. Identity properties (`Id`, `ParentId`) live on the class. |
+| `State`                       | `internal readonly record struct` nested in the aggregate. It holds all mutable data. |
+| `CurrentState`                | `internal` property with a `private set`.                         |
+| Public properties             | Read-only projections of `CurrentState`, for example `Title => CurrentState.Title`. |
+| `State.StateValidator`        | Nested FluentValidation `AbstractValidator<State>`.               |
+| `StateValidator()`            | Rules for any valid state.                                        |
+| `StateValidator(State current)` | Calls `this()`, then adds rules for a valid transition from `current`. |
+| `State.Validate()`            | Validates a new state. Uses a cached static validator.            |
+| `State.Validate(State current)` | Validates a transition. Creates a new validator each call.      |
+| Factory `New(...)`            | `public static Result<T>`. Validates, then calls the private constructor. |
+| `CommitState(State next)`     | `internal`. Validates the transition, then replaces `CurrentState`. |
+
+# Mutations
+
+Mutations live in a separate static class as extension methods, for example `WorkItemMutations`.[^mutations]
+A standard mutation follows these steps:
+
+1. Read `CurrentState`.
+2. Create the next state with a `with` expression.
+3. Call `CommitState(next)`.
+4. On failure, return the error. The state does not change. No events are returned.
+5. On success, return `Result<(TAggregate, Event[])>` with the same instance and the domain events.
+
+Decomposition uses `PrepareState` and `ApplyPreparedState` for the parent.[^decomposition]
+A prepared transition belongs to the root that validated it.
+Prepare all affected roots before applying a coordinated transition.
+A prepared transition belongs to the root that validated it.
+Prepare all affected roots before applying a coordinated transition.
+
+Mutations do not add events to the [event sink](/knowledge?document=concept%3Aframework%2Fevents). The caller must do this.
+
+# Validation to Result
+
+`ValidationResultExtensions.ToResult()` converts a FluentValidation `ValidationResult` to `Result<Unit>`.[^vre]
+A failure becomes one `ValidationError`. The message joins all error messages with `"; "`.
+See [error types](/knowledge?document=concept%3Aresults%2Ferror-types).
+
+[^workitem]: WorkItem.cs
+[^actor]: WorkActor.cs
+[^mutations]: WorkItemMutations.cs
+[^vre]: ValidationResultExtensions.cs
+[^decomposition]: WorkItemDecompositionOperations.cs
+wAggregate state pattern`eDraftx!2026-11-20T14:10:36.9479605+00:00x!2026-11-24T23:14:00.0750147+00:00x@41ae641f8f2f717e486180a24de617cd82c3143d120910656ed4dcb48414cbfftArchitecture Pattern€Šƒx&src/Cylon.Domain/WorkItems/WorkItem.csööƒx(src/Cylon.Domain/WorkActors/WorkActor.csööƒx/src/Cylon.Domain/WorkItems/WorkItemMutations.csööƒx.src/Cylon.Domain/ValidationResultExtensions.csööƒx=src/Cylon.Domain/WorkItems/WorkItemDecompositionOperations.csööƒsCODING_STANDARDS.mdööƒxdocs/domain-write-boundaries.mdööƒxsrc/Cylon.Domain/Plans/Plan.csööƒx0src/Cylon.Domain/WorkExecutions/WorkExecution.csööƒx/src/Cylon.Domain/Knowledge/KnowledgeDocument.csöö€„x$09cac8b9-e7c0-4a93-98e0-8b5643debb35x&concept:domain/aggregate-state-patternxconcept:domain/work-actorshlinks_toqAuthoredAssertionx&concept:domain/aggregate-state-patternöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.2140413+00:00x$1d0ac2df-1dff-4634-83d1-f4d91403dd3bx&concept:domain/aggregate-state-patternxconcept:results/error-typeshlinks_toqAuthoredAssertionx&concept:domain/aggregate-state-patternöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.2709929+00:00x$74e5acf0-21eb-402c-93c0-d4bea6f79f53x&concept:domain/aggregate-state-patternxconcept:domain/work-itemhlinks_toqAuthoredAssertionx&concept:domain/aggregate-state-patternöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.2328392+00:00x$976496f5-10d3-4580-9087-fa26922032b6x&concept:domain/aggregate-state-patternxconcept:framework/eventshlinks_toqAuthoredAssertionx&concept:domain/aggregate-state-patternöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.2497446+00:00
