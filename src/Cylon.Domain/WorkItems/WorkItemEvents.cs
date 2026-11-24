@@ -173,6 +173,27 @@ public sealed record WorkItemBlocked : WorkDomainEvent
     public string Reason { get; }
 }
 
+public sealed record WorkItemRoutingBlocked : WorkDomainEvent
+{
+    public WorkItemRoutingBlocked(
+        WorkItem item, MutationContext context, WorkItemStatus oldStatus,
+        string requestedModel, string harness, string reason)
+        : base(item.Id.Value, nameof(WorkItem), context, item.Version)
+    {
+        OldStatus = oldStatus;
+        NewStatus = WorkItemStatus.Blocked;
+        RequestedModel = requestedModel;
+        Harness = harness;
+        Reason = reason;
+    }
+
+    public WorkItemStatus OldStatus { get; }
+    public WorkItemStatus NewStatus { get; }
+    public string RequestedModel { get; }
+    public string Harness { get; }
+    public string Reason { get; }
+}
+
 public sealed record WorkItemUnblocked : WorkDomainEvent
 {
     public WorkItemUnblocked(WorkItem item, MutationContext context, WorkItemStatus oldStatus)

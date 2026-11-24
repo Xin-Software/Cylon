@@ -74,6 +74,14 @@ A null `model` selects the harness default and sets `strictModelEnforcement` to 
 Use the harness default without a model override or a model-selection prompt.
 This read creates no execution.
 
+### Record a routing blocker
+
+Use `POST /api/work-items/{id}/block-routing` when a model route prevents work from starting.
+Send `requestedModel`, `harness`, `reason`, caller attribution, and the current item ETag.
+The operation accepts Ready or Rejected items with no current execution.
+Cylon records the blocker in audit history and preserves the attempt count.
+After the user resolves the reason, use the existing unblock operation.
+
 ## Optional lifecycle control
 
 Set a non-empty `Cylon__Api__ControlToken` value to expose the lifecycle routes.

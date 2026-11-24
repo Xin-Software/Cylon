@@ -22,6 +22,7 @@ Creation does not require `If-Match`.
 | `GET /api/work-items` | List items. |
 | `GET /api/work-items/{id}` | Read an item and its `ETag`. |
 | `POST /api/work-items/{id}/ready` | Mark ready. |
+| `POST /api/work-items/{id}/block-routing` | Record a routing blocker before dispatch. |
 | `POST /api/work-items/{id}/unblock` | Unblock. |
 | `POST /api/work-items/{id}/cancel` | Cancel. |
 | `PUT /api/work-items/{id}/difficulty` | Set the first difficulty rating. |
@@ -187,26 +188,60 @@ A configured model carries the workspace's `strictModelEnforcement` setting.
    Alternatively, select a named agent whose active configuration verifies the requested model.
    A provider name alone does not confirm capability.
    For a null route, use the default delegation call without a model override or model prompt.
-2. If neither mechanism supports a configured route, report the requested model and missing capability.
-   Apply the configured routing policy separately.
-3. Read the item and its execution history before dispatch.
+2. Read the item and its execution history before dispatch.
    Keep the quoted ETag, attempt count, and existing execution IDs.
    Give the handoff a unique start attribution label.
    Pass the item ID and this label to the implementer.
    For a routed attempt, pass the requested model as execution record metadata.
-4. Invoke the native delegation tool.
+3. For a configured route, apply [the pre-work routing checks](#check-the-model-before-work).
+4. Invoke the native delegation tool when the routing checks permit it.
    Keep the tool call ID and child ID when available.
+   If the harness rejects the request and confirms no child started, [record the routing block](#check-the-model-before-work).
+   If dispatch remains uncertain, [reconcile the outcome](#reconcile-an-uncertain-dispatch).
    Require the implementer to [start and verify its execution](#start-complete-and-review-an-execution) before it changes any files.
    The implementer must stop if another execution is already current.
    Require the implementer to return its execution ID, result, and verification evidence.
    The orchestrator records completion after checking model evidence.
+
+### Check the model before work
+
+Use the default call for a null route.
+For a configured route, check whether the harness supports the requested model.
+Use the harness's alias mapping to compare the requested and selected models.
+Treat a rejected override or unavailable model as an unsupported request.
+
+Block an unsupported request or a confirmed pre-work substitution.
+For a strict route, require confirmation of the selected model before giving the child any work.
+Use a harness preflight or gated handoff only if the harness can hold the child before work.
+If confirmation is unavailable before work, block the route before assigning any work.
+A structured override, named agent configuration, or startup echo establishes only the request.
+The tested Codex CLI and Copilot CLI surfaces lack verified pre-work confirmation.
+Copilot's child `model.call_start.model` shows the selected model when the first call starts.
+Its assistant message and completion evidence arrive later.
+These signals cannot authorize strict dispatch on the tested surface.
+
+For a non-strict route, an accepted override without confirmation can proceed.
+Record the requested model and keep the actual model `unknown` until qualifying evidence arrives.
+If dispatch is ambiguous, use [the reconciliation steps](#reconcile-an-uncertain-dispatch) before any routing write or retry.
+
+To record a pre-dispatch block, read the item and execution history again.
+Use this operation only when the item is Ready or Rejected and has no current execution.
+Confirm that the handoff did not begin work.
+Send `POST /api/work-items/{id}/block-routing` with the current quoted ETag in `If-Match`.
+Include `requestedModel`, `harness`, `reason`, and root `attribution` in the JSON body.
+For a confirmed substitution, include the selected model in the reason.
+After a stale version or uncertain write, read the item and execution history again before retrying.
+Read the item to confirm the Blocked status and report the reason to the user.
+After the user resolves the cause, use the existing `/unblock` transition with the current ETag.
+Read the handoff again before dispatch.
 
 ### Reconcile an uncertain dispatch
 
 After a timeout or lost response, check harness status or events for the original call and child.
 Read the Cylon item and execution history for a start with the handoff label.
 A start write confirms an execution only.
-If the harness confirms acceptance, continue with the existing child.
+If the harness confirms acceptance, apply the routing policy to the existing child.
+Require pre-work confirmation before assigning work on a strict route.
 If the harness confirms no launch, check that no execution started before you consider retrying.
 Recheck eligibility and the model route before retrying.
 If either check leaves dispatch uncertain, report the available call, child, item, and execution IDs.

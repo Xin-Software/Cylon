@@ -19,6 +19,122 @@ public sealed class WorkItemLifecycleApiTests
     private const string Root = "/api/work-items";
 
     [Fact]
+    public async Task BlockRouting_ReadyItemRecordsDecisionWithoutStartingAnAttempt()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        await MarkReadyAsync(client, itemId, "\"1\"");
+
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
+            """{"requestedModel":"model-alias","harness":"codex","reason":"Pre-work confirmation unavailable"}""", "\"2\"");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var item = await client.GetAsync($"{Root}/{itemId}");
+        Assert.Equal("\"3\"", item.Headers.ETag?.Tag);
+        using var json = await JsonDocument.ParseAsync(await item.Content.ReadAsStreamAsync());
+        Assert.Equal("blocked", json.RootElement.GetProperty("status").GetString());
+        Assert.Equal(0, json.RootElement.GetProperty("attemptCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("currentExecutionId").ValueKind);
+
+        var decision = Assert.Single(await ReadAuditAsync(factory),
+            entry => entry.AggregateId == itemId && entry.EventType.EndsWith(".WorkItemRoutingBlocked"));
+        Assert.Equal(3, decision.AggregateVersion);
+        using var payload = JsonDocument.Parse(decision.SerializedPayload);
+        Assert.Equal("model-alias", payload.RootElement.GetProperty("RequestedModel").GetString());
+        Assert.Equal("codex", payload.RootElement.GetProperty("Harness").GetString());
+        Assert.Equal("Pre-work confirmation unavailable", payload.RootElement.GetProperty("Reason").GetString());
+
+        using var unblock = Mutation(HttpMethod.Post, $"{Root}/{itemId}/unblock", "{}", "\"3\"");
+        using var unblockResponse = await client.SendAsync(unblock);
+        Assert.Equal(HttpStatusCode.OK, unblockResponse.StatusCode);
+        await AssertStatusAsync(client, itemId, "ready");
+    }
+
+    [Theory]
+    [InlineData("backlog", "\"1\"", HttpStatusCode.BadRequest, "invalid_request")]
+    [InlineData("ready", null, HttpStatusCode.PreconditionRequired, "precondition_required")]
+    [InlineData("ready", "\"1\"", HttpStatusCode.PreconditionFailed, "stale_version")]
+    [InlineData("inProgress", "\"3\"", HttpStatusCode.BadRequest, "invalid_request")]
+    [InlineData("awaitingReview", "\"4\"", HttpStatusCode.BadRequest, "invalid_request")]
+    public async Task BlockRouting_RejectsIneligibleStateOrVersion(
+        string status, string? version, HttpStatusCode expectedStatus, string errorCode)
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        if (status != "backlog")
+            await MarkReadyAsync(client, itemId, "\"1\"");
+        if (status is "inProgress" or "awaitingReview")
+        {
+            var executionId = await StartAsync(client, itemId, "\"2\"");
+            if (status == "awaitingReview")
+            {
+                using var complete = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/complete",
+                    """{"outcome":"succeeded","summary":"The attempt finished"}""", "\"3\"");
+                using var completed = await client.SendAsync(complete);
+                completed.EnsureSuccessStatusCode();
+            }
+        }
+
+        using var before = await client.GetAsync($"{Root}/{itemId}");
+        var auditBefore = await ReadAuditAsync(factory);
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
+            """{"requestedModel":"model-alias","harness":"codex","reason":"Unsupported model"}""", version);
+        using var response = await client.SendAsync(request);
+        await AssertProblemAsync(response, expectedStatus, errorCode);
+
+        using var after = await client.GetAsync($"{Root}/{itemId}");
+        Assert.Equal(before.Headers.ETag, after.Headers.ETag);
+        await AssertStatusAsync(client, itemId, status);
+        Assert.Equal(auditBefore.Count, (await ReadAuditAsync(factory)).Count);
+    }
+
+    [Fact]
+    public async Task BlockRouting_RejectedItemKeepsPreviousAttempt()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var itemId = await CreateItemAsync(client);
+        var criterionId = Guid.NewGuid();
+        using var criteria = Mutation(HttpMethod.Put, $"{Root}/{itemId}/verification-criteria",
+            $$"""{"verificationCriteria":[{"id":"{{criterionId}}","description":"The change works","verificationMethod":"manual"}]}""",
+            "\"1\"");
+        using var criteriaResponse = await client.SendAsync(criteria);
+        criteriaResponse.EnsureSuccessStatusCode();
+        await MarkReadyAsync(client, itemId, "\"2\"");
+        var executionId = await StartAsync(client, itemId, "\"3\"");
+
+        using var complete = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/complete",
+            """{"outcome":"succeeded","summary":"Ready for review"}""", "\"4\"");
+        using var completed = await client.SendAsync(complete);
+        completed.EnsureSuccessStatusCode();
+        using var review = Mutation(HttpMethod.Post, $"{Root}/{itemId}/executions/{executionId}/review/success",
+            $$$"""{"criterionResults":[{"criterionId":"{{{criterionId}}}","passed":false}],"attribution":{"kind":"human"}}""",
+            "\"5\"");
+        using var reviewed = await client.SendAsync(review);
+        reviewed.EnsureSuccessStatusCode();
+        await AssertStatusAsync(client, itemId, "rejected");
+
+        using var request = Mutation(HttpMethod.Post, $"{Root}/{itemId}/block-routing",
+            """{"requestedModel":"model-alias","harness":"codex","reason":"Unsupported model"}""", "\"6\"");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var item = await client.GetAsync($"{Root}/{itemId}");
+        Assert.Equal("\"7\"", item.Headers.ETag?.Tag);
+        using var json = await JsonDocument.ParseAsync(await item.Content.ReadAsStreamAsync());
+        Assert.Equal("blocked", json.RootElement.GetProperty("status").GetString());
+        Assert.Equal(1, json.RootElement.GetProperty("attemptCount").GetInt32());
+
+        using var history = await client.GetAsync($"{Root}/{itemId}/executions");
+        using var historyJson = await JsonDocument.ParseAsync(await history.Content.ReadAsStreamAsync());
+        var attempt = Assert.Single(historyJson.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(executionId, attempt.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task HandoffRequiresAnEligibleItemWithCompletedDependencies()
     {
         using var factory = new ApiFactory();

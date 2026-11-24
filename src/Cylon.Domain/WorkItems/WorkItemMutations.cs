@@ -127,6 +127,26 @@ public static class WorkItemMutations
             () => new WorkItemBlocked(workItem, context, current.Status, reason));
     }
 
+    public static Result<(WorkItem, Event[])> BlockRouting(
+        this WorkItem workItem, string requestedModel, string harness, string reason, MutationContext context)
+    {
+        var contextError = ValidateContext(context, workItem);
+        if (contextError is not null)
+            return contextError.ToFailureResult<(WorkItem, Event[])>();
+        if (string.IsNullOrWhiteSpace(requestedModel) || string.IsNullOrWhiteSpace(harness)
+            || string.IsNullOrWhiteSpace(reason))
+            return Error.Validation("A requested model, harness, and reason are required.")
+                .ToFailureResult<(WorkItem, Event[])>();
+
+        var oldStatus = workItem.Status;
+        var committed = workItem.CommitRoutingBlock(context.Now);
+        if (committed.IsFailure)
+            return committed.Error.ToFailureResult<(WorkItem, Event[])>();
+
+        Event[] events = [new WorkItemRoutingBlocked(workItem, context, oldStatus, requestedModel, harness, reason)];
+        return (workItem, events).ToResult();
+    }
+
     public static Result<(WorkItem, Event[])> Unblock(
         this WorkItem workItem, MutationContext context)
     {

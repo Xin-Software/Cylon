@@ -21,6 +21,10 @@ public sealed record CancelWorkItemCommand(
     Guid WorkItemId, string Reason, MutationContext Context, int? ExpectedVersion = null)
     : ICommand<WorkItemIdResponse>;
 
+public sealed record BlockWorkItemRoutingCommand(
+    Guid WorkItemId, string RequestedModel, string Harness, string Reason, MutationContext Context, int ExpectedVersion)
+    : ICommand<WorkItemIdResponse>;
+
 public sealed record UnblockWorkItemCommand(
     Guid WorkItemId, MutationContext Context, int? ExpectedVersion = null)
     : ICommand<WorkItemIdResponse>;

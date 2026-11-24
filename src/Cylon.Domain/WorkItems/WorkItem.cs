@@ -88,9 +88,14 @@ public sealed class WorkItem
         return new WorkItem(id, parentId, planId, state).ToResult();
     }
 
-    internal Result<Unit> CommitState(State next)
+    internal Result<Unit> CommitRoutingBlock(DateTimeOffset now) =>
+        CommitState(CurrentState with { Status = WorkItemStatus.Blocked, UpdatedAt = now }, routingBlock: true);
+
+    internal Result<Unit> CommitState(State next) => CommitState(next, routingBlock: false);
+
+    private Result<Unit> CommitState(State next, bool routingBlock)
     {
-        var result = PrepareState(next);
+        var result = PrepareState(next, routingBlock);
         if (!result.IsSuccessGetValue(out var prepared))
             return result.Error.ToFailureResult<Unit>();
 
@@ -98,13 +103,15 @@ public sealed class WorkItem
         return Result<Unit>.Success();
     }
 
-    internal Result<State> PrepareState(State next)
+    internal Result<State> PrepareState(State next) => PrepareState(next, routingBlock: false);
+
+    private Result<State> PrepareState(State next, bool routingBlock)
     {
         var identityError = ValidateIdentities(Id, ParentId, PlanId, next);
         if (identityError is not null)
             return identityError.ToFailureResult<State>();
 
-        var validationResult = next.Validate(CurrentState);
+        var validationResult = next.Validate(CurrentState, routingBlock);
         if (validationResult.IsFailure)
             return validationResult.Error.ToFailureResult<State>();
 
@@ -210,7 +217,7 @@ public sealed class WorkItem
                     .When(x => x.UpdatedAt.HasValue);
             }
 
-            public StateValidator(State current) : this()
+            public StateValidator(State current, bool routingBlock = false) : this()
             {
                 RuleFor(x => x.Version).GreaterThanOrEqualTo(current.Version);
                 RuleFor(x => x.AttemptCount).GreaterThanOrEqualTo(current.AttemptCount);
@@ -220,7 +227,11 @@ public sealed class WorkItem
                 RuleFor(x => x.UpdatedAt)
                     .GreaterThanOrEqualTo(current.UpdatedAt ?? current.CreatedAt);
                 RuleFor(x => x.Status)
-                    .Must(nextStatus => nextStatus == current.Status || IsValidNextStatus(current.Status, nextStatus))
+                    .Must(nextStatus => routingBlock
+                        ? nextStatus == WorkItemStatus.Blocked
+                            && current.Status is (WorkItemStatus.Ready or WorkItemStatus.Rejected)
+                            && !current.CurrentExecutionId.HasValue
+                        : nextStatus == current.Status || IsValidNextStatus(current.Status, nextStatus))
                     .WithMessage((_, nextStatus) => $"Cannot change status from {current.Status} to {nextStatus}.");
             }
         }
@@ -228,10 +239,11 @@ public sealed class WorkItem
         private readonly static StateValidator Validator = new StateValidator();
         
         public static StateValidator GetValidator() => Validator;
-        public static StateValidator GetValidator(State current) => new StateValidator(current);
+        public static StateValidator GetValidator(State current, bool routingBlock = false) => new(current, routingBlock);
 
         public Result<Unit> Validate() => GetValidator().Validate(this).ToResult();
-        public Result<Unit> Validate(State current) => GetValidator(current).Validate(this).ToResult();
+        public Result<Unit> Validate(State current, bool routingBlock = false) =>
+            GetValidator(current, routingBlock).Validate(this).ToResult();
     }
 }
 
