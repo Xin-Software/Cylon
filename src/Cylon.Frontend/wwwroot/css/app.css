@@ -438,7 +438,7 @@
 
 @media (min-width: 768px) {
     .work-items-workspace {
-        grid-template-columns: clamp(15rem, var(--explorer-width, 20rem), calc(100% - 21rem)) 0.75rem minmax(20rem, 1fr);
+        grid-template-columns: clamp(240px, var(--explorer-width, 320px), calc(100% - 332px)) 12px minmax(320px, 1fr);
         gap: 0;
     }
 
@@ -511,6 +511,15 @@
         display: block;
         cursor: col-resize;
         touch-action: none;
+        position: relative;
+    }
+
+    .work-items-divider::after {
+        content: "";
+        position: absolute;
+        inset: 0.75rem 5px;
+        border-radius: 1px;
+        background: var(--mud-palette-divider);
     }
 
     .work-items-divider:hover,

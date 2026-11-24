@@ -19,8 +19,18 @@ async (page) => {
     await page.mouse.move(box.x + 120, box.y + box.height / 2);
     await page.mouse.up();
     assert(await width() > start + 50, 'Dragging should expand the explorer.');
+    const expanded = await width();
+    const moved = await divider.boundingBox();
+    await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(moved.x - 80, moved.y + moved.height / 2);
+    await page.mouse.up();
+    assert(await width() < expanded - 50, 'Dragging left should shrink the explorer.');
+    await divider.focus();
     await page.keyboard.press('End');
-    assert((await inspector.boundingBox()).width >= 300, 'Inspector must remain usable.');
+    assert((await inspector.boundingBox()).width >= 320, 'Inspector must remain usable.');
+    assert(Math.abs(Number(await divider.getAttribute('aria-valuenow')) - await width()) < 2,
+        'The reported value must match the rendered width at the limit.');
     await page.keyboard.press('Home');
     assert(await width() >= 230, 'Explorer must remain usable.');
     await page.setViewportSize({ width: 600, height: 800 });
