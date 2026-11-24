@@ -22,6 +22,48 @@ public sealed class ModelRoutingSettingsApiTests
         }
     }
 
+    [Fact]
+    public async Task ConcurrentSavesFromTwoHosts_AcceptOnlyOneChangeForTheSameVersion()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-model-routing-race-");
+        try
+        {
+            var databasePath = Path.Combine(directory.FullName, "work-items.sqlite");
+            using var firstHost = new ApiFactory(databasePath, deleteDatabaseOnDispose: false);
+            using var firstClient = firstHost.CreateClient();
+            using var secondHost = new ApiFactory(databasePath, deleteDatabaseOnDispose: false);
+            using var secondClient = secondHost.CreateClient();
+            using var firstRead = await firstClient.GetAsync(SettingsPath);
+            using var secondRead = await secondClient.GetAsync(SettingsPath);
+            var etag = firstRead.Headers.ETag!.Tag;
+            Assert.Equal(etag, secondRead.Headers.ETag!.Tag);
+
+            using var start = new Barrier(2);
+            var firstWrite = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                return UpdateAsync(firstClient, etag, "first", strict: true);
+            });
+            var secondWrite = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                return UpdateAsync(secondClient, etag, "second", strict: true);
+            });
+
+            using var firstResult = await firstWrite;
+            using var secondResult = await secondWrite;
+            Assert.Contains(HttpStatusCode.OK, new[] { firstResult.StatusCode, secondResult.StatusCode });
+            Assert.Contains(HttpStatusCode.PreconditionFailed, new[] { firstResult.StatusCode, secondResult.StatusCode });
+            var winningModel = firstResult.IsSuccessStatusCode ? "first" : "second";
+            var stored = await secondClient.GetFromJsonAsync<JsonElement>(SettingsPath);
+            Assert.Equal(winningModel, stored.GetProperty("high").GetString());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task VerifyPersistedSettingsAsync(string databasePath)
     {
         using (var factory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))

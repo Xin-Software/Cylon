@@ -43,8 +43,8 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-    builder.Services.AddSingleton(_ => new ModelRoutingSettingsStore(
-        Path.GetFullPath(databasePath) + ".model-routing.json"));
+    builder.Services.AddSingleton(services => new ModelRoutingSettingsStore(
+        Path.GetFullPath(databasePath) + ".model-routing.sqlite", services.GetRequiredService<TimeProvider>()));
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
         UriKind.Absolute);

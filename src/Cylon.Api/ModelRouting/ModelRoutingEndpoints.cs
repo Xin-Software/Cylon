@@ -31,8 +31,8 @@ internal static class ModelRoutingEndpoints
             .DescribeCallerIfMatch("model routing settings");
     }
 
-    private static async Task<IResult> Read(HttpContext context, ModelRoutingSettingsStore store) =>
-        Respond(context, await store.ReadAsync(context.RequestAborted));
+    private static IResult Read(HttpContext context, ModelRoutingSettingsStore store) =>
+        Respond(context, store.Read());
 
     private static async Task<IResult> Update(HttpContext context, ModelRoutingSettingsStore store)
     {
@@ -47,7 +47,7 @@ internal static class ModelRoutingEndpoints
 
         var settings = new ModelRoutingSettings(
             Normalize(body.Low), Normalize(body.Medium), Normalize(body.High), Normalize(body.VeryHigh), strict);
-        var result = await store.UpdateAsync(settings, expectedVersion, context.RequestAborted);
+        var result = store.Update(settings, expectedVersion, request.Attribution!);
         return result is null
             ? ApiProblems.Create(context, 412, "stale_version", "The model routing settings changed.")
             : Respond(context, result);

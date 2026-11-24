@@ -41,6 +41,23 @@ The OpenAPI document describes work-item, plan, knowledge, and legacy actor oper
 It excludes optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
 These routes retain their runtime behavior.
 
+## Workspace model routing settings
+
+Use `GET /api/settings/model-routing` to read the four model routes and the current `ETag`.
+Use `PUT /api/settings/model-routing` to replace the settings.
+Send the current `ETag` in `If-Match`, the matching `Origin`, and a JSON body with caller attribution.
+
+The route fields are `low`, `medium`, `high`, and `veryHigh`.
+Each field accepts a model identifier or alias.
+Set a model to null or blank to clear its route.
+Send `strictModelEnforcement` as a Boolean.
+It defaults to false.
+A stale `If-Match` returns 412 and leaves settings unchanged.
+
+Cylon stores settings revisions in a SQLite file beside the shared work database.
+Each changed revision preserves the settings, caller claim, and write time together.
+These revisions form a separate settings history.
+
 ## Optional lifecycle control
 
 Set a non-empty `Cylon__Api__ControlToken` value to expose the lifecycle routes.
