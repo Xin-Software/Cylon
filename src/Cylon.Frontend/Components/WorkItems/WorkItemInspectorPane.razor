@@ -374,7 +374,7 @@
     public EventCallback OnBack { get; set; }
 
     [Parameter]
-    public EventCallback<Guid[]> OnChanged { get; set; }
+    public EventCallback<Guid[]?> OnChanged { get; set; }
 
     [Parameter]
     public EventCallback<Guid[]?> OnChildChanged { get; set; }
@@ -432,7 +432,9 @@
     }
 #endif
 
-    private WorkItemReadModel? DisplayItem => _refreshedItem is { } refreshed && refreshed.Id == Item?.Id ? refreshed : Item;
+    private WorkItemReadModel? DisplayItem => _refreshedItem is { } refreshed && refreshed.Id == Item?.Id
+        && (refreshed.Version >= Item.Version || _lifecycle?.HasDraft == true || _childCreation?.HasDraft == true)
+            ? refreshed : Item;
 
     private WorkItemTree Tree
     {
@@ -589,7 +591,9 @@
 
     private Task UpdateDisplayItem(WorkItemReadModel item)
     {
-        _refreshedItem = item;
+        if (item.Id == Item?.Id && item.Version >= Item.Version
+            && (_refreshedItem?.Id != item.Id || _refreshedItem.Version <= item.Version))
+            _refreshedItem = item;
         return Task.CompletedTask;
     }
 

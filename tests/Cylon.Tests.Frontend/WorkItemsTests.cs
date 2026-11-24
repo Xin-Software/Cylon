@@ -1729,6 +1729,38 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Notifications_OutOfOrderResponsesKeepTheNewestItem()
+    {
+        var item = Item(WorkItemStatus.Ready, title: "Original");
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstResponse = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        await using var board = new Board(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == $"/api/work-items/{item.Id:D}")
+            {
+                if (++reads == 1)
+                {
+                    firstStarted.SetResult();
+                    return firstResponse.Task;
+                }
+                return Task.FromResult(DetailsResponse(request, [item with { Version = 3, Title = "Newest" }]));
+            }
+            return Task.FromResult(DetailsResponse(request, [item]));
+        });
+        await board.RenderAsync();
+        var older = board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, false);
+        await firstStarted.Task;
+        var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, false);
+        Assert.Contains("Newest", html);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"http://localhost/api/work-items/{item.Id:D}");
+        firstResponse.SetResult(DetailsResponse(request, [item with { Version = 2, Title = "Older" }]));
+        html = await older;
+        Assert.Contains("Newest", html);
+        Assert.DoesNotContain("Older", html);
+    }
+
+    [Fact]
     public async Task Toolbar_CreateWorkItemPostsAndRefreshesTheCurrentView()
     {
         var existing = Item(WorkItemStatus.Ready, title: "Existing item");
@@ -1806,6 +1838,58 @@ public sealed class WorkItemsTests
         Assert.DoesNotContain("kind=", board.Navigation.Uri);
         Assert.DoesNotContain("plan=", board.Navigation.Uri);
         Assert.DoesNotContain("search=", board.Navigation.Uri);
+    }
+
+    [Fact]
+    public async Task CreatedItem_WhenDetailsFail_ClosesFormAndOffersRecovery()
+    {
+        var created = Item(WorkItemStatus.Backlog, title: "Created");
+        var posts = 0;
+        var fail = true;
+        await using var board = new Board(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                { Content = JsonContent.Create(new { id = created.Id }) });
+            }
+            if (fail && request.RequestUri!.AbsolutePath == $"/api/work-items/{created.Id:D}")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            return Task.FromResult(DetailsResponse(request, posts == 0 ? [] : [created]));
+        });
+        await board.RenderAsync();
+        await board.InvokeAsync("OpenCreateDialog");
+        board.SetPageField("_newTitle", "Created");
+        var html = await board.InvokeAsync("CreateWorkItemAsync");
+        Assert.DoesNotContain("aria-label=\"Create work item\"", html);
+        Assert.Contains("was created", html);
+        Assert.Contains("Reload work items", html);
+        Assert.Equal(1, posts);
+        fail = false;
+        html = await board.InvokeAsync("RecoverUpdatesAsync");
+        Assert.Contains("Created", html);
+        Assert.Equal(1, posts);
+    }
+
+    [Fact]
+    public async Task NotificationFailure_ShowsRecoveryInsteadOfSuccessNotice()
+    {
+        var item = Item(WorkItemStatus.Ready);
+        var fail = false;
+        await using var board = new Board(request =>
+            Task.FromResult(fail && request.RequestUri!.AbsolutePath == $"/api/work-items/{item.Id:D}"
+                ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : DetailsResponse(request, [item])));
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", item);
+        fail = true;
+        var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, false);
+        Assert.Contains("could not be loaded", html);
+        Assert.Contains("Reload work items", html);
+        Assert.DoesNotContain("changed elsewhere", html);
+        fail = false;
+        html = await board.InvokeAsync("RecoverUpdatesAsync");
+        Assert.DoesNotContain("could not be loaded", html);
     }
 
     [Fact]

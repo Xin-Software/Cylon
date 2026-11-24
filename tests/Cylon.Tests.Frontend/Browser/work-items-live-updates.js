@@ -104,14 +104,14 @@ async (page) => {
             stream.message({ id, version: 2 });
         }, itemId);
         await panel.getByRole("heading", { name: "Safely refreshed item", exact: true }).waitFor();
-        assert.equal(listReads, 2, "A work-item notification must refresh the list once.");
-        assert.equal(detailReads, 2, "The open item must refresh when it has no draft.");
+        assert.equal(listReads, 1, "A work-item notification must not refresh the list.");
+        assert.equal(detailReads, 3, "The changed item and open lifecycle must refresh.");
 
         currentItem = { ...currentItem, title: "Reset refreshed item", version: 3 };
         await page.evaluate(() => globalThis.__workItemChangeSources[0].reset());
         await panel.getByRole("heading", { name: "Reset refreshed item", exact: true }).waitFor();
-        assert.equal(listReads, 3, "An overflow reset must refresh the list.");
-        assert.equal(detailReads, 3, "An overflow reset must refresh the open item when safe.");
+        assert.equal(listReads, 2, "An overflow reset must refresh the list.");
+        assert.equal(detailReads, 4, "An overflow reset must refresh the open item when safe.");
 
         const summary = panel.getByRole("textbox", { name: "Completion summary" });
         await summary.fill("Keep this draft");
@@ -123,8 +123,8 @@ async (page) => {
         await page.getByRole("status")
             .filter({ hasText: "changed elsewhere" }).waitFor();
         await page.waitForTimeout(200);
-        assert.equal(listReads, 4, "A burst of notifications must trigger one list refresh.");
-        assert.equal(detailReads, 3, "A changed item must not replace an active draft.");
+        assert.equal(listReads, 2, "A burst of notifications must not refresh the list.");
+        assert.equal(detailReads, 5, "The changed item must refresh once without replacing an active draft.");
         assert.equal(await summary.inputValue(), "Keep this draft");
         await panel.getByRole("heading", { name: "Reset refreshed item", exact: true }).waitFor();
 
@@ -139,8 +139,8 @@ async (page) => {
         });
         await reconnectRead;
         await page.waitForTimeout(200);
-        assert.equal(listReads, 5, "Reconnect must trigger exactly one authoritative list refresh.");
-        assert.equal(detailReads, 3, "Reconnect must preserve the open draft.");
+        assert.equal(listReads, 3, "Reconnect must trigger exactly one authoritative list refresh.");
+        assert.equal(detailReads, 5, "Reconnect must preserve the open draft.");
         assert.equal(await summary.inputValue(), "Keep this draft");
 
         currentItem = { ...currentItem, title: "Changed during overflow", version: 9 };

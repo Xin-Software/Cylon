@@ -42,7 +42,13 @@
 
     @if (_notice is not null)
     {
-        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" role="status">@_notice</MudAlert>
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" role="status">
+            @_notice
+            @if (_refreshFailed)
+            {
+                <MudButton Color="Color.Inherit" OnClick="RecoverUpdatesAsync">Reload work items</MudButton>
+            }
+        </MudAlert>
     }
 
     <div class="work-items-toolbar">
@@ -473,6 +479,7 @@
     private string? _error;
     private string? _createError;
     private string? _notice;
+    private bool _refreshFailed;
 
     protected override Task OnInitializedAsync()
     {
@@ -569,7 +576,7 @@
                     or InvalidOperationException or JsonException or OperationCanceledException) { }
             }
 
-            if (selectedItemChanged)
+            if (selectedItemChanged && !_refreshFailed && _error is null)
                 _notice = "This work item changed elsewhere. Review its current details before continuing.";
             StateHasChanged();
         });
@@ -664,6 +671,16 @@
             throw new HttpRequestException("The child list could not be refreshed.");
     }
 
+    private async Task RecoverUpdatesAsync()
+    {
+        await LoadAsync();
+        if (_error is null)
+        {
+            _refreshFailed = false;
+            _notice = null;
+        }
+    }
+
     private async Task RefreshItemsAsync(IEnumerable<Guid> ids)
     {
         try
@@ -693,12 +710,26 @@
         catch (Exception exception) when (exception is CylonApiException or HttpRequestException
             or InvalidOperationException or JsonException or OperationCanceledException)
         {
-            _notice = "Work item updates could not be loaded. Please retry.";
+            _refreshFailed = true;
+            _notice = "Work item updates could not be loaded. Reload work items to recover.";
             throw;
         }
     }
 
-    private Task ReloadAfterLifecycleChangeAsync(Guid[] changedIds) => RefreshItemsAsync(changedIds);
+    private async Task ReloadAfterLifecycleChangeAsync(Guid[]? changedIds)
+    {
+        try
+        {
+            if (changedIds is null)
+                await LoadAsyncCore(true);
+            else
+                await RefreshItemsAsync(changedIds);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            throw new HttpRequestException("Work item updates could not be loaded.", exception);
+        }
+    }
 
     private Task ReloadAfterChildChangeAsync(Guid[]? childIds) =>
         childIds is null ? LoadAsyncCore(true) :
@@ -777,11 +808,13 @@
 
         _creating = true;
         _createError = null;
+        var created = false;
         try
         {
             var createdId = await Api.CreateWorkItemAsync(_newTitle.Trim(), _newDescription.Trim(), _newKind);
-            await RefreshItemsAsync([createdId]);
+            created = true;
             await CloseCreateDialog();
+            await RefreshItemsAsync([createdId]);
             var createdItem = _items.FirstOrDefault(item => item.Id == createdId);
             if (_error is null && (createdItem is null || !ViewState.Matches(createdItem)))
             {
@@ -791,6 +824,12 @@
                 ApplyViewContext();
                 UpdateUrl();
             }
+        }
+        catch (Exception exception) when (created && exception is (CylonApiException or HttpRequestException
+            or InvalidOperationException or JsonException or OperationCanceledException))
+        {
+            _refreshFailed = true;
+            _notice = "The work item was created, but its details could not be loaded. Reload work items to recover.";
         }
         catch (CylonApiException exception)
         {

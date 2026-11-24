@@ -187,7 +187,7 @@
     public EventCallback OnClose { get; set; }
 
     [Parameter]
-    public EventCallback<Guid[]> OnChanged { get; set; }
+    public EventCallback<Guid[]?> OnChanged { get; set; }
 
     [Parameter]
     public EventCallback<Guid[]?> OnChildChanged { get; set; }
@@ -202,7 +202,9 @@
     private bool _focusPanel;
     private string? _focusTabId;
     private WorkItemReadModel? _refreshedItem;
-    private WorkItemReadModel DisplayItem => _refreshedItem?.Id == Item.Id ? _refreshedItem : Item;
+    private WorkItemReadModel DisplayItem => _refreshedItem is { } refreshed && refreshed.Id == Item.Id
+        && (refreshed.Version >= Item.Version || _lifecycle?.HasDraft == true || _childCreation?.HasDraft == true)
+            ? refreshed : Item;
     private IReadOnlyList<WorkItemReadModel> DirectChildren =>
         Items.Where(item => item.ParentId == Item.Id).ToArray();
     private WorkItemProgressSummary Progress => WorkItemTree.Build(Items).SummarizeProgress(Item.Id);
@@ -317,7 +319,9 @@
 
     private Task UpdateDisplayItem(WorkItemReadModel item)
     {
-        _refreshedItem = item;
+        if (item.Id == Item?.Id && item.Version >= Item.Version
+            && (_refreshedItem?.Id != item.Id || _refreshedItem.Version <= item.Version))
+            _refreshedItem = item;
         return Task.CompletedTask;
     }
 

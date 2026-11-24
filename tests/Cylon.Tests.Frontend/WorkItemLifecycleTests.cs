@@ -132,7 +132,7 @@ public sealed class WorkItemLifecycleTests
         });
         var component = Component(http);
         typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
-            EventCallback.Factory.Create(new object(), () => notifications++));
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
         Set(component, "_reason", "Keep this reason");
 
@@ -190,7 +190,7 @@ public sealed class WorkItemLifecycleTests
         });
         var component = Component(http);
         typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
-            EventCallback.Factory.Create(new object(), () => notifications++));
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
 
         await Invoke(component, "MarkReadyAsync");
@@ -219,13 +219,13 @@ public sealed class WorkItemLifecycleTests
         });
         var component = Component(http);
         typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
-            EventCallback.Factory.Create(new object(), () => notifications++));
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
         await Invoke(component, "MarkReadyAsync");
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(1, writes);
-        Assert.Equal(1, notifications);
+        Assert.Equal(0, notifications);
         Assert.Null(Field<string?>(component, "_notice"));
         Assert.True(Field<bool>(component, "_refreshRequired"));
     }
@@ -257,13 +257,13 @@ public sealed class WorkItemLifecycleTests
         });
         var component = Component(http);
         typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
-            EventCallback.Factory.Create(new object(), () => notifications++));
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
 
         await Invoke(component, "MarkReadyAsync");
 
         Assert.Equal(1, writes);
-        Assert.Equal(1, notifications);
+        Assert.Equal(0, notifications);
         Assert.True(Field<bool>(component, "_refreshRequired"));
         Assert.False(Field<bool>(component, "_busy"));
         Assert.Null(Field<string?>(component, "_notice"));
@@ -271,7 +271,7 @@ public sealed class WorkItemLifecycleTests
 
         await Invoke(component, "ReloadAsync");
 
-        Assert.Equal(2, notifications);
+        Assert.Equal(1, notifications);
         Assert.False(Field<bool>(component, "_refreshRequired"));
         Assert.Null(Field<string?>(component, "_error"));
         Assert.Equal(WorkItemStatus.Ready, Field<Versioned<WorkItemReadModel>>(component, "_current").Value.Status);
@@ -325,7 +325,7 @@ public sealed class WorkItemLifecycleTests
         });
         var component = Component(http);
         typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
-            EventCallback.Factory.Create(new object(), () => notifications++));
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ => notifications++));
         Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
 
         await Invoke(component, "MarkReadyAsync");
@@ -348,9 +348,7 @@ public sealed class WorkItemLifecycleTests
 
     [Theory]
     [InlineData("ReloadAsync", "OnItemRefreshed")]
-    [InlineData("ReloadAsync", "OnChanged")]
     [InlineData("MarkReadyAsync", "OnItemRefreshed")]
-    [InlineData("MarkReadyAsync", "OnChanged")]
     public async Task SuccessfulRefresh_WithThrowingCallback_DoesNotReportResponseErrorOrRequireReload(
         string action, string callback)
     {
@@ -373,7 +371,7 @@ public sealed class WorkItemLifecycleTests
                 EventCallback.Factory.Create<WorkItemReadModel>(new object(), _ => throw failure));
         else
             typeof(WorkItemLifecycle).GetProperty(callback)!.SetValue(component,
-                EventCallback.Factory.Create(new object(), () => throw failure));
+                EventCallback.Factory.Create<Guid[]?>(new object(), _ => throw failure));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => Invoke(component, action));
 
@@ -382,6 +380,35 @@ public sealed class WorkItemLifecycleTests
         Assert.False(Field<bool>(component, "_refreshRequired"));
         Assert.False(Field<bool>(component, "_busy"));
         Assert.Equal("\"2\"", Field<Versioned<WorkItemReadModel>>(component, "_current").ETag);
+    }
+
+    [Fact]
+    public async Task AcceptedMutation_WhenParentRefreshFails_RequiresReloadAndRecovers()
+    {
+        var notifications = 0;
+        using var http = Http(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(Json(new { id = Item().Id }));
+            if (request.RequestUri!.AbsolutePath.EndsWith("/executions") || request.RequestUri.AbsolutePath.EndsWith("/reviews"))
+                return Task.FromResult(Json(new { items = Array.Empty<object>() }));
+            var response = Json(Item() with { Version = 2, Status = WorkItemStatus.Ready });
+            response.Headers.ETag = new("\"2\"");
+            return Task.FromResult(response);
+        });
+        var component = Component(http);
+        typeof(WorkItemLifecycle).GetProperty("OnChanged")!.SetValue(component,
+            EventCallback.Factory.Create<Guid[]?>(new object(), _ =>
+            {
+                if (++notifications == 1) throw new HttpRequestException("Failed");
+            }));
+        Set(component, "_current", new Versioned<WorkItemReadModel>(Item(), "\"1\""));
+        await Invoke(component, "MarkReadyAsync");
+        Assert.True(Field<bool>(component, "_refreshRequired"));
+        Assert.Contains("accepted", Field<string>(component, "_error"));
+        await Invoke(component, "ReloadAsync");
+        Assert.False(Field<bool>(component, "_refreshRequired"));
+        Assert.Equal(2, notifications);
     }
 
     private static WorkItemLifecycle Component(HttpClient http)

@@ -12,7 +12,7 @@ public partial class WorkItemLifecycle
 {
     [Inject] private CylonApiClient Api { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemReadModel Item { get; set; } = default!;
-    [Parameter] public EventCallback<Guid[]> OnChanged { get; set; }
+    [Parameter] public EventCallback<Guid[]?> OnChanged { get; set; }
     [Parameter] public EventCallback<WorkItemReadModel> OnItemRefreshed { get; set; }
     [Parameter] public IReadOnlyList<WorkItemReadModel> RelatedItems { get; set; } = [];
     [Parameter] public bool RelatedItemsLoaded { get; set; }
@@ -33,6 +33,8 @@ public partial class WorkItemLifecycle
     private string _recommendation = "";
     private string _reason = "";
     private bool _resolutionIsClear;
+    private Guid[]? _pendingChangedIds;
+    private bool _pendingRecovery;
     private bool _busy;
     private bool _refreshRequired = true;
     private string? _error;
@@ -90,7 +92,11 @@ public partial class WorkItemLifecycle
         {
             await RefreshAsync();
             if (notifyParent)
-                await OnChanged.InvokeAsync([Item.Id]);
+            {
+                await OnChanged.InvokeAsync(_pendingRecovery ? null : _pendingChangedIds ?? [Item.Id]);
+                _pendingChangedIds = null;
+                _pendingRecovery = false;
+            }
         }
         catch (Exception exception) when (IsRequestFailure(exception))
         {
@@ -139,7 +145,10 @@ public partial class WorkItemLifecycle
             await mutation(_current!);
             wrote = true;
             _refreshRequired = true;
+            _pendingChangedIds = changedIds;
             await RefreshAsync();
+            await OnChanged.InvokeAsync(changedIds);
+            _pendingChangedIds = null;
             _criterionResults.Clear();
             _children = [];
             _resolutionIsClear = false;
@@ -151,6 +160,7 @@ public partial class WorkItemLifecycle
         catch (Exception exception) when (IsRequestFailure(exception))
         {
             var uncertain = exception is not CylonApiException api || (int)api.StatusCode >= 500;
+            _pendingRecovery = !wrote && uncertain && childIds is not null;
             _refreshRequired = wrote || uncertain
                 || exception is CylonApiException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed };
             _error = wrote
@@ -161,15 +171,7 @@ public partial class WorkItemLifecycle
         }
         finally
         {
-            try
-            {
-                if (wrote)
-                    await OnChanged.InvokeAsync(changedIds);
-            }
-            finally
-            {
-                _busy = false;
-            }
+            _busy = false;
         }
     }
 
