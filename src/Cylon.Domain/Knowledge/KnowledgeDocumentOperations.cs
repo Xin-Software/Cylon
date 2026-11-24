@@ -134,7 +134,8 @@ public static class KnowledgeDocumentOperations
             ConceptType = conceptType,
             Lifecycle = lifecycle,
             Revision = document.Revision + 1,
-            UpdatedAt = context.Now
+            UpdatedAt = context.Now,
+            RelationshipChange = null
         });
         if (commit.IsFailure)
             return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
@@ -188,7 +189,8 @@ public static class KnowledgeDocumentOperations
         {
             Reference = newReference,
             Revision = document.Revision + 1,
-            UpdatedAt = context.Now
+            UpdatedAt = context.Now,
+            RelationshipChange = null
         });
         if (commit.IsFailure)
             return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
@@ -197,44 +199,94 @@ public static class KnowledgeDocumentOperations
         return (document, events).ToResult();
     }
 
-    public static Result<(KnowledgeDocument, Event[])> ChangeRelationship(
+    public static Result<RelationshipChange[]> PrepareInitialRelationships(
+        this KnowledgeDocument document,
+        IReadOnlyList<(KnowledgeDocumentId TargetId, string Relation)> relationships)
+    {
+        if (document.Kind != KnowledgeDocumentKind.Concept || document.Revision != 1)
+            return Error.Validation("Initial relationships require a new concept.")
+                .ToFailureResult<RelationshipChange[]>();
+
+        var pairs = new HashSet<(KnowledgeDocumentId, string)>();
+        var changes = new List<RelationshipChange>();
+        foreach (var (targetId, relation) in relationships)
+        {
+            if (targetId == document.Id)
+                return Error.Validation("A concept cannot relate to itself.")
+                    .ToFailureResult<RelationshipChange[]>();
+            if (targetId.Value == Guid.Empty || string.IsNullOrWhiteSpace(relation) || !pairs.Add((targetId, relation)))
+                return Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
+                    .ToFailureResult<RelationshipChange[]>();
+            changes.Add(new RelationshipChange(document.Id, 0, targetId, null, relation, added: true));
+        }
+        return changes.ToArray().ToResult();
+    }
+
+    public sealed class RelationshipChange
+    {
+        internal RelationshipChange(
+            KnowledgeDocumentId sourceId,
+            int expectedRevision,
+            KnowledgeDocumentId targetId,
+            KnowledgeReference? targetReference,
+            string relation,
+            bool added)
+        {
+            SourceId = sourceId;
+            ExpectedRevision = expectedRevision;
+            TargetId = targetId;
+            TargetReference = targetReference;
+            Relation = relation;
+            Added = added;
+        }
+
+        public KnowledgeDocumentId SourceId { get; }
+        public int ExpectedRevision { get; }
+        public KnowledgeDocumentId TargetId { get; }
+        public KnowledgeReference? TargetReference { get; }
+        public string Relation { get; }
+        public bool Added { get; }
+    }
+
+    public static Result<Event[]> ChangeRelationship(
         this KnowledgeDocument document,
         int expectedRevision,
-        KnowledgeReference target,
+        KnowledgeDocument target,
         string relation,
         bool added,
         KnowledgeMutationContext context)
     {
         var contextError = ValidateContext(context);
         if (contextError is not null)
-            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
+            return contextError.ToFailureResult<Event[]>();
         if (expectedRevision != document.Revision)
             return new ConcurrencyError(
                     $"Knowledge document revision conflict: expected {expectedRevision}, current {document.Revision}.")
-                .ToFailureResult<(KnowledgeDocument, Event[])>();
+                .ToFailureResult<Event[]>();
         contextError = ValidateContext(context, document);
         if (contextError is not null)
-            return contextError.ToFailureResult<(KnowledgeDocument, Event[])>();
+            return contextError.ToFailureResult<Event[]>();
         if (document.Kind != KnowledgeDocumentKind.Concept
-            || target.Kind != KnowledgeReferenceKind.Concept
-            || !target.IsValid
-            || target == document.Reference
+            || target.Kind != KnowledgeDocumentKind.Concept
+            || target.Id == document.Id
+            || target.Reference == document.Reference
             || string.IsNullOrWhiteSpace(relation))
             return Error.Validation("A concept relationship requires a distinct concept target and nonempty relation.")
-                .ToFailureResult<(KnowledgeDocument, Event[])>();
+                .ToFailureResult<Event[]>();
         if (document.Revision == int.MaxValue)
             return Error.Validation("The knowledge document revision cannot be increased further.")
-                .ToFailureResult<(KnowledgeDocument, Event[])>();
+                .ToFailureResult<Event[]>();
 
         var commit = document.CommitState(document.CurrentState with
         {
             Revision = document.Revision + 1,
-            UpdatedAt = context.Now
+            UpdatedAt = context.Now,
+            RelationshipChange = new RelationshipChange(document.Id, expectedRevision, target.Id, target.Reference, relation, added)
         });
         if (commit.IsFailure)
-            return commit.Error.ToFailureResult<(KnowledgeDocument, Event[])>();
-        Event[] events = [new KnowledgeDocumentRelationshipChanged(document, target, relation, added, context)];
-        return (document, events).ToResult();
+            return commit.Error.ToFailureResult<Event[]>();
+        Event[] events = [new KnowledgeDocumentRelationshipChanged(document, target.Reference, relation, added, context)];
+        return events.ToResult();
     }
 
     private static Error? ValidateContext(

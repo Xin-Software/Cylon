@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.Knowledge;
+using Cylon.Application.Knowledge;
+using Cylon.Domain.Knowledge;
 using Cylon.Infrastructure.Knowledge;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +56,80 @@ public sealed partial class KnowledgeCorpusTests
         File.WriteAllText(fixture.EventPath(files[0].Id), "modified");
         Assert.Throws<InvalidDataException>(() => fixture.Export());
         Assert.Equal(6L, fixture.Sql("SELECT count(*) FROM knowledge_outbox"));
+    }
+
+    [Fact]
+    public async Task RelationshipSaveRechecksTargetAndSourceRevisionWithinTheTransaction()
+    {
+        using var fixture = new WorkspaceFixture();
+        var target = await fixture.Create("target");
+        var source = await fixture.Create("source");
+        var store = fixture.Services.GetRequiredService<IKnowledgeCorpusStore>();
+        var unit = fixture.Services.GetRequiredService<IUnitOfWork>();
+        var sourceId = new KnowledgeDocumentId(source.Id);
+        var prepared = (await store.LoadAsync(sourceId)).Value!;
+        var existingTarget = (await store.LoadAsync(new KnowledgeDocumentId(target.Id))).Value!;
+        var missingTarget = KnowledgeDocument.New(
+            new KnowledgeDocumentId(Guid.NewGuid()),
+            KnowledgeReference.Concept("missing").Value!,
+            KnowledgeDocumentKind.Concept,
+            "body", "missing", "", [], [], "guidance", KnowledgeDocumentLifecycle.Stable,
+            1, existingTarget.CreatedAt, null).Value!;
+        var now = DateTimeOffset.UtcNow;
+        var context = new KnowledgeMutationContext("test", now);
+        Assert.True(prepared.ChangeRelationship(1, missingTarget, "supports", true, context).IsSuccess);
+
+        var missing = await unit.ExecuteAsync(ct => store.SaveAsync(prepared, 1, "test", ct));
+        Assert.True(missing.IsFailure);
+        Assert.Equal(1L, fixture.Sql("SELECT revision FROM knowledge_documents WHERE reference = 'concept:source'"));
+        Assert.Equal(2L, fixture.Sql("SELECT count(*) FROM knowledge_outbox"));
+        Assert.Equal(0L, fixture.Sql("SELECT count(*) FROM knowledge_edges"));
+
+        prepared = (await store.LoadAsync(sourceId)).Value!;
+        Assert.True(prepared.ChangeRelationship(1, existingTarget, "supports", true, context).IsSuccess);
+        var added = await fixture.Commands.SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeRelationshipReadModel>(
+            new(source.Id, 1, target.Id, "supports", fixture.Caller));
+        Assert.True(added.IsSuccess, added.Error?.ToString());
+
+        var stale = await unit.ExecuteAsync(ct => store.SaveAsync(prepared, 1, "test", ct));
+        Assert.True(stale.IsFailure);
+        var duplicate = await fixture.Commands.SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeRelationshipReadModel>(
+            new(source.Id, 2, target.Id, "supports", fixture.Caller));
+        Assert.True(duplicate.IsFailure);
+        Assert.Equal(2L, fixture.Sql("SELECT revision FROM knowledge_documents WHERE reference = 'concept:source'"));
+        Assert.Equal(3L, fixture.Sql("SELECT count(*) FROM knowledge_outbox"));
+        Assert.Equal(1L, fixture.Sql("SELECT count(*) FROM knowledge_edges"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RelationshipOutboxFailureRollsBackEdgeHistoryAndRevision(bool add)
+    {
+        using var fixture = new WorkspaceFixture();
+        var target = await fixture.Create("target");
+        var source = await fixture.Create("source", add ? null : [new(target.Id, "supports")]);
+        var head = fixture.Sql("SELECT event_id FROM knowledge_event_heads WHERE document_id = '" + source.Id + "'");
+        fixture.Sql("CREATE TRIGGER reject_event BEFORE INSERT ON knowledge_outbox BEGIN SELECT RAISE(ABORT,'reject event'); END");
+
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            if (add)
+                Assert.True((await fixture.Commands.SendAsync<AddKnowledgeConceptRelationshipCommand, KnowledgeRelationshipReadModel>(
+                    new(source.Id, 1, target.Id, "supports", fixture.Caller))).IsFailure);
+            else
+                Assert.True((await fixture.Commands.SendAsync<RemoveKnowledgeConceptRelationshipCommand, KnowledgeDocumentWriteResponse>(
+                    new(source.Id, 1, target.Id, "supports", fixture.Caller))).IsFailure);
+        });
+        if (error != null)
+            Assert.IsType<SqliteException>(error);
+        Assert.Equal(add ? 0L : 1L, fixture.Sql("SELECT count(*) FROM knowledge_edges"));
+        Assert.Equal(0L, fixture.Sql("SELECT count(*) FROM knowledge_edge_history"));
+        Assert.Equal(1L, fixture.Sql("SELECT revision FROM knowledge_documents WHERE reference = 'concept:source'"));
+        Assert.Equal(2L, fixture.Sql("SELECT count(*) FROM knowledge_revisions"));
+        Assert.Equal(2L, fixture.Sql("SELECT count(*) FROM knowledge_indexing_jobs WHERE state = 'pending'"));
+        Assert.Equal(2L, fixture.Sql("SELECT count(*) FROM knowledge_outbox"));
+        Assert.Equal(head, fixture.Sql("SELECT event_id FROM knowledge_event_heads WHERE document_id = '" + source.Id + "'"));
     }
 
     [Theory]
@@ -119,7 +195,8 @@ public sealed partial class KnowledgeCorpusTests
         private readonly IServiceScope _scope;
         public KnowledgeWorkspaceRegistry Registry { get; }
         public KnowledgeWorkspace Workspace { get; }
-        public ICommandBus Commands => _scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        public IServiceProvider Services => _scope.ServiceProvider;
+        public ICommandBus Commands => Services.GetRequiredService<ICommandBus>();
         public MutationContext Caller => CallerContext(AttributionKind.Agent, "test", DateTimeOffset.UtcNow);
 
         public WorkspaceFixture()

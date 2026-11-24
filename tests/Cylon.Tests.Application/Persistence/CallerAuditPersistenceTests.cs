@@ -41,7 +41,7 @@ public sealed class CallerAuditPersistenceTests : IDisposable
         Assert.True((await services.GetRequiredService<IStore<WorkItem, WorkItemId>>()
             .LoadAsync(item.Id)).IsSuccess);
         Assert.NotNull((await services.GetRequiredService<IKnowledgeCorpusStore>()
-            .LoadForMutationAsync(document.Id.Value)).Value);
+            .LoadAsync(document.Id)).Value);
         var entries = await services.GetRequiredService<IAuditLog>().ReadAllAsync();
         Assert.Equal(2, entries.Count);
         Assert.Collection(entries,
@@ -90,7 +90,7 @@ public sealed class CallerAuditPersistenceTests : IDisposable
         Assert.True((await services.GetRequiredService<IStore<WorkItem, WorkItemId>>()
             .LoadAsync(item.Id)).IsFailure);
         Assert.Null((await services.GetRequiredService<IKnowledgeCorpusStore>()
-            .LoadForMutationAsync(document.Id.Value)).Value);
+            .LoadAsync(document.Id)).Value);
         Assert.Empty(await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         using var verify = new SqliteConnection($"Data Source={_database.Path};Pooling=False");
         verify.Open();
@@ -110,7 +110,7 @@ public sealed class CallerAuditPersistenceTests : IDisposable
             Assert.True(services.GetRequiredService<IStore<WorkItem, WorkItemId>>().Add(item).IsSuccess);
             // Knowledge business snapshots remain legacy until D8 and P5.
             Assert.True((await services.GetRequiredService<IKnowledgeCorpusStore>()
-                .CreateAsync(document, "legacy-storage-actor", [], ct)).IsSuccess);
+                .AddAsync(document, "legacy-storage-actor", [], ct)).IsSuccess);
             var handler = new AuditEventHandler(services.GetRequiredService<IAuditLog>());
             var workAudit = await handler.HandleAsync(
                 new WorkItemCreated(item, context), ct);

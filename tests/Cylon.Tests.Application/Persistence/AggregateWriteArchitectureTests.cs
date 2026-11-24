@@ -89,11 +89,58 @@ public sealed class AggregateWriteArchitectureTests
         var hierarchy = typeof(IWorkItemHierarchyStore).GetMethods();
         var add = Assert.Single(hierarchy, method => method.ReturnType == typeof(Result<Unit>));
         Assert.Equal(typeof(WorkItem[]), Assert.Single(add.GetParameters()).ParameterType);
+    }
 
-        var mutations = typeof(IKnowledgeCorpusStore).GetMethods().Where(method =>
-            method.GetParameters().Any(parameter => parameter.ParameterType == typeof(KnowledgeDocument))).ToArray();
-        Assert.Equal(4, mutations.Length);
-        Assert.All(mutations, method => Assert.Equal(typeof(KnowledgeDocument), method.GetParameters()[0].ParameterType));
+    [Fact]
+    public void KnowledgeStoreExposesOnlyAggregateAddLoadAndSave()
+    {
+        var store = typeof(IKnowledgeCorpusStore);
+        var methods = store.GetMethods().OrderBy(method => method.Name).ToArray();
+        Assert.Collection(methods,
+            add =>
+            {
+                Assert.Equal(nameof(IKnowledgeCorpusStore.AddAsync), add.Name);
+                Assert.Equal(typeof(KnowledgeDocument), add.GetParameters()[0].ParameterType);
+            },
+            load =>
+            {
+                Assert.Equal(nameof(IKnowledgeCorpusStore.LoadAsync), load.Name);
+                Assert.Equal(typeof(KnowledgeDocumentId), load.GetParameters()[0].ParameterType);
+                Assert.Equal(typeof(Task<Result<KnowledgeDocument?>>), load.ReturnType);
+            },
+            save =>
+            {
+                Assert.Equal(nameof(IKnowledgeCorpusStore.SaveAsync), save.Name);
+                Assert.Equal(typeof(KnowledgeDocument), save.GetParameters()[0].ParameterType);
+            });
+    }
+
+    [Fact]
+    public void KnowledgeQueriesUseTheReaderWithoutDependingOnTheAggregateStore()
+    {
+        var reader = typeof(IKnowledgeReader);
+        Assert.All(reader.GetMethods(), method =>
+        {
+            Assert.True(method.Name.StartsWith("Get", StringComparison.Ordinal)
+                || method.Name.StartsWith("List", StringComparison.Ordinal)
+                || method.Name.StartsWith("Search", StringComparison.Ordinal));
+            Assert.DoesNotContain(method.GetParameters(), parameter =>
+                parameter.ParameterType == typeof(KnowledgeDocument)
+                || parameter.ParameterType == typeof(KnowledgeDocumentOperations.RelationshipChange));
+        });
+
+        var handlers = reader.Assembly.GetTypes()
+            .Where(type => type.Namespace == reader.Namespace && type.GetInterfaces().Any(contract =>
+                contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IQueryHandler<,>)))
+            .ToArray();
+        Assert.NotEmpty(handlers);
+        Assert.All(handlers, handler =>
+        {
+            var dependencies = Assert.Single(handler.GetConstructors()).GetParameters();
+            Assert.DoesNotContain(dependencies, parameter => parameter.ParameterType == typeof(IKnowledgeCorpusStore));
+            Assert.Contains(dependencies, parameter => parameter.ParameterType == reader
+                || parameter.ParameterType == typeof(IKnowledgeReviewStore));
+        });
     }
 
     private static bool ContainsEntity(Type type)

@@ -23,7 +23,7 @@ public sealed class KnowledgeConceptRelationshipCommandHandler(
             command.Relation,
             command.Context,
             added: true,
-            corpusStore.AddRelationshipAsync,
+            saved => saved.AddedRelationship!,
             cancellationToken);
 
     public Task<Result<KnowledgeDocumentWriteResponse>> HandleAsync(
@@ -36,7 +36,7 @@ public sealed class KnowledgeConceptRelationshipCommandHandler(
             command.Relation,
             command.Context,
             added: false,
-            corpusStore.RemoveRelationshipAsync,
+            saved => saved.Document,
             cancellationToken);
 
     private Task<Result<TResult>> HandleAsync<TResult>(
@@ -46,7 +46,7 @@ public sealed class KnowledgeConceptRelationshipCommandHandler(
         string relation,
         MutationContext mutationContext,
         bool added,
-        Func<KnowledgeDocument, int, Guid, string, string, CancellationToken, Task<Result<TResult>>> write,
+        Func<KnowledgeDocumentSaveResult, TResult> response,
         CancellationToken cancellationToken)
     {
         if (!KnowledgeCommandContext.TryCreate(mutationContext, out var context))
@@ -58,14 +58,14 @@ public sealed class KnowledgeConceptRelationshipCommandHandler(
 
         return unitOfWork.ExecuteAsync(async ct =>
         {
-            var sourceResult = await corpusStore.LoadForMutationAsync(documentId, ct);
+            var sourceResult = await corpusStore.LoadAsync(new KnowledgeDocumentId(documentId), ct);
             if (!sourceResult.IsSuccessGetValue(out var source))
                 return sourceResult.Error.ToFailureResult<TResult>();
             if (source is null || source.Kind != KnowledgeDocumentKind.Concept)
                 return Error.NotFound("Knowledge concept", documentId.ToString("D"))
                     .ToFailureResult<TResult>();
 
-            var targetResult = await corpusStore.LoadForMutationAsync(targetId, ct);
+            var targetResult = await corpusStore.LoadAsync(new KnowledgeDocumentId(targetId), ct);
             if (!targetResult.IsSuccessGetValue(out var target))
                 return targetResult.Error.ToFailureResult<TResult>();
             if (target is null || target.Kind != KnowledgeDocumentKind.Concept)
@@ -74,23 +74,19 @@ public sealed class KnowledgeConceptRelationshipCommandHandler(
 
             var change = source.ChangeRelationship(
                 expectedRevision,
-                target.Reference,
+                target,
                 relation,
                 added,
                 context);
-            if (!change.IsSuccessGetValue(out var changed))
+            if (!change.IsSuccessGetValue(out var events))
                 return change.Error.ToFailureResult<TResult>();
 
-            var result = await write(
-                changed.Item1,
-                expectedRevision,
-                targetId,
-                relation,
-                context.Actor,
-                ct);
-            if (result.IsSuccess)
-                eventSink.AddRange(changed.Item2);
-            return result;
+            var result = await corpusStore.SaveAsync(source, expectedRevision, context.Actor, ct);
+            if (!result.IsSuccessGetValue(out var saved))
+                return result.Error.ToFailureResult<TResult>();
+
+            eventSink.AddRange(events);
+            return response(saved).ToResult();
         }, cancellationToken);
     }
 }

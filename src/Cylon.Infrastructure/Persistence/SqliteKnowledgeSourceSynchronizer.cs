@@ -6,8 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed partial class SqliteKnowledgeCorpusStore
+internal sealed class SqliteKnowledgeSourceSynchronizer(SqliteTransaction transaction)
 {
+    private readonly SqliteKnowledgeProjectionWriter projections = new(transaction);
+
     internal void SyncLocalSources(string root, bool verifyOnly)
     {
         var context = transaction.Context;
@@ -35,7 +37,7 @@ internal sealed partial class SqliteKnowledgeCorpusStore
 
             var id = document == null ? Guid.NewGuid() : Guid.Parse(document.Id);
             var revision = checked((document?.Revision ?? 0) + 1);
-            ProjectDocument(new WorkspaceDocumentState(id, reference, "Source", content, path, "", "Stable", revision,
+            projections.ProjectSnapshot(new WorkspaceDocumentState(id, reference, "Source", content, path, "", "Stable", revision,
                 document?.CreatedAt ?? now, document == null ? null : now, hash, null, [], [], [], []));
             var key = id.ToString("D");
             context.Database.ExecuteSqlInterpolated($"UPDATE knowledge_documents SET owner = 'source' WHERE id = {key}");

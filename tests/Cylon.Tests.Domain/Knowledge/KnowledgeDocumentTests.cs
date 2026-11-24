@@ -10,6 +10,20 @@ public class KnowledgeDocumentTests
         new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero));
 
     [Fact]
+    public void InitialRelationship_RejectsSelfLinkBeforeTheConceptCanBeSaved()
+    {
+        var (document, _) = KnowledgeDocumentOperations.Create(
+            KnowledgeReference.Concept("concepts/self-link").ToValueOrThrow(),
+            KnowledgeDocumentKind.Concept,
+            "Body",
+            Context,
+            conceptType: "guidance").ToValueOrThrow();
+
+        Assert.True(document.PrepareInitialRelationships([(document.Id, "supports")]).IsFailure);
+        Assert.Equal(1, document.Revision);
+    }
+
+    [Fact]
     public void Create_RetainsBodyAndTypedFields()
     {
         var markdown = "# Café 🧭\r\n\r\n" + new string('x', 200_000) + "\n";

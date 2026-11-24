@@ -68,7 +68,7 @@ public static class KnowledgeWorkspaceOutbox
         using var context = new SqlitePersistenceContext(new DbContextOptionsBuilder<SqlitePersistenceContext>().UseSqlite(db).Options);
         context.Database.UseTransaction(tx);
         using var unit = new Persistence.SqliteTransaction(context);
-        new SqliteKnowledgeCorpusStore(unit).SyncLocalSources(workspace.Root, verifyOnly: false);
+        new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(workspace.Root, verifyOnly: false);
         GetWorkspace(registry, workspaceId);
         tx.Commit();
     }

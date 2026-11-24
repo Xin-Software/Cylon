@@ -6,39 +6,26 @@ namespace Cylon.Application.Knowledge;
 
 public interface IKnowledgeCorpusStore
 {
-    Task<Result<KnowledgeDocument?>> LoadForMutationAsync(
-        Guid documentId,
+    Task<Result<KnowledgeDocument?>> LoadAsync(
+        KnowledgeDocumentId documentId,
         CancellationToken cancellationToken = default);
 
-    Task<Result<KnowledgeDocumentWriteResponse>> CreateAsync(
+    Task<Result<KnowledgeDocumentWriteResponse>> AddAsync(
         KnowledgeDocument document,
         string actor,
-        IReadOnlyList<KnowledgeConceptRelationship> relationships,
+        IReadOnlyList<KnowledgeDocumentOperations.RelationshipChange> relationships,
         CancellationToken cancellationToken = default);
 
-    Task<Result<KnowledgeDocumentWriteResponse>> SaveAsync(
+    Task<Result<KnowledgeDocumentSaveResult>> SaveAsync(
         KnowledgeDocument document,
         int expectedRevision,
-        string operation,
-        string actor,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeRelationshipReadModel>> AddRelationshipAsync(
-        KnowledgeDocument document,
-        int expectedRevision,
-        Guid targetId,
-        string relation,
-        string actor,
-        CancellationToken cancellationToken = default);
-
-    Task<Result<KnowledgeDocumentWriteResponse>> RemoveRelationshipAsync(
-        KnowledgeDocument document,
-        int expectedRevision,
-        Guid targetId,
-        string relation,
         string actor,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record KnowledgeDocumentSaveResult(
+    KnowledgeDocumentWriteResponse Document,
+    KnowledgeRelationshipReadModel? AddedRelationship);
 
 public sealed record KnowledgeIndexingJob(
     Guid Id,

@@ -30,6 +30,8 @@ public sealed class KnowledgeDocument : IAggregateRoot
     public int Revision => CurrentState.Revision;
     public DateTimeOffset CreatedAt => CurrentState.CreatedAt;
     public DateTimeOffset? UpdatedAt => CurrentState.UpdatedAt;
+    public KnowledgeDocumentOperations.RelationshipChange? PendingRelationshipChange =>
+        CurrentState.RelationshipChange;
 
     public static Result<KnowledgeDocument> New(
         KnowledgeDocumentId id,
@@ -87,7 +89,8 @@ public sealed class KnowledgeDocument : IAggregateRoot
         KnowledgeDocumentLifecycle Lifecycle,
         int Revision,
         DateTimeOffset CreatedAt,
-        DateTimeOffset? UpdatedAt);
+        DateTimeOffset? UpdatedAt,
+        KnowledgeDocumentOperations.RelationshipChange? RelationshipChange = null);
 
     private sealed class StateValidator : AbstractValidator<State>
     {

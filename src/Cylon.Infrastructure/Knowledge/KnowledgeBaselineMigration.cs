@@ -92,8 +92,7 @@ public static class KnowledgeBaselineMigration
             || !JsonSerializer.SerializeToUtf8Bytes(actual.Reviews).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(original.Reviews)))
             throw new InvalidDataException("The main knowledge projection or its local reviews differ from verified migration history.");
         using var unit = new Persistence.SqliteTransaction(context);
-        var store = new SqliteKnowledgeCorpusStore(unit);
-        store.SyncLocalSources(main.Root, verifyOnly: !migrate);
+        new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(main.Root, verifyOnly: !migrate);
         if (registry.Main != main)
             throw new WorkspaceBranchException("The main workspace changed during migration.");
         if (cutover)
@@ -127,13 +126,13 @@ public static class KnowledgeBaselineMigration
 
 
         using var unit = new Persistence.SqliteTransaction(context);
-        var store = new SqliteKnowledgeCorpusStore(unit);
+        var projection = new SqliteKnowledgeReplayWriter(unit);
         var replay = KnowledgeEventReplay.Replay(original.Events);
         var committedIds = committed.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var file in original.Events)
         {
             var state = replay.Documents[KnowledgeEventCodec.Decode(file).Document.Id];
-            store.ProjectHistory(state.Id, [state]);
+            projection.ProjectHistory(state.Id, [state]);
             var id = state.Id.ToString("D");
             context.Database.ExecuteSqlInterpolated($"INSERT INTO knowledge_event_heads(document_id,event_id) VALUES({id},{file.Id})");
             if (committedIds.Contains(file.Id))
@@ -142,7 +141,7 @@ public static class KnowledgeBaselineMigration
                 context.Database.ExecuteSqlInterpolated($"INSERT INTO knowledge_outbox(event_id,payload) VALUES({file.Id},{file.Bytes})");
         }
         foreach (var state in replay.Documents.Values)
-            store.ProjectEdges(state);
+            projection.ProjectEdges(state);
         RestoreReviews(context, original.Reviews);
     }
 
@@ -199,11 +198,11 @@ public static class KnowledgeBaselineMigration
     {
         using var context = Context(db, tx);
         using var unit = new Persistence.SqliteTransaction(context);
-        var store = new SqliteKnowledgeCorpusStore(unit);
+        var events = new SqliteKnowledgeEventWriter(unit);
         var ids = context.KnowledgeDocuments.AsNoTracking().Where(d => d.Owner == "concept")
             .OrderBy(d => d.Id).Select(d => d.Id).ToArray();
         const string explicitOrigin = nameof(KnowledgeRelationshipOrigin.AuthoredAssertion);
-        var documents = ids.Select(id => store.ReadEventDocument(Guid.Parse(id)))
+        var documents = ids.Select(id => events.ReadEventDocument(Guid.Parse(id)))
             .Select(doc => doc with { Relationships = doc.Relationships.Where(r => r.Edge.Origin == explicitOrigin).ToArray() })
             .ToArray();
         var seeds = documents.Select(d => KnowledgeEventCodec.Encode(new KnowledgeEvent(d, []))).ToArray();

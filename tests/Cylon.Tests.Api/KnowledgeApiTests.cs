@@ -2,12 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Cylon.Application;
 using Cylon.Application.Contracts.Knowledge;
-using Cylon.Application.Knowledge;
-using Cylon.Domain.Knowledge;
-using Microsoft.Extensions.DependencyInjection;
-using Xin.Libs.Framework;
 
 namespace Cylon.Tests.Api;
 
@@ -109,40 +104,6 @@ public sealed class KnowledgeApiTests
         Assert.Equal(HttpStatusCode.BadRequest, sourceCreate.StatusCode);
         using var missing = await client.GetAsync(
             "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fduplicate-source");
-        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-    }
-
-    [Fact]
-    public async Task ConceptCreate_WithSelfRelationship_RejectsWholeCreate()
-    {
-        using var factory = new ApiFactory();
-        using var client = factory.CreateClient();
-        var id = Guid.NewGuid();
-        var document = KnowledgeDocument.New(
-            new KnowledgeDocumentId(id),
-            KnowledgeReference.Concept("api/self-link").Value!,
-            KnowledgeDocumentKind.Concept,
-            "# Self link",
-            "Self link",
-            "",
-            [],
-            [],
-            "guidance",
-            KnowledgeDocumentLifecycle.Stable,
-            1,
-            DateTimeOffset.UtcNow,
-            null).Value!;
-        using var scope = factory.CreateKnowledgeScope();
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var store = scope.ServiceProvider.GetRequiredService<IKnowledgeCorpusStore>();
-
-        var result = await unitOfWork.ExecuteAsync(cancellationToken =>
-            store.CreateAsync(document, "knowledge API tests", [new KnowledgeConceptRelationship(id, "supports")],
-                cancellationToken));
-
-        Assert.True(result.IsFailure);
-        using var missing = await client.GetAsync(
-            "/api/knowledge/documents/by-reference?reference=concept%3Aapi%2Fself-link");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 

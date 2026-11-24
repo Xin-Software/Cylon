@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Cylon.Infrastructure.Persistence;
 
-internal sealed partial class SqliteKnowledgeCorpusStore
+internal sealed class SqliteKnowledgeEventWriter(SqliteTransaction transaction)
 {
     internal WorkspaceDocumentState ReadEventDocument(Guid documentId)
     {
@@ -21,14 +21,13 @@ internal sealed partial class SqliteKnowledgeCorpusStore
             document.Tags, document.Sources, aliases, relationships);
     }
 
-    private string[] EventParents(Guid documentId) =>
+    internal string[] EventParents(Guid documentId) =>
         transaction.Context.Database.SqlQuery<string>(
             $"SELECT event_id AS Value FROM knowledge_event_heads WHERE document_id = {documentId.ToString("D")} ORDER BY event_id")
             .ToArray();
 
-    private void CaptureEvent(Guid documentId, bool creating = false)
+    internal void CaptureEvent(Guid documentId, bool creating = false)
     {
-        if (!captureWorkspaceEvents) return;
         var parents = EventParents(documentId);
         if (parents.Length != (creating ? 0 : 1))
             throw new InvalidDataException("The workspace document has unexpected event heads.");

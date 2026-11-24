@@ -17,12 +17,19 @@ Its criterion ID refers to the original entity.
 The hierarchy contract validates the complete proposed set of work items.
 It writes the roots and their dependency rows in one transaction.
 
-The knowledge corpus accepts a document for concept creation, updates, moves, and relationship changes.
-A relationship change advances the source document revision.
-The corpus writes knowledge rows and its outbox entries in one transaction.
-The domain alias and relationship types have no independent write contract.
+The knowledge corpus store exposes only `AddAsync`, `LoadAsync`, and `SaveAsync`.
+Queries use `IKnowledgeReader`.
+The source concept produces typed authored relationship changes.
+The store checks the expected source revision, target, and current edge inside the save transaction.
+The store writes the document revision and aliases in that transaction.
+The projection writer updates edges, edge history, search entries, and indexing jobs in the same transaction.
+The workspace event writer also captures the outbox entry in that transaction.
 
-Other knowledge writes maintain source projections, review records, indexing state, and event replay state.
+Workspace replay and local source synchronization use separate modules.
+Those modules reuse the projection writer with their existing transaction.
+They apply stored snapshots and maintain local source projections.
+Review records and indexing jobs use dedicated stores.
+
 Retrospective writes maintain scheduling and delivery records.
 Model routing settings have a separate configuration store.
 Those records support the application or persistence layer.

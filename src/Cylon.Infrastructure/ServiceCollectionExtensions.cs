@@ -76,9 +76,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStore<WorkActor, WorkActorId>, SqliteWorkActorStore>();
         services.AddScoped<IStore<AgentProfile, AgentProfileId>, SqliteAgentProfileStore>();
         services.AddScoped<IAuditLog, SqliteAuditLog>();
-        services.AddScoped(provider => new SqliteKnowledgeCorpusStore(
+        services.AddScoped<IKnowledgeCorpusStore>(provider => new SqliteKnowledgeCorpusStore(
             provider.GetRequiredService<SqliteTransaction>(), provider.GetRequiredService<PersistenceTarget>().IsWorkspace));
-        services.AddScoped<IKnowledgeCorpusStore>(sp => sp.GetRequiredService<SqliteKnowledgeCorpusStore>());
         services.AddScoped<IKnowledgeReader, SqliteKnowledgeReader>();
         services.AddScoped<IKnowledgeReviewStore, SqliteKnowledgeReviewStore>();
         services.AddScoped<IKnowledgeIndexingJobStore, SqliteKnowledgeIndexingJobStore>();

@@ -29,6 +29,11 @@ Route entity changes through the owning root.
 Preserve stored snapshot fields when you change domain construction.
 Use validated factories when you hydrate snapshots.
 
+Use a compact aggregate store and a dedicated reader for knowledge.
+Use a projection writer for synchronous SQLite projections.
+Keep aggregate changes, synchronous projections, and required outbox entries in the same transaction.
+Keep workspace replay and local source synchronization outside the aggregate store.
+
 See [Domain write boundaries](docs/domain-write-boundaries.md) for the storage inventory.
 
 ## Verification

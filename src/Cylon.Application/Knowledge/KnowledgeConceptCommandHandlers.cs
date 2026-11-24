@@ -28,7 +28,7 @@ public sealed class CreateKnowledgeConceptHandler(
             return Task.FromResult(Error.Validation("Knowledge sources must have nonempty resources and unique links.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         var relationships = command.Relationships ?? [];
-        if (!AreValidRelationships(relationships))
+        if (relationships.Any(relationship => relationship is null))
             return Task.FromResult(Error.Validation("Knowledge relationships require existing target IDs, nonempty relations, and unique target-relation pairs.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
 
@@ -47,33 +47,18 @@ public sealed class CreateKnowledgeConceptHandler(
             return Task.FromResult(creation.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         var (document, events) = created;
-        if (relationships.Any(relationship => relationship.TargetId == document.Id.Value))
-            return Task.FromResult(Error.Validation("A concept cannot relate to itself.")
-                .ToFailureResult<KnowledgeDocumentWriteResponse>());
+        var initial = document.PrepareInitialRelationships(relationships
+            .Select(relationship => (new KnowledgeDocumentId(relationship.TargetId), relationship.Relation)).ToArray());
+        if (!initial.IsSuccessGetValue(out var changes))
+            return Task.FromResult(initial.Error.ToFailureResult<KnowledgeDocumentWriteResponse>());
 
         return unitOfWork.ExecuteAsync(async ct =>
         {
-            var result = await corpusStore.CreateAsync(document, context.Actor, relationships, ct);
+            var result = await corpusStore.AddAsync(document, context.Actor, changes, ct);
             if (result.IsSuccess)
                 eventSink.AddRange(events);
             return result;
         }, cancellationToken);
-    }
-
-    private static bool AreValidRelationships(IReadOnlyList<KnowledgeConceptRelationship>? relationships)
-    {
-        if (relationships is null)
-            return false;
-        var pairs = new HashSet<(Guid TargetId, string Relation)>();
-        foreach (var relationship in relationships)
-        {
-            if (relationship is null
-                || relationship.TargetId == Guid.Empty
-                || string.IsNullOrWhiteSpace(relationship.Relation)
-                || !pairs.Add((relationship.TargetId, relationship.Relation)))
-                return false;
-        }
-        return true;
     }
 
     private static bool TryConceptReference(string value, out KnowledgeReference reference)
@@ -108,7 +93,7 @@ public sealed class UpdateKnowledgeConceptHandler(
             if (command.Sources.Any(source => source is null))
                 return Error.Validation("Knowledge sources must have nonempty resources and unique links.")
                     .ToFailureResult<KnowledgeDocumentWriteResponse>();
-            var loaded = await corpusStore.LoadForMutationAsync(command.DocumentId, ct);
+            var loaded = await corpusStore.LoadAsync(new KnowledgeDocumentId(command.DocumentId), ct);
             if (!loaded.IsSuccessGetValue(out var document))
                 return loaded.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
             if (document is null)
@@ -131,12 +116,13 @@ public sealed class UpdateKnowledgeConceptHandler(
             var saved = await corpusStore.SaveAsync(
                 changed.Item1,
                 command.ExpectedRevision,
-                "updated",
                 context.Actor,
                 ct);
-            if (saved.IsSuccess)
-                eventSink.AddRange(changed.Item2);
-            return saved;
+            if (!saved.IsSuccessGetValue(out var result))
+                return saved.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+            eventSink.AddRange(changed.Item2);
+            return result.Document.ToResult();
         }, cancellationToken);
 
     private static KnowledgeDocumentSource ToDomainSource(KnowledgeSourceLink source) =>
@@ -165,7 +151,7 @@ public sealed class MoveKnowledgeConceptHandler(
             if (!parsed.IsSuccessGetValue(out var newReference))
                 return parsed.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
 
-            var loaded = await corpusStore.LoadForMutationAsync(command.DocumentId, ct);
+            var loaded = await corpusStore.LoadAsync(new KnowledgeDocumentId(command.DocumentId), ct);
             if (!loaded.IsSuccessGetValue(out var document))
                 return loaded.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
             if (document is null)
@@ -179,12 +165,13 @@ public sealed class MoveKnowledgeConceptHandler(
             var saved = await corpusStore.SaveAsync(
                 changed.Item1,
                 command.ExpectedRevision,
-                "moved",
                 context.Actor,
                 ct);
-            if (saved.IsSuccess)
-                eventSink.AddRange(changed.Item2);
-            return saved;
+            if (!saved.IsSuccessGetValue(out var result))
+                return saved.Error.ToFailureResult<KnowledgeDocumentWriteResponse>();
+
+            eventSink.AddRange(changed.Item2);
+            return result.Document.ToResult();
         }, cancellationToken);
 }
 

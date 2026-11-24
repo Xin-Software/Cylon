@@ -89,19 +89,19 @@ public static class KnowledgeWorkspaceBootstrap
         var heads = replay.Leaves.Values.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
         if (!heads.SetEquals(priorHeads))
         {
-            var store = new SqliteKnowledgeCorpusStore(unit);
+            var projection = new SqliteKnowledgeReplayWriter(unit);
             var current = new Dictionary<Guid, WorkspaceDocumentState>();
             foreach (var (documentId, leaves) in replay.Leaves)
             {
                 var history = KnowledgeEventReplay.SharedHistory(verified, leaves);
                 current.Add(documentId, history[^1]);
                 if (!leaves.All(priorHeads.Contains))
-                    store.ProjectHistory(documentId, history);
+                    projection.ProjectHistory(documentId, history);
             }
             // A conflicted document exposes its last common state until a resolution joins the leaves.
             KnowledgeEventReplay.ResolveReferences(current);
             foreach (var state in current.Values)
-                store.ProjectEdges(state);
+                projection.ProjectEdges(state);
             Execute(db, "DELETE FROM knowledge_event_heads", tx);
             foreach (var (id, leaves) in replay.Leaves)
                 foreach (var leaf in leaves)
@@ -111,7 +111,7 @@ public static class KnowledgeWorkspaceBootstrap
         foreach (var file in committed.Where(file => !applied.Contains(file.Id)))
             InsertEvent(db, tx, "INSERT INTO knowledge_applied_events(document_id,event_id) VALUES ($doc,$event)",
                 verified[file.Id].Document.Id, file.Id);
-        new SqliteKnowledgeCorpusStore(unit).SyncLocalSources(root, verifyOnly: false);
+        new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(root, verifyOnly: false);
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());
