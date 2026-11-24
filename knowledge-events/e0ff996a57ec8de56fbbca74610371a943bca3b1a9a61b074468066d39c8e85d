@@ -1,0 +1,191 @@
+ÉÅx@220a8ec61cd09bd85b56ac94f868e4c26eb142616530a45fd03d334ec7f7fc46êx$a01e3289-e54b-4bda-9a87-d30cb832f03axconcept:domain/work-executiongConcepty-s# State
+
+`WorkExecution` is a separate aggregate with `WorkExecutionId` and `WorkItemId` links.[^exec]
+The ID wrappers require nonempty GUIDs.
+The execution preserves `StartAttribution`, `AttemptNumber`, `StartedAt`, `Provider`, and `RequestedModel` after creation.
+A routed attempt can record its actual `Model` while open or at completion. Completion freezes the record.
+`CompletionAttribution` records a separate action and never replaces `StartAttribution`.[^caller-tests]
+Caller claims do not identify or authenticate an executor.
+`LegacyExecutorId` and `LegacyExecutorKind` preserve stored historical values.
+Caller-only attempts leave both legacy fields null.
+The old nonnullable `ExecutorId` and `ExecutorKind` accessors support legacy consumers only.
+They throw when their corresponding legacy field is absent.
+Aggregate JSON preserves the historical `ExecutorId` and `ExecutorKind` field names.
+Agent attempts require nonblank provider and model snapshots. The API accepts the literal `unknown` when a value is unavailable.
+Human attempts require null provider and model values.
+Profile defaults cannot replace actual attempt metadata.
+
+Open executions have null `CompletedAt`, `Outcome`, `Summary`, and `CompletionAttribution`.
+Completed executions require these four values together.
+The summary must contain non-whitespace text.
+The outcome must be `Succeeded = 10`, `Failed = 20`, or `Abandoned = 30`.
+The completion time cannot precede the start.
+Completed executions reject another completion.
+The execution exposes no public mutation setters.
+
+# Operations
+
+`WorkExecutionOperations` exposes extension methods on `WorkItem`.[^operations]
+Both methods return `Result<(WorkItem, WorkExecution, Event[])>`.
+
+```csharp
+item.StartExecution(dependencies, provider, model, context);
+item.CompleteExecution(execution, outcome, summary, completionContext);
+```
+
+Caller operations require `MutationContext.ForCaller(attribution, now)`.
+Start requires `Ready` or `Rejected` and no current execution.
+Neither caller operation loads or checks an actor or profile.
+Supply every declared dependency exactly once.
+The supplied dependencies must all be `Done`.
+Every supplied dependency must have the same optional plan ID as the work item.
+The operation rejects extra, duplicate, missing, null, and unfinished dependencies.
+Dependencies can belong to other trees.
+The operation increments `AttemptCount` and stores `CurrentExecutionId`.
+The item moves to `InProgress`.
+
+Any caller can complete the current execution, including a pending legacy execution.
+The completing caller can differ from the starting caller in kind and label.
+The item must remain `InProgress`.
+The execution ID, item ID, and attempt number must match the item's current attempt.
+Ordinary completion moves the item to `AwaitingReview`.
+For a confirmed model mismatch, completion moves the item to `Blocked`.
+The item retains the completed execution ID for review or mismatch recovery.
+A retry requires a recorded decision that clears the current execution reference.
+Review operations record a separate immutable WorkReview aggregate.
+A review clears the pending reference. A user can clear it explicitly by choosing retry after a model mismatch.
+
+# Partial rollout compatibility
+
+Legacy overloads still accept an executor and legacy mutation context.
+They retain legacy activity, context matching, and completion ownership checks for legacy domain callers.
+They share the same lifecycle and dependency implementation with caller operations.
+Execution application handlers now use caller operations without actor or profile stores.
+SQLite execution storage now persists caller start and completion claims.
+Caller-only attempts leave legacy executor fields null.
+HTTP start and completion routes require root caller attribution and do not load actors or profiles.[^http-endpoints]
+They use server time, current item versions, and the shared audited-request parser.
+Their OpenAPI contract requires attribution and `If-Match`, but not `X-Cylon-Client`.[^openapi-tests]
+History exposes separate action claims beside nullable legacy executor fields.[^http-tests]
+HTTP reviews require caller attribution and do not load reviewer actors.
+Review history keeps its separate claim beside nullable legacy reviewer and self-review fields.
+Application review command tests use production actor-free execution handlers.
+The schema-upgrade test keeps a legacy execution fixture for compatibility coverage.
+
+# Atomicity and versions
+
+Completion prepares both validated states before it changes either aggregate.
+An invalid second aggregate leaves both states unchanged.
+Start validates the new execution before it changes the item.
+Expected failures return no aggregates or events.
+These guarantees cover synchronous domain operations, not database transactions.
+The application must persist both aggregates and their events within one transaction.
+It must also protect dependency reads against concurrent changes.
+
+Both aggregates increase their version only once per loaded instance.
+Hydrated executions increase their stored version on completion.
+Version and attempt overflow return validation errors.
+Operation times cannot precede the item's latest update or the execution's start.
+
+# Events
+
+Start returns `WorkExecutionStarted`, then `WorkItemExecutionStarted`.[^events]
+Completion returns `WorkExecutionCompleted`, then `WorkItemExecutionCompleted`.
+Each event records its aggregate identity, action attribution or legacy actor, version, and occurrence time.
+Execution events preserve item links, nullable historical executor fields, start attribution, attempt number, and actual agent metadata.
+Completion events also preserve the start time, completion time, outcome, and summary.
+`WorkExecutionCompleted` preserves separate completion attribution.
+Item events preserve the execution link, executor link, attempt number, and lifecycle transition.
+Item completion events also preserve the outcome and summary.
+The event properties contain immutable scalar snapshots, not aggregate references.
+
+# Hydration
+
+`WorkExecution.New` accepts the complete stored state.[^hydration]
+
+```csharp
+WorkExecution.New(id, workItemId, startAttribution, attemptNumber,
+    provider, model, version, startedAt, completedAt, outcome, summary, completionAttribution);
+
+WorkExecution.New(id, workItemId, executorId, executorKind, attemptNumber,
+    provider, model, version, startedAt, completedAt, outcome, summary);
+```
+
+The attribution overload also accepts optional legacy executor fields for historical hydration.
+It validates identities, defined enums, attempt metadata, positive attempts, nonnegative versions, and consistent completion metadata.
+Stored legacy fields require legacy start attribution with the same known role.
+The legacy overload projects the stored executor kind with `source: legacy` and a null label.
+It projects historical completion attribution as unknown legacy attribution.
+It does not look up actors or derive labels.
+It does not emit events.
+Use the start operation to create new attempts.
+
+See [Work execution](/knowledge?document=concept%3Adomain%2Fwork-execution) and [item lifecycle](/knowledge?document=concept%3Adomain%2Fwork-item-status-lifecycle).
+
+# Application persistence
+
+`StartWorkExecutionCommand` accepts an item ID, explicit provider and model, and a mutation context.[^integration]
+`CompleteWorkExecutionCommand` accepts item and execution IDs, outcome, summary, and mutation context.
+Both handlers require a caller context created with the contract `MutationContext.ForCaller` factory.[^start-handler][^complete-handler]
+Missing contexts and legacy actor contexts return validation errors without storage writes.
+Neither handler resolves actor or profile storage.[^application-callers]
+Both commands accept an optional expected item version.
+HTTP callers must supply that version through `If-Match`.
+Handlers check it before domain mutation within the transaction.
+Start loads every declared dependency from authoritative item storage.
+Completion loads the execution and checks its item link, current reference, and attempt number.[^application-guards]
+Any caller can complete the current execution, including a historical attempt without a stored actor.
+The handlers preserve separate start and completion claims and the provider.
+Routed attempts preserve the requested model and record an actual model from harness evidence.
+Caller attribution does not authenticate a caller.
+
+Schema version 2 adds execution, actor, and profile stores through `AddSqlitePersistence`.[^persistence]
+The version 1 migration preserves existing item and audit rows.
+The stores use the same [SQLite unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work).
+Execution saves require loaded-instance provenance and compare the expected version and payload.
+They permit model evidence and completion updates while the attempt is open.
+Completed rows reject updates, and all execution rows reject deletes or replacement inserts.
+Actor and profile provisioning commands publish factory events within the same transaction.
+Start and completion publish execution and item events within that transaction.
+Direct store writes do not create audit records automatically.
+Review commands use the same transaction boundary and preserve immutable review records.
+Execution history returns persisted attempts ordered by attempt number.
+Schema version 8 makes `work_executions.executor_id` nullable and removes its actor foreign key.[^schema]
+The work-item foreign key and unique item-attempt index remain.
+The migration preserves historical IDs, payloads, metadata, reviews, and plan revisions.
+Caller-only execution snapshots persist separate start and completion attribution.
+Legacy payloads without attribution data retain their explicit legacy projection.
+Store and history hydration do not read actor or profile records.
+
+## HTTP start, completion, and history
+
+Start, model evidence, completion, and mismatch recovery use audited requests and the caller-aware `If-Match` OpenAPI helper.[^http-endpoints]
+The shared parser rejects missing, malformed, and obsolete actor claims before command dispatch.
+The endpoint creates caller context with the server `TimeProvider`.
+Agent starts require nonblank provider and model snapshots.
+Human starts accept omitted or null metadata and reject non-null values.
+Completion requires its own caller claim and can differ from the start claim.
+History keeps legacy executor IDs and kinds nullable.
+It preserves legacy start roles with `source: legacy`.
+Old completed attempts without a completion claim return unknown legacy completion attribution.
+Caller-only attempts return null legacy executor fields and separate caller claims.[^http-tests][^openapi-tests]
+Review routes use the shared audited-request parser and quoted item version.
+Review history returns separate `reviewAttribution` and preserves legacy self-review claims.
+
+[^exec]: WorkExecution.cs
+[^operations]: WorkExecutionOperations.cs
+[^events]: WorkExecutionEvents.cs
+[^tests]: WorkExecutionTests.cs
+[^hydration]: WorkExecutionHydrationTests.cs
+[^caller-tests]: CallerExecutionTests.cs
+[^persistence]: SqliteWorkExecutionStore.cs
+[^schema]: SqliteDatabase.cs
+[^integration]: ExecutionCommandTests.cs
+[^application-callers]: CallerExecutionCommandTests.cs
+[^application-guards]: ExecutionHandlerGuardTests.cs
+[^start-handler]: StartWorkExecutionHandler.cs
+[^complete-handler]: CompleteWorkExecutionHandler.cs
+[^http-endpoints]: WorkExecutionEndpointRegistration.cs
+[^http-tests]: WorkItemLifecycleApiTests.cs
+[^openapi-tests]: ApiDocumentationTests.cs
+nWork execution`eDraftx!2026-11-20T14:10:37.0181230+00:00x!2026-11-24T01:50:02.2886052+00:00x@76aac0b422fde424d48cb881e227705a51c3de851a1b4d7fbc53f93b0b153891pDomain AggregateÄîÉx0src/Cylon.Domain/WorkExecutions/WorkExecution.csˆˆÉx:src/Cylon.Domain/WorkExecutions/WorkExecutionOperations.csˆˆÉx6src/Cylon.Domain/WorkExecutions/WorkExecutionEvents.csˆˆÉx=tests/Cylon.Tests.Domain/WorkExecutions/WorkExecutionTests.csˆˆÉxFtests/Cylon.Tests.Domain/WorkExecutions/WorkExecutionHydrationTests.csˆˆÉx?tests/Cylon.Tests.Domain/WorkExecutions/CallerExecutionTests.csˆˆÉx@src/Cylon.Infrastructure/Persistence/SqliteWorkExecutionStore.csˆˆÉxEtests/Cylon.Tests.Application/WorkExecutions/ExecutionCommandTests.csˆˆÉxKtests/Cylon.Tests.Application/WorkExecutions/CallerExecutionCommandTests.csˆˆÉxJtests/Cylon.Tests.Application/WorkExecutions/ExecutionHandlerGuardTests.csˆˆÉxAsrc/Cylon.Application/WorkExecutions/StartWorkExecutionHandler.csˆˆÉxDsrc/Cylon.Application/WorkExecutions/CompleteWorkExecutionHandler.csˆˆÉxHsrc/Cylon.Application.Contracts/WorkExecutions/WorkExecutionContracts.csˆˆÉxAsrc/Cylon.Infrastructure/Persistence/SqliteWorkExecutionReader.csˆˆÉx6src/Cylon.Infrastructure/Persistence/SqliteDatabase.csˆˆÉxAsrc/Cylon.Api/WorkExecutions/WorkExecutionEndpointRegistration.csˆˆÉx;src/Cylon.Api/WorkReviews/WorkReviewEndpointRegistration.csˆˆÉx2tests/Cylon.Tests.Api/WorkItemLifecycleApiTests.csˆˆÉx.tests/Cylon.Tests.Api/ApiDocumentationTests.csˆˆÉxPsrc/Cylon.Application/WorkExecutions/RecoverWorkExecutionModelMismatchHandler.csˆˆÄÇçx$882dffb1-d510-4b18-868e-71b313185f99xconcept:domain/work-executionx)concept:domain/work-item-status-lifecyclehlinks_toqAuthoredAssertionxconcept:domain/work-executionˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.2985977+00:00çx$afcf78a1-e0ce-4245-85da-3cd624ed95acxconcept:domain/work-executionxconcept:framework/unit-of-workhlinks_toqAuthoredAssertionxconcept:domain/work-executionˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.3248166+00:00
