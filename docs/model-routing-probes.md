@@ -63,4 +63,4 @@ copilot --no-auto-update --disable-builtin-mcps --no-custom-instructions \
 
 These results cover only the tested non-interactive CLI surfaces.
 Codex Work, Copilot in an IDE, and other client versions remain untested.
-Claude Code live probes are deferred under the Plan.
+The Plan defers live probes for Claude Code.
