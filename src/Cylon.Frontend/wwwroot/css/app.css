@@ -1503,3 +1503,27 @@ button.work-item-inspector-row:hover {
     background: #222930;
     color: #E7E9EB;
 }
+
+.work-item-history-entry {
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 4px;
+    margin: 8px 0;
+    min-width: 0;
+}
+
+.work-item-history-entry summary {
+    cursor: pointer;
+    padding: 12px;
+    overflow-wrap: anywhere;
+}
+
+.work-item-history-details {
+    border-top: 1px solid var(--mud-palette-lines-default);
+    padding: 12px;
+    overflow-wrap: anywhere;
+}
+
+.work-item-history-label {
+    font-size: 0.875rem;
+    margin: 12px 0 4px;
+}

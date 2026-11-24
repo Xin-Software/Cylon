@@ -2,16 +2,22 @@
 @using Cylon.Application.Contracts.WorkReviews
 @using Cylon.Frontend.Components
 
+@{
+    var orderedExecutions = Executions.OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.AttemptNumber).ToList();
+    var orderedReviews = Reviews.OrderByDescending(x => x.ReviewedAt).ToList();
+}
+
 <section aria-label="Execution and review history">
-    <MudText Typo="Typo.h6" HtmlTag="h3">EXECUTION HISTORY</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h3">EXECUTION HISTORY (@Executions.Count)</MudText>
     @if (Executions.Count == 0)
     {
         <MudText Typo="Typo.body2">No recorded attempts.</MudText>
     }
-    @foreach (var execution in Executions)
+    @foreach (var execution in orderedExecutions)
     {
-        <MudPaper Outlined="true" Class="pa-3 my-2">
-            <MudText Typo="Typo.body2">Attempt @execution.AttemptNumber · @(execution.Outcome?.ToString() ?? "In progress")</MudText>
+        <details @key="execution.Id" class="work-item-history-entry" open="@(execution.Id == orderedExecutions[0].Id)">
+            <summary>Attempt @execution.AttemptNumber · @(execution.Outcome?.ToString() ?? "In progress") · @execution.StartedAt</summary>
+            <div class="work-item-history-details">
             <MudText Typo="Typo.caption" Class="technical-value">Execution @execution.Id</MudText>
             @if (execution.ExecutorId is not null)
             {
@@ -22,6 +28,7 @@
                 <MudText Typo="Typo.caption">Legacy executor role claim: @execution.ExecutorKind</MudText>
             }
             <MudText Typo="Typo.body2">Started @execution.StartedAt · Completed @(execution.CompletedAt?.ToString() ?? "Not complete")</MudText>
+            <h4 class="work-item-history-label">Attribution</h4>
             <AttributionClaim Attribution="@execution.StartAttribution" />
             @if (execution.CompletionAttribution is not null)
             {
@@ -35,6 +42,7 @@
                     @(execution.CompletedAt is null ? "not recorded for this open attempt" : "unavailable").
                 </MudText>
             }
+            <h4 class="work-item-history-label">Execution metadata</h4>
             @if (execution.RequestedModel is not null)
             {
                 <MudText Typo="Typo.body2">
@@ -48,18 +56,21 @@
                     Execution metadata (unverified): provider @(execution.Provider ?? "not recorded") · model @(execution.Model ?? "not recorded")
                 </MudText>
             }
+            <h4 class="work-item-history-label">Summary</h4>
             <MudText Typo="Typo.body2" Class="detail-description">@execution.Summary</MudText>
-        </MudPaper>
+            </div>
+        </details>
     }
-    <MudText Typo="Typo.h6" HtmlTag="h3">REVIEW HISTORY</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h3">REVIEW HISTORY (@Reviews.Count)</MudText>
     @if (Reviews.Count == 0)
     {
         <MudText Typo="Typo.body2">No recorded reviews.</MudText>
     }
-    @foreach (var review in Reviews)
+    @foreach (var review in orderedReviews)
     {
-        <MudPaper Outlined="true" Class="pa-3 my-2">
-            <MudText Typo="Typo.body2">@review.Verdict · @review.ReviewedAt</MudText>
+        <details @key="review.Id" class="work-item-history-entry" open="@(review.Id == orderedReviews[0].Id)">
+            <summary>@review.Verdict · @review.ReviewedAt</summary>
+            <div class="work-item-history-details">
             <MudText Typo="Typo.caption" Class="technical-value">Review @review.Id · Execution @review.ExecutionId</MudText>
             @if (review.ExecutorId is not null)
             {
@@ -69,6 +80,7 @@
             {
                 <MudText Typo="Typo.caption" Class="technical-value">Legacy reviewer ID claim: @review.ReviewerId</MudText>
             }
+            <h4 class="work-item-history-label">Attribution</h4>
             @if (review.IsSelfReview is null)
             {
                 <MudText Typo="Typo.body2">Self-review was not determined. No identity comparison was made.</MudText>
@@ -84,6 +96,10 @@
                 <MudText Typo="Typo.caption">Review attribution</MudText>
                 <AttributionClaim Attribution="@review.ReviewAttribution" />
             }
+            @if (review.CriterionResults.Any())
+            {
+                <h4 class="work-item-history-label">Verification criteria</h4>
+            }
             @foreach (var criterion in review.CriterionResults)
             {
                 <MudText Typo="Typo.body2" Class="detail-description">
@@ -93,7 +109,8 @@
             }
             @if (review.RecoveryDecision is not null)
             {
-                <MudText Typo="Typo.body2">Recovery: @review.RecoveryDecision</MudText>
+                <h4 class="work-item-history-label">Recovery</h4>
+                <MudText Typo="Typo.body2">Decision: @review.RecoveryDecision</MudText>
                 <MudText Typo="Typo.body2" Class="detail-description">Cause: @review.Cause</MudText>
                 <MudText Typo="Typo.body2" Class="detail-description">Recommendation: @review.Recommendation</MudText>
                 <MudText Typo="Typo.body2" Class="detail-description">Reason: @review.RecoveryReason</MudText>
@@ -102,7 +119,8 @@
                     <MudText Typo="Typo.caption" Class="technical-value">Recovery child @child</MudText>
                 }
             }
-        </MudPaper>
+            </div>
+        </details>
     }
 </section>
 
