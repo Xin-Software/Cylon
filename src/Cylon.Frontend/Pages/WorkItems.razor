@@ -408,11 +408,11 @@
     private WorkItemSnapshot Snapshot => _snapshot ??= new WorkItemSnapshot(Api);
     private readonly LatestRequest _planLoads = new();
     private string _explorer = "work-items";
-    private IReadOnlyList<PlanReadModel> _plans = [];
-    private IReadOnlyList<WorkItemReadModel> _items = [];
-    private IReadOnlyList<WorkItemReadModel> _relatedItems = [];
-    private bool _relatedItemsLoaded;
-    private IReadOnlyDictionary<Guid, string> _planTitles = new Dictionary<Guid, string>();
+    private IReadOnlyList<PlanReadModel> _plans => Snapshot.Plans;
+    private IReadOnlyList<WorkItemReadModel> _items => Snapshot.Items;
+    private IReadOnlyList<WorkItemReadModel> _relatedItems => Snapshot.RelatedItems;
+    private bool _relatedItemsLoaded => Snapshot.RelatedItemsLoaded;
+    private IReadOnlyDictionary<Guid, string> _planTitles => Snapshot.PlanTitles;
     private WorkItemReadModel? _selectedWorkItem;
     private Versioned<PlanReadModel>? _selectedPlan;
     private WorkItemInspectorPane? _inspectorPane;
@@ -586,11 +586,6 @@
                 throw new HttpRequestException("The child list could not be refreshed.", error);
             return;
         }
-        _items = Snapshot.Items;
-        _relatedItems = _items;
-        _relatedItemsLoaded = true;
-        _plans = Snapshot.Plans;
-        _planTitles = Snapshot.PlanTitles;
         _totalCount = _items.Count;
         _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
             ?? (_selectedItemId == requestedSelectedId ? result.SelectedItem : null);
@@ -620,37 +615,14 @@
 
     private async Task RefreshItemsAsync(IEnumerable<Guid> ids)
     {
-        Exception? failure = null;
-        foreach (var id in ids.Distinct())
+        var result = await Snapshot.RefreshAsync(ids, item =>
         {
-            try
-            {
-                var item = (await Api.GetWorkItemAsync(id)).Value;
-                if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
-                {
-                    var plan = (await Api.GetPlanAsync(planId)).Value;
-                    Snapshot.UpdatePlan(plan);
-                    _plans = Snapshot.Plans;
-                    _planTitles = Snapshot.PlanTitles;
-                }
-                var existing = _items.FirstOrDefault(candidate => candidate.Id == id);
-                if (existing is not null && existing.Version > item.Version)
-                    continue;
-                Snapshot.ApplyTargeted(item);
-                _items = Snapshot.Items;
-                _relatedItems = _items;
-                _relatedItemsLoaded = true;
-                _totalCount = _items.Count;
-                if (_selectedItemId == id)
-                    _selectedWorkItem = item;
-            }
-            catch (Exception exception) when (exception is CylonApiException or HttpRequestException
-                or InvalidOperationException or JsonException or OperationCanceledException)
-            {
-                failure ??= exception;
-            }
-        }
-        if (failure is not null)
+            if (_selectedItemId == item.Id)
+                _selectedWorkItem = item;
+        });
+        _totalCount = _items.Count;
+        _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId) ?? _selectedWorkItem;
+        if (result.Error is { } failure)
         {
             _refreshFailed = true;
             _notice = "Work item updates could not be loaded. Reload work items to recover.";
@@ -883,8 +855,8 @@
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
             Snapshot.UpdateEditedPlan(updatedPlan);
-            _plans = Snapshot.Plans;
-            _planTitles = Snapshot.PlanTitles;
+
+
         }
     }
 
@@ -950,17 +922,11 @@
         if (_relatedItemsLoaded || _selectedWorkItem is null)
             return;
 
-        try
-        {
-            _relatedItems = (await Api.ListAllWorkItemsAsync(null, null)).Items;
-            _relatedItemsLoaded = true;
+        var error = await Snapshot.EnsureRelatedItemsAsync();
+        if (error is null)
             ExpandSelectedPath(_selectedWorkItem);
-        }
-        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
-            or InvalidOperationException or JsonException or OperationCanceledException)
-        {
+        else
             _notice = "Related work items could not be loaded. Parent, child, and dependency navigation may be incomplete.";
-        }
     }
 
     private async Task HandleListDialogKeyDown(KeyboardEventArgs args)

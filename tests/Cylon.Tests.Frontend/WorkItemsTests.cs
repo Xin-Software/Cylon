@@ -107,6 +107,50 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Snapshot_TargetedBatchKeepsSuccessesAroundFailure()
+    {
+        var first = Item(WorkItemStatus.Ready, title: "First");
+        var last = Item(WorkItemStatus.Ready, title: "Last");
+        var failed = Guid.NewGuid();
+        var api = new CylonApiClient(new HttpClient(new Handler(request => Task.FromResult(
+            request.RequestUri!.AbsolutePath.EndsWith(first.Id.ToString()) ? WorkItemResponse(first) :
+            request.RequestUri.AbsolutePath.EndsWith(last.Id.ToString()) ? WorkItemResponse(last) :
+            new HttpResponseMessage(HttpStatusCode.InternalServerError)))) { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+
+        var result = await snapshot.RefreshAsync([first.Id, failed, last.Id]);
+
+        Assert.NotNull(result.Error);
+        Assert.Equal(2, result.AppliedCount);
+        Assert.Equal(2, snapshot.Items.Count);
+    }
+
+    [Fact]
+    public async Task Snapshot_TargetedUpdatesDuringFullLoadKeepTheNewestVersion()
+    {
+        var original = Item(WorkItemStatus.Ready, title: "Original") with { Version = 1 };
+        var updated = original with { Version = 3, Title = "Updated" };
+        var older = original with { Version = 2, Title = "Older" };
+        var delayed = new TaskCompletionSource<HttpResponseMessage>();
+        var detailCount = 0;
+        var api = new CylonApiClient(new HttpClient(new Handler(request =>
+            request.RequestUri!.AbsolutePath == "/api/work-items" ? delayed.Task :
+            Task.FromResult(request.RequestUri.AbsolutePath == "/api/plans" ? PlansResponse([]) :
+                WorkItemResponse(Interlocked.Increment(ref detailCount) == 1 ? updated : older))))
+            { BaseAddress = new Uri("http://localhost/") });
+        var snapshot = new WorkItemSnapshot(api);
+
+        var loading = snapshot.LoadAsync(null);
+        await snapshot.RefreshAsync([original.Id]);
+        await snapshot.RefreshAsync([original.Id]);
+        delayed.SetResult(Response([original]));
+        await loading;
+
+        Assert.Equal("Updated", Assert.Single(snapshot.Items).Title);
+        Assert.Equal("Updated", Assert.Single(snapshot.RelatedItems).Title);
+    }
+
+    [Fact]
     public async Task Page_SelectionChangedDuringFullLoadRemainsSelected()
     {
         var first = Item(WorkItemStatus.Ready, title: "First");
@@ -744,8 +788,8 @@ public sealed class WorkItemsTests
         Assert.Contains("No dependencies.", DependencyList(inspector, "depends-on"));
         Assert.Contains("No work items depend on this item.", DependencyList(inspector, "required-by"));
 
-        board.SetPageField("_relatedItems", (IReadOnlyList<WorkItemReadModel>)[]);
-        board.SetPageField("_relatedItemsLoaded", false);
+        board.SetSnapshotProperty("RelatedItems", (IReadOnlyList<WorkItemReadModel>)[]);
+        board.SetSnapshotProperty("RelatedItemsLoaded", false);
         inspector = Inspector(await board.NavigateInspectorAsync(selected));
         Assert.Contains("Related work items are unavailable.", inspector);
         Assert.Contains("Dependency items are unavailable.", DependencyList(inspector, "depends-on"));
@@ -1955,6 +1999,25 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task FullRefreshFailure_ShowsErrorUntilRecovery()
+    {
+        var item = Item(WorkItemStatus.Ready);
+        var fail = false;
+        await using var board = new Board(request => Task.FromResult(
+            fail && request.RequestUri!.AbsolutePath == "/api/work-items"
+                ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : DetailsResponse(request, [item])));
+        await board.RenderAsync();
+        await board.InvokeAsync("ToggleDetails", item);
+        fail = true;
+        var html = await board.InvokeAsync("OnWorkItemChangesAsync", new[] { item.Id }, true);
+        Assert.Contains("error", html, StringComparison.OrdinalIgnoreCase);
+        fail = false;
+        html = await board.InvokeAsync("RecoverUpdatesAsync");
+        Assert.DoesNotContain("The API could not be reached", html);
+        Assert.Equal(item.Id, board.SelectedItem?.Id);
+    }
+
+    [Fact]
     public async Task Toolbar_CreateWorkItemShowsApiFailureAndKeepsTheDialogOpen()
     {
         await using var board = new Board(request =>
@@ -2924,6 +2987,13 @@ public sealed class WorkItemsTests
                 await Task.Yield();
                 await _root.QuiescenceTask;
             });
+
+        public void SetSnapshotProperty<T>(string name, T value)
+        {
+            var snapshot = (WorkItemSnapshot)typeof(WorkItems)
+                .GetField("_snapshot", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_activator.Page)!;
+            typeof(WorkItemSnapshot).GetProperty(name)!.SetValue(snapshot, value);
+        }
 
         public void SetPageField<T>(string name, T value) =>
             typeof(WorkItems).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!

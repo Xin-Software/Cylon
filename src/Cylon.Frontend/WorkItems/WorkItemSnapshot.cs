@@ -37,6 +37,8 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
             {
                 Items = items.Concat(_changes.Values.Where(change => change.Revision > revision).Select(change => change.Item))
                     .GroupBy(item => item.Id).Select(group => group.OrderByDescending(item => item.Version).First()).ToArray();
+                RelatedItems = Items;
+                RelatedItemsLoaded = true;
                 Plans = Plans.Concat(plans).GroupBy(plan => plan.Id).Select(group => group.Last()).ToArray();
                 PlanTitles = PlanTitles.Concat(titles).GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
             });
@@ -48,6 +50,48 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
             return new(applied, null, false, applied ? exception : null);
         }
     }
+
+    public IReadOnlyList<WorkItemReadModel> RelatedItems { get; private set; } = [];
+    public bool RelatedItemsLoaded { get; private set; }
+
+    public async Task<Exception?> EnsureRelatedItemsAsync()
+    {
+        if (RelatedItemsLoaded) return null;
+        try
+        {
+            RelatedItems = (await api.ListAllWorkItemsAsync(null, null)).Items;
+            RelatedItemsLoaded = true;
+            return null;
+        }
+        catch (Exception exception) when (IsLoadFailure(exception)) { return exception; }
+    }
+
+    public async Task<TargetedRefreshResult> RefreshAsync(IEnumerable<Guid> ids, Action<WorkItemReadModel>? onApplied = null)
+    {
+        Exception? failure = null;
+        var applied = 0;
+        foreach (var id in ids.Distinct())
+        {
+            try
+            {
+                var item = (await api.GetWorkItemAsync(id)).Value;
+                if (item.PlanId is { } planId && !PlanTitles.ContainsKey(planId))
+                    UpdatePlan((await api.GetPlanAsync(planId)).Value);
+                var existing = Items.FirstOrDefault(candidate => candidate.Id == id);
+                if (existing is not null && existing.Version > item.Version) continue;
+                ApplyTargeted(item);
+                RelatedItems = Items;
+                RelatedItemsLoaded = true;
+                applied++;
+                onApplied?.Invoke(item);
+            }
+            catch (Exception exception) when (IsLoadFailure(exception)) { failure ??= exception; }
+        }
+        return new(applied, failure);
+    }
+
+    private static bool IsLoadFailure(Exception exception) => exception is CylonApiException or HttpRequestException
+        or InvalidOperationException or JsonException or OperationCanceledException;
 
     public void ApplyTargeted(WorkItemReadModel item)
     {
@@ -73,3 +117,5 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
 }
 
 public sealed record FullLoadResult(bool Applied, WorkItemReadModel? SelectedItem, bool SelectionMissing, Exception? Error);
+
+public sealed record TargetedRefreshResult(int AppliedCount, Exception? Error);
