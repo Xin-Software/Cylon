@@ -83,6 +83,7 @@ public sealed class ApiDocumentationTests
         var paths = root.GetProperty("paths");
         var expectedOperations = new (string Path, string Method, string Success)[]
         {
+            ("/api/workspaces/main", "get", "200"),
             ("/api/work-items", "get", "200"),
             ("/api/work-items", "post", "201"),
             ("/api/work-items/changes", "get", "200"),
@@ -103,6 +104,11 @@ public sealed class ApiDocumentationTests
             ("/api/work-items/{id}/dependencies", "put", "200"),
             ("/api/work-items/{id}/difficulty", "put", "200"),
             ("/api/work-items/{id}/handoff", "get", "200"),
+            ("/api/work-items/{id}/retrospective-eligibility", "get", "200"),
+            ("/api/work-items/{id}/retrospective", "get", "200"),
+            ("/api/work-items/{id}/retrospective/start", "post", "200"),
+            ("/api/work-items/{id}/retrospective/complete", "post", "200"),
+            ("/api/work-items/{id}/retrospective/fail", "post", "200"),
             ("/api/work-items/{id}/verification-criteria", "put", "200"),
             ("/api/work-items/{id}/decomposition", "post", "200"),
             ("/api/work-actors/humans", "post", "410"),
@@ -125,6 +131,8 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/withdrawal", "post", "200"),
             ("/api/plans/{id}/close", "post", "200"),
             ("/api/plans/{id}/abandon", "post", "200"),
+            ("/api/knowledge/reviews/queue", "get", "200"),
+            ("/api/knowledge/concepts/{id}/reviews", "post", "200"),
             ("/api/knowledge/documents", "get", "200"),
             ("/api/knowledge/documents/by-reference", "get", "200"),
             ("/api/knowledge/search", "post", "200"),
@@ -183,15 +191,18 @@ public sealed class ApiDocumentationTests
 
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
-            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false)]),
+            ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
+            ("/api/work-items/{id}/retrospective/start", "post", [("selectionReasons", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/retrospective/complete", "post", [("criteria", "array", true), ("missingEvidence", "array", true), ("attribution", "object", true)]),
+            ("/api/work-items/{id}/retrospective/fail", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/cancel", "post", [("reason", "string", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/dependencies", "put", [("dependencies", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/difficulty", "put", [("difficulty", "string", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/verification-criteria", "put", [("verificationCriteria", "array", true), ("attribution", "object", true)]),
             ("/api/work-items/{id}/decomposition", "post", [("children", "array", true), ("attribution", "object", true)]),
-            ("/api/settings/model-routing", "put", [("low", "string", false), ("medium", "string", false),
-                ("high", "string", false), ("veryHigh", "string", false), ("strictModelEnforcement", "boolean", true),
+            ("/api/settings/model-routing", "put", [("low", "string", true), ("medium", "string", true),
+                ("high", "string", true), ("veryHigh", "string", true), ("strictModelEnforcement", "boolean", true),
                 ("attribution", "object", true)]),
             ("/api/plans", "post", [("title", "string", true), ("body", "string", true), ("attribution", "object", true)]),
             ("/api/plans/{id}/title", "put", [("title", "string", true), ("expectedRevision", "integer", true), ("attribution", "object", true)]),
@@ -262,6 +273,8 @@ public sealed class ApiDocumentationTests
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
+        foreach (var action in new[] { "start", "complete", "fail" })
+            AssertMutationHeaders(paths, $"/api/work-items/{{id}}/retrospective/{action}", "post", requiresIfMatch: false);
         AssertResponseHeader(paths.GetProperty("/api/work-items/{id}/handoff").GetProperty("get"), "200", "ETag");
         AssertMutationHeaders(paths, "/api/settings/model-routing", "put", requiresIfMatch: true);
         foreach (var (path, method) in new[]
@@ -340,6 +353,8 @@ public sealed class ApiDocumentationTests
 
     private static string[] SuccessFields(string path, string method)
     {
+        if (path == "/api/workspaces/main")
+            return ["id"];
         if (path == "/api/work-actors/humans")
             return ["id"];
         if (path == "/api/work-actors/browser")
@@ -352,7 +367,13 @@ public sealed class ApiDocumentationTests
                 : ["id"];
         if (path == "/api/work-items/{id}")
             return ["id", "parentId", "title", "description", "version", "status", "kind", "dependencies",
-                "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount", "planId"];
+                "verificationCriteria", "createdAt", "updatedAt", "currentExecutionId", "attemptCount", "planId", "difficulty"];
+        if (path == "/api/work-items/{id}/handoff")
+            return ["model", "routingVersion", "strictModelEnforcement"];
+        if (path == "/api/work-items/{id}/retrospective-eligibility")
+            return ["selected", "reasons"];
+        if (path.Contains("/retrospective", StringComparison.Ordinal))
+            return ["workItemId", "status", "startedAt", "endedAt", "selectionReasons", "report", "startAttribution", "endAttribution"];
         if (path == "/api/work-items/{id}/decomposition")
             return ["ids"];
         if (method == "get" && path is "/api/work-items/{id}/executions" or "/api/work-items/{id}/reviews")
@@ -370,6 +391,10 @@ public sealed class ApiDocumentationTests
                 "agreedBy", "agreementAttribution", "agreedAt", "createdAt", "updatedAt"];
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
+        if (path == "/api/knowledge/reviews/queue")
+            return ["items", "snapshot", "continuationToken"];
+        if (path == "/api/knowledge/concepts/{id}/reviews")
+            return ["id", "documentId", "reference", "reviewedRevision", "reviewedAt", "outcome", "summary", "findings", "attribution"];
         if (path == "/api/knowledge/documents")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/documents/by-reference")
@@ -442,7 +467,7 @@ public sealed class ApiDocumentationTests
                 ? type.EnumerateArray().Any(value => value.GetString() == expectedType)
                 : type.GetString() == expectedType;
         if (schema.TryGetProperty("enum", out var values))
-            return expectedType == "string" && values.EnumerateArray().All(value => value.ValueKind == JsonValueKind.String);
+            return expectedType == "string" && values.EnumerateArray().All(value => value.ValueKind is JsonValueKind.String or JsonValueKind.Null);
         return schema.TryGetProperty("oneOf", out var alternatives)
             && alternatives.EnumerateArray().Any(alternative => SchemaHasType(root, alternative, expectedType));
     }

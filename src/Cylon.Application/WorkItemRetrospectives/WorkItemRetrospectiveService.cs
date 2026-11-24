@@ -1,5 +1,8 @@
 using Cylon.Application.Contracts.WorkItemRetrospectives;
 using Cylon.Application.WorkExecutions;
+using Cylon.Application.WorkItems;
+using Cylon.Application.Contracts.WorkItems;
+using System.Text.Json;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
@@ -39,13 +42,21 @@ public sealed class WorkItemRetrospectiveService(
             var loaded = await items.LoadAsync(new WorkItemId(workItemId), token);
             if (!loaded.IsSuccessGetValue(out var item))
                 return loaded.Error.ToFailureResult<WorkItemRetrospective>();
-            if (item.Status != WorkItemStatus.Done)
+            if (item.Status != Cylon.Domain.WorkItems.WorkItemStatus.Done)
                 return Conflict("The work item must be Done before a retrospective can start.");
             if (await retrospectives.ReadAsync(workItemId, token) is not null)
                 return Conflict("A work item retrospective has already started.");
 
+            var eligibility = await new GetRetrospectiveEligibilityHandler(items, executions)
+                .HandleAsync(new GetRetrospectiveEligibilityQuery(workItemId), token);
+            if (!eligibility.IsSuccessGetValue(out var selection))
+                return eligibility.Error.ToFailureResult<WorkItemRetrospective>();
+            if (!selection.Selected)
+                return Conflict("The work item is not selected for a retrospective.");
+
+            var reasons = selection.Reasons.Select(reason => JsonNamingPolicy.CamelCase.ConvertName(reason.ToString())).ToArray();
             var record = new WorkItemRetrospective(workItemId, RetrospectiveStatus.Active, clock.GetUtcNow(),
-                null, selectionReasons, null, attribution, null);
+                null, reasons, null, attribution, null);
             await retrospectives.AddAsync(record, token);
             return record.ToResult();
         }, cancellationToken);

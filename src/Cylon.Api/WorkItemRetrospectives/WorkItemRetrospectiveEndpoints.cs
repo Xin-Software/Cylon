@@ -13,8 +13,11 @@ internal static class WorkItemRetrospectiveEndpoints
         var group = workItems.MapGroup("/{id:guid}/retrospective");
         group.MapGet("", Read).WithName("GetWorkItemRetrospective")
             .WithSummary("Read a work item retrospective")
+            .WithDescription("Read the lifecycle and report for a work item retrospective.")
             .Produces<WorkItemRetrospective>()
-            .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json");
+            .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
+            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
         group.MapPost("/start", Start).WithName("StartWorkItemRetrospective")
             .WithSummary("Record the start of a work item retrospective")
             .DescribeMutation<StartRequest>();
@@ -34,7 +37,8 @@ internal static class WorkItemRetrospectiveEndpoints
             .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
             .Produces<ApiProblemDetails>(StatusCodes.Status415UnsupportedMediaType, "application/problem+json")
-            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
+            .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")
+            .DescribeCallerAttribution();
 
     private static async Task<IResult> Read(Guid id, HttpContext context, WorkItemRetrospectiveService retrospectives) =>
         ToResponse(context, await retrospectives.ReadAsync(id, context.RequestAborted));
