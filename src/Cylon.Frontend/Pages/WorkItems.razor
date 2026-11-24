@@ -404,7 +404,8 @@
         WorkItemStatus.Cancelled
     ];
 
-    private WorkItemSnapshot _snapshot = null!;
+    private WorkItemSnapshot? _snapshot;
+    private WorkItemSnapshot Snapshot => _snapshot ??= new WorkItemSnapshot(Api);
     private readonly LatestRequest _planLoads = new();
     private string _explorer = "work-items";
     private IReadOnlyList<PlanReadModel> _plans = [];
@@ -448,7 +449,6 @@
 
     protected override Task OnInitializedAsync()
     {
-        _snapshot = new WorkItemSnapshot(Api);
         Navigation.LocationChanged += HandleLocationChanged;
         ViewState.ExpandedStateChanged += PersistExpandedState;
         ViewState.ReadUrl(Navigation.Uri);
@@ -560,11 +560,10 @@
 
     private async Task LoadAsyncCore(bool requireRelatedRefresh)
     {
-        _snapshot ??= new WorkItemSnapshot(Api);
         var requestedSelectedId = _selectedItemId;
         _loading = true;
         _error = null;
-        var result = await _snapshot.LoadAsync(requestedSelectedId);
+        var result = await Snapshot.LoadAsync(requestedSelectedId);
         if (!result.Applied)
         {
             if (requireRelatedRefresh)
@@ -587,11 +586,11 @@
                 throw new HttpRequestException("The child list could not be refreshed.", error);
             return;
         }
-        _items = _snapshot.Items;
+        _items = Snapshot.Items;
         _relatedItems = _items;
         _relatedItemsLoaded = true;
-        _plans = _snapshot.Plans;
-        _planTitles = _snapshot.PlanTitles;
+        _plans = Snapshot.Plans;
+        _planTitles = Snapshot.PlanTitles;
         _totalCount = _items.Count;
         _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
             ?? (_selectedItemId == requestedSelectedId ? result.SelectedItem : null);
@@ -630,17 +629,15 @@
                 if (item.PlanId is { } planId && !_planTitles.ContainsKey(planId))
                 {
                     var plan = (await Api.GetPlanAsync(planId)).Value;
-                    _snapshot.UpdatePlan(plan);
-                    _plans = _snapshot.Plans;
-                    _planTitles = _snapshot.PlanTitles;
+                    Snapshot.UpdatePlan(plan);
+                    _plans = Snapshot.Plans;
+                    _planTitles = Snapshot.PlanTitles;
                 }
                 var existing = _items.FirstOrDefault(candidate => candidate.Id == id);
                 if (existing is not null && existing.Version > item.Version)
                     continue;
-                _snapshot.ApplyTargeted(item);
-                _items = existing is null
-                    ? _items.Append(item).ToArray()
-                    : _items.Select(candidate => candidate.Id == id ? item : candidate).ToArray();
+                Snapshot.ApplyTargeted(item);
+                _items = Snapshot.Items;
                 _relatedItems = _items;
                 _relatedItemsLoaded = true;
                 _totalCount = _items.Count;
@@ -885,9 +882,9 @@
         if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
         {
             _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
-            _snapshot.UpdatePlan(updatedPlan);
-            _plans = _snapshot.Plans;
-            _planTitles = _snapshot.PlanTitles;
+            Snapshot.UpdatePlan(updatedPlan);
+            _plans = Snapshot.Plans;
+            _planTitles = Snapshot.PlanTitles;
         }
     }
 
