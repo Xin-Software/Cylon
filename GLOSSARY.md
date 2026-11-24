@@ -74,6 +74,10 @@ The collection of searchable project knowledge for a registered Git worktree and
 **Concept**:
 A named record of durable project knowledge, with links to supporting sources where available.
 
+**Authored relationship**:
+An explicit assertion from one concept to another.
+The concept that makes the assertion owns the relationship.
+
 **Source**:
 A repository artifact that supports a claim in a concept.
 
