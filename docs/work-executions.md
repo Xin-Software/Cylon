@@ -298,10 +298,10 @@ Storage must enforce one review per execution and compare-and-swap the pending i
 
 ## HTTP lifecycle routes
 
-The local API exposes start, completion, caller-attributed review, recovery, and history routes.
+The local API exposes start, model evidence, completion, review, recovery, and history routes.
 Every lifecycle write requires JSON and exactly one matching `Origin`, independently of caller claims or `X-Cylon-Client`.
 Every existing-item mutation requires the item's current quoted version in `If-Match`.
-Start, completion, and all three review routes require root `attribution`.
+Start, model evidence, completion, and all three review routes require root `attribution`.
 These routes ignore `X-Cylon-Client` and do not look up actors or profiles.
 Agent starts require nonblank `provider` and `model` values.
 The server stores the provider and model at execution start.
@@ -309,8 +309,9 @@ Routed attempts also store the requested model.
 Record an actual model when harness evidence becomes available during an open routed attempt or at completion.
 Completion freezes the execution record.
 Human starts may omit `provider` and `model`, or send both as null.
-Human starts reject non-null provider or model values.
-Completion accepts `outcome`, a nonblank `summary`, and a separate caller claim.
+Human starts reject non-null `provider`, `model`, or `requestedModel`.
+Use `PUT /api/work-items/{id}/executions/{executionId}/model` with `actualModel` to record evidence for an open routed attempt.
+Completion accepts `outcome`, a nonblank `summary`, optional `actualModel`, and a separate caller claim.
 Any caller can complete the current attempt, including a pending legacy attempt.
 The current execution, item, and attempt must match.
 Successful review accepts `criterionResults`.
