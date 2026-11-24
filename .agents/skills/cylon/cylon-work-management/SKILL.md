@@ -243,17 +243,18 @@ Do not infer values from profile defaults or `Auto`.
 Use `Auto` only when the user explicitly approved that value.
 Human starts may omit provider and model or send them as `null`.
 
-Start an agent execution with the current item `ETag`:
+For example, start a routed execution with an unknown actual model and the current item `ETag`.
 
 ```sh
 curl -i --silent --show-error -X POST \
   "$CYLON_URL/api/work-items/$ITEM_ID/executions" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -H "If-Match: $ITEM_ETAG" \
-  -d '{"provider":"<provider selected for this run>","model":"<model selected for this run>","attribution":{"kind":"agent","label":"copilot"}}'
+  -d '{"provider":"<provider or unknown>","model":"unknown","requestedModel":"<configured model>","attribution":{"kind":"agent","label":"<unique handoff label>"}}'
 ```
 
-Replace both metadata placeholders with the actual supplied values.
+Replace the placeholders with values for this handoff.
+Omit `requestedModel` when the handoff uses the harness default.
 Do not submit placeholder text as execution metadata.
 Starting an execution moves the item to `inProgress`.
 Read the item and execution history after the start.
