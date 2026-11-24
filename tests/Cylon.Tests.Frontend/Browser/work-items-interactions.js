@@ -79,7 +79,9 @@ async (page) => {
     await page.route("**/api/plans**", planHandler);
     try {
         await page.goto(`${origin.origin}/work-items?view=board&status=backlog&status=ready&status=inProgress&status=blocked&status=awaitingReview&status=rejected&status=done&status=cancelled&kind=implementation`);
-        await page.getByRole("heading", { name: "Work Item Explorer", exact: true }).waitFor();
+        const explorer = page.getByRole("combobox", { name: "Explorer", exact: true });
+        await explorer.waitFor();
+        assert.equal(await explorer.inputValue(), "work-items");
         assert.equal(await page.title(), "Plans & Work Items | Cylon");
         assert.equal(await page.getByRole("heading", { name: "PLANS & WORK ITEMS", exact: true }).count(), 1);
         assert.equal(await page.getByRole("link", { name: "Plans & Work Items", exact: true }).count(), 1);
