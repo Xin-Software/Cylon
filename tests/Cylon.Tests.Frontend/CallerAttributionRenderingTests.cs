@@ -86,6 +86,37 @@ public sealed class CallerAttributionRenderingTests
     }
 
     [Fact]
+    public async Task History_OrdersEntriesAndOpensOnlyTheLatest()
+    {
+        var oldDate = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var newDate = oldDate.AddDays(1);
+        var oldExecution = new WorkExecutionReadModel(
+            Guid.NewGuid(), WorkItemId, null, null, 1, null, null, 1,
+            oldDate, oldDate, WorkExecutionOutcome.Succeeded, "Old summary",
+            new(AttributionKind.Agent, null, AttributionSource.Caller));
+        var newExecution = oldExecution with { Id = Guid.NewGuid(), AttemptNumber = 2, StartedAt = newDate, Summary = "New summary" };
+        var oldReview = new WorkReviewReadModel(
+            Guid.NewGuid(), WorkItemId, oldExecution.Id, null, null, null,
+            WorkExecutionOutcome.Succeeded, WorkReviewVerdict.Approved, [],
+            null, null, null, null, 1, oldDate, [], null);
+        var newReview = oldReview with { Id = Guid.NewGuid(), ReviewedAt = newDate };
+
+        var html = await RenderAsync<WorkItemHistory>(new Dictionary<string, object?>
+        {
+            ["Executions"] = new[] { oldExecution, newExecution },
+            ["Reviews"] = new[] { oldReview, newReview }
+        });
+
+        Assert.Contains("EXECUTION HISTORY (2)", html);
+        Assert.Contains("REVIEW HISTORY (2)", html);
+        Assert.True(html.IndexOf("Attempt 2", StringComparison.Ordinal) < html.IndexOf("Attempt 1", StringComparison.Ordinal));
+        Assert.True(html.IndexOf(newReview.Id.ToString(), StringComparison.Ordinal) < html.IndexOf(oldReview.Id.ToString(), StringComparison.Ordinal));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "<details[^>]* open").Count);
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(html, "<details").Count);
+        Assert.Contains("Old summary", html);
+    }
+
+    [Fact]
     public async Task PlanAcceptance_ShowsCallerClaimAndLegacyIdWithoutCallingEitherVerifiedIdentity()
     {
         var callerPlan = Plan() with
