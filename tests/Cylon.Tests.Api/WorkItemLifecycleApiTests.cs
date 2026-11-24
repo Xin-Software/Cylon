@@ -373,8 +373,8 @@ public sealed class WorkItemLifecycleApiTests
 
             using var auditScope = factory.Services.CreateScope();
             var audit = auditScope.ServiceProvider.GetRequiredService<IAuditLog>();
-            var evidence = Assert.Single((await audit.ReadAllAsync())
-                .Where(entry => entry.EventType.EndsWith(".WorkExecutionModelRecorded", StringComparison.Ordinal)));
+            var evidence = Assert.Single(await audit.ReadAllAsync(),
+                entry => entry.EventType.EndsWith(".WorkExecutionModelRecorded", StringComparison.Ordinal));
             Assert.Equal(executionId, evidence.AggregateId);
             using var payload = JsonDocument.Parse(evidence.SerializedPayload);
             Assert.Equal("observed-model", payload.RootElement.GetProperty("Model").GetString());
