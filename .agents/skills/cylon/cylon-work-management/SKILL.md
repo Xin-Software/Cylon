@@ -196,7 +196,8 @@ A configured model carries the workspace's `strictModelEnforcement` setting.
 3. For a configured route, apply [the pre-work routing checks](#check-the-model-before-work).
 4. Invoke the native delegation tool when the routing checks permit it.
    Keep the tool call ID and child ID when available.
-   If the harness rejects the request and confirms no child started, [record the routing block](#check-the-model-before-work).
+   If the harness rejects the model and confirms no child started, [record the routing block](#check-the-model-before-work).
+   For other known launch failures, report the harness error and leave the item unchanged.
    If dispatch remains uncertain, [reconcile the outcome](#reconcile-an-uncertain-dispatch).
    Require the implementer to [start and verify its execution](#start-complete-and-review-an-execution) before it changes any files.
    The implementer must stop if another execution is already current.
@@ -208,7 +209,7 @@ A configured model carries the workspace's `strictModelEnforcement` setting.
 Use the default call for a null route.
 For a configured route, check whether the harness supports the requested model.
 Use the harness's alias mapping to compare the requested and selected models.
-Treat a rejected override or unavailable model as an unsupported request.
+Treat a model-specific rejection or an unavailable model as an unsupported request.
 
 Block an unsupported request or a confirmed pre-work substitution.
 For a strict route, require confirmation of the selected model before giving the child any work.

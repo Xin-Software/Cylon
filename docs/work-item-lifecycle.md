@@ -8,6 +8,7 @@ Public status changes express intent:
 | Operation | Transition |
 |-----------|------------|
 | `MarkReady(context)` | `Backlog` → `Ready` |
+| `BlockRouting(requestedModel, harness, reason, context)` | `Ready` or `Rejected` → `Blocked` before execution |
 | `Unblock(context)` | `Blocked` → `Ready` |
 | `Cancel(reason, context)` | Non-terminal items without an execution or pending review → `Cancelled` |
 
@@ -46,7 +47,7 @@ Read the current item before every mutation.
 Send its quoted version in `If-Match`.
 The API checks that version again inside the transaction.
 Every unsafe `/api` request also requires exactly one Origin matching the API scheme, host, and effective port.
-Ready, unblock, and cancel writes require root caller attribution.
+Ready, routing block, unblock, and cancel writes require root caller attribution.
 They ignore `X-Cylon-Client` and do not require configured actors.
 Execution start and completion also require root caller attribution.
 They ignore `X-Cylon-Client` and do not look up actors or profiles.
@@ -56,6 +57,7 @@ They do not require a reviewer actor or compare caller claims.
 | Action | Route |
 |---|---|
 | Mark ready | `POST /api/work-items/{id}/ready` |
+| Record a model routing blocker before execution | `POST /api/work-items/{id}/block-routing` |
 | Unblock after recovery | `POST /api/work-items/{id}/unblock` |
 | Start or complete an attempt | `POST /api/work-items/{id}/executions` or `.../{executionId}/complete` |
 | Review a successful attempt | `POST /api/work-items/{id}/executions/{executionId}/review/success` |
@@ -116,13 +118,13 @@ Use the API for complete child specifications.
 The parent receives each recovery child as a prerequisite.
 Every prerequisite must reach Done before the parent can restart.
 
-An execution must discover the blocker before the item can become Blocked.
+For an ordinary execution failure, record the blocker in the failure review.
 Complete that attempt as failed or abandoned.
 Choose **Unresolved: block after this execution** in its failure review.
 Supply the cause, recommendation, and recovery reason, then record the review.
 This review moves the item to Blocked and preserves the completed attempt.
 Resolve the blocker, then select **Unblock to ready**.
-The API and UI do not expose a direct block action.
+The routing block endpoint records model selection failures before an attempt starts.
 Do not cancel an active attempt or discard a pending review.
 
 Controls remain disabled while an action runs.

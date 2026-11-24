@@ -315,7 +315,7 @@ Failure review requires `recoveryDecision`, `cause`, and `recommendation`.
 `retry` returns the item to `Ready`.
 `unresolved` blocks the item after a failed or abandoned execution and requires `recoveryReason`.
 The execution discovers the blocker; its failure review records the blocking decision.
-The API has no direct block operation.
+Use the failure review to record this execution blocker.
 Use `POST /api/work-items/{id}/unblock` after resolving the blocker to return the item to `Ready`.
 `cancel` cancels the item and requires `recoveryReason`.
 `decompose` uses the separate `review/decompose` endpoint.
