@@ -1,11 +1,60 @@
 using System.Globalization;
 using Cylon.Infrastructure.Persistence.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
 
 namespace Cylon.Infrastructure.Persistence;
 
 internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
 {
+    internal bool InsertLiveDocument(KnowledgeDocumentModel document, string actor, DateTimeOffset changedAt)
+    {
+        try
+        {
+            InsertDocument(document);
+            ReplaceCurrentFields(document);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            return false;
+        }
+
+        InsertRevision(document, actor, changedAt, "created");
+        return true;
+    }
+
+    internal bool SaveLiveRevision(
+        KnowledgeDocumentModel document, int expectedRevision, string actor, DateTimeOffset changedAt, string operation)
+    {
+        int changedRows;
+        try
+        {
+            changedRows = transaction.Context.KnowledgeDocuments
+                .Where(item => item.Id == document.Id && item.Revision == expectedRevision)
+                .ExecuteUpdate(update => update
+                    .SetProperty(item => item.Reference, document.Reference)
+                    .SetProperty(item => item.Markdown, document.Markdown)
+                    .SetProperty(item => item.Title, document.Title)
+                    .SetProperty(item => item.Description, document.Description)
+                    .SetProperty(item => item.Lifecycle, document.Lifecycle)
+                    .SetProperty(item => item.Revision, document.Revision)
+                    .SetProperty(item => item.UpdatedAt, document.UpdatedAt)
+                    .SetProperty(item => item.ContentHash, document.ContentHash)
+                    .SetProperty(item => item.EmbeddingState, document.EmbeddingState));
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
+        {
+            return false;
+        }
+
+        if (changedRows != 1)
+            return false;
+
+        ReplaceCurrentFields(document);
+        InsertRevision(document, actor, changedAt, operation);
+        return true;
+    }
+
     internal void InsertDocument(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;

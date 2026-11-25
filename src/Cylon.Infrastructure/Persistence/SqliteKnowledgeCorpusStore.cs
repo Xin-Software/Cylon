@@ -6,7 +6,6 @@ using Cylon.Application.Knowledge;
 using Cylon.Domain;
 using Cylon.Domain.Knowledge;
 using Cylon.Infrastructure.Persistence.Models;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 using static Cylon.Domain.Knowledge.KnowledgeDocumentOperations;
@@ -111,22 +110,10 @@ internal sealed class SqliteKnowledgeCorpusStore(
         var targetReferences = targets.ToDictionary(target => target.Id, target => target.Reference, StringComparer.Ordinal);
 
         var storedDocument = ToStorageDocument(document);
-        try
-        {
-            rows.InsertDocument(storedDocument);
-            rows.ReplaceCurrentFields(storedDocument);
-        }
-        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
-        {
+        if (!rows.InsertLiveDocument(storedDocument, actor, document.CreatedAt))
             return Task.FromResult(new BusinessRuleViolationError(
                     $"A knowledge document already uses reference '{document.Reference}'.")
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
-        }
-        rows.InsertRevision(
-            storedDocument,
-            actor,
-            document.CreatedAt,
-            "created");
         SqliteKnowledgeRows.AddChange(
             transaction.Context, "created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
         projections.RefreshDocument(storedDocument, document.CreatedAt);
@@ -210,35 +197,10 @@ internal sealed class SqliteKnowledgeCorpusStore(
 
         var storedDocument = ToStorageDocument(document);
         var context = transaction.Context;
-        int changedRows;
-        try
-        {
-            changedRows = context.KnowledgeDocuments
-                .Where(item => item.Id == document.Id.Value.ToString("D")
-                    && item.Revision == expectedRevision)
-                .ExecuteUpdate(update => update
-                    .SetProperty(item => item.Reference, nextReference)
-                    .SetProperty(item => item.Markdown, storedDocument.Markdown)
-                    .SetProperty(item => item.Title, storedDocument.Title)
-                    .SetProperty(item => item.Description, storedDocument.Description)
-                    .SetProperty(item => item.Lifecycle, storedDocument.Lifecycle)
-                    .SetProperty(item => item.Revision, document.Revision)
-                    .SetProperty(item => item.UpdatedAt, Format(document.UpdatedAt!.Value))
-                    .SetProperty(item => item.ContentHash, storedDocument.ContentHash)
-                    .SetProperty(item => item.EmbeddingState, storedDocument.EmbeddingState));
-        }
-        catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
-        {
+        if (!rows.SaveLiveRevision(storedDocument, expectedRevision, actor, document.UpdatedAt!.Value, operation))
             return new ConcurrencyError(
                     $"Knowledge document revision {expectedRevision} is no longer current.")
                 .ToFailureResult<KnowledgeDocumentSaveResult>();
-        }
-        if (changedRows != 1)
-            return new ConcurrencyError(
-                    $"Knowledge document revision {expectedRevision} is no longer current.")
-                .ToFailureResult<KnowledgeDocumentSaveResult>();
-
-        rows.ReplaceCurrentFields(storedDocument);
 
         if (moved)
         {
@@ -258,11 +220,6 @@ internal sealed class SqliteKnowledgeCorpusStore(
         }
         projections.ResolveIncomingEdges(nextReference);
 
-        rows.InsertRevision(
-            storedDocument,
-            actor,
-            document.UpdatedAt!.Value,
-            operation);
         SqliteKnowledgeRows.AddChange(
             transaction.Context,
             operation,
