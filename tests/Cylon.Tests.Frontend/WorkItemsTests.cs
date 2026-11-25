@@ -2526,6 +2526,32 @@ public sealed class WorkItemsTests
     }
 
     [Fact]
+    public async Task Hierarchy_RestoresSavedExpansionWhenPageReloads()
+    {
+        var root = Item(WorkItemStatus.Ready, title: "Saved root");
+        var child = Item(WorkItemStatus.Ready, title: "Saved child", parentId: root.Id);
+        var storage = new FakeSessionStorage();
+        await using (var board = new Board(
+            _ => Task.FromResult(Response([root, child])), sessionStorage: storage))
+        {
+            await board.RenderAsync();
+            await board.InvokeAfterRenderAsync();
+            await board.InvokeAsync("ToggleTreeItem", root.Id, false);
+            await board.WaitForStorageAsync();
+            Assert.NotNull(storage.Value);
+        }
+
+        await using var restored = new Board(
+            _ => Task.FromResult(Response([root, child])), sessionStorage: storage);
+        await restored.RenderAsync();
+        await restored.InvokeAfterRenderAsync();
+        var html = await restored.CurrentHtmlAsync();
+
+        Assert.Contains("aria-expanded=\"true\"", TreeRow(html, root.Id));
+        Assert.Contains(child.Title, html);
+    }
+
+    [Fact]
     public async Task Page_ShowsNoticeWhenSessionStorageCannotBeReadOrWritten()
     {
         var item = Item(WorkItemStatus.Done);

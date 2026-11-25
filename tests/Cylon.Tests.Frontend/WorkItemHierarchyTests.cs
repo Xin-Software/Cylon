@@ -28,10 +28,10 @@ public sealed class WorkItemHierarchyTests
         var tree = WorkItemTree.Build([Item(1, null), Item(2, 1), Item(3, null)]);
         var groups = hierarchy.Groups(tree, new Dictionary<Guid, string>());
 
-        Assert.Equal(Id(3), hierarchy.KeyboardTarget(groups, Id(1), "ArrowDown"));
-        Assert.Equal(Id(1), hierarchy.KeyboardTarget(groups, Id(3), "Home"));
-        Assert.Equal(Id(3), hierarchy.KeyboardTarget(groups, Id(1), "End"));
-        Assert.Null(hierarchy.KeyboardTarget(groups, Id(1), "ArrowUp"));
+        Assert.Equal(Id(3), hierarchy.KeyboardNavigation(groups, Id(1), "ArrowDown")?.Target);
+        Assert.Equal(Id(1), hierarchy.KeyboardNavigation(groups, Id(3), "Home")?.Target);
+        Assert.Equal(Id(3), hierarchy.KeyboardNavigation(groups, Id(1), "End")?.Target);
+        Assert.Null(hierarchy.KeyboardNavigation(groups, Id(1), "ArrowUp")?.Target);
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class WorkItemHierarchyTests
         Assert.Equal([Id(1), Id(3)], groups[1].Rows.Select(row => row.Entry.Item.Id));
         Assert.Equal([false, true], groups[1].Rows.Select(row => row.Entry.IsDirectMatch));
         Assert.Equal(1, groups[1].DirectMatchCount);
-        Assert.Equal(Id(1), hierarchy.KeyboardTarget(groups, Id(30), "ArrowDown"));
+        Assert.Equal(Id(1), hierarchy.KeyboardNavigation(groups, Id(30), "ArrowDown")?.Target);
     }
 
     private static WorkItemReadModel Item(int id, int? parentId) => new(

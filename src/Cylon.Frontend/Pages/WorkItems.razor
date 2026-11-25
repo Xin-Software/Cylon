@@ -899,7 +899,7 @@
 
     private void ExpandSelectedPath(WorkItemReadModel item)
     {
-        ViewState.SetSectionExpanded(HierarchySectionId(item.PlanId), true);
+        ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(item.PlanId), true);
         var itemsById = (_relatedItemsLoaded ? _relatedItems : _items)
             .ToDictionary(candidate => candidate.Id);
         var visited = new HashSet<Guid> { item.Id };
@@ -1067,20 +1067,17 @@
 
     private async Task HandleTreeKeyAsync(Guid itemId, KeyboardEventArgs args)
     {
-        var groups = HierarchyGroups();
-        var rows = groups.SelectMany(group => group.Rows).ToArray();
-        var currentIndex = Array.FindIndex(rows, row => row.Entry.Item.Id == itemId);
-        if (currentIndex < 0)
+        var navigation = Hierarchy.KeyboardNavigation(HierarchyGroups(), itemId, args.Key);
+        if (navigation is not { } result)
             return;
 
-        var row = rows[currentIndex];
-        var target = Hierarchy.KeyboardTarget(groups, itemId, args.Key);
-        if (target is { } targetId)
+        if (result.Target is { } targetId)
         {
             await FocusTreeItemAsync(targetId);
             return;
         }
 
+        var row = result.Row;
         switch (args.Key)
         {
             case "ArrowRight" when row.HasChildren && !row.IsExpanded:
@@ -1124,7 +1121,7 @@
 
         var expandableIds = HierarchyScopeExpandableIds(entries);
         foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
-            ViewState.SetSectionExpanded(HierarchySectionId(planId), true);
+            ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), true);
         Hierarchy.SetTemporaryCollapsed(expandableIds, false);
         ViewState.SetScopeExpanded(expandableIds, true);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
@@ -1137,7 +1134,7 @@
         var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
         var expandableIds = HierarchyScopeExpandableIds(entries);
         foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
-            ViewState.SetSectionExpanded(HierarchySectionId(planId), false);
+            ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), false);
         Hierarchy.SetTemporaryCollapsed(expandableIds, true);
         ViewState.SetScopeExpanded(expandableIds, false);
         _focusedTreeItemId = entries
@@ -1159,7 +1156,7 @@
     }
 
     private bool IsHierarchyGroupExpanded(Guid? planId) =>
-        ViewState.IsSectionExpanded(HierarchySectionId(planId), true);
+        ViewState.IsSectionExpanded(WorkItemHierarchy.SectionId(planId), true);
 
     private Task ToggleHierarchyGroup(Guid? planId)
     {
@@ -1167,7 +1164,7 @@
         var group = groups.FirstOrDefault(candidate => candidate.PlanId == planId);
         if (group is { IsExpanded: true, Rows.Count: > 0 })
             _focusedTreeItemId = group.Rows[0].Entry.Item.Id;
-        ViewState.SetSectionExpanded(HierarchySectionId(planId), !IsHierarchyGroupExpanded(planId));
+        ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), !IsHierarchyGroupExpanded(planId));
         return Task.CompletedTask;
     }
 
@@ -1264,8 +1261,6 @@
         item.PlanId is not { } planId
             ? "No plan"
             : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
-
-    private static string HierarchySectionId(Guid? planId) => WorkItemHierarchy.SectionId(planId);
 
     private static string StatusLabel(WorkItemStatus status) => status switch
     {

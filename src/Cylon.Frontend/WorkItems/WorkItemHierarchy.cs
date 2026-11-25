@@ -26,13 +26,13 @@ public sealed class WorkItemHierarchy(WorkItemViewState state)
         else _searchCollapsedIds.ExceptWith(ids);
     }
 
-    public Guid? KeyboardTarget(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)
+    public (WorkItemExplorerRow Row, Guid? Target)? KeyboardNavigation(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)
     {
         var rows = groups.SelectMany(group => group.Rows).ToArray();
         var index = Array.FindIndex(rows, row => row.Entry.Item.Id == itemId);
         if (index < 0) return null;
         var row = rows[index];
-        return key switch
+        Guid? target = key switch
         {
             "ArrowDown" when index < rows.Length - 1 => rows[index + 1].Entry.Item.Id,
             "ArrowUp" when index > 0 => rows[index - 1].Entry.Item.Id,
@@ -44,6 +44,7 @@ public sealed class WorkItemHierarchy(WorkItemViewState state)
                              rows.Any(candidate => candidate.Entry.Item.Id == parentId) => parentId,
             _ => null
         };
+        return (row, target);
     }
 
     public IReadOnlyList<WorkItemExplorerGroup> Groups(WorkItemTree tree, IReadOnlyDictionary<Guid, string> planTitles)
