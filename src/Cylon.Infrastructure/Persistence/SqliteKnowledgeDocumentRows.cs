@@ -1,5 +1,4 @@
 using System.Globalization;
-using Cylon.Application.Contracts.Knowledge;
 using Cylon.Infrastructure.Persistence.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,38 +6,17 @@ namespace Cylon.Infrastructure.Persistence;
 
 internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
 {
-    internal void InsertDocument(
-        Guid id,
-        StoredKnowledgeDocument document,
-        int revision,
-        DateTimeOffset createdAt,
-        DateTimeOffset? updatedAt,
-        string indexingState)
+    internal void InsertDocument(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;
-        context.KnowledgeDocuments.Add(new KnowledgeDocumentModel
-        {
-            Id = id.ToString("D"),
-            Reference = document.Reference,
-            Kind = document.Kind,
-            Markdown = document.Markdown,
-            Title = document.Title,
-            Description = document.Description,
-            Lifecycle = document.Lifecycle,
-            Revision = revision,
-            CreatedAt = Format(createdAt),
-            UpdatedAt = FormatOrNull(updatedAt),
-            ContentHash = document.ContentHash,
-            Owner = "concept",
-            EmbeddingState = indexingState
-        });
+        context.KnowledgeDocuments.Add(document);
         context.SaveChanges();
     }
 
-    internal void ReplaceCurrentFields(Guid id, StoredKnowledgeDocument document)
+    internal void ReplaceCurrentFields(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;
-        var documentId = id.ToString("D");
+        var documentId = document.Id;
         context.KnowledgeTypes.Where(item => item.DocumentId == documentId).ExecuteDelete();
         context.KnowledgeDocumentTags.Where(item => item.DocumentId == documentId).ExecuteDelete();
         context.KnowledgeDocumentSources.Where(item => item.DocumentId == documentId).ExecuteDelete();
@@ -77,17 +55,15 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
     }
 
     internal void InsertRevision(
-        Guid id,
-        StoredKnowledgeDocument document,
-        int revision,
+        KnowledgeDocumentModel document,
         string actor,
         DateTimeOffset changedAt,
         string operation)
     {
         transaction.Context.KnowledgeRevisions.Add(new KnowledgeRevisionModel
         {
-            DocumentId = id.ToString("D"),
-            Revision = revision,
+            DocumentId = document.Id,
+            Revision = document.Revision,
             Reference = document.Reference,
             Markdown = document.Markdown,
             Title = document.Title,
@@ -103,16 +79,16 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
         transaction.Context.KnowledgeRevisionTags.AddRange(document.Tags.Select((tag, position) =>
             new KnowledgeRevisionTagModel
             {
-                DocumentId = id.ToString("D"),
-                Revision = revision,
+                DocumentId = document.Id,
+                Revision = document.Revision,
                 Tag = tag,
                 Position = position
             }));
         transaction.Context.KnowledgeRevisionSources.AddRange(document.Sources.Select((source, position) =>
             new KnowledgeRevisionSourceModel
             {
-                DocumentId = id.ToString("D"),
-                Revision = revision,
+                DocumentId = document.Id,
+                Revision = document.Revision,
                 Resource = source.Resource,
                 CitationId = source.CitationId,
                 Title = source.Title,
@@ -122,17 +98,5 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
     }
 
     internal static string Format(DateTimeOffset value) => value.ToString("O", CultureInfo.InvariantCulture);
-    private static string? FormatOrNull(DateTimeOffset? value) => value.HasValue ? Format(value.Value) : null;
+    internal static string? FormatOrNull(DateTimeOffset? value) => value.HasValue ? Format(value.Value) : null;
 }
-
-internal sealed record StoredKnowledgeDocument(
-    string Reference,
-    string Kind,
-    string Markdown,
-    string Title,
-    string Description,
-    string? ConceptType,
-    string Lifecycle,
-    string ContentHash,
-    string[] Tags,
-    KnowledgeSourceLink[] Sources);

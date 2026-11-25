@@ -13,10 +13,10 @@ internal sealed class SqliteKnowledgeProjectionWriter(SqliteTransaction transact
     private const int EdgeHistoryArchiveBatchSize = 64;
     private readonly SqliteKnowledgeDocumentRows rows = new(transaction);
 
-    internal void RefreshDocument(Guid id, int revision, StoredKnowledgeDocument document, DateTimeOffset now)
+    internal void RefreshDocument(KnowledgeDocumentModel document, DateTimeOffset now)
     {
-        QueueIndexingJob(id, revision, document, now);
-        RefreshFts(id, document);
+        QueueIndexingJob(document, now);
+        RefreshFts(document);
     }
 
     internal void ResolveIncomingEdges(string reference) =>
@@ -95,57 +95,71 @@ internal sealed class SqliteKnowledgeProjectionWriter(SqliteTransaction transact
     {
         var context = transaction.Context;
         var id = state.Id.ToString("D");
-        var document = new StoredKnowledgeDocument(state.Reference, state.Kind, state.Markdown, state.Title,
-            state.Description, state.Type, state.Lifecycle, state.ContentHash, state.Tags.ToArray(), state.Sources.ToArray());
         var created = DateTimeOffset.Parse(state.CreatedAt, CultureInfo.InvariantCulture);
         DateTimeOffset? updated = state.UpdatedAt == null ? null : DateTimeOffset.Parse(state.UpdatedAt, CultureInfo.InvariantCulture);
-        string indexingState = RequiresEmbedding(document) ? "pending" : "not_applicable";
+        var document = new KnowledgeDocumentModel
+        {
+            Id = id,
+            Reference = state.Reference,
+            Kind = state.Kind,
+            Markdown = state.Markdown,
+            Title = state.Title,
+            Description = state.Description,
+            ConceptType = state.Type,
+            Lifecycle = state.Lifecycle,
+            Revision = state.Revision,
+            CreatedAt = Format(created),
+            UpdatedAt = FormatOrNull(updated),
+            ContentHash = state.ContentHash,
+            Owner = "concept",
+            EmbeddingState = InitialEmbeddingState(state.Kind),
+            Tags = state.Tags.ToArray(),
+            Sources = state.Sources.ToArray()
+        };
         var updatedRows = context.KnowledgeDocuments.Where(d => d.Id == id).ExecuteUpdate(set => set
             .SetProperty(d => d.Reference, state.Reference).SetProperty(d => d.Markdown, state.Markdown)
             .SetProperty(d => d.Title, state.Title).SetProperty(d => d.Description, state.Description)
             .SetProperty(d => d.Lifecycle, state.Lifecycle).SetProperty(d => d.Revision, state.Revision)
             .SetProperty(d => d.UpdatedAt, state.UpdatedAt).SetProperty(d => d.ContentHash, state.ContentHash)
-            .SetProperty(d => d.EmbeddingState, indexingState));
+            .SetProperty(d => d.EmbeddingState, document.EmbeddingState));
         if (updatedRows == 0)
-            rows.InsertDocument(state.Id, document, state.Revision, created, updated, indexingState);
+            rows.InsertDocument(document);
 
-        rows.ReplaceCurrentFields(state.Id, document);
+        rows.ReplaceCurrentFields(document);
         if (!context.KnowledgeRevisions.Any(r => r.DocumentId == id && r.Revision == state.Revision))
-            rows.InsertRevision(state.Id, document, state.Revision, "git", updated ?? created, "replayed");
+            rows.InsertRevision(document, "git", updated ?? created, "replayed");
 
         context.KnowledgeAliases.Where(a => a.DocumentId == id).ExecuteDelete();
         context.ChangeTracker.Clear();
         foreach (var alias in state.Aliases)
             context.KnowledgeAliases.Add(new KnowledgeAliasModel { OldReference = alias.Reference, DocumentId = id, CreatedAt = alias.CreatedAt });
         context.SaveChanges();
-        RefreshFts(state.Id, document);
-        QueueIndexingJob(state.Id, state.Revision, document, updated ?? created);
+        RefreshFts(document);
+        QueueIndexingJob(document, updated ?? created);
         SqliteKnowledgeRows.AddChange(
             context, "replayed", state.Reference, state.Revision, "content", updated ?? created);
         context.ChangeTracker.Clear();
     }
 
     private void QueueIndexingJob(
-        Guid id,
-        int revision,
-        StoredKnowledgeDocument document,
+        KnowledgeDocumentModel document,
         DateTimeOffset now)
     {
         var context = transaction.Context;
-        var documentId = id.ToString("D");
+        var documentId = document.Id;
         context.KnowledgeIndexingJobs
             .Where(job => job.DocumentId == documentId
                 && (job.State == "pending" || job.State == "processing"))
             .ExecuteUpdate(update => update
                 .SetProperty(job => job.State, "stale")
                 .SetProperty(job => job.CompletedAt, Format(now)));
-        if (!RequiresEmbedding(document))
+        if (!RequiresEmbedding(document.Kind))
             return;
         context.KnowledgeIndexingJobs.Add(new KnowledgeIndexingJobModel
         {
             Id = GuidFactory.New().ToString("D"),
             DocumentId = documentId,
-            Revision = revision,
+            Revision = document.Revision,
             ContentHash = document.ContentHash,
             State = "pending",
             Attempts = 0,
@@ -154,13 +168,15 @@ internal sealed class SqliteKnowledgeProjectionWriter(SqliteTransaction transact
         context.SaveChanges();
     }
 
-    internal static bool RequiresEmbedding(StoredKnowledgeDocument document) =>
-        document.Kind == "Concept";
+    internal static string InitialEmbeddingState(string kind) =>
+        RequiresEmbedding(kind) ? "pending" : "not_applicable";
 
-    private void RefreshFts(Guid idValue, StoredKnowledgeDocument document)
+    private static bool RequiresEmbedding(string kind) => kind == "Concept";
+
+    private void RefreshFts(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;
-        var id = idValue.ToString("D");
+        var id = document.Id;
         context.KnowledgeFts
             .Where(row => row.DocumentId == id)
             .ExecuteDelete();

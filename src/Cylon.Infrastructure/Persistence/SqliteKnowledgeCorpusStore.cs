@@ -11,7 +11,6 @@ using Microsoft.EntityFrameworkCore;
 using Xin.Libs.Results;
 using static Cylon.Domain.Knowledge.KnowledgeDocumentOperations;
 using static Cylon.Infrastructure.Persistence.SqliteKnowledgeDocumentRows;
-using static Cylon.Infrastructure.Persistence.SqliteKnowledgeProjectionWriter;
 
 namespace Cylon.Infrastructure.Persistence;
 
@@ -114,14 +113,8 @@ internal sealed class SqliteKnowledgeCorpusStore(
         var storedDocument = ToStorageDocument(document);
         try
         {
-            rows.InsertDocument(
-                document.Id.Value,
-                storedDocument,
-                document.Revision,
-                document.CreatedAt,
-                document.UpdatedAt,
-                RequiresEmbedding(storedDocument) ? "pending" : "not_applicable");
-            rows.ReplaceCurrentFields(document.Id.Value, storedDocument);
+            rows.InsertDocument(storedDocument);
+            rows.ReplaceCurrentFields(storedDocument);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
         {
@@ -130,15 +123,13 @@ internal sealed class SqliteKnowledgeCorpusStore(
                 .ToFailureResult<KnowledgeDocumentWriteResponse>());
         }
         rows.InsertRevision(
-            document.Id.Value,
             storedDocument,
-            document.Revision,
             actor,
             document.CreatedAt,
             "created");
         SqliteKnowledgeRows.AddChange(
             transaction.Context, "created", document.Reference.ToString(), document.Revision, "content", document.CreatedAt);
-        projections.RefreshDocument(document.Id.Value, document.Revision, storedDocument, document.CreatedAt);
+        projections.RefreshDocument(storedDocument, document.CreatedAt);
         if (relationships.Count > 0)
             projections.AddInitialEdges(
                 storedDocument.Reference,
@@ -234,8 +225,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                     .SetProperty(item => item.Revision, document.Revision)
                     .SetProperty(item => item.UpdatedAt, Format(document.UpdatedAt!.Value))
                     .SetProperty(item => item.ContentHash, storedDocument.ContentHash)
-                    .SetProperty(item => item.EmbeddingState,
-                        RequiresEmbedding(storedDocument) ? "pending" : "not_applicable"));
+                    .SetProperty(item => item.EmbeddingState, storedDocument.EmbeddingState));
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
         {
@@ -248,7 +238,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
                     $"Knowledge document revision {expectedRevision} is no longer current.")
                 .ToFailureResult<KnowledgeDocumentSaveResult>();
 
-        rows.ReplaceCurrentFields(document.Id.Value, storedDocument);
+        rows.ReplaceCurrentFields(storedDocument);
 
         if (moved)
         {
@@ -269,9 +259,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
         projections.ResolveIncomingEdges(nextReference);
 
         rows.InsertRevision(
-            document.Id.Value,
             storedDocument,
-            document.Revision,
             actor,
             document.UpdatedAt!.Value,
             operation);
@@ -282,7 +270,7 @@ internal sealed class SqliteKnowledgeCorpusStore(
             document.Revision,
             operation is "relationship_added" or "relationship_removed" ? "relationship" : "content",
             document.UpdatedAt.Value);
-        projections.RefreshDocument(document.Id.Value, document.Revision, storedDocument, document.UpdatedAt.Value);
+        projections.RefreshDocument(storedDocument, document.UpdatedAt.Value);
 
         KnowledgeRelationshipReadModel? addedRelationship = null;
         if (relationship is not null && relationshipTarget is not null)
@@ -350,22 +338,31 @@ internal sealed class SqliteKnowledgeCorpusStore(
         return null;
     }
 
-    private static StoredKnowledgeDocument ToStorageDocument(KnowledgeDocument document)
+    private static KnowledgeDocumentModel ToStorageDocument(KnowledgeDocument document)
     {
+        var kind = document.Kind.ToString();
         var contentHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(document.Markdown))).ToLowerInvariant();
-        return new StoredKnowledgeDocument(
-            document.Reference.ToString(),
-            document.Kind.ToString(),
-            document.Markdown,
-            document.Title,
-            document.Description,
-            document.ConceptType,
-            document.Lifecycle.ToString(),
-            contentHash,
-            document.Tags.ToArray(),
-            document.Sources.Select(source => new KnowledgeSourceLink(
-                source.Resource, source.CitationId, source.Title)).ToArray());
+        return new KnowledgeDocumentModel
+        {
+            Id = document.Id.Value.ToString("D"),
+            Reference = document.Reference.ToString(),
+            Kind = kind,
+            Markdown = document.Markdown,
+            Title = document.Title,
+            Description = document.Description,
+            ConceptType = document.ConceptType,
+            Lifecycle = document.Lifecycle.ToString(),
+            Revision = document.Revision,
+            CreatedAt = Format(document.CreatedAt),
+            UpdatedAt = FormatOrNull(document.UpdatedAt),
+            ContentHash = contentHash,
+            Owner = "concept",
+            EmbeddingState = SqliteKnowledgeProjectionWriter.InitialEmbeddingState(kind),
+            Tags = document.Tags.ToArray(),
+            Sources = document.Sources.Select(source => new KnowledgeSourceLink(
+                source.Resource, source.CitationId, source.Title)).ToArray()
+        };
     }
 
     private static KnowledgeDocumentWriteResponse ToWriteResponse(KnowledgeDocument document, string contentHash) =>

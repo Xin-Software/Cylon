@@ -1,3 +1,4 @@
+using Cylon.Application.Contracts.Knowledge;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -18,6 +19,9 @@ internal sealed class KnowledgeDocumentModel
     public required string ContentHash { get; init; }
     public required string Owner { get; init; }
     public required string EmbeddingState { get; init; }
+    public string? ConceptType { get; init; }
+    public string[] Tags { get; init; } = [];
+    public KnowledgeSourceLink[] Sources { get; init; } = [];
 }
 
 internal sealed class KnowledgeDocumentModelConfiguration : IEntityTypeConfiguration<KnowledgeDocumentModel>
@@ -29,6 +33,9 @@ internal sealed class KnowledgeDocumentModelConfiguration : IEntityTypeConfigura
             table.HasCheckConstraint("CK_knowledge_documents_revision", "revision > 0");
             table.HasCheckConstraint("CK_knowledge_documents_owner", "owner IN ('concept', 'source')");
         });
+        builder.Ignore(document => document.ConceptType);
+        builder.Ignore(document => document.Tags);
+        builder.Ignore(document => document.Sources);
         builder.HasKey(document => document.Id);
         builder.HasIndex(document => document.Reference).IsUnique();
         builder.Property(document => document.Id).HasColumnName("id").HasColumnType("TEXT");
