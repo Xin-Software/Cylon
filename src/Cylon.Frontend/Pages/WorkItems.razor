@@ -1055,7 +1055,7 @@
 
     private async Task HandleTreeKeyAsync(Guid itemId, KeyboardEventArgs args)
     {
-        var navigation = Hierarchy.KeyboardNavigation(HierarchyGroups(), itemId, args.Key);
+        var navigation = Hierarchy.HandleKeyboard(HierarchyGroups(), itemId, args.Key);
         if (navigation is not { } result)
             return;
 
@@ -1065,19 +1065,10 @@
             return;
         }
 
-        var row = result.Row;
-        switch (args.Key)
-        {
-            case "ArrowRight" when row.HasChildren && !row.IsExpanded:
-                ToggleTreeItem(itemId, false);
-                break;
-            case "ArrowLeft" when row.HasChildren && row.IsExpanded:
-                ToggleTreeItem(itemId, true);
-                break;
-            case "Enter":
-                await SelectExplorerItem(row.Entry.Item);
-                break;
-        }
+        if (result.ExpansionChanged)
+            _focusedTreeItemId = itemId;
+        if (args.Key == "Enter")
+            await SelectExplorerItem(result.Row.Entry.Item);
     }
 
     private async Task FocusTreeItemAsync(Guid itemId)
@@ -1117,16 +1108,10 @@
         _focusedTreeItemId = Hierarchy.CollapseScope(Hierarchy.FilteredScope(WorkItemTree.Build(_items)));
     }
 
-    private bool IsHierarchyGroupExpanded(Guid? planId) =>
-        ViewState.IsSectionExpanded(WorkItemHierarchy.SectionId(planId), true);
-
     private Task ToggleHierarchyGroup(Guid? planId)
     {
-        var groups = HierarchyGroups();
-        var group = groups.FirstOrDefault(candidate => candidate.PlanId == planId);
-        if (group is { IsExpanded: true, Rows.Count: > 0 })
-            _focusedTreeItemId = group.Rows[0].Entry.Item.Id;
-        ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), !IsHierarchyGroupExpanded(planId));
+        if (Hierarchy.ToggleGroup(HierarchyGroups(), planId) is { } focusId)
+            _focusedTreeItemId = focusId;
         return Task.CompletedTask;
     }
 

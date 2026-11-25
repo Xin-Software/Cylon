@@ -65,7 +65,7 @@ public sealed class WorkItemHierarchy(WorkItemViewState state)
         _state.SetScopeExpanded(expandableIds, expanded);
     }
 
-    public (WorkItemExplorerRow Row, Guid? Target)? KeyboardNavigation(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)
+    public (WorkItemExplorerRow Row, Guid? Target, bool ExpansionChanged)? HandleKeyboard(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)
     {
         var rows = groups.SelectMany(group => group.Rows).ToArray();
         var index = Array.FindIndex(rows, row => row.Entry.Item.Id == itemId);
@@ -83,7 +83,22 @@ public sealed class WorkItemHierarchy(WorkItemViewState state)
                              rows.Any(candidate => candidate.Entry.Item.Id == parentId) => parentId,
             _ => null
         };
-        return (row, target);
+        var expansionChanged = target is null &&
+            ((key == "ArrowRight" && row.HasChildren && !row.IsExpanded) ||
+             (key == "ArrowLeft" && row.HasChildren && row.IsExpanded));
+        if (expansionChanged)
+            ToggleItem(itemId, row.IsExpanded);
+        return (row, target, expansionChanged);
+    }
+
+    public Guid? ToggleGroup(IReadOnlyList<WorkItemExplorerGroup> groups, Guid? planId)
+    {
+        var group = groups.FirstOrDefault(candidate => candidate.PlanId == planId);
+        var focus = group is { IsExpanded: true, Rows.Count: > 0 }
+            ? group.Rows[0].Entry.Item.Id
+            : (Guid?)null;
+        _state.SetSectionExpanded(SectionId(planId), !_state.IsSectionExpanded(SectionId(planId), true));
+        return focus;
     }
 
     public IReadOnlyList<WorkItemExplorerGroup> Groups(WorkItemTree tree, IReadOnlyDictionary<Guid, string> planTitles)

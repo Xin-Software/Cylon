@@ -28,10 +28,10 @@ public sealed class WorkItemHierarchyTests
         var tree = WorkItemTree.Build([Item(1, null), Item(2, 1), Item(3, null)]);
         var groups = hierarchy.Groups(tree, new Dictionary<Guid, string>());
 
-        Assert.Equal(Id(3), hierarchy.KeyboardNavigation(groups, Id(1), "ArrowDown")?.Target);
-        Assert.Equal(Id(1), hierarchy.KeyboardNavigation(groups, Id(3), "Home")?.Target);
-        Assert.Equal(Id(3), hierarchy.KeyboardNavigation(groups, Id(1), "End")?.Target);
-        Assert.Null(hierarchy.KeyboardNavigation(groups, Id(1), "ArrowUp")?.Target);
+        Assert.Equal(Id(3), hierarchy.HandleKeyboard(groups, Id(1), "ArrowDown")?.Target);
+        Assert.Equal(Id(1), hierarchy.HandleKeyboard(groups, Id(3), "Home")?.Target);
+        Assert.Equal(Id(3), hierarchy.HandleKeyboard(groups, Id(1), "End")?.Target);
+        Assert.Null(hierarchy.HandleKeyboard(groups, Id(1), "ArrowUp")?.Target);
     }
 
     [Fact]
@@ -52,7 +52,37 @@ public sealed class WorkItemHierarchyTests
         Assert.Equal([Id(1), Id(3)], groups[1].Rows.Select(row => row.Entry.Item.Id));
         Assert.Equal([false, true], groups[1].Rows.Select(row => row.Entry.IsDirectMatch));
         Assert.Equal(1, groups[1].DirectMatchCount);
-        Assert.Equal(Id(1), hierarchy.KeyboardNavigation(groups, Id(30), "ArrowDown")?.Target);
+        Assert.Equal(Id(1), hierarchy.HandleKeyboard(groups, Id(30), "ArrowDown")?.Target);
+    }
+
+    [Fact]
+    public void KeyboardExpansion_OpensAndClosesParentButLeavesLeafUnchanged()
+    {
+        var state = new WorkItemViewState();
+        var hierarchy = new WorkItemHierarchy(state);
+        var tree = WorkItemTree.Build([Item(1, null), Item(2, 1)]);
+        var titles = new Dictionary<Guid, string>();
+
+        Assert.True(hierarchy.HandleKeyboard(hierarchy.Groups(tree, titles), Id(1), "ArrowRight")?.ExpansionChanged);
+        Assert.True(state.IsExpanded(Id(1)));
+        Assert.False(hierarchy.HandleKeyboard(hierarchy.Groups(tree, titles), Id(2), "ArrowRight")?.ExpansionChanged);
+        Assert.False(state.IsExpanded(Id(2)));
+        hierarchy.HandleKeyboard(hierarchy.Groups(tree, titles), Id(1), "ArrowLeft");
+        Assert.False(state.IsExpanded(Id(1)));
+    }
+
+    [Fact]
+    public void GroupToggle_ClosesAndReturnsFirstRowThenReopensWithoutFocusTarget()
+    {
+        var state = new WorkItemViewState();
+        var hierarchy = new WorkItemHierarchy(state);
+        var tree = WorkItemTree.Build([Item(1, null) with { PlanId = Id(11) }]);
+        var titles = new Dictionary<Guid, string>();
+
+        Assert.Equal(Id(1), hierarchy.ToggleGroup(hierarchy.Groups(tree, titles), Id(11)));
+        Assert.False(state.IsSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), true));
+        Assert.Null(hierarchy.ToggleGroup(hierarchy.Groups(tree, titles), Id(11)));
+        Assert.True(state.IsSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), true));
     }
 
     [Fact]
@@ -60,7 +90,7 @@ public sealed class WorkItemHierarchyTests
     {
         var state = new WorkItemViewState();
         var hierarchy = new WorkItemHierarchy(state);
-        var items = new[] { Item(1, null), Item(2, 1), Item(3, 2) with { PlanId = Id(11) } };
+        var items = new[] { Item(1, null) with { PlanId = Id(11) }, Item(2, 1) with { PlanId = Id(11) }, Item(3, 2) with { PlanId = Id(11) } };
         state.SetSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), false);
 
         hierarchy.OpenSelectedPath(items[2], items);
