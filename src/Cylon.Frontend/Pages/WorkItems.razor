@@ -438,7 +438,6 @@
     private Guid? _focusedTreeItemId;
     private HierarchyStage _hierarchyStage;
     private string[]? _pendingStageFocus;
-    private readonly HashSet<Guid> _searchCollapsedIds = [];
     private string _newTitle = "";
     private string _newDescription = "";
     private WorkItemKind _newKind = WorkItemKind.Implementation;
@@ -663,7 +662,7 @@
     private Task ChangeSearchAsync(string searchText)
     {
         ViewState.SetSearchText(searchText);
-        _searchCollapsedIds.Clear();
+        Hierarchy.SearchChanged();
         UpdateUrl();
         return Task.CompletedTask;
     }
@@ -731,7 +730,7 @@
             {
                 ViewState.ResetFilters();
                 ViewState.SetSearchText("");
-                _searchCollapsedIds.Clear();
+                Hierarchy.SearchChanged();
                 ApplyViewContext();
                 UpdateUrl();
             }
@@ -1014,7 +1013,7 @@
         var previous = ViewState.Context;
         ViewState.ReadUrl(args.Location);
         if (previous.SearchText != ViewState.Context.SearchText)
-            _searchCollapsedIds.Clear();
+            Hierarchy.SearchChanged();
         ApplyViewContext();
         if (previous.SelectedItemId != _selectedItemId)
             _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
@@ -1061,96 +1060,10 @@
     private IReadOnlyList<WorkItemTreeFilterEntry> HierarchyScopeEntries() =>
         WorkItemTree.Build(_items).ProjectFilter(ViewState.Matches);
 
+    private WorkItemHierarchy Hierarchy => _hierarchy ??= new WorkItemHierarchy(ViewState);
+    private WorkItemHierarchy? _hierarchy;
     private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups() => HierarchyGroups(WorkItemTree.Build(_items));
-
-    private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups(WorkItemTree tree)
-    {
-        var projected = tree.ProjectFilter(ViewState.Matches);
-        return projected.GroupBy(entry => entry.Item.PlanId)
-            .OrderBy(group => group.Key is null)
-            .ThenBy(group => group.Key is { } planId ? _planTitles.GetValueOrDefault(planId, "") : "No plan",
-                StringComparer.OrdinalIgnoreCase)
-            .ThenBy(group => group.Key)
-            .Select(group =>
-            {
-                var entries = group.ToArray();
-                var groupIds = entries.Select(entry => entry.Item.Id).ToHashSet();
-                var roots = entries
-                    .Where(entry => entry.Item.ParentId is not { } parentId || !groupIds.Contains(parentId))
-                    .ToArray();
-                var childrenByParentId = entries
-                    .Where(entry => entry.Item.ParentId is { } parentId && groupIds.Contains(parentId))
-                    .GroupBy(entry => entry.Item.ParentId!.Value)
-                    .ToDictionary(children => children.Key, children => children.ToArray());
-                var searchExpandedIds = SearchExpandedIds(entries, tree.ItemsById);
-                var isExpanded = IsHierarchyGroupExpanded(group.Key);
-                var visibleExpandedParents = new HashSet<Guid>();
-                var rows = new List<WorkItemExplorerRow>();
-
-                if (isExpanded)
-                {
-                    foreach (var entry in entries)
-                    {
-                        var parentId = entry.Item.ParentId is { } id && groupIds.Contains(id)
-                            ? id
-                            : (Guid?)null;
-                        if (parentId is { } visibleParentId &&
-                            !visibleExpandedParents.Contains(visibleParentId))
-                            continue;
-
-                        var siblings = parentId is { } siblingParentId
-                            ? childrenByParentId[siblingParentId]
-                            : roots;
-                        var hasChildren = childrenByParentId.ContainsKey(entry.Item.Id);
-                        var isRowExpanded = ViewState.IsExpanded(entry.Item.Id) ||
-                                            (searchExpandedIds.Contains(entry.Item.Id) &&
-                                             !_searchCollapsedIds.Contains(entry.Item.Id));
-                        rows.Add(new WorkItemExplorerRow(
-                            entry,
-                            siblings.Length,
-                            Array.FindIndex(siblings, sibling => sibling.Item.Id == entry.Item.Id) + 1,
-                            tree.CountDescendants(entry.Item.Id),
-                            hasChildren,
-                            isRowExpanded));
-
-                        if (hasChildren && isRowExpanded)
-                            visibleExpandedParents.Add(entry.Item.Id);
-                    }
-                }
-
-                return new WorkItemExplorerGroup(
-                    group.Key,
-                    group.Key is { } planId ? _planTitles.GetValueOrDefault(planId, "Unknown plan") : "No plan",
-                    entries.Count(entry => entry.IsDirectMatch),
-                    isExpanded,
-                    rows);
-            })
-            .ToArray();
-    }
-
-    private HashSet<Guid> SearchExpandedIds(
-        IReadOnlyList<WorkItemTreeFilterEntry> entries,
-        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
-    {
-        var expandedIds = new HashSet<Guid>();
-        if (string.IsNullOrWhiteSpace(ViewState.Context.SearchText))
-            return expandedIds;
-
-        foreach (var entry in entries.Where(entry => entry.IsDirectMatch))
-        {
-            var visited = new HashSet<Guid> { entry.Item.Id };
-            var item = entry.Item;
-            while (item.ParentId is { } parentId &&
-                   itemsById.TryGetValue(parentId, out var parent) &&
-                   visited.Add(parentId))
-            {
-                expandedIds.Add(parentId);
-                item = parent;
-            }
-        }
-
-        return expandedIds;
-    }
+    private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups(WorkItemTree tree) => Hierarchy.Groups(tree, _planTitles);
 
     private async Task HandleTreeKeyAsync(Guid itemId, KeyboardEventArgs args)
     {
@@ -1161,36 +1074,20 @@
             return;
 
         var row = rows[currentIndex];
+        var target = Hierarchy.KeyboardTarget(groups, itemId, args.Key);
+        if (target is { } targetId)
+        {
+            await FocusTreeItemAsync(targetId);
+            return;
+        }
+
         switch (args.Key)
         {
-            case "ArrowDown" when currentIndex < rows.Length - 1:
-                await FocusTreeItemAsync(rows[currentIndex + 1].Entry.Item.Id);
-                break;
-            case "ArrowUp" when currentIndex > 0:
-                await FocusTreeItemAsync(rows[currentIndex - 1].Entry.Item.Id);
-                break;
-            case "Home":
-                await FocusTreeItemAsync(rows[0].Entry.Item.Id);
-                break;
-            case "End":
-                await FocusTreeItemAsync(rows[^1].Entry.Item.Id);
-                break;
             case "ArrowRight" when row.HasChildren && !row.IsExpanded:
                 ToggleTreeItem(itemId, false);
                 break;
-            case "ArrowRight" when row.HasChildren:
-            {
-                var child = rows.FirstOrDefault(candidate => candidate.Entry.Item.ParentId == itemId);
-                if (child is not null)
-                    await FocusTreeItemAsync(child.Entry.Item.Id);
-                break;
-            }
             case "ArrowLeft" when row.HasChildren && row.IsExpanded:
                 ToggleTreeItem(itemId, true);
-                break;
-            case "ArrowLeft" when row.Entry.Item.ParentId is { } parentId &&
-                                  rows.Any(candidate => candidate.Entry.Item.Id == parentId):
-                await FocusTreeItemAsync(parentId);
                 break;
             case "Enter":
                 await SelectExplorerItem(row.Entry.Item);
@@ -1209,12 +1106,7 @@
 
     private void ToggleTreeItem(Guid itemId, bool isExpanded)
     {
-        // Search-forced expansion is temporary, so collapsing it must not change saved state.
-        if (isExpanded)
-            _searchCollapsedIds.Add(itemId);
-        else
-            _searchCollapsedIds.Remove(itemId);
-        ViewState.SetExpanded(itemId, !isExpanded);
+        Hierarchy.ToggleItem(itemId, isExpanded);
         _focusedTreeItemId = itemId;
     }
 
@@ -1233,7 +1125,7 @@
         var expandableIds = HierarchyScopeExpandableIds(entries);
         foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
             ViewState.SetSectionExpanded(HierarchySectionId(planId), true);
-        _searchCollapsedIds.ExceptWith(expandableIds);
+        Hierarchy.SetTemporaryCollapsed(expandableIds, false);
         ViewState.SetScopeExpanded(expandableIds, true);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
         _focusedTreeItemId = rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
@@ -1246,7 +1138,7 @@
         var expandableIds = HierarchyScopeExpandableIds(entries);
         foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
             ViewState.SetSectionExpanded(HierarchySectionId(planId), false);
-        _searchCollapsedIds.UnionWith(expandableIds);
+        Hierarchy.SetTemporaryCollapsed(expandableIds, true);
         ViewState.SetScopeExpanded(expandableIds, false);
         _focusedTreeItemId = entries
             .Where(entry => entry.Item.ParentId is not { } parentId || !itemIds.Contains(parentId))
@@ -1373,8 +1265,7 @@
             ? "No plan"
             : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
 
-    private static string HierarchySectionId(Guid? planId) =>
-        $"work-item-tree-{planId?.ToString("N") ?? "unplanned"}";
+    private static string HierarchySectionId(Guid? planId) => WorkItemHierarchy.SectionId(planId);
 
     private static string StatusLabel(WorkItemStatus status) => status switch
     {

@@ -1,0 +1,138 @@
+using Cylon.Application.Contracts.WorkItems;
+
+namespace Cylon.Frontend.WorkItems;
+
+public sealed class WorkItemHierarchy(WorkItemViewState state)
+{
+    private readonly WorkItemViewState _state = state;
+    private readonly HashSet<Guid> _searchCollapsedIds = [];
+
+    public static string SectionId(Guid? planId) => $"work-item-tree-{planId?.ToString("N") ?? "unplanned"}";
+
+    public void SearchChanged() => _searchCollapsedIds.Clear();
+
+    public void ToggleItem(Guid itemId, bool isExpanded)
+    {
+        if (isExpanded)
+            _searchCollapsedIds.Add(itemId);
+        else
+            _searchCollapsedIds.Remove(itemId);
+        _state.SetExpanded(itemId, !isExpanded);
+    }
+
+    public void SetTemporaryCollapsed(IEnumerable<Guid> ids, bool collapsed)
+    {
+        if (collapsed) _searchCollapsedIds.UnionWith(ids);
+        else _searchCollapsedIds.ExceptWith(ids);
+    }
+
+    public Guid? KeyboardTarget(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)
+    {
+        var rows = groups.SelectMany(group => group.Rows).ToArray();
+        var index = Array.FindIndex(rows, row => row.Entry.Item.Id == itemId);
+        if (index < 0) return null;
+        var row = rows[index];
+        return key switch
+        {
+            "ArrowDown" when index < rows.Length - 1 => rows[index + 1].Entry.Item.Id,
+            "ArrowUp" when index > 0 => rows[index - 1].Entry.Item.Id,
+            "Home" => rows[0].Entry.Item.Id,
+            "End" => rows[^1].Entry.Item.Id,
+            "ArrowRight" when row.HasChildren && row.IsExpanded =>
+                rows.FirstOrDefault(candidate => candidate.Entry.Item.ParentId == itemId)?.Entry.Item.Id,
+            "ArrowLeft" when !(row.HasChildren && row.IsExpanded) && row.Entry.Item.ParentId is { } parentId &&
+                             rows.Any(candidate => candidate.Entry.Item.Id == parentId) => parentId,
+            _ => null
+        };
+    }
+
+    public IReadOnlyList<WorkItemExplorerGroup> Groups(WorkItemTree tree, IReadOnlyDictionary<Guid, string> planTitles)
+    {
+        var projected = tree.ProjectFilter(_state.Matches);
+        return projected.GroupBy(entry => entry.Item.PlanId)
+            .OrderBy(group => group.Key is null)
+            .ThenBy(group => group.Key is { } planId ? planTitles.GetValueOrDefault(planId, "") : "No plan",
+                StringComparer.OrdinalIgnoreCase)
+            .ThenBy(group => group.Key)
+            .Select(group =>
+            {
+                var entries = group.ToArray();
+                var groupIds = entries.Select(entry => entry.Item.Id).ToHashSet();
+                var roots = entries
+                    .Where(entry => entry.Item.ParentId is not { } parentId || !groupIds.Contains(parentId))
+                    .ToArray();
+                var childrenByParentId = entries
+                    .Where(entry => entry.Item.ParentId is { } parentId && groupIds.Contains(parentId))
+                    .GroupBy(entry => entry.Item.ParentId!.Value)
+                    .ToDictionary(children => children.Key, children => children.ToArray());
+                var searchExpandedIds = SearchExpandedIds(entries, tree.ItemsById);
+                var isExpanded = _state.IsSectionExpanded(SectionId(group.Key), true);
+                var visibleExpandedParents = new HashSet<Guid>();
+                var rows = new List<WorkItemExplorerRow>();
+
+                if (isExpanded)
+                {
+                    foreach (var entry in entries)
+                    {
+                        var parentId = entry.Item.ParentId is { } id && groupIds.Contains(id)
+                            ? id
+                            : (Guid?)null;
+                        if (parentId is { } visibleParentId &&
+                            !visibleExpandedParents.Contains(visibleParentId))
+                            continue;
+
+                        var siblings = parentId is { } siblingParentId
+                            ? childrenByParentId[siblingParentId]
+                            : roots;
+                        var hasChildren = childrenByParentId.ContainsKey(entry.Item.Id);
+                        var isRowExpanded = _state.IsExpanded(entry.Item.Id) ||
+                                            (searchExpandedIds.Contains(entry.Item.Id) &&
+                                             !_searchCollapsedIds.Contains(entry.Item.Id));
+                        rows.Add(new WorkItemExplorerRow(
+                            entry,
+                            siblings.Length,
+                            Array.FindIndex(siblings, sibling => sibling.Item.Id == entry.Item.Id) + 1,
+                            tree.CountDescendants(entry.Item.Id),
+                            hasChildren,
+                            isRowExpanded));
+
+                        if (hasChildren && isRowExpanded)
+                            visibleExpandedParents.Add(entry.Item.Id);
+                    }
+                }
+
+                return new WorkItemExplorerGroup(
+                    group.Key,
+                    group.Key is { } planId ? planTitles.GetValueOrDefault(planId, "Unknown plan") : "No plan",
+                    entries.Count(entry => entry.IsDirectMatch),
+                    isExpanded,
+                    rows);
+            })
+            .ToArray();
+    }
+
+    private HashSet<Guid> SearchExpandedIds(
+        IReadOnlyList<WorkItemTreeFilterEntry> entries,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
+    {
+        var expandedIds = new HashSet<Guid>();
+        if (string.IsNullOrWhiteSpace(_state.Context.SearchText))
+            return expandedIds;
+
+        foreach (var entry in entries.Where(entry => entry.IsDirectMatch))
+        {
+            var visited = new HashSet<Guid> { entry.Item.Id };
+            var item = entry.Item;
+            while (item.ParentId is { } parentId &&
+                   itemsById.TryGetValue(parentId, out var parent) &&
+                   visited.Add(parentId))
+            {
+                expandedIds.Add(parentId);
+                item = parent;
+            }
+        }
+
+        return expandedIds;
+    }
+
+}

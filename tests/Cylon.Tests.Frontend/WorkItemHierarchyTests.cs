@@ -1,0 +1,63 @@
+using Cylon.Application.Contracts.WorkItems;
+using Cylon.Frontend.WorkItems;
+
+namespace Cylon.Tests.Frontend;
+
+public sealed class WorkItemHierarchyTests
+{
+    [Fact]
+    public void Search_ExpandsAncestorsAndResetsTemporaryCollapse()
+    {
+        var state = new WorkItemViewState();
+        state.SetSearchText("Item 3");
+        var hierarchy = new WorkItemHierarchy(state);
+        var tree = WorkItemTree.Build([Item(1, null), Item(2, 1), Item(3, 2)]);
+
+        Assert.Equal([Id(1), Id(2), Id(3)], hierarchy.Groups(tree, new Dictionary<Guid, string>()).Single().Rows.Select(row => row.Entry.Item.Id));
+        hierarchy.ToggleItem(Id(1), true);
+        Assert.Equal([Id(1)], hierarchy.Groups(tree, new Dictionary<Guid, string>()).Single().Rows.Select(row => row.Entry.Item.Id));
+        hierarchy.SearchChanged();
+        Assert.Equal([Id(1), Id(2), Id(3)], hierarchy.Groups(tree, new Dictionary<Guid, string>()).Single().Rows.Select(row => row.Entry.Item.Id));
+    }
+
+    [Fact]
+    public void KeyboardTargets_FollowVisibleRowsAndSkipCollapsedChildren()
+    {
+        var state = new WorkItemViewState();
+        var hierarchy = new WorkItemHierarchy(state);
+        var tree = WorkItemTree.Build([Item(1, null), Item(2, 1), Item(3, null)]);
+        var groups = hierarchy.Groups(tree, new Dictionary<Guid, string>());
+
+        Assert.Equal(Id(3), hierarchy.KeyboardTarget(groups, Id(1), "ArrowDown"));
+        Assert.Equal(Id(1), hierarchy.KeyboardTarget(groups, Id(3), "Home"));
+        Assert.Equal(Id(3), hierarchy.KeyboardTarget(groups, Id(1), "End"));
+        Assert.Null(hierarchy.KeyboardTarget(groups, Id(1), "ArrowUp"));
+    }
+
+    [Fact]
+    public void Groups_OrderPlansAndKeepMatchingAncestorContext()
+    {
+        var state = new WorkItemViewState();
+        state.SetSearchText("Item 3");
+        var hierarchy = new WorkItemHierarchy(state);
+        var tree = WorkItemTree.Build([
+            Item(1, null) with { PlanId = Id(11) },
+            Item(3, 1) with { PlanId = Id(11) },
+            Item(30, null) with { PlanId = Id(10) },
+            Item(31, null)
+        ]);
+        var groups = hierarchy.Groups(tree, new Dictionary<Guid, string> { [Id(11)] = "Zulu", [Id(10)] = "Alpha" });
+
+        Assert.Equal([Id(10), Id(11), (Guid?)null], groups.Select(group => group.PlanId));
+        Assert.Equal([Id(1), Id(3)], groups[1].Rows.Select(row => row.Entry.Item.Id));
+        Assert.Equal([false, true], groups[1].Rows.Select(row => row.Entry.IsDirectMatch));
+        Assert.Equal(1, groups[1].DirectMatchCount);
+        Assert.Equal(Id(1), hierarchy.KeyboardTarget(groups, Id(30), "ArrowDown"));
+    }
+
+    private static WorkItemReadModel Item(int id, int? parentId) => new(
+        Id(id), parentId is { } parent ? Id(parent) : null, $"Item {id}", "", 1,
+        WorkItemStatus.Backlog, WorkItemKind.General, [], [], DateTimeOffset.UnixEpoch, null, null, 0);
+
+    private static Guid Id(int value) => Guid.Parse($"00000000-0000-0000-0000-{value:D12}");
+}
