@@ -112,7 +112,7 @@ public sealed class WorkActorsApiTests
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/work-items")
             {
                 Content = new StringContent(
-                    """{"title":"No actor setup","description":"The API uses caller attribution.","kind":"general","attribution":{"kind":"agent","label":"test caller"}}""",
+                    """{"title":"No actor setup","description":"The API uses caller attribution.","kind":"general","difficulty":"medium","attribution":{"kind":"agent","label":"test caller"}}""",
                     Encoding.UTF8,
                     "application/json")
             };

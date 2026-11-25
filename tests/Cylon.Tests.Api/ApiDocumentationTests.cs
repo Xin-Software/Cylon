@@ -186,6 +186,11 @@ public sealed class ApiDocumentationTests
                 AssertResponseProperties(root, operation, successStatus, SuccessFields(path, method));
             AssertProblemSchema(operation, "400");
             AssertProblemSchema(operation, "500");
+            if (path == "/api/workspaces/main")
+            {
+                AssertProblemSchema(operation, "404");
+                AssertProblemSchema(operation, "409");
+            }
             AssertPathParameters(operation, path);
         }
 

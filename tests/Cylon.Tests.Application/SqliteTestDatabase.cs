@@ -136,6 +136,8 @@ internal sealed class SqliteTestDatabase : IDisposable
         using var transaction = connection.BeginTransaction();
         command.Transaction = transaction;
         command.CommandText = """
+            DROP TABLE knowledge_reviews;
+            DROP TABLE work_item_retrospectives;
             DROP TABLE knowledge_revision_sources;
             DROP TABLE knowledge_revision_tags;
             DROP TABLE knowledge_document_sources;

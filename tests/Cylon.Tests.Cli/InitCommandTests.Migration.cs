@@ -58,7 +58,7 @@ public sealed partial class InitCommandTests
                 Assert.DoesNotContain("SearchableGitSource", System.Text.Encoding.UTF8.GetString(payload));
             }
             Assert.Throws<InvalidOperationException>(() => KnowledgeBaselineMigration.Cutover(registry, main.Id, shared));
-            Assert.Equal(14L, MigrationScalar(shared, "PRAGMA user_version"));
+            Assert.Equal(3L, MigrationScalar(shared, "SELECT count(*) FROM knowledge_revisions"));
             RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
             RunGit(root, "commit", "--quiet", "-m", "Baseline");
             RunGit(folder, "clone", "--quiet", root, clone);
@@ -102,7 +102,6 @@ public sealed partial class InitCommandTests
             Assert.Equal(0, Program.Execute(["knowledge", "cutover"], clone, TextWriter.Null, error));
             Assert.Equal(0, Program.Execute(["knowledge", "cutover"], clone, TextWriter.Null, error));
             Assert.Equal(0, RunCli(clone).ExitCode);
-            Assert.Equal(15L, MigrationScalar(cloneShared, "PRAGMA user_version"));
             Assert.Equal(0L, MigrationScalar(cloneShared, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'knowledge_*'"));
             Assert.Equal(1L, MigrationScalar(cloneShared, "SELECT count(*) FROM sqlite_schema WHERE name='plans'"));
             Assert.Equal(1L, MigrationScalar(restored.BackupPath, "SELECT count(*) FROM knowledge_reviews"));

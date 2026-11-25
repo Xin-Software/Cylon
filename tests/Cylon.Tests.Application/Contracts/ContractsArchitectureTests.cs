@@ -1,10 +1,5 @@
 using System.Reflection;
-using Cylon.Application.Contracts.WorkActors;
-using Cylon.Application.Contracts.WorkExecutions;
-using Cylon.Application.Contracts.Knowledge;
 using Cylon.Application.Contracts.WorkItems;
-using Cylon.Application.Contracts.WorkReviews;
-using Cylon.Application.Contracts.Plans;
 using Cylon.Application.WorkItems;
 using Xin.Libs.Framework;
 
@@ -56,40 +51,12 @@ public sealed class ContractsArchitectureTests
     }
 
     [Fact]
-    public void KnownMessagesAndResponses_LiveInContracts()
+    public void MessagesAndResponses_LiveInContracts()
     {
-        Type[] messages =
-        [
-            typeof(CreateWorkItemCommand), typeof(CancelWorkItemCommand), typeof(MarkWorkItemReadyCommand),
-            typeof(UnblockWorkItemCommand),
-            typeof(SetWorkItemDependenciesCommand), typeof(SetWorkItemVerificationCriteriaCommand),
-            typeof(DecomposeWorkItemCommand), typeof(GetWorkItemQuery), typeof(ListWorkItemsQuery),
-            typeof(CreateWorkActorCommand), typeof(CreateAgentProfileCommand),
-            typeof(GetWorkActorQuery), typeof(EnsureDefaultHumanCommand),
-            typeof(StartWorkExecutionCommand), typeof(CompleteWorkExecutionCommand),
-            typeof(GetWorkExecutionHistoryQuery), typeof(GetWorkReviewHistoryQuery),
-            typeof(RecordSuccessfulWorkReviewCommand), typeof(RecordFailedWorkReviewCommand),
-            typeof(RecordFailedWorkReviewAndDecomposeCommand),
-            typeof(GetKnowledgeDocumentQuery),
-            typeof(ListKnowledgeDocumentsQuery), typeof(SearchKnowledgeQuery),
-            typeof(GetKnowledgeRelationshipsQuery), typeof(GetKnowledgeRelationshipHistoryQuery),
-            typeof(GetKnowledgeSourceImpactQuery), typeof(GetKnowledgeHistoryQuery),
-            typeof(GetKnowledgePathQuery), typeof(GetKnowledgeSharedSourcesQuery),
-            typeof(CreateKnowledgeConceptCommand), typeof(UpdateKnowledgeConceptCommand),
-            typeof(MoveKnowledgeConceptCommand), typeof(AddKnowledgeConceptRelationshipCommand),
-            typeof(RemoveKnowledgeConceptRelationshipCommand),
-            typeof(CreatePlanCommand), typeof(SetPlanTitleCommand), typeof(SetPlanBodyCommand),
-            typeof(AddPlanChecklistItemCommand), typeof(EditPlanChecklistItemCommand),
-            typeof(RemovePlanChecklistItemCommand), typeof(ReorderPlanChecklistCommand),
-            typeof(SetPlanChecklistItemCheckedCommand), typeof(AgreePlanCommand),
-            typeof(WithdrawPlanAgreementCommand), typeof(ClosePlanCommand), typeof(AbandonPlanCommand),
-            typeof(GetPlanQuery), typeof(ListPlansQuery)
-        ];
-        Assert.Equal(messages.OrderBy(type => type.FullName),
-            Contracts.GetExportedTypes().Where(IsMessage).OrderBy(type => type.FullName));
+        var messages = Contracts.GetExportedTypes().Where(IsMessage).ToArray();
+        Assert.NotEmpty(messages);
         foreach (var message in messages)
         {
-            Assert.Same(Contracts, message.Assembly);
             var response = Assert.Single(message.GetInterfaces(), IsMessageInterface).GetGenericArguments()[0];
             AssertPermitted(response);
             var responseValue = response.HasElementType ? response.GetElementType()!

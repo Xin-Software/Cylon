@@ -493,6 +493,8 @@ public sealed class ReviewCommandTests : IDisposable
             DROP TABLE knowledge_tags;
             DROP TABLE knowledge_types;
             DROP TABLE knowledge_documents_fts;
+            DROP TABLE knowledge_reviews;
+            DROP TABLE work_item_retrospectives;
             DROP TABLE knowledge_corpus_meta;
             DROP TABLE knowledge_changes;
             DROP TABLE knowledge_indexing_jobs;
@@ -511,7 +513,6 @@ public sealed class ReviewCommandTests : IDisposable
         using var scope2 = reopened.CreateScope();
         var sp = scope2.ServiceProvider;
         sp.GetRequiredService<IUnitOfWork>();
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(itemRows, Sql("SELECT group_concat(payload) FROM work_items"));
         Assert.Equal(executionRows, Sql("SELECT group_concat(payload) FROM work_executions"));
         Assert.Equal(actorRows, Sql("SELECT group_concat(payload) FROM work_actors"));

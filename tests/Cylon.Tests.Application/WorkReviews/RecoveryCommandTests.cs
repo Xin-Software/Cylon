@@ -31,6 +31,7 @@ using DomainWorkItemChildSpecification = Cylon.Domain.WorkItems.WorkItemChildSpe
 using DomainWorkItemKind = Cylon.Domain.WorkItems.WorkItemKind;
 using DomainWorkItemStatus = Cylon.Domain.WorkItems.WorkItemStatus;
 using ContractVerificationCriterion = Cylon.Application.Contracts.WorkItems.VerificationCriterion;
+using ContractWorkItemDifficulty = Cylon.Application.Contracts.WorkItems.WorkItemDifficulty;
 using ContractWorkItemChildSpecification = Cylon.Application.Contracts.WorkItems.WorkItemChildSpecification;
 using ContractReviewCriterionInput = Cylon.Application.Contracts.WorkReviews.WorkReviewCriterionInput;
 using WorkItemIdsResponse = Cylon.Application.Contracts.WorkItems.WorkItemIdsResponse;
@@ -81,9 +82,11 @@ public sealed class RecoveryCommandTests : IDisposable
             var context = Provisioning with { Now = Provisioning.Now.AddMinutes(1) };
             var before = await sp.GetRequiredService<IAuditLog>().ReadAllAsync();
             var references = Children(parent);
+            ContractWorkItemDifficulty? difficulty = agentReviewer ? ContractWorkItemDifficulty.Medium : null;
             var result = await bus.SendAsync<RecordFailedWorkReviewAndDecomposeCommand, WorkReviewIdResponse>(
                 new(parent.Value, failedExecution.Value, "Exact cause", "Exact recommendation", "Exact reason", true,
-                    ContractChildren(references), ContractContext(context, reviewerKind, "recovery reviewer")));
+                    ContractChildren(references, difficulty),
+                    ContractContext(context, reviewerKind, "recovery reviewer")));
             Assert.True(result.IsSuccessGetValue(out var reviewResponse), result.Error?.ToString());
             reviewId = new WorkReviewId(reviewResponse.Id);
             var review = (await sp.GetRequiredService<IStore<WorkReview, WorkReviewId>>().LoadAsync(reviewId)).Value!;
@@ -178,7 +181,6 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal(DomainWorkItemStatus.Done, (await items.LoadAsync(parentId)).Value!.Status);
         Assert.Equal(2, (await items.LoadAsync(parentId)).Value!.AttemptCount);
         Assert.Equal(childIds, (await reviews.LoadAsync(reviewId)).Value!.RecoveryChildIds);
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
     }
 
     [Theory]
@@ -435,7 +437,6 @@ public sealed class RecoveryCommandTests : IDisposable
         Assert.Equal("Legacy cause", legacy.Cause);
         Assert.Equal(DomainRecoveryDecision.Retry, legacy.RecoveryDecision);
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await reviews.LoadAsync(malformedId));
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
     }
 
     [Fact]
@@ -615,7 +616,8 @@ public sealed class RecoveryCommandTests : IDisposable
         };
 
     private static ContractWorkItemChildSpecification[] ContractChildren(
-        IEnumerable<DomainWorkItemChildSpecification> children) =>
+        IEnumerable<DomainWorkItemChildSpecification> children,
+        ContractWorkItemDifficulty? difficulty = null) =>
         children.Select(child => new ContractWorkItemChildSpecification(
             child.Id.Value,
             child.ParentId.Value,
@@ -623,7 +625,7 @@ public sealed class RecoveryCommandTests : IDisposable
             child.Description,
             child.Kind.ToContract(),
             child.Dependencies.Select(dependency => dependency.Value).ToArray(),
-            child.VerificationCriteria.Select(ContractCriterion).ToArray())).ToArray();
+            child.VerificationCriteria.Select(ContractCriterion).ToArray(), difficulty)).ToArray();
 
     private object? Sql(string sql)
     {

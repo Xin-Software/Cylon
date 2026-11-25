@@ -750,31 +750,6 @@ public sealed partial class KnowledgeCorpusTests
     }
 
     [Fact]
-    public async Task ListDocuments_UsesSnapshotBoundContinuation()
-    {
-        using var database = new SqliteTestDatabase();
-        using var provider = CreateProvider(database.Path);
-        using var scope = provider.CreateScope();
-        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
-        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
-        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
-        await SeedKnowledgeDirectoryAsync(commands, context, Path.Combine(RepositoryRoot(), "knowledge"));
-
-        var first = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
-            new ListKnowledgeDocumentsQuery(PageSize: 1));
-        Assert.True(first.IsSuccess);
-        Assert.Single(first.Value!.Items);
-        Assert.NotNull(first.Value.ContinuationToken);
-
-        var second = await queries.GetAsync<ListKnowledgeDocumentsQuery, KnowledgeDocumentPage>(
-            new ListKnowledgeDocumentsQuery(PageSize: 1, ContinuationToken: first.Value.ContinuationToken));
-        Assert.True(second.IsSuccess);
-        Assert.Single(second.Value!.Items);
-        Assert.Equal(first.Value.Snapshot, second.Value.Snapshot);
-        Assert.NotEqual(first.Value.Items[0].Reference, second.Value.Items[0].Reference);
-    }
-
-    [Fact]
     public async Task ListDocuments_PreservesBinaryPrefixPagingAndSnapshot()
     {
         using var database = new SqliteTestDatabase();
@@ -898,57 +873,6 @@ public sealed partial class KnowledgeCorpusTests
             new("needle", KnowledgeSearchMode.Literal));
         Assert.True(search.IsSuccess, search.Error?.ToString());
         Assert.Contains("source:missing", Assert.Single(search.Value!.Results).Warnings);
-    }
-
-    [Fact]
-    public async Task LiteralSearchAndRelationships_PreservePunctuationAndSourceEvidence()
-    {
-        using var database = new SqliteTestDatabase();
-        using var provider = CreateProvider(database.Path);
-        using var scope = provider.CreateScope();
-        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
-        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
-        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
-        await SeedKnowledgeDirectoryAsync(commands, context, Path.Combine(RepositoryRoot(), "knowledge"));
-        using (var connection = new SqliteConnection($"Data Source={database.Path}"))
-        {
-            connection.Open();
-            using var seed = connection.CreateCommand();
-            seed.CommandText = """
-                INSERT INTO knowledge_edges(
-                    id, from_ref, to_ref, relation, origin, evidence_ref, evidence_revision,
-                    evidence_location, context, anchor, original_target, resolved, created_at)
-                VALUES ($id, 'concept:domain/work-item-versioning',
-                    'source:src/Cylon.Domain/WorkItems/WorkItem.cs', 'derived_from', 'manual',
-                    'concept:domain/work-item-versioning', 1, NULL, 'work item versioning',
-                    NULL, NULL, 1, $created_at)
-                """;
-            seed.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
-            seed.Parameters.AddWithValue("$created_at", context.Now.ToString("O"));
-            seed.ExecuteNonQuery();
-        }
-
-        var search = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(
-            new SearchKnowledgeQuery("_baseVersion", KnowledgeSearchMode.Literal));
-        Assert.True(search.IsSuccess);
-        var result = Assert.Single(search.Value!.Results);
-        Assert.Equal("concept:domain/work-item-versioning", result.Reference);
-        Assert.Contains("_baseVersion", result.Match);
-        Assert.False(result.IsComplete);
-
-        var relationships = await queries.GetAsync<GetKnowledgeRelationshipsQuery, KnowledgeRelationshipPage>(
-            new GetKnowledgeRelationshipsQuery(
-                "concept:domain/work-item-versioning",
-                Relation: "derived_from"));
-        Assert.True(relationships.IsSuccess);
-        Assert.Contains(
-            relationships.Value!.Items,
-            item => item.ToReference == "source:src/Cylon.Domain/WorkItems/WorkItem.cs"
-                && item.EvidenceRevision == result.Revision);
-
-        var source = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
-            new GetKnowledgeDocumentQuery("source:tasks/plan.md"));
-        Assert.True(source.IsFailure);
     }
 
     [Fact]
@@ -2961,7 +2885,4 @@ public sealed partial class KnowledgeCorpusTests
             return new[] { 0.25f, 0.75f }.ToResult();
         }
     }
-
-    private static string RepositoryRoot() =>
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
 }

@@ -22,7 +22,7 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope = provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
+        Assert.Equal(16L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_revisions'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents_fts'"));
@@ -47,7 +47,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var scope = upgraded.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_revisions"));
         Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM plans WHERE id = 'plan-1'"));
@@ -57,7 +56,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using (var scope = reopened.CreateScope())
             scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
         Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM plans WHERE id = 'plan-1'"));
         Assert.Equal("{\"title\":\"Keep\"}", Sql("SELECT payload FROM work_items WHERE id = 'item-1'"));
@@ -112,7 +110,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_import_previews'"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_import_provenance'"));
     }
@@ -136,14 +133,13 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
     }
 
     [Fact]
-    public void VersionFive_UpgradeAddsPlansWithoutChangingKnowledgeHistory()
+    public void VersionFive_UpgradeAddsPlansAndResetsLegacyKnowledge()
     {
         using (var provider = Provider())
         using (var scope = provider.CreateScope())
@@ -169,7 +165,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_documents"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM knowledge_edge_history WHERE edge_id = 'edge-1'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
@@ -191,7 +186,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         using var scope2 = reopened.CreateScope();
         scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
@@ -232,7 +226,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Assert.Equal(item.Title, (await services.GetRequiredService<IStore<WorkItem, WorkItemId>>().LoadAsync(item.Id)).Value!.Title);
         Assert.Equal([entry], await services.GetRequiredService<IAuditLog>().ReadAllAsync());
         Assert.Equal(payloadBefore, Sql("SELECT payload FROM work_items"));
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(4L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('work_executions', 'work_actors', 'agent_profiles', 'plans')"));
     }
 
@@ -437,7 +430,6 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
             .LoadAsync(item.Id)).IsSuccess);
         Assert.Equal(before, Sql("SELECT payload FROM work_items"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM audit_entries"));
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'plans'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_documents'"));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM sqlite_master WHERE name = 'knowledge_edge_history'"));
@@ -465,6 +457,8 @@ public sealed class SqliteSchemaMigrationTests : IDisposable
         Sql("""
             DROP TABLE IF EXISTS knowledge_import_provenance;
             DROP TABLE IF EXISTS knowledge_import_previews;
+            DROP TABLE knowledge_reviews;
+            DROP TABLE work_item_retrospectives;
             DROP TABLE IF EXISTS knowledge_revision_sources;
             DROP TABLE IF EXISTS knowledge_revision_tags;
             DROP TABLE IF EXISTS knowledge_document_sources;

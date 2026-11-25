@@ -117,7 +117,12 @@ try
     app.MapWorkItemsEndpoints();
     app.MapGet("/api/workspaces/main", KnowledgeWorkspaceEndpoints.GetMain)
         .Produces<Cylon.Application.Contracts.Knowledge.KnowledgeWorkspaceIdentity>()
-        .WithSummary("Read the main knowledge workspace ID");
+        .WithSummary("Read the main knowledge workspace ID")
+        .WithDescription("Returns the main knowledge workspace ID for workspace-scoped requests.")
+        .Produces<ApiProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")
+        .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
+        .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
+        .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     app.MapModelRoutingEndpoints();

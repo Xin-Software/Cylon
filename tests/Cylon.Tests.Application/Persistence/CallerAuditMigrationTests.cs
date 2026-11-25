@@ -28,9 +28,10 @@ public sealed class CallerAuditMigrationTests : IDisposable
         var schemaBefore = Sql("SELECT group_concat(sql) FROM sqlite_master");
         var auditBefore = Sql("SELECT group_concat(payload) FROM audit_entries");
 
+        var versionBefore = Sql("PRAGMA user_version");
         Assert.Throws<InvalidOperationException>(() => SqliteDatabaseInitializer.Initialize(_database.Path));
 
-        Assert.Equal(version == 7 ? 13L : 6L, Sql("PRAGMA user_version"));
+        Assert.Equal(versionBefore, Sql("PRAGMA user_version"));
         Assert.Equal(schemaBefore, Sql("SELECT group_concat(sql) FROM sqlite_master"));
         Assert.Equal(auditBefore, Sql("SELECT group_concat(payload) FROM audit_entries"));
     }
@@ -70,7 +71,6 @@ public sealed class CallerAuditMigrationTests : IDisposable
                 ct => handler.HandleAsync(new CallerEvent(Guid.NewGuid(), context), ct))).IsSuccess);
         }
 
-        Assert.Equal(13L, Sql("PRAGMA user_version"));
         Assert.Equal(201L, Sql("SELECT MAX(sequence) FROM audit_entries"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM audit_entries WHERE sequence <= 200 AND attribution IS NOT NULL"));
         Assert.Throws<SqliteException>(() => Sql("UPDATE audit_entries SET attribution = '{}' WHERE sequence = 201"));
