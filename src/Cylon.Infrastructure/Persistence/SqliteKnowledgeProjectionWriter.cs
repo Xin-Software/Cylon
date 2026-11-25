@@ -116,18 +116,7 @@ internal sealed class SqliteKnowledgeProjectionWriter(SqliteTransaction transact
             Tags = state.Tags.ToArray(),
             Sources = state.Sources.ToArray()
         };
-        var updatedRows = context.KnowledgeDocuments.Where(d => d.Id == id).ExecuteUpdate(set => set
-            .SetProperty(d => d.Reference, state.Reference).SetProperty(d => d.Markdown, state.Markdown)
-            .SetProperty(d => d.Title, state.Title).SetProperty(d => d.Description, state.Description)
-            .SetProperty(d => d.Lifecycle, state.Lifecycle).SetProperty(d => d.Revision, state.Revision)
-            .SetProperty(d => d.UpdatedAt, state.UpdatedAt).SetProperty(d => d.ContentHash, state.ContentHash)
-            .SetProperty(d => d.EmbeddingState, document.EmbeddingState));
-        if (updatedRows == 0)
-            rows.InsertDocument(document);
-
-        rows.ReplaceCurrentFields(document);
-        if (!context.KnowledgeRevisions.Any(r => r.DocumentId == id && r.Revision == state.Revision))
-            rows.InsertRevision(document, "git", updated ?? created, "replayed");
+        rows.ReplaySnapshot(document, state.UpdatedAt, updated ?? created);
 
         context.KnowledgeAliases.Where(a => a.DocumentId == id).ExecuteDelete();
         context.ChangeTracker.Clear();

@@ -146,6 +146,13 @@ public sealed partial class InitCommandTests
             foreach (var workspace in workspaces)
             {
                 Assert.Equal("Seed", Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
+                Assert.Equal("Body", Scalar(workspace, "SELECT markdown FROM knowledge_documents WHERE owner='concept'"));
+                Assert.Equal("architecture", Scalar(workspace, "SELECT type FROM knowledge_types"));
+                Assert.Equal("guide", Scalar(workspace, "SELECT tag FROM knowledge_document_tags"));
+                Assert.Equal("src/Example.cs", Scalar(workspace, "SELECT resource FROM knowledge_document_sources"));
+                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions WHERE reference='concept:seed' AND revision=1"));
+                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revision_tags WHERE revision=1 AND tag='guide'"));
+                Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revision_sources WHERE revision=1 AND resource='src/Example.cs'"));
                 Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_revisions WHERE reference='concept:seed'"));
                 Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_edges"));
                 Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM knowledge_revision_tags WHERE tag = 'left'"));

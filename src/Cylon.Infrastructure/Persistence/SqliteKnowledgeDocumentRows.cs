@@ -29,18 +29,9 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
         int changedRows;
         try
         {
-            changedRows = transaction.Context.KnowledgeDocuments
-                .Where(item => item.Id == document.Id && item.Revision == expectedRevision)
-                .ExecuteUpdate(update => update
-                    .SetProperty(item => item.Reference, document.Reference)
-                    .SetProperty(item => item.Markdown, document.Markdown)
-                    .SetProperty(item => item.Title, document.Title)
-                    .SetProperty(item => item.Description, document.Description)
-                    .SetProperty(item => item.Lifecycle, document.Lifecycle)
-                    .SetProperty(item => item.Revision, document.Revision)
-                    .SetProperty(item => item.UpdatedAt, document.UpdatedAt)
-                    .SetProperty(item => item.ContentHash, document.ContentHash)
-                    .SetProperty(item => item.EmbeddingState, document.EmbeddingState));
+            changedRows = UpdateCurrentDocument(
+                transaction.Context.KnowledgeDocuments.Where(item => item.Id == document.Id && item.Revision == expectedRevision),
+                document, document.UpdatedAt);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
         {
@@ -55,14 +46,41 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
         return true;
     }
 
-    internal void InsertDocument(KnowledgeDocumentModel document)
+    internal void ReplaySnapshot(KnowledgeDocumentModel document, string? updatedAt, DateTimeOffset changedAt)
+    {
+        var context = transaction.Context;
+        var id = document.Id;
+        var updatedRows = UpdateCurrentDocument(
+            context.KnowledgeDocuments.Where(item => item.Id == id), document, updatedAt);
+        if (updatedRows == 0)
+            InsertDocument(document);
+
+        ReplaceCurrentFields(document);
+        if (!context.KnowledgeRevisions.Any(item => item.DocumentId == id && item.Revision == document.Revision))
+            InsertRevision(document, "git", changedAt, "replayed");
+    }
+
+    private static int UpdateCurrentDocument(
+        IQueryable<KnowledgeDocumentModel> documents, KnowledgeDocumentModel document, string? updatedAt) =>
+        documents.ExecuteUpdate(update => update
+            .SetProperty(item => item.Reference, document.Reference)
+            .SetProperty(item => item.Markdown, document.Markdown)
+            .SetProperty(item => item.Title, document.Title)
+            .SetProperty(item => item.Description, document.Description)
+            .SetProperty(item => item.Lifecycle, document.Lifecycle)
+            .SetProperty(item => item.Revision, document.Revision)
+            .SetProperty(item => item.UpdatedAt, updatedAt)
+            .SetProperty(item => item.ContentHash, document.ContentHash)
+            .SetProperty(item => item.EmbeddingState, document.EmbeddingState));
+
+    private void InsertDocument(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;
         context.KnowledgeDocuments.Add(document);
         context.SaveChanges();
     }
 
-    internal void ReplaceCurrentFields(KnowledgeDocumentModel document)
+    private void ReplaceCurrentFields(KnowledgeDocumentModel document)
     {
         var context = transaction.Context;
         var documentId = document.Id;
@@ -103,7 +121,7 @@ internal sealed class SqliteKnowledgeDocumentRows(SqliteTransaction transaction)
         context.SaveChanges();
     }
 
-    internal void InsertRevision(
+    private void InsertRevision(
         KnowledgeDocumentModel document,
         string actor,
         DateTimeOffset changedAt,
