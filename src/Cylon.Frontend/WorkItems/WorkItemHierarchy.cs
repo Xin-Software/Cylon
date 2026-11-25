@@ -20,10 +20,49 @@ public sealed class WorkItemHierarchy(WorkItemViewState state)
         _state.SetExpanded(itemId, !isExpanded);
     }
 
-    public void SetTemporaryCollapsed(IEnumerable<Guid> ids, bool collapsed)
+    public void OpenSelectedPath(WorkItemReadModel item, IEnumerable<WorkItemReadModel> items)
     {
-        if (collapsed) _searchCollapsedIds.UnionWith(ids);
-        else _searchCollapsedIds.ExceptWith(ids);
+        _state.SetSectionExpanded(SectionId(item.PlanId), true);
+        var itemsById = items.ToDictionary(candidate => candidate.Id);
+        var visited = new HashSet<Guid> { item.Id };
+        var parentId = item.ParentId;
+        while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+        {
+            _state.SetExpanded(parent.Id, true);
+            parentId = parent.ParentId;
+        }
+    }
+
+    public sealed class BulkScope(IReadOnlyList<WorkItemTreeFilterEntry> entries)
+    {
+        internal IReadOnlyList<WorkItemTreeFilterEntry> Entries { get; } = entries;
+        public int Count => Entries.Count;
+    }
+
+    public BulkScope FilteredScope(WorkItemTree tree) => new(tree.ProjectFilter(_state.Matches));
+
+    public void ExpandScope(BulkScope scope) => SetScopeExpanded(scope.Entries, true);
+
+    public Guid? CollapseScope(BulkScope scope)
+    {
+        var entries = scope.Entries;
+        SetScopeExpanded(entries, false);
+        var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
+        return entries.Where(entry => entry.Item.ParentId is not { } parentId || !itemIds.Contains(parentId))
+            .Select(entry => (Guid?)entry.Item.Id).FirstOrDefault();
+    }
+
+    private void SetScopeExpanded(IReadOnlyList<WorkItemTreeFilterEntry> entries, bool expanded)
+    {
+        var parentIds = entries.Where(entry => entry.Item.ParentId is not null)
+            .Select(entry => entry.Item.ParentId!.Value).ToHashSet();
+        var expandableIds = entries.Where(entry => parentIds.Contains(entry.Item.Id))
+            .Select(entry => entry.Item.Id).ToArray();
+        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
+            _state.SetSectionExpanded(SectionId(planId), expanded);
+        if (expanded) _searchCollapsedIds.ExceptWith(expandableIds);
+        else _searchCollapsedIds.UnionWith(expandableIds);
+        _state.SetScopeExpanded(expandableIds, expanded);
     }
 
     public (WorkItemExplorerRow Row, Guid? Target)? KeyboardNavigation(IReadOnlyList<WorkItemExplorerGroup> groups, Guid itemId, string key)

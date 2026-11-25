@@ -899,16 +899,7 @@
 
     private void ExpandSelectedPath(WorkItemReadModel item)
     {
-        ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(item.PlanId), true);
-        var itemsById = (_relatedItemsLoaded ? _relatedItems : _items)
-            .ToDictionary(candidate => candidate.Id);
-        var visited = new HashSet<Guid> { item.Id };
-        var parentId = item.ParentId;
-        while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
-        {
-            ViewState.SetExpanded(parent.Id, true);
-            parentId = parent.ParentId;
-        }
+        Hierarchy.OpenSelectedPath(item, _relatedItemsLoaded ? _relatedItems : _items);
     }
 
     private async Task EnsureRelatedItemsAsync()
@@ -1057,9 +1048,6 @@
 
     private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
 
-    private IReadOnlyList<WorkItemTreeFilterEntry> HierarchyScopeEntries() =>
-        WorkItemTree.Build(_items).ProjectFilter(ViewState.Matches);
-
     private WorkItemHierarchy Hierarchy => _hierarchy ??= new WorkItemHierarchy(ViewState);
     private WorkItemHierarchy? _hierarchy;
     private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups() => HierarchyGroups(WorkItemTree.Build(_items));
@@ -1109,50 +1097,24 @@
 
     private async Task ExpandAllHierarchyAsync()
     {
-        var entries = HierarchyScopeEntries();
-        if (entries.Count > ExpandAllConfirmationThreshold)
+        var scope = Hierarchy.FilteredScope(WorkItemTree.Build(_items));
+        if (scope.Count > ExpandAllConfirmationThreshold)
         {
             var confirmed = await JS.InvokeAsync<bool>(
                 "confirm",
-                $"Expand all {entries.Count} work-item rows? This may take time.");
+                $"Expand all {scope.Count} work-item rows? This may take time.");
             if (!confirmed)
                 return;
         }
 
-        var expandableIds = HierarchyScopeExpandableIds(entries);
-        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
-            ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), true);
-        Hierarchy.SetTemporaryCollapsed(expandableIds, false);
-        ViewState.SetScopeExpanded(expandableIds, true);
+        Hierarchy.ExpandScope(scope);
         var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
         _focusedTreeItemId = rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
     }
 
     private void CollapseAllHierarchy()
     {
-        var entries = HierarchyScopeEntries();
-        var itemIds = entries.Select(entry => entry.Item.Id).ToHashSet();
-        var expandableIds = HierarchyScopeExpandableIds(entries);
-        foreach (var planId in entries.Select(entry => entry.Item.PlanId).Distinct())
-            ViewState.SetSectionExpanded(WorkItemHierarchy.SectionId(planId), false);
-        Hierarchy.SetTemporaryCollapsed(expandableIds, true);
-        ViewState.SetScopeExpanded(expandableIds, false);
-        _focusedTreeItemId = entries
-            .Where(entry => entry.Item.ParentId is not { } parentId || !itemIds.Contains(parentId))
-            .Select(entry => (Guid?)entry.Item.Id)
-            .FirstOrDefault();
-    }
-
-    private static Guid[] HierarchyScopeExpandableIds(IReadOnlyList<WorkItemTreeFilterEntry> entries)
-    {
-        var parentIds = entries
-            .Where(entry => entry.Item.ParentId is not null)
-            .Select(entry => entry.Item.ParentId!.Value)
-            .ToHashSet();
-        return entries
-            .Where(entry => parentIds.Contains(entry.Item.Id))
-            .Select(entry => entry.Item.Id)
-            .ToArray();
+        _focusedTreeItemId = Hierarchy.CollapseScope(Hierarchy.FilteredScope(WorkItemTree.Build(_items)));
     }
 
     private bool IsHierarchyGroupExpanded(Guid? planId) =>

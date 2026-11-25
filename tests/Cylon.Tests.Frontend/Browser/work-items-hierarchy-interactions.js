@@ -64,6 +64,7 @@ async (page) => {
     let planDetailReads = 0;
     let creationCount = 0;
     let listReadsAfterCreation = 0;
+    const itemReadsAfterCreation = new Set();
     const handler = async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
@@ -106,6 +107,7 @@ async (page) => {
         } else {
             const item = hierarchy.find(value => path === `/api/work-items/${value.id}`);
             assert.ok(item, `Unexpected API read: ${path}`);
+            if (creationCount) itemReadsAfterCreation.add(item.id);
             await route.fulfill({ headers: { ETag: '"1"' }, json: item });
         }
     };
@@ -385,7 +387,9 @@ async (page) => {
         await creationInspector.locator(`[data-inspector-child-id="${itemId(9).replaceAll("-", "")}"]`)
             .getByText("Browser created child", { exact: true }).waitFor();
         assert.equal(creationCount, 1, "The form must submit one decomposition request.");
-        assert.ok(listReadsAfterCreation > 0, "The tree must refresh from the authoritative item list.");
+        assert.equal(listReadsAfterCreation, 0, "Child creation must avoid a full list refresh.");
+        assert.ok(itemReadsAfterCreation.has(itemId(9)), "The page must fetch the created child by ID.");
+        assert.ok(itemReadsAfterCreation.has(itemId(1)), "The page must fetch the changed parent by ID.");
 
         return {
             result: "PASS",
@@ -399,7 +403,7 @@ async (page) => {
                 "Inspector links update the inspected item without changing the selected explorer row.",
                 "The labeled toggle group keeps one view selected and switches views with keyboard controls.",
                 "Hierarchy and Flat List render distinct views.",
-                "Child creation submits decomposition and refreshes the hierarchy from the item list."
+                "Child creation submits decomposition and refreshes the changed hierarchy rows by ID."
             ]
         };
     } finally {

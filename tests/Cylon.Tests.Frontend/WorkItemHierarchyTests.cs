@@ -55,6 +55,40 @@ public sealed class WorkItemHierarchyTests
         Assert.Equal(Id(1), hierarchy.KeyboardNavigation(groups, Id(30), "ArrowDown")?.Target);
     }
 
+    [Fact]
+    public void Selection_OpensPlanAndAncestors()
+    {
+        var state = new WorkItemViewState();
+        var hierarchy = new WorkItemHierarchy(state);
+        var items = new[] { Item(1, null), Item(2, 1), Item(3, 2) with { PlanId = Id(11) } };
+        state.SetSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), false);
+
+        hierarchy.OpenSelectedPath(items[2], items);
+
+        Assert.True(state.IsSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), true));
+        Assert.True(state.IsExpanded(Id(1)));
+        Assert.True(state.IsExpanded(Id(2)));
+    }
+
+    [Fact]
+    public void BulkActions_OnlyChangeFilteredGroupsAndExpandableRows()
+    {
+        var state = new WorkItemViewState();
+        var hierarchy = new WorkItemHierarchy(state);
+        var items = new[] { Item(1, null) with { PlanId = Id(11) }, Item(2, 1) with { PlanId = Id(11) }, Item(3, null) with { PlanId = Id(12) } };
+        state.SetExpanded(Id(3), true);
+        state.SetSearchText("Item 2");
+        var scope = hierarchy.FilteredScope(WorkItemTree.Build(items));
+
+        hierarchy.CollapseScope(scope);
+        Assert.False(state.IsSectionExpanded(WorkItemHierarchy.SectionId(Id(11)), true));
+        Assert.True(state.IsSectionExpanded(WorkItemHierarchy.SectionId(Id(12)), true));
+        Assert.True(state.IsExpanded(Id(3)));
+        hierarchy.ExpandScope(scope);
+        Assert.True(state.IsExpanded(Id(1)));
+        Assert.False(state.IsExpanded(Id(2)));
+    }
+
     private static WorkItemReadModel Item(int id, int? parentId) => new(
         Id(id), parentId is { } parent ? Id(parent) : null, $"Item {id}", "", 1,
         WorkItemStatus.Backlog, WorkItemKind.General, [], [], DateTimeOffset.UnixEpoch, null, null, 0);
