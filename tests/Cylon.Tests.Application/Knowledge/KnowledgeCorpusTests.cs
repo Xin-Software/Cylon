@@ -339,12 +339,22 @@ public sealed partial class KnowledgeCorpusTests
         Assert.True(afterStale.IsSuccess);
         Assert.Equal(2, afterStale.Value!.Revision);
         Assert.Equal("Updated", afterStale.Value.Title);
+        Assert.Equal("guidance", afterStale.Value.Type);
         Assert.Equal(["replacement"], afterStale.Value.Tags);
         Assert.Equal("docs/updated.md", Assert.Single(afterStale.Value.Sources).Resource);
         var historyAfterStale = await queries.GetAsync<GetKnowledgeHistoryQuery, KnowledgeRevisionPage>(
             new GetKnowledgeHistoryQuery("concept:custom/write-lifecycle"));
         Assert.True(historyAfterStale.IsSuccess);
         Assert.Equal([2, 1], historyAfterStale.Value!.Items.Select(item => item.Revision));
+
+        var revisionAfterStale = await queries.GetAsync<GetKnowledgeDocumentQuery, KnowledgeDocumentReadModel>(
+            new GetKnowledgeDocumentQuery("concept:custom/write-lifecycle", Revision: 2));
+        Assert.True(revisionAfterStale.IsSuccess);
+        Assert.Equal(2, revisionAfterStale.Value!.Revision);
+        Assert.Equal("Updated", revisionAfterStale.Value.Title);
+        Assert.Equal("guidance", revisionAfterStale.Value.Type);
+        Assert.Equal(["replacement"], revisionAfterStale.Value.Tags);
+        Assert.Equal("docs/updated.md", Assert.Single(revisionAfterStale.Value.Sources).Resource);
 
         var moved = await commands.SendAsync<MoveKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
             new(
