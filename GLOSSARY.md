@@ -13,8 +13,26 @@ _Avoid_: Spec
 **Acceptance checklist**:
 The conditions used to confirm that a Plan meets its intended outcome.
 
+**Checklist progress**:
+How many acceptance checklist items are marked complete out of the total.
+
+**Plan content revision**:
+A version of the Plan's title, body, and ordered acceptance checklist criteria.
+Marking a checklist item complete or incomplete leaves the revision unchanged.
+
 **Plan agreement**:
 A recorded decision to proceed with a specific revision of a Plan.
+
+**Outdated plan agreement**:
+A recorded agreement that applies to an earlier revision of the plan.
+
+**Plan closure**:
+A decision to mark a plan complete.
+Cylon allows closure with unchecked acceptance checklist items.
+
+**Plan abandonment**:
+A decision to stop pursuing a plan.
+Abandonment preserves any recorded plan agreement.
 
 ### Work management
 
