@@ -14,8 +14,8 @@ internal static class HostLifecycle
 
     public static string Start()
     {
-        if (Request("status") is not null)
-            return "Cylon host is ready.";
+        if (Request("status") is { } existingIdentity)
+            return $"Cylon host is ready ({existingIdentity:D}).";
         var executable = Environment.ProcessPath ?? throw new ApiStartException("Cannot locate the CLI executable.");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -26,8 +26,8 @@ internal static class HostLifecycle
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < Deadline)
         {
-            if (Request("status") is not null)
-                return "Cylon host is ready.";
+            if (Request("status") is { } identity)
+                return $"Cylon host is ready ({identity:D}).";
             Thread.Sleep(50);
         }
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");

@@ -42,6 +42,13 @@ public class HostLifecycleTests
         {
             var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Run(directory, "start")));
             Assert.All(results, result => Assert.Contains("ready", result));
+            var identities = results.Select(result =>
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(result, @"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b");
+                Assert.True(match.Success, "Each start must report the host identity it verified.");
+                return Guid.Parse(match.Value);
+            });
+            Assert.Single(identities.Distinct());
             Assert.Contains("running", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(directory, "stop"));
         }
