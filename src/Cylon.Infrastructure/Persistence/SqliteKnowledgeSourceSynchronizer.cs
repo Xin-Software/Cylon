@@ -10,21 +10,24 @@ internal sealed class SqliteKnowledgeSourceSynchronizer(SqliteTransaction transa
 {
     private readonly SqliteKnowledgeProjectionWriter projections = new(transaction);
 
-    internal void SyncLocalSources(string root, bool verifyOnly)
+    internal IReadOnlyList<string> SourcePaths() => transaction.Context.KnowledgeDocumentSources
+        .Select(source => source.Resource).Distinct().AsEnumerable()
+        .Select(resource => resource.StartsWith("source:", StringComparison.Ordinal) ? resource[7..] : resource)
+        .Where(path => !Uri.TryCreate(path, UriKind.Absolute, out _) && KnowledgeReference.RepositorySource(path).IsSuccess)
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    internal void SyncLocalSources(string root, bool verifyOnly) =>
+        ProjectSources(KnowledgeGitEvents.ReadSources(root, KnowledgeGitEvents.ReadHead(root), SourcePaths()), verifyOnly);
+
+    internal void ProjectSources(IReadOnlyList<KnowledgeRepositorySource> sources, bool verifyOnly)
     {
         var context = transaction.Context;
-        var paths = context.KnowledgeDocumentSources.Select(s => s.Resource).Distinct().AsEnumerable()
-            .Select(resource => resource.StartsWith("source:", StringComparison.Ordinal) ? resource[7..] : resource)
-            .Where(path => !Uri.TryCreate(path, UriKind.Absolute, out _) && KnowledgeReference.RepositorySource(path).IsSuccess)
-            .ToHashSet(StringComparer.Ordinal);
-        var blobs = KnowledgeGitEvents.SourceBlobs(root, paths);
         var existing = context.KnowledgeDocuments.AsNoTracking().Where(d => d.Owner == "source")
             .ToDictionary(d => d.Reference, StringComparer.Ordinal);
         var now = DateTimeOffset.UtcNow.ToString("O");
-        foreach (var path in paths.Order(StringComparer.Ordinal))
+        foreach (var (path, state, content) in sources)
         {
             var reference = "source:" + path;
-            var (state, content) = ReadSource(root, blobs.GetValueOrDefault(path));
             var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
             existing.Remove(reference, out var document);
             if (document != null && document.Markdown == content && document.ContentHash == hash
@@ -59,14 +62,5 @@ internal sealed class SqliteKnowledgeSourceSynchronizer(SqliteTransaction transa
             SqliteKnowledgeRows.AddChange(
                 context, "source_removed", stale.Reference, null, "content", DateTimeOffset.UtcNow);
         }
-    }
-
-    private static (string State, string Content) ReadSource(string root, string? blob)
-    {
-        if (blob == null) return ("missing", "");
-        var bytes = KnowledgeGitEvents.ReadBlob(root, blob);
-        if (bytes.AsSpan().Contains((byte)0)) return ("unavailable", "");
-        try { return ("current", new UTF8Encoding(false, true).GetString(bytes)); }
-        catch (DecoderFallbackException) { return ("unavailable", ""); }
     }
 }

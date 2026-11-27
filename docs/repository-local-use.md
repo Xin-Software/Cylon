@@ -81,10 +81,13 @@ Make a backup before you remove or reclone the main checkout.
 
 ## Knowledge workspaces
 
-Run `cylon init` in each named worktree.
-Run `cylon workspace` there to obtain its ID.
-Use a separate worktree for each branch.
-A branch change invalidates requests until the registered branch returns.
+Run `cylon init` to register the current project and named branch.
+Run `cylon workspace` to synchronize the branch and obtain its workspace ID.
+After you switch branches, repeat this command to select the matching workspace.
+Initialize a renamed branch to create its workspace.
+The previous workspace remains available under its original branch name.
+Separate clones share a named workspace after you link them to the same project.
+The host retains reviews and knowledge when you remove a checkout.
 Detached worktrees can still access shared plans and work items.
 
 Git stores each immutable CBOR event under `knowledge-events/<sha256>`.
@@ -94,25 +97,24 @@ Use `git log --diff-filter=A -- knowledge-events/<hash>` to find its introducing
 
 Concept writes commit the document and pending event together.
 The pre-commit hook validates the event graph and stages pending events for the current workspace.
-The post-commit hook acknowledges events present in the commit.
-The post-merge hook verifies and replays merged events.
+The post-commit and post-merge hooks synchronize committed events with the host.
+Each synchronization preserves pending events and events from other linked clones.
+The local client exports events and reads referenced source files from the committed Git tree.
+The central host indexes those source files for later searches.
 The hook checks the branch and commit during export and staging.
 It locks the Git index while it validates staged events.
 A separate process can still change HEAD without taking that lock.
 Do not change branches or commits while a knowledge hook runs.
 If the hook reports a change, inspect the index and run the hook again.
-A fresh clone rebuilds its projection during initialization.
-A linked worktree can use SQLite online backup when main has no pending events and its events are ancestors.
-The bootstrap process rebuilds local indexes and excludes private reviews from that snapshot.
 
 A Git merge can succeed while a document has multiple leaves.
-The hook reports its document ID and leaf hashes.
+The hook reports the conflicted document ID.
 The API exposes the common document state and rejects ordinary writes to that document.
 Choose a version after inspecting both changes.
-Pass its hash first and include every other current leaf.
+Pass the selected leaf hash.
 
 ```sh
-cylon knowledge resolve <chosen-leaf> <other-leaf>
+cylon knowledge resolve <chosen-leaf>
 git commit --allow-empty -m "Resolve knowledge document fork"
 ```
 

@@ -1,7 +1,5 @@
-using System.Reflection;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Frontend.Components.WorkItems;
-using Cylon.Frontend.Layout;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,13 +39,6 @@ public sealed class WorkItemDetailsTests
                      "Verify complete description", "AgentReview", "Check every value" })
             Assert.Contains(value, html);
         Assert.DoesNotContain("<script>", html);
-    }
-
-    [Fact]
-    public void Navigation_RecognizesRootAsWorkItems()
-    {
-        var match = typeof(WorkItemsNavLink).GetMethod("ShouldMatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.True((bool)match.Invoke(new WorkItemsNavLink(), ["http://localhost/"])!);
     }
 
     private sealed class NoJavaScript : IJSRuntime

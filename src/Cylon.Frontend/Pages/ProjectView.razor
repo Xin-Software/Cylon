@@ -1,0 +1,88 @@
+@page "/projects/{Slug}"
+@page "/projects/{Slug}/knowledge"
+@page "/projects/{Slug}/settings/model-routing"
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+@if (_loading)
+{
+    <p>Loading project.</p>
+}
+else if (_error is not null)
+{
+    <h1>Project unavailable</h1>
+    <p role="alert">@_error</p>
+    <a href="/projects">View projects</a>
+}
+else if (_project is null)
+{
+    <h1>Project not found</h1>
+    <p>No registered project has this slug.</p>
+    <a href="/projects">View projects</a>
+}
+else
+{
+    <div @key="_project.Id">
+        @if (ProjectPage == "knowledge")
+        {
+            <Knowledge />
+        }
+        else if (ProjectPage == "settings/model-routing")
+        {
+            <ModelRouting />
+        }
+        else
+        {
+            <WorkItems />
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    private CylonApiClient.ProjectSummary? _project;
+    private string? _error;
+    private bool _loading = true;
+    private int _request;
+    private string? _loadedSlug;
+    private string ProjectPage
+    {
+        get
+        {
+            var segments = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+            return string.Join('/', segments.Skip(2)).TrimEnd('/').ToLowerInvariant();
+        }
+    }
+
+    public void Dispose()
+    {
+        _request++;
+        Api.ProjectId = null;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedSlug == Slug) return;
+        _loadedSlug = Slug;
+        var request = ++_request;
+        _loading = true;
+        _project = null;
+        _error = null;
+        Api.ProjectId = null;
+        try
+        {
+            var projects = await Api.ListProjectsAsync();
+            if (request != _request) return;
+            _project = projects.FirstOrDefault(project => project.Slug == Slug);
+            Api.ProjectId = _project?.Id;
+        }
+        catch (Exception)
+        {
+            if (request != _request) return;
+            _error = "Could not load the project.";
+        }
+        _loading = false;
+    }
+}

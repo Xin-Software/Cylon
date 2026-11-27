@@ -1,0 +1,42 @@
+@page "/projects"
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<PageTitle>Projects | Cylon</PageTitle>
+<h1>Projects</h1>
+@if (_error is not null)
+{
+    <p role="alert">@_error</p>
+    <button @onclick="LoadAsync">Retry</button>
+}
+else if (_projects is null)
+{
+    <p>Loading projects.</p>
+}
+else if (_projects.Count == 0)
+{
+    <p>No projects are registered.</p>
+}
+else
+{
+    <ul>
+        @foreach (var project in _projects)
+        {
+            <li><a href="@($"/projects/{project.Slug}")">@project.Name</a> (@project.Slug)</li>
+        }
+    </ul>
+}
+
+@code {
+    private IReadOnlyList<CylonApiClient.ProjectSummary>? _projects;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try { _projects = await Api.ListProjectsAsync(); }
+        catch (Exception) { _error = "Could not load projects."; }
+    }
+}

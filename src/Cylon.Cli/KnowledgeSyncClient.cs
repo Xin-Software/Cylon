@@ -30,8 +30,9 @@ internal static class KnowledgeSyncClient
         var workspace = list.Items.SingleOrDefault(item => item.Branch == branch)
             ?? throw new InitializationException("Initialize the knowledge workspace on this branch with 'cylon init'.");
         client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString("D"));
+        var attribution = new { kind = "agent", label = "cylon-cli" };
         var committed = KnowledgeGitEvents.ReadCommitted(root, out var commit);
-        using var response = client.PostAsJsonAsync("/api/knowledge/sync", new { events = committed, attribution = new { kind = "agent", label = "cylon-cli" } }).GetAwaiter().GetResult();
+        using var response = client.PostAsJsonAsync("/api/knowledge/sync", new { events = committed, attribution }).GetAwaiter().GetResult();
         EnsureSuccess(response);
         var result = response.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>().GetAwaiter().GetResult()
             ?? throw new ApiStartException("The knowledge synchronization response is invalid.");
@@ -50,7 +51,7 @@ internal static class KnowledgeSyncClient
             if (resolution.Length > 1 && !leaves.ToHashSet(StringComparer.Ordinal).SetEquals(resolution))
                 throw new InvalidDataException("The supplied events do not match the current conflicting leaves.");
             VerifyCheckout();
-            using var resolve = client.PostAsJsonAsync("/api/knowledge/sync/resolve", new { chosenLeaf = resolution[0], attribution = new { kind = "agent", label = "cylon-cli" } }).GetAwaiter().GetResult();
+            using var resolve = client.PostAsJsonAsync("/api/knowledge/sync/resolve", new { chosenLeaf = resolution[0], attribution }).GetAwaiter().GetResult();
             EnsureSuccess(resolve);
             result = resolve.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>().GetAwaiter().GetResult()
                 ?? throw new ApiStartException("The knowledge resolution response is invalid.");
@@ -71,6 +72,11 @@ internal static class KnowledgeSyncClient
                 KnowledgeWorkspaceOutbox.WriteImmutableFile(directory, file);
             }
         }
+        VerifyCheckout();
+        var sources = KnowledgeGitEvents.ReadSources(root, commit, result.SourcePaths);
+        VerifyCheckout();
+        using var completion = client.PostAsJsonAsync("/api/knowledge/sync/complete", new { result.Snapshot, sources, attribution }).GetAwaiter().GetResult();
+        EnsureSuccess(completion);
         VerifyCheckout();
         foreach (var conflict in result.Conflicts) error.WriteLine($"Knowledge document {conflict:D} has conflicting event histories.");
         eventIds = result.Events.Select(file => file.Id).ToArray();

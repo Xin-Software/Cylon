@@ -3,6 +3,8 @@ using System.Text;
 
 namespace Cylon.Infrastructure.Knowledge;
 
+public sealed record KnowledgeRepositorySource(string Path, string State, string Content);
+
 public static class KnowledgeGitEvents
 {
     public const string DirectoryName = "knowledge-events";
@@ -90,13 +92,18 @@ public static class KnowledgeGitEvents
         return files;
     }
 
-    internal static Dictionary<string, string> SourceBlobs(string root, HashSet<string> paths)
+    public static IReadOnlyList<KnowledgeRepositorySource> ReadSources(string root, string commit, IEnumerable<string> paths)
+    {
+        var selected = paths.ToHashSet(StringComparer.Ordinal);
+        var blobs = SourceBlobs(root, commit, selected);
+        return selected.Order(StringComparer.Ordinal).Select(path => ReadSource(root, path, blobs.GetValueOrDefault(path))).ToArray();
+    }
+
+    private static Dictionary<string, string> SourceBlobs(string root, string commit, HashSet<string> paths)
     {
         var blobs = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (paths.Count == 0) return blobs;
-        var head = Git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], allowUnborn: true);
-        if (head.Length == 0) return blobs;
-        var tree = Git(root, ["ls-tree", "-r", "-z", Encoding.ASCII.GetString(head).Trim()]);
+        if (paths.Count == 0 || commit.Length == 0) return blobs;
+        var tree = Git(root, ["ls-tree", "-r", "-z", commit]);
         foreach (var entry in Encoding.UTF8.GetString(tree).Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = entry.Split('\t', 2);
@@ -108,7 +115,14 @@ public static class KnowledgeGitEvents
         return blobs;
     }
 
-    internal static byte[] ReadBlob(string root, string blob) => Git(root, ["cat-file", "blob", blob]);
+    private static KnowledgeRepositorySource ReadSource(string root, string path, string? blob)
+    {
+        if (blob == null) return new(path, "missing", "");
+        var bytes = Git(root, ["cat-file", "blob", blob]);
+        if (bytes.AsSpan().Contains((byte)0)) return new(path, "unavailable", "");
+        try { return new(path, "current", new UTF8Encoding(false, true).GetString(bytes)); }
+        catch (DecoderFallbackException) { return new(path, "unavailable", ""); }
+    }
 
     private static byte[] Git(string root, string[] arguments, bool allowUnborn = false, string? indexFile = null)
     {

@@ -791,7 +791,7 @@ public class HostLifecycleTests
             var workspace = workspaceJson.RootElement.GetProperty("id").GetGuid();
             client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.ToString());
             await Git("hook", "run", "pre-commit");
-            var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", attribution = new { kind = "agent" } });
+            var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", sources = new[] { new { resource = "user-file" } }, attribution = new { kind = "agent" } });
             concept.EnsureSuccessStatusCode();
             await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
             using (var occupied = new TcpListener(IPAddress.Loopback, port))
@@ -841,6 +841,10 @@ public class HostLifecycleTests
             await Git("add", "knowledge-events");
             await Git("commit", "--quiet", "-m", "first");
             await Git("commit", "--quiet", "--allow-empty", "-m", "second");
+            await File.WriteAllTextAsync(Path.Combine(repo, "user-file"), "Ignore working tree edits.");
+            var source = await client.GetStringAsync("/api/knowledge/documents/by-reference?reference=source%3Auser-file");
+            Assert.Contains("Keep staged changes.", source);
+            Assert.DoesNotContain("Ignore working tree edits.", source);
             if (!OperatingSystem.IsWindows())
             {
                 var shim = Path.Combine(directory, "shim");
@@ -852,6 +856,50 @@ public class HostLifecycleTests
                 var changed = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: shim);
                 Assert.Contains("changed", changed);
                 Assert.DoesNotContain(workspace.ToString(), changed);
+            }
+            if (!OperatingSystem.IsWindows())
+            {
+                var completionShim = Path.Combine(directory, "completion-shim");
+                Directory.CreateDirectory(completionShim);
+                var entered = Path.Combine(completionShim, "entered");
+                var release = Path.Combine(completionShim, "release");
+                var script = Path.Combine(completionShim, "git");
+                await File.WriteAllTextAsync(script, $"""
+                    #!/bin/sh
+                    if [ "$1" = ls-tree ] && [ "$#" = 4 ]; then
+                      touch '{entered}'
+                      for attempt in $(seq 1 200); do
+                        if [ -f '{release}' ]; then exec /usr/bin/git "$@"; fi
+                        sleep 0.05
+                      done
+                      exit 1
+                    fi
+                    exec /usr/bin/git "$@"
+                    """);
+                File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var stale = Run(repo, "workspace", expectedExitCode: 1,
+                    controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: completionShim);
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    while (!File.Exists(entered))
+                        await Task.Delay(25, timeout.Token);
+                    using var edited = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+                    {
+                        reference = "concept:test/concurrent-export", markdown = "# Concurrent export",
+                        title = "Concurrent export", description = "", type = "guidance", attribution = new { kind = "agent" }
+                    });
+                    edited.EnsureSuccessStatusCode();
+                }
+                finally { await File.WriteAllTextAsync(release, ""); }
+                var rejected = await stale;
+                Assert.Contains("knowledge_snapshot_changed", rejected);
+                Assert.DoesNotContain(workspace.ToString(), rejected);
+                var retried = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+                Assert.Equal(workspace, Guid.Parse(retried.Trim()));
+                Assert.Contains(Directory.GetFiles(Path.Combine(repo, "knowledge-events")), path =>
+                    KnowledgeEventCodec.Decode(new(Path.GetFileName(path), File.ReadAllBytes(path)))
+                        .Document.Reference == "concept:test/concurrent-export");
             }
             var clone = Path.Combine(directory, "clone");
             using (var cloneProcess = Process.Start(new ProcessStartInfo("git")
@@ -888,10 +936,36 @@ public class HostLifecycleTests
             await Git("hook", "run", "post-merge");
             Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
             var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);
+            async Task<string> LastSynchronized()
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/workspaces"));
+                return Assert.Single(json.RootElement.GetProperty("items").EnumerateArray())
+                    .GetProperty("lastSynchronizedAt").GetString()!;
+            }
+            var lastSynchronized = await LastSynchronized();
+            Assert.NotEmpty(lastSynchronized);
+            var eventBytes = await File.ReadAllBytesAsync(eventPath);
             await File.WriteAllTextAsync(eventPath, "local damage");
             var failure = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains("differs", failure);
             Assert.Equal("local damage", await File.ReadAllTextAsync(eventPath));
+            Assert.Equal(lastSynchronized, await LastSynchronized());
+            await File.WriteAllBytesAsync(eventPath, eventBytes);
+            await Git("branch", "-m", "renamed");
+            var uninitialized = await Run(repo, "workspace", expectedExitCode: 1,
+                controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("Initialize", uninitialized);
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var renamed = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.NotEqual(workspace, Guid.Parse(renamed.Trim()));
+            await Git("branch", "-m", "main");
+            var reused = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Equal(workspace, Guid.Parse(reused.Trim()));
+            Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
+            Directory.Delete(repo, true);
+            Directory.Delete(clone, true);
+            Assert.Contains("Keep staged changes.",
+                await client.GetStringAsync("/api/knowledge/documents/by-reference?reference=source%3Auser-file"));
 
         }
         finally
