@@ -92,6 +92,8 @@ public sealed class ApiDocumentationTests
             ("/api/projects", "get", "200"),
             ("/api/projects", "post", "200"),
             ("/api/projects/checkouts", "get", "200"),
+            ("/api/projects/register-checkout", "post", "200"),
+            ("/api/projects/{id}", "delete", "204"),
             ("/api/projects/{id}/checkouts", "get", "200"),
             ("/api/projects/{id}/checkouts", "post", "200"),
             ("/api/projects/{id}/checkouts", "put", "200"),
@@ -211,6 +213,8 @@ public sealed class ApiDocumentationTests
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
             ("/api/workspaces", "post", [("branch", "string", true), ("attribution", "object", true)]),
+            ("/api/projects/register-checkout", "post", [("name", "string", true), ("commonDirectory", "string", true), ("attribution", "object", true)]),
+            ("/api/projects/{id}", "delete", [("attribution", "object", true)]),
             ("/api/knowledge/sync", "post", [("events", "array", true), ("attribution", "object", true)]),
             ("/api/knowledge/sync/resolve", "post", [("chosenLeaf", "string", true), ("attribution", "object", true)]),
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
@@ -301,6 +305,12 @@ public sealed class ApiDocumentationTests
         AssertMutationHeaders(paths, "/api/workspaces", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects/{id}/name", "put", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/projects/register-checkout", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/projects/{id}", "delete", requiresIfMatch: false);
+        AssertProblemSchema(paths.GetProperty("/api/projects/register-checkout").GetProperty("post"), "409");
+        AssertProblemSchema(paths.GetProperty("/api/projects/register-checkout").GetProperty("post"), "415");
+        AssertProblemSchema(paths.GetProperty("/api/projects/{id}").GetProperty("delete"), "404");
+        AssertProblemSchema(paths.GetProperty("/api/projects/{id}").GetProperty("delete"), "415");
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
         foreach (var action in new[] { "start", "complete", "fail" })
             AssertMutationHeaders(paths, $"/api/work-items/{{id}}/retrospective/{action}", "post", requiresIfMatch: false);
@@ -389,7 +399,7 @@ public sealed class ApiDocumentationTests
         if (path == "/api/projects/{id}/checkouts" && method == "get") return ["items"];
         if (path is "/api/projects/checkouts" or "/api/projects/{id}/checkouts")
             return ["projectId", "commonDirectory"];
-        if (path == "/api/projects/{id}/name")
+        if (path is "/api/projects/{id}/name" or "/api/projects/register-checkout")
             return ["id", "name", "slug"];
         if (path == "/api/workspaces/main")
             return ["id"];
