@@ -9,6 +9,13 @@ internal static class TelemetryQueryEndpoints
 {
     public static void MapTelemetryQueryEndpoints(this WebApplication app)
     {
+        app.MapDelete("/api/telemetry/traces",
+                (HttpContext context, IHttpClientFactory clients, IConfiguration configuration) =>
+                    Forward(context, clients, configuration, "/traces", HttpMethod.Delete))
+            .WithSummary("Purge all stored traces")
+            .WithDescription("Removes retained traces across all projects and senders. Buffered spans may appear later.")
+            .Produces(204)
+            .Produces<ApiProblemDetails>(503, "application/problem+json");
         const string pageParameters = " Use startFrom and startBefore for the time window. Use pageSize and cursor to read pages.";
         DescribePage<TraceSummary>(app.MapGet("/api/telemetry/traces",
                 (HttpContext context, IHttpClientFactory clients, IConfiguration configuration) =>
@@ -35,7 +42,7 @@ internal static class TelemetryQueryEndpoints
     private static IResult Unavailable(HttpContext context, string title = "Telemetry storage is unavailable.") =>
         ApiProblems.Create(context, 503, "telemetry_storage_unavailable", title);
 
-    private static async Task<IResult> Forward(HttpContext context, IHttpClientFactory clients, IConfiguration configuration, string path)
+    private static async Task<IResult> Forward(HttpContext context, IHttpClientFactory clients, IConfiguration configuration, string path, HttpMethod? method = null)
     {
         try
         {
@@ -49,9 +56,11 @@ internal static class TelemetryQueryEndpoints
                 !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment) || !string.IsNullOrEmpty(baseUri.UserInfo))
                 return Unavailable(context);
             var uri = new Uri(baseUri, path + context.Request.QueryString);
-            using var response = await clients.CreateClient("TelemetryStorage").GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
+            using var response = await clients.CreateClient("TelemetryStorage").SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.BadRequest) return Results.BadRequest();
             if (!response.IsSuccessStatusCode) return Unavailable(context);
+            if (method == HttpMethod.Delete) return Results.NoContent();
             const int maxBytes = 32 * 1024 * 1024 + 65536;
             if (response.Content.Headers.ContentLength > maxBytes) return Unavailable(context, "Telemetry storage returned an oversized response.");
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
