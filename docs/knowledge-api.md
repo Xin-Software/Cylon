@@ -191,18 +191,25 @@ Non-semantic retrieval remains available when the model is unavailable.
 
 The local client reads committed event files from Git.
 It sends those files to `POST /api/knowledge/sync` with project and workspace headers.
-The response includes all retained events and conflicted document IDs.
+The response includes all retained events, conflicted document IDs, and referenced repository source paths.
 The client writes missing events into `knowledge-events/` without creating a Git commit.
 The host retains divergent histories and rejects edits to conflicted documents.
 Use `POST /api/knowledge/sync/resolve` with `chosenLeaf` to select a conflicting version.
 The resolution joins all current leaves of that document.
-Both operations require caller attribution.
+The client reads the requested source paths from the same committed Git tree.
+After a successful export, it sends the source states and contents to `POST /api/knowledge/sync/complete`.
+The host rebuilds the source search documents from this snapshot.
+If concurrent edits change the source paths, retry synchronization before completing it.
+All synchronization operations require caller attribution.
+
+`GET /api/workspaces` returns `lastSynchronizedAt` for each initialized branch workspace.
+It returns null until the host records a successful completion.
 
 ## Current limits
 
 Workspace search includes concepts and local projections of referenced, committed UTF-8 files.
 Missing, binary, or unavailable sources have diagnostic states.
-The workspace reads Git blobs without following symbolic links.
+The local client reads Git blobs without following symbolic links.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
 The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.
 Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.

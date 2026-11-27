@@ -578,7 +578,7 @@ public class HostLifecycleTests
             var workspace = workspaceJson.RootElement.GetProperty("id").GetGuid();
             client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.ToString());
             await Git("hook", "run", "pre-commit");
-            var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", attribution = new { kind = "agent" } });
+            var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", sources = new[] { new { resource = "user-file" } }, attribution = new { kind = "agent" } });
             concept.EnsureSuccessStatusCode();
             await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
             using (var occupied = new TcpListener(IPAddress.Loopback, port))
@@ -628,6 +628,10 @@ public class HostLifecycleTests
             await Git("add", "knowledge-events");
             await Git("commit", "--quiet", "-m", "first");
             await Git("commit", "--quiet", "--allow-empty", "-m", "second");
+            await File.WriteAllTextAsync(Path.Combine(repo, "user-file"), "Ignore working tree edits.");
+            var source = await client.GetStringAsync("/api/knowledge/documents/by-reference?reference=source%3Auser-file");
+            Assert.Contains("Keep staged changes.", source);
+            Assert.DoesNotContain("Ignore working tree edits.", source);
             if (!OperatingSystem.IsWindows())
             {
                 var shim = Path.Combine(directory, "shim");
@@ -675,10 +679,36 @@ public class HostLifecycleTests
             await Git("hook", "run", "post-merge");
             Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
             var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);
+            async Task<string> LastSynchronized()
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/workspaces"));
+                return Assert.Single(json.RootElement.GetProperty("items").EnumerateArray())
+                    .GetProperty("lastSynchronizedAt").GetString()!;
+            }
+            var lastSynchronized = await LastSynchronized();
+            Assert.NotEmpty(lastSynchronized);
+            var eventBytes = await File.ReadAllBytesAsync(eventPath);
             await File.WriteAllTextAsync(eventPath, "local damage");
             var failure = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains("differs", failure);
             Assert.Equal("local damage", await File.ReadAllTextAsync(eventPath));
+            Assert.Equal(lastSynchronized, await LastSynchronized());
+            await File.WriteAllBytesAsync(eventPath, eventBytes);
+            await Git("branch", "-m", "renamed");
+            var uninitialized = await Run(repo, "workspace", expectedExitCode: 1,
+                controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("Initialize", uninitialized);
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var renamed = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.NotEqual(workspace, Guid.Parse(renamed.Trim()));
+            await Git("branch", "-m", "main");
+            var reused = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Equal(workspace, Guid.Parse(reused.Trim()));
+            Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
+            Directory.Delete(repo, true);
+            Directory.Delete(clone, true);
+            Assert.Contains("Keep staged changes.",
+                await client.GetStringAsync("/api/knowledge/documents/by-reference?reference=source%3Auser-file"));
 
         }
         finally
