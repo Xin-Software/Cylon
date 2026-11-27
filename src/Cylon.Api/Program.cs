@@ -76,6 +76,7 @@ try
             : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath);
     });
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
+    builder.Services.AddScoped<ProjectSelection>();
     builder.Services.AddSingleton(new KnowledgeWorkspaceAccess(databasePath));
     builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace);
     builder.Services
@@ -91,6 +92,25 @@ try
     if (builder.Configuration.GetValue("Cylon:Knowledge:EnableEmbeddingWorker", true))
         builder.Services.AddHostedService<KnowledgeIndexingBackgroundService>();
     builder.Services.AddOpenApi("v1", options =>
+    {
+        if (hostMode)
+            options.AddOperationTransformer((operation, context, _) =>
+            {
+                var path = new PathString("/" + context.Description.RelativePath?.Split('?')[0]);
+                if (ProjectSelectionMiddleware.IsProjectScoped(path))
+                {
+                    operation.Parameters ??= [];
+                    operation.Parameters.Add(new Microsoft.OpenApi.OpenApiParameter
+                    {
+                        Name = ProjectSelection.Header,
+                        In = Microsoft.OpenApi.ParameterLocation.Header,
+                        Required = true,
+                        Schema = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.String, Format = "uuid" },
+                        Description = "The stable ID of the registered project."
+                    });
+                }
+                return Task.CompletedTask;
+            });
         options.AddSchemaTransformer((schema, context, _) =>
         {
             if (context.JsonTypeInfo.Type == typeof(CallerAttributionRequest))
@@ -112,10 +132,13 @@ try
             }
 
             return Task.CompletedTask;
-        }));
+        });
+    });
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
+    if (hostMode)
+        app.UseMiddleware<ProjectSelectionMiddleware>();
     app.UseBlazorFrameworkFiles();
     app.UseStaticFiles();
     app.UseRouting();
