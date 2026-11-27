@@ -24,6 +24,7 @@ Keep the private key private.
 Cylon renews the certificate before expiry and restarts the Collector.
 Update sender trust after renewal.
 Check `cylon status` for telemetry failures.
+Status retains the most recent Collector and writer failures separately.
 
 # Release preparation
 

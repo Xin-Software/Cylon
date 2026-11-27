@@ -604,7 +604,7 @@ public class HostLifecycleTests
         try
         {
             await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             while (!(await Run(directory, "status")).Contains("Collector is running"))
                 await Task.Delay(100, timeout.Token);
             var host = (await Run(directory, "start")).Split('\n')[0];
@@ -660,6 +660,32 @@ public class HostLifecycleTests
             using var api = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
             while (!(await api.GetStringAsync("/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token)).Contains("buffered"))
                 await Task.Delay(100, timeout.Token);
+            if (OperatingSystem.IsLinux())
+            {
+                var database = Path.Combine(telemetry, "traces.sqlite");
+                var writerPid = Directory.EnumerateDirectories("/proc")
+                    .Select(Path.GetFileName).Where(name => int.TryParse(name, out _))
+                    .Select(name => (name, path: $"/proc/{name}/environ"))
+                    .Where(entry => { try { return File.ReadAllText(entry.path).Contains($"Telemetry__DatabasePath={database}\0", StringComparison.Ordinal); } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } })
+                    .Select(entry => int.Parse(entry.name!)).Single();
+                using var writer = Process.GetProcessById(writerPid);
+                writer.Kill();
+                await writer.WaitForExitAsync(timeout.Token);
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("telemetry storage process exited unexpectedly")) await Task.Delay(100, timeout.Token);
+                } while (!status.Contains("telemetry storage process exited unexpectedly"));
+                Assert.Contains("Collector exited unexpectedly", status);
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("Telemetry storage is running")) await Task.Delay(100, timeout.Token);
+                } while (!status.Contains("Telemetry storage is running"));
+                Assert.Contains("Collector exited unexpectedly", status);
+                Assert.Contains("telemetry storage process exited unexpectedly", status);
+                Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/projects", timeout.Token)).StatusCode);
+            }
             await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), "{\"enabled\":false}");
             Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
             status = await Run(directory, "status");

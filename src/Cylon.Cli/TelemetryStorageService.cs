@@ -34,7 +34,9 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private long storageBytes;
     private bool storageDegraded;
     private int operations;
-    private string? failure;
+    private string? writerFailure;
+    private string? collectorFailure;
+    private string? configurationFailure;
     private bool administrativelyStopped;
     private bool collectorStopped;
     private bool writerStopped;
@@ -71,7 +73,13 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
                 : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
             var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.\nWriter rejected: {writerRejected} spans.\nStorage allocated: {storageBytes} bytes.\nTelemetry storage degraded: {storageDegraded}.";
-            return failure is null ? $"{status}\n{collectorStatus}\n{counts}" : $"{status}\n{collectorStatus}\n{counts}\nTelemetry most recent failure: {failure}";
+            var failures = new[]
+            {
+                configurationFailure is null ? null : $"Telemetry configuration failure: {configurationFailure}",
+                writerFailure is null ? null : $"Telemetry storage most recent failure: {writerFailure}",
+                collectorFailure is null ? null : $"Collector most recent failure: {collectorFailure}"
+            };
+            return string.Join("\n", new[] { status, collectorStatus, counts }.Concat(failures.OfType<string>()));
         }
         finally { gate.Release(); }
     }
@@ -126,13 +134,13 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
         {
             configuredCollection = null;
-            RecordFailure($"Invalid telemetry configuration: {exception.Message}");
+            configurationFailure = $"Invalid telemetry configuration: {exception.Message}";
         }
 
         var interval = TimeSpan.FromHours(1);
         if (configuredCleanup is not null && (!double.TryParse(configuredCleanup, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var seconds) || !double.IsFinite(seconds) || seconds < 1 || seconds > 86400))
-            RecordFailure("CYLON_TELEMETRY_CLEANUP_SECONDS must be between 1 and 86400.");
+            configurationFailure = "CYLON_TELEMETRY_CLEANUP_SECONDS must be between 1 and 86400.";
         else if (configuredCleanup is not null)
             interval = TimeSpan.FromSeconds(double.Parse(configuredCleanup, System.Globalization.CultureInfo.InvariantCulture));
         long nextCleanup = 0;
@@ -531,7 +539,7 @@ service:
                 else if (OperatingSystem.IsWindows())
                 {
                     try { await collector.StandardInput.WriteLineAsync("stop"); }
-                    catch (IOException) { RecordFailure("Could not request a graceful Collector shutdown."); }
+                    catch (IOException) { RecordCollectorFailure("Could not request a graceful Collector shutdown."); }
                 }
             }
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -542,7 +550,7 @@ service:
                 if (OperatingSystem.IsWindows() && collector.ExitCode != 0)
                 {
                     const string message = "The Collector did not stop cleanly.";
-                    RecordFailure(message);
+                    RecordCollectorFailure(message);
                     return message;
                 }
                 return null;
@@ -551,7 +559,7 @@ service:
             {
                 if (!collector.HasExited) collector.Kill(entireProcessTree: true);
                 const string message = "Collector did not drain within five seconds.";
-                RecordFailure(message);
+                RecordCollectorFailure(message);
                 return message;
             }
         }
@@ -632,14 +640,13 @@ service:
 
     private void RecordCollectorFailure(string message)
     {
-        failure = message;
-        unavailable = true;
+        collectorFailure = message;
         collectorRetryAfter = Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds;
     }
 
     private void RecordFailure(string message)
     {
-        failure = message;
+        writerFailure = message;
         unavailable = true;
         retryAfter = Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds;
     }
@@ -657,7 +664,7 @@ service:
             retryAfter = 0;
             if (!CollectionEnabled) return "Telemetry writer is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))
-                throw new ApiStartException(failure ?? "Telemetry writer is unavailable.");
+                throw new ApiStartException(writerFailure ?? "Telemetry writer is unavailable.");
             return "Telemetry writer is ready.";
         }
         finally { gate.Release(); }
@@ -674,12 +681,12 @@ service:
             if (administrativelyStopped || !CollectionEnabled)
                 throw new ApiStartException("Telemetry collection is disabled or stopped.");
             if (!writerStarted && !await EnsureStorage(cancellationToken))
-                throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
+                throw new ApiStartException(writerFailure ?? "Telemetry storage is unavailable.");
             collectorStopped = false;
             collectorRetryAfter = 0;
             await EnsureCollector(cancellationToken);
             if (collector is not { HasExited: false })
-                throw new ApiStartException(failure ?? "Collector is unavailable.");
+                throw new ApiStartException(collectorFailure ?? "Collector is unavailable.");
             return "Collector is ready.";
         }
         finally { gate.Release(); }
@@ -700,8 +707,8 @@ service:
             try { LoadConfiguration(); }
             catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
             {
-                RecordFailure($"Invalid telemetry configuration: {exception.Message}");
-                throw new ApiStartException(failure!);
+                configurationFailure = $"Invalid telemetry configuration: {exception.Message}";
+                throw new ApiStartException(configurationFailure!);
             }
             administrativelyStopped = false;
             collectorStopped = false;
@@ -710,10 +717,10 @@ service:
             collectorRetryAfter = 0;
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))
-                throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
+                throw new ApiStartException(writerFailure ?? "Telemetry storage is unavailable.");
             await EnsureCollector(cancellationToken);
             if (collector is not { HasExited: false })
-                throw new ApiStartException(failure ?? "Collector is unavailable.");
+                throw new ApiStartException(collectorFailure ?? "Collector is unavailable.");
             return $"Telemetry storage is ready at '{Endpoint}'.";
         }
         finally { gate.Release(); }
