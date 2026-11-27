@@ -161,6 +161,14 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         receiverPort = newReceiverPort;
     }
 
+    private static void CheckCertificateAccess()
+    {
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("CYLON_TEST_CERTIFICATE_ACCESS_DENIED_FILE") is { } gateFile && File.Exists(gateFile))
+            throw new UnauthorizedAccessException("Test certificate access denied.");
+#endif
+    }
+
     private async Task EnsureCollector(CancellationToken stopping)
     {
         if (collector is { HasExited: false })
@@ -168,9 +176,16 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             var currentCertificate = Path.Combine(dataDirectory, "telemetry", "collector.crt");
             try
             {
+                CheckCertificateAccess();
                 using var current = X509CertificateLoader.LoadCertificateFromFile(currentCertificate);
                 if (current.NotAfter >= DateTime.UtcNow.AddDays(30)) return;
                 await StopCollector();
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                await StopCollector();
+                RecordFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
+                return;
             }
             catch (Exception exception) when (exception is IOException or CryptographicException)
             {
@@ -194,6 +209,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             Directory.CreateDirectory(directory);
             var certificate = Path.Combine(directory, "collector.crt");
             var key = Path.Combine(directory, "collector.key");
+            CheckCertificateAccess();
             var renew = true;
             try
             {
