@@ -84,6 +84,7 @@ public sealed class ApiDocumentationTests
         var expectedOperations = new (string Path, string Method, string Success)[]
         {
             ("/api/telemetry/traces", "get", "200"),
+            ("/api/telemetry/traces", "delete", "204"),
             ("/api/telemetry/traces/{traceId}/spans", "get", "200"),
             ("/api/workspaces/main", "get", "200"),
             ("/api/workspaces", "get", "200"),
@@ -293,6 +294,10 @@ public sealed class ApiDocumentationTests
         AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
+        var purgeTraces = paths.GetProperty("/api/telemetry/traces").GetProperty("delete");
+        AssertProblemSchema(purgeTraces, "415");
+        AssertProblemSchema(purgeTraces, "503");
+        AssertMutationHeaders(paths, "/api/telemetry/traces", "delete", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/workspaces", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects/{id}/name", "put", requiresIfMatch: false);
