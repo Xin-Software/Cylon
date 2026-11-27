@@ -16,12 +16,7 @@ public static class CentralKnowledgeSync
         db.Open();
         var result = KnowledgeWorkspaceBootstrap.Apply(db, events, events.Select(e => e.Id).ToHashSet(StringComparer.Ordinal),
             false, workspace.Root, () => { }, central: true);
-        using var query = db.CreateCommand();
-        query.CommandText = "SELECT event_id,payload FROM knowledge_outbox ORDER BY event_id";
-        using var rows = query.ExecuteReader();
-        var all = new List<KnowledgeEventFile>();
-        while (rows.Read()) all.Add(new(rows.GetString(0), (byte[])rows[1]));
-        return new(all, result.Conflicts);
+        return new(result.Events, result.Conflicts);
     }
     public static CentralKnowledgeSyncResult Resolve(KnowledgeWorkspace workspace, string chosenLeaf)
     {

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Cylon.Infrastructure.Knowledge;
 
-public sealed record KnowledgeBootstrapResult(bool UsedSnapshot, IReadOnlyList<Guid> Conflicts);
+public sealed record KnowledgeBootstrapResult(bool UsedSnapshot, IReadOnlyList<Guid> Conflicts, IReadOnlyList<KnowledgeEventFile> Events);
 
 public static class KnowledgeWorkspaceBootstrap
 {
@@ -122,7 +122,8 @@ public static class KnowledgeWorkspaceBootstrap
         if (!central) new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(root, verifyOnly: false);
         verifyBranch();
         tx.Commit();
-        return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());
+        return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray(),
+            files.Values.OrderBy(file => file.Id, StringComparer.Ordinal).ToArray());
     }
 
     private static void QueueResolution(SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction tx,

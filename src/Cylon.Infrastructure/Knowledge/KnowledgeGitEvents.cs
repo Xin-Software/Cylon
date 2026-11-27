@@ -7,12 +7,16 @@ public static class KnowledgeGitEvents
 {
     public const string DirectoryName = "knowledge-events";
 
-    public static IReadOnlyList<KnowledgeEventFile> ReadCommitted(string root)
+    public static string ReadHead(string root) => Encoding.ASCII.GetString(
+        Git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], allowUnborn: true)).Trim();
+
+    public static IReadOnlyList<KnowledgeEventFile> ReadCommitted(string root) => ReadCommitted(root, out _);
+
+    public static IReadOnlyList<KnowledgeEventFile> ReadCommitted(string root, out string commit)
     {
         // Pin the tree before reading blobs. A concurrent commit must not mix two trees.
-        var head = Git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], allowUnborn: true);
-        if (head.Length == 0) return [];
-        var commit = Encoding.ASCII.GetString(head).Trim();
+        commit = ReadHead(root);
+        if (commit.Length == 0) return [];
         var changed = Git(root, ["log", "--format=", "--full-history", "-m", "--no-renames", "--diff-filter=MDT",
             "--name-only", commit, "--", DirectoryName]);
         if (changed.Length > 0)

@@ -121,12 +121,35 @@ public sealed class CentralKnowledgeWorkspaceTests
         foreach (var upload in uploads)
         {
             Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+            var snapshot = (await upload.Content.ReadFromJsonAsync<SyncResult>())!;
+            var replay = KnowledgeEventReplay.Replay(snapshot.Events);
+            var expected = replay.Leaves.Where(pair => pair.Value.Count > 1).Select(pair => pair.Key).Order();
+            Assert.Equal(expected, snapshot.Conflicts.Order());
             upload.Dispose();
+        }
+        for (var index = 0; index < 30; index++)
+        {
+            var seed = state with { Id = Guid.NewGuid(), Reference = $"concept:test/race-{index}" };
+            var raceRoot = KnowledgeEventCodec.Encode(new(seed, []));
+            using var seeded = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = new[] { raceRoot }, attribution = new { kind = "agent" } });
+            seeded.EnsureSuccessStatusCode();
+            var raceLeft = KnowledgeEventCodec.Encode(new(seed with { Revision = 2, Title = "Left" }, [raceRoot.Id]));
+            var raceRight = KnowledgeEventCodec.Encode(new(seed with { Revision = 2, Title = "Right" }, [raceRoot.Id]));
+            var responses = await Task.WhenAll(new[] { raceLeft, raceRight }.Select(file =>
+                client.PostAsJsonAsync("/api/knowledge/sync", new { events = new[] { file }, attribution = new { kind = "agent" } })));
+            foreach (var item in responses)
+            {
+                item.EnsureSuccessStatusCode();
+                var snapshot = (await item.Content.ReadFromJsonAsync<SyncResult>())!;
+                var leaves = KnowledgeEventReplay.Replay(snapshot.Events).Leaves;
+                Assert.Equal(leaves.Where(pair => pair.Value.Count > 1).Select(pair => pair.Key).Order(), snapshot.Conflicts.Order());
+                item.Dispose();
+            }
         }
         using var response = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution = new { kind = "agent" } });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var fork = (await response.Content.ReadFromJsonAsync<SyncResult>())!;
-        Assert.Equal(3, fork.Events.Length);
+        Assert.Equal(93, fork.Events.Length);
         Assert.Contains(identity.Id, fork.Conflicts);
         using var edit = new HttpRequestMessage(HttpMethod.Put, $"/api/knowledge/concepts/{identity.Id}")
         { Content = JsonContent.Create(new { markdown = "# Changed", title = "Changed", description = "", type = "guidance", lifecycle = "stable", attribution = new { kind = "agent" } }) };
@@ -136,9 +159,9 @@ public sealed class CentralKnowledgeWorkspaceTests
         using var resolved = await client.PostAsJsonAsync("/api/knowledge/sync/resolve", new { chosenLeaf = left.Id, attribution = new { kind = "agent" } });
         Assert.Equal(HttpStatusCode.OK, resolved.StatusCode);
         var joined = (await resolved.Content.ReadFromJsonAsync<SyncResult>())!;
-        Assert.Empty(joined.Conflicts);
-        Assert.Equal(4, joined.Events.Length);
-        var resolution = KnowledgeEventCodec.Decode(joined.Events.Single(e => e.Id != root.Id && e.Id != left.Id && e.Id != right.Id));
+        Assert.DoesNotContain(identity.Id, joined.Conflicts);
+        Assert.Equal(94, joined.Events.Length);
+        var resolution = KnowledgeEventCodec.Decode(joined.Events.Single(e => { var value = KnowledgeEventCodec.Decode(e); return value.Document.Id == identity.Id && value.Parents.Count == 2; }));
         Assert.Equal("Left", resolution.Document.Title);
         Assert.Equal(new[] { left.Id, right.Id }.Order(), resolution.Parents.Order());
     }

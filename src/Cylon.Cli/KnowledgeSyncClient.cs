@@ -27,12 +27,13 @@ internal static class KnowledgeSyncClient
         var workspace = list.Items.SingleOrDefault(item => item.Branch == branch)
             ?? throw new InitializationException("Initialize the knowledge workspace on this branch with 'cylon init'.");
         client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString("D"));
-        var committed = KnowledgeGitEvents.ReadCommitted(root);
+        var committed = KnowledgeGitEvents.ReadCommitted(root, out var commit);
         using var response = client.PostAsJsonAsync("/api/knowledge/sync", new { events = committed, attribution = new { kind = "agent", label = "cylon-cli" } }).GetAwaiter().GetResult();
         EnsureSuccess(response);
         var result = response.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>().GetAwaiter().GetResult()
             ?? throw new ApiStartException("The knowledge synchronization response is invalid.");
-        if (CurrentBranch(root) != branch) throw new InitializationException("The branch changed during knowledge synchronization.");
+        if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
+            throw new InitializationException("The branch or commit changed during knowledge synchronization.");
         KnowledgeEventReplay.Replay(result.Events);
         var returned = result.Events.ToDictionary(file => file.Id, StringComparer.Ordinal);
         if (committed.Any(file => !returned.TryGetValue(file.Id, out var match) || !file.Bytes.AsSpan().SequenceEqual(match.Bytes)))
@@ -44,7 +45,8 @@ internal static class KnowledgeSyncClient
             if (new DirectoryInfo(directory).LinkTarget != null) throw new IOException("The event directory cannot be a symbolic link.");
             foreach (var file in result.Events) KnowledgeWorkspaceOutbox.WriteImmutableFile(directory, file);
         }
-        if (CurrentBranch(root) != branch) throw new InitializationException("The branch changed during knowledge synchronization.");
+        if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
+            throw new InitializationException("The branch or commit changed during knowledge synchronization.");
         foreach (var conflict in result.Conflicts) error.WriteLine($"Knowledge document {conflict:D} has conflicting event histories.");
         return workspace.Id;
     }

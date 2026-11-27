@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Cylon.Infrastructure.Knowledge;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -47,12 +48,63 @@ public class HostLifecycleTests
             concept.EnsureSuccessStatusCode();
             var output = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains(workspace.ToString(), output);
-            var eventPath = Assert.Single(Directory.GetFiles(Path.Combine(repo, "knowledge-events")));
+            if (!OperatingSystem.IsWindows())
+            {
+                await Git("config", "user.name", "Test");
+                await Git("config", "user.email", "test@example.invalid");
+                await Git("add", "knowledge-events");
+                await Git("commit", "--quiet", "-m", "first");
+                await Git("commit", "--quiet", "--allow-empty", "-m", "second");
+                var shim = Path.Combine(directory, "shim");
+                Directory.CreateDirectory(shim);
+                var marker = Path.Combine(directory, "branch-check");
+                var script = Path.Combine(shim, "git");
+                await File.WriteAllTextAsync(script, $"#!/bin/sh\nif [ \"$1\" = symbolic-ref ]; then\n  if [ -f '{marker}' ]; then /usr/bin/git reset --hard HEAD~1 >/dev/null; else touch '{marker}'; fi\nfi\nexec /usr/bin/git \"$@\"\n");
+                File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var changed = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: shim);
+                Assert.Contains("changed", changed);
+                Assert.DoesNotContain(workspace.ToString(), changed);
+            }
+            var clone = Path.Combine(directory, "clone");
+            using (var cloneProcess = Process.Start(new ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory, ArgumentList = { "clone", "--quiet", repo, clone }, RedirectStandardError = true
+            })!)
+            {
+                var cloneError = await cloneProcess.StandardError.ReadToEndAsync();
+                await cloneProcess.WaitForExitAsync();
+                Assert.True(cloneProcess.ExitCode == 0, cloneError);
+            }
+            await Run(clone, $"project link {project}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var existingPath = Assert.Single(Directory.GetFiles(Path.Combine(clone, "knowledge-events")));
+            var existing = KnowledgeEventCodec.Decode(new(Path.GetFileName(existingPath), await File.ReadAllBytesAsync(existingPath)));
+            var learned = KnowledgeEventCodec.Encode(new(existing.Document with
+            {
+                Id = Guid.NewGuid(), Reference = "concept:test/from-clone", Title = "From clone"
+            }, []));
+            await File.WriteAllBytesAsync(Path.Combine(clone, "knowledge-events", learned.Id), learned.Bytes);
+            async Task CloneGit(params string[] args)
+            {
+                var start = new ProcessStartInfo("git") { WorkingDirectory = clone, RedirectStandardError = true };
+                foreach (var arg in args) start.ArgumentList.Add(arg);
+                using var process = Process.Start(start)!;
+                var gitError = await process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync();
+                Assert.True(process.ExitCode == 0, gitError);
+            }
+            await CloneGit("config", "user.name", "Test");
+            await CloneGit("config", "user.email", "test@example.invalid");
+            await CloneGit("add", "knowledge-events");
+            await CloneGit("commit", "--quiet", "-m", "clone event");
+            await Run(clone, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
+            var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);
             await File.WriteAllTextAsync(eventPath, "local damage");
             var failure = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains("differs", failure);
             Assert.Equal("local damage", await File.ReadAllTextAsync(eventPath));
-            Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
+
         }
         finally
         {
@@ -1532,13 +1584,14 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         foreach (var argument in command.Split(' ')) start.ArgumentList.Add(argument);
         start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
         if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
+        if (gitDirectory is not null) start.Environment["PATH"] = gitDirectory + Path.PathSeparator + start.Environment["PATH"];
         if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
         if (apiStartGate is not null) start.Environment["CYLON_TEST_API_START_GATE"] = apiStartGate;
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
