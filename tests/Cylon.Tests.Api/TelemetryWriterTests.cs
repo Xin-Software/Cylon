@@ -10,6 +10,40 @@ namespace Cylon.Tests.Api;
 public class TelemetryWriterTests
 {
     [Fact]
+    public async Task QueryRemainsAvailableWhileCleanupWaitsForWriteLock()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await Send(client, (1, "available", 1));
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var transaction = db.BeginTransaction();
+            var cleanup = Task.Run(() => client.PostAsync("/retention/cleanup", null));
+            try
+            {
+                await Task.Delay(150);
+                Assert.False(cleanup.IsCompleted, "Cleanup must still wait for the write lock.");
+                using var concurrent = await client.PostAsync("/retention/cleanup", null).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, concurrent.StatusCode);
+                using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans").WaitAsync(TimeSpan.FromSeconds(2));
+                response.EnsureSuccessStatusCode();
+                Assert.Contains("available", await response.Content.ReadAsStringAsync());
+                Assert.False(cleanup.IsCompleted, "The query must finish before cleanup resumes.");
+            }
+            finally { transaction.Rollback(); }
+            using var result = await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+            result.EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task PurgeRemovesAllTracesAndAllowsLaterIngestion()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
@@ -234,6 +268,31 @@ public class TelemetryWriterTests
             Assert.Equal(2, span.GetProperty("kind").GetInt32());
             foreach (var query in new[] { "traceId=abc", "startFrom=-1", "startBefore=18446744073709551616", "pageSize=0", "pageSize=201", "cursor=bad" })
                 Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync("/traces?" + query)).StatusCode);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task CleanupExpiresOriginalReceiptButKeepsLaterSpan()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, retentionDays: "0.00001");
+            using var client = factory.CreateClient();
+            await Send(client, (1, "original", 1));
+            await Task.Delay(1000);
+            await Send(client, (1, "retry", 1), (2, "late", 2));
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Single(detail.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Contains("late", detail.RootElement.GetRawText());
+            using var list = JsonDocument.Parse(await client.GetStringAsync("/traces"));
+            Assert.Single(list.RootElement.GetProperty("items").EnumerateArray());
         }
         finally
         {
@@ -474,10 +533,11 @@ public class TelemetryWriterTests
         (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
     }
 
-    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false) =>
+    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null) =>
         new WebApplicationFactory<TelemetryProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Telemetry:DatabasePath", path);
             builder.UseSetting("Telemetry:InspectionOnly", inspectionOnly.ToString());
+            if (retentionDays is not null) builder.UseSetting("Telemetry:RetentionDays", retentionDays);
         });
 }

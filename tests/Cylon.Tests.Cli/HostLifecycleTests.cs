@@ -9,6 +9,41 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Startup_cleanup_expires_spans_without_waiting_for_periodic_cleanup()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-startup-retention-").FullName;
+        static int FreePort()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        var apiPort = FreePort();
+        var writerPort = FreePort();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true, retentionDays: "0.00001", cleanupSeconds: "86400");
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
+            (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
+            using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
+            packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            Assert.Contains("test", await client.GetStringAsync(tracePath, timeout.Token));
+            await Run(directory, "stop");
+            await Task.Delay(1200, timeout.Token);
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false, retentionDays: "0.00001", cleanupSeconds: "86400");
+            while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("test")) await Task.Delay(100, timeout.Token);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Collector_buffers_batches_during_writer_failure_and_reports_a_full_queue()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -428,6 +463,54 @@ public class HostLifecycleTests
         finally
         {
             await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Retention_runs_after_downtime_and_periodically_with_collection_disabled()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-retention-").FullName;
+        using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiReservation.Start(); writerReservation.Start();
+        var apiPort = ((IPEndPoint)apiReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerReservation.LocalEndpoint).Port;
+        apiReservation.Stop(); writerReservation.Stop();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true, retentionDays: "0.00012", cleanupSeconds: "1");
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Retention", attribution = new { kind = "agent" } }, timeout.Token);
+            projectResponse.EnsureSuccessStatusCode();
+            using var project = System.Text.Json.JsonDocument.Parse(await projectResponse.Content.ReadAsStringAsync(timeout.Token));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", project.RootElement.GetProperty("id").GetGuid().ToString());
+            using var itemResponse = await client.PostAsJsonAsync("/api/work-items", new { title = "Preserved work", description = "test", kind = "general", difficulty = "low", attribution = new { kind = "agent" } }, timeout.Token);
+            itemResponse.EnsureSuccessStatusCode();
+            var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
+            (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
+            using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
+            packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            await Task.Delay(6000, timeout.Token);
+            using var later = new ByteArrayContent(Convert.FromHexString("0A27122512230A1001000000000000000000000000000000120802000000000000002A056C61746572"));
+            later.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", later, timeout.Token)).EnsureSuccessStatusCode();
+            await Run(directory, "stop");
+            await Task.Delay(5000, timeout.Token);
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false, retentionDays: "0.00012", cleanupSeconds: "1");
+            string result;
+            do { result = await client.GetStringAsync(tracePath, timeout.Token); if (result.Contains("test")) await Task.Delay(100, timeout.Token); }
+            while (result.Contains("test"));
+            Assert.Contains("later", result);
+            while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("later")) await Task.Delay(100, timeout.Token);
+            Assert.Contains("Preserved work", await client.GetStringAsync("/api/work-items", timeout.Token));
+        }
+        finally
+        {
+            await Run(directory, "stop");
             Directory.Delete(directory, true);
         }
     }
@@ -2252,7 +2335,7 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null, string? certificateAccessGate = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null, string? retentionDays = null, string? cleanupSeconds = null, string? certificateAccessGate = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
@@ -2262,6 +2345,8 @@ public class HostLifecycleTests
         if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
         if (collectTelemetry is not null) start.Environment["CYLON_TELEMETRY_ENABLED"] = collectTelemetry.Value.ToString();
         if (writerPort is not null) start.Environment["CYLON_TELEMETRY_STORAGE_PORT"] = writerPort.Value.ToString();
+        if (retentionDays is not null) start.Environment["CYLON_TELEMETRY_RETENTION_DAYS"] = retentionDays;
+        if (cleanupSeconds is not null) start.Environment["CYLON_TELEMETRY_CLEANUP_SECONDS"] = cleanupSeconds;
         if (gitDirectory is not null) start.Environment["PATH"] = gitDirectory + Path.PathSeparator + start.Environment["PATH"];
         if (apiHost is not null)
         {

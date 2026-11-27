@@ -173,6 +173,10 @@ The interface can omit an exact global count.
 
 ## Retention scheduling
 
+Set `CYLON_TELEMETRY_RETENTION_DAYS` to a positive number to change the 30-day retention period.
+Set `CYLON_TELEMETRY_CLEANUP_SECONDS` to a value from 1 through 86400 to change the one-hour cleanup interval.
+Set these values before host startup.
+
 The host requests cleanup at startup to remove spans that expired during downtime.
 This runs independently of API readiness.
 The host requests cleanup periodically while it runs.
