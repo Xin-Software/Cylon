@@ -2,6 +2,29 @@ using Cylon.Cli;
 using System.Net;
 using System.Net.Sockets;
 
+if (args is ["--fake-api"])
+{
+    using var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    var address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+    await File.WriteAllTextAsync(Environment.GetEnvironmentVariable("Cylon__Api__AddressFile")!, address);
+    while (true)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        using var stream = client.GetStream();
+        using var reader = new StreamReader(stream);
+        var request = await reader.ReadLineAsync();
+        string line;
+        do { line = await reader.ReadLineAsync(); } while (!string.IsNullOrEmpty(line));
+        var stop = request!.StartsWith("POST ", StringComparison.Ordinal);
+        var ready = File.Exists(Environment.GetEnvironmentVariable("CYLON_TEST_FAKE_RELEASE"));
+        var status = stop ? "202 Accepted" : ready ? "200 OK" : "503 Service Unavailable";
+        await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        if (stop) break;
+    }
+    return 0;
+}
+
 if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testProfile)
 {
     if (args is ["--host-process", ..] && Environment.GetEnvironmentVariable("CYLON_TEST_LAUNCH_GATE") is { } gate)

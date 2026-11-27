@@ -692,6 +692,60 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Host_recovers_api_after_initial_readiness_failure()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-late-readiness-").FullName;
+        var release = Path.Combine(directory, "ready");
+        var wrapper = Path.Combine(directory, "fake-dotnet");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nexport CYLON_TEST_FAKE_RELEASE='{release}'\nexec dotnet '{ProbePath}' --fake-api\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        try
+        {
+            Assert.Contains("health", await Run(directory, "start", expectedExitCode: 1, apiHost: wrapper), StringComparison.OrdinalIgnoreCase);
+            var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            using var initial = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            var apiPid = initial.RootElement.GetProperty("processId").GetInt32();
+            await File.WriteAllTextAsync(release, "");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (true)
+            {
+                await Task.Delay(100, timeout.Token);
+                try { if ((await Run(directory, "status")).Contains("API is running")) break; }
+                catch (Xunit.Sdk.XunitException) { }
+            }
+            using (var api = Process.GetProcessById(apiPid)) { api.Kill(); await api.WaitForExitAsync(); }
+            while (true)
+            {
+                await Task.Delay(100, timeout.Token);
+                try
+                {
+                    using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+                    if (state.RootElement.GetProperty("processId").GetInt32() != apiPid
+                        && (await Run(directory, "status")).Contains("API is running")) break;
+                }
+                catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException or Xunit.Sdk.XunitException) { }
+            }
+            Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(release, "");
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Host_recovers_an_exited_api_without_restarting()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-supervision-").FullName;

@@ -465,14 +465,7 @@ internal static class ApiStarter
             }
             catch (OperationCanceledException)
             {
-                try
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit(2000);
-                    ClearStateIfProcessExited(process, statePath);
-                    TryDeleteFile(addressFile);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                CleanupCancelledLaunch(process, statePath, addressFile);
                 throw;
             }
             catch (ApiStartException)
@@ -498,14 +491,7 @@ internal static class ApiStarter
             try { healthy = IsHealthy(state, cancellationToken); }
             catch (OperationCanceledException)
             {
-                try
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit(2000);
-                    ClearStateIfProcessExited(process, statePath);
-                    TryDeleteFile(addressFile);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                CleanupCancelledLaunch(process, statePath, addressFile);
                 throw;
             }
             if (!healthy)
@@ -519,6 +505,18 @@ internal static class ApiStarter
             TryDeleteFile(addressFile);
             return address;
         }
+    }
+
+    private static void CleanupCancelledLaunch(Process process, string statePath, string addressFile)
+    {
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            process.WaitForExit(2000);
+            ClearStateIfProcessExited(process, statePath);
+            TryDeleteFile(addressFile);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
     private static string? RecoverPendingStart(ApiState state, string stateDirectory, string statePath, CancellationToken cancellationToken)

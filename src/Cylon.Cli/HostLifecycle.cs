@@ -321,7 +321,10 @@ internal static class HostLifecycle
                             {
                                 var tracked = ApiStarter.Track(repository);
                                 if (tracked is not null)
+                                {
                                     lock (repositories) repositories[repository] = tracked;
+                                    if (!supervisionStop.IsCancellationRequested) StartWorker(repository);
+                                }
                             }
                             catch (Exception trackingError) when (trackingError is ApiStartException or InitializationException) { }
                         }
