@@ -308,6 +308,131 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Project_commands_register_list_and_unregister_without_touching_local_data()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-register-").FullName;
+        var repo = Path.Combine(directory, "repo");
+        var control = Path.Combine(directory, "control");
+        var storage = Path.Combine(directory, "storage");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        try
+        {
+            Directory.CreateDirectory(repo);
+            using var git = Process.Start(new ProcessStartInfo("git") { WorkingDirectory = repo, ArgumentList = { "init", "--quiet" } })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            var local = Path.Combine(repo, ".cylon");
+            Directory.CreateDirectory(local);
+            await File.WriteAllTextAsync(Path.Combine(local, "keep"), "existing data");
+            var legacyDatabase = Path.Combine(local, "work-items.sqlite");
+            await File.WriteAllTextAsync(legacyDatabase, "legacy database bytes");
+            await Run(directory, "init", 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var first = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var second = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(repo, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(repo, "status", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(repo, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Equal("legacy database bytes", await File.ReadAllTextAsync(legacyDatabase));
+            Assert.Equal(new[] { "keep", "work-items.sqlite" }, Directory.GetFiles(local).Select(Path.GetFileName).Order().ToArray());
+            Assert.Equal(first.Split('\n')[0], second.Split('\n')[0]);
+            var workspace = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(workspace.Trim(), second);
+            using (var branch = Process.Start(new ProcessStartInfo("git") { WorkingDirectory = repo, ArgumentList = { "switch", "--orphan", "other" }, RedirectStandardError = true })!)
+            {
+                var branchError = await branch.StandardError.ReadToEndAsync();
+                await branch.WaitForExitAsync();
+                Assert.True(branch.ExitCode == 0, branchError);
+            }
+            await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var other = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var otherWorkspace = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(otherWorkspace.Trim(), other);
+            Assert.NotEqual(workspace.Trim(), otherWorkspace.Trim());
+            var list = await Run(directory, "project list", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("repo", list);
+            Assert.Contains(Path.Combine(repo, ".git"), list);
+            var current = await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var id = current.Split('\t')[0];
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", id);
+            var created = await client.PostAsJsonAsync("/api/work-items", new { title = "Retained work", description = "Keep this record", kind = "general", difficulty = "low", attribution = new { kind = "agent" } });
+            created.EnsureSuccessStatusCode();
+            var retained = Assert.Single(Directory.GetFiles(storage, id + ".sqlite", SearchOption.AllDirectories));
+            await Run(repo, "project unregister", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.DoesNotContain(id, await Run(directory, "project list", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            Assert.Equal("existing data", await File.ReadAllTextAsync(Path.Combine(local, "keep")));
+            Assert.True(File.Exists(retained));
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.DoesNotContain(id, await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port));
+        }
+        finally
+        {
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
+
+    [Fact]
+    public async Task Resolve_joins_central_conflicts_and_exports_the_resolution()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-resolve-").FullName;
+        var repo = Path.Combine(directory, "repo");
+        var control = Path.Combine(directory, "control");
+        var storage = Path.Combine(directory, "storage");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        try
+        {
+            Directory.CreateDirectory(repo);
+            using var git = Process.Start(new ProcessStartInfo("git") { WorkingDirectory = repo, ArgumentList = { "init", "--quiet", "--initial-branch=main" } })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var project = (await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port)).Split('\t')[0];
+            var workspace = (await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port)).Trim();
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", project);
+            client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace);
+            var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/resolve", markdown = "# Resolve", title = "Resolve", description = "", type = "guidance", attribution = new { kind = "agent" } });
+            created.EnsureSuccessStatusCode();
+            var initial = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<KnowledgeEventFile>(), attribution = new { kind = "agent" } });
+            var snapshot = (await initial.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>())!;
+            var root = Assert.Single(snapshot.Events);
+            var document = KnowledgeEventCodec.Decode(root).Document;
+            var left = KnowledgeEventCodec.Encode(new(document with { Revision = 2, Title = "Left" }, [root.Id]));
+            var right = KnowledgeEventCodec.Encode(new(document with { Revision = 2, Title = "Right" }, [root.Id]));
+            var conflict = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = new[] { left, right }, attribution = new { kind = "agent" } });
+            conflict.EnsureSuccessStatusCode();
+            Assert.Single((await conflict.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>())!.Conflicts);
+            var mismatch = await Run(repo, $"knowledge resolve {left.Id} {root.Id}", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("do not match", mismatch);
+            var stillConflicted = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<KnowledgeEventFile>(), attribution = new { kind = "agent" } });
+            Assert.Single((await stillConflicted.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>())!.Conflicts);
+            await Run(repo, $"knowledge resolve {left.Id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var final = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<KnowledgeEventFile>(), attribution = new { kind = "agent" } });
+            var result = (await final.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>())!;
+            Assert.Empty(result.Conflicts);
+            var joined = Assert.Single(result.Events, file => KnowledgeEventCodec.Decode(file).Parents.Count == 2);
+            Assert.Equal("Left", KnowledgeEventCodec.Decode(joined).Document.Title);
+            Assert.Equal(new[] { left.Id, right.Id }.Order(), KnowledgeEventCodec.Decode(joined).Parents.Order());
+            Assert.Equal(joined.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", joined.Id)));
+        }
+        finally
+        {
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Storage_restart_preserves_ingested_traces_and_the_host()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-telemetry-restart-").FullName;
@@ -445,10 +570,8 @@ public class HostLifecycleTests
             await Run(directory, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
-            var created = await client.PostAsJsonAsync("/api/projects", new { name = "Sync", attribution = new { kind = "agent" } });
-            using var projectJson = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
-            var project = projectJson.RootElement.GetProperty("id").GetGuid();
-            await Run(repo, $"project link {project}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var current = await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var project = Guid.Parse(current.Split('\t')[0]);
             client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
             var registered = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution = new { kind = "agent" } });
             using var workspaceJson = System.Text.Json.JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
@@ -548,7 +671,7 @@ public class HostLifecycleTests
             await CloneGit("config", "user.email", "test@example.invalid");
             await CloneGit("add", "knowledge-events");
             await CloneGit("commit", "--quiet", "-m", "clone event");
-            await Run(clone, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(clone, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
             await Git("hook", "run", "post-merge");
             Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
             var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);
@@ -1107,7 +1230,7 @@ public class HostLifecycleTests
             while (!File.Exists(marker)) await Task.Delay(25, timeout.Token);
             var watch = Stopwatch.StartNew();
             Assert.Contains("host is running", await Run(Path.GetTempPath(), "status", controlDirectory: Path.Combine(directory, "data")));
-            Assert.Contains("unavailable or starting", await Run(directory, "status", expectedExitCode: 1));
+            Assert.Contains("API is unavailable", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", dataDirectory: Path.Combine(directory, "data"), controlDirectory: Path.Combine(directory, "data")));
             Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
             await start;
@@ -1141,7 +1264,7 @@ public class HostLifecycleTests
         try
         {
             Assert.Contains("API is ready", await Run(directory, "start", apiHost: wrapper));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(gate, "");
@@ -1162,7 +1285,7 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Stop_shuts_down_apis_from_multiple_repositories()
+    public async Task Stop_shuts_down_the_shared_api_for_multiple_repositories()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-multiple-api-").FullName;
         var control = Path.Combine(directory, "control");
@@ -1182,11 +1305,9 @@ public class HostLifecycleTests
                 Assert.Equal(0, git.ExitCode);
                 Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
             }
-            var pids = repositories.Select(repository =>
-            {
-                using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(repository, ".cylon", "api-state.json")));
-                return state.RootElement.GetProperty("processId").GetInt32();
-            }).ToArray();
+            using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(control, "api", "api-state.json")));
+            var pids = new[] { state.RootElement.GetProperty("processId").GetInt32() };
+            Assert.All(repositories, repository => Assert.False(Directory.Exists(Path.Combine(repository, ".cylon"))));
             Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", controlDirectory: control));
             foreach (var pid in pids)
             {
@@ -1206,20 +1327,20 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Slow_api_recovery_does_not_block_another_api()
+    public async Task Slow_api_recovery_does_not_block_another_user_host()
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("cylon-independent-recovery-").FullName;
-        var control = Path.Combine(directory, "control");
+        var controls = new[] { Path.Combine(directory, "control-one"), Path.Combine(directory, "control-two") };
         var repositories = new[] { Path.Combine(directory, "one"), Path.Combine(directory, "two") };
         var wrapper = Path.Combine(directory, "dotnet-wrapper");
         var gate = Path.Combine(directory, "pause-recovery");
         var marker = Path.Combine(directory, "recovery-started");
-        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ] && [ \"$Cylon__Api__WorkspaceRoot\" = '{repositories[0]}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
         File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            foreach (var repository in repositories)
+            foreach (var (repository, index) in repositories.Select((repository, index) => (repository, index)))
             {
                 Directory.CreateDirectory(repository);
                 using var git = Process.Start(new ProcessStartInfo("git")
@@ -1230,9 +1351,9 @@ public class HostLifecycleTests
                 })!;
                 await git.WaitForExitAsync();
                 Assert.Equal(0, git.ExitCode);
-                Assert.Contains("API is ready", await Run(repository, "start", apiHost: wrapper, controlDirectory: control));
+                Assert.Contains("API is ready", await Run(repository, "start", apiHost: index == 0 ? wrapper : null, controlDirectory: controls[index]));
             }
-            var statePaths = repositories.Select(repository => Path.Combine(repository, ".cylon", "api-state.json")).ToArray();
+            var statePaths = controls.Select(control => Path.Combine(control, "api", "api-state.json")).ToArray();
             int ReadPid(string path)
             {
                 using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
@@ -1248,14 +1369,14 @@ public class HostLifecycleTests
             while (true)
             {
                 await Task.Delay(100, timeout.Token);
-                try { if (ReadPid(statePaths[1]) != secondPid) break; }
+                try { if (ReadPid(statePaths[1]) != secondPid && (await Run(repositories[1], "status", controlDirectory: controls[1])).Contains("API is running")) break; }
                 catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException) { }
             }
-            Assert.Contains("API is running", await Run(repositories[1], "status", controlDirectory: control));
+            Assert.Contains("API is running", await Run(repositories[1], "status", controlDirectory: controls[1]));
         }
         finally
         {
-            await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            foreach (var control in controls) await Run(Path.GetTempPath(), "stop", controlDirectory: control);
             Directory.Delete(directory, true);
         }
     }
@@ -1273,7 +1394,7 @@ public class HostLifecycleTests
         })!;
         await git.WaitForExitAsync();
         Assert.Equal(0, git.ExitCode);
-        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        var path = Path.Combine(control, "api", "api-state.json");
         string? original = null;
         try
         {
@@ -1328,7 +1449,7 @@ public class HostLifecycleTests
             }
             catch (OperationCanceledException) { }
         });
-        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        var path = Path.Combine(control, "api", "api-state.json");
         string? original = null;
         try
         {
@@ -1354,7 +1475,7 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Stop_reports_a_live_api_when_its_repository_is_unavailable()
+    public async Task Stop_shuts_down_the_host_when_its_repository_is_unavailable()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-missing-repository-").FullName;
         var repository = Path.Combine(directory, "repository");
@@ -1373,8 +1494,8 @@ public class HostLifecycleTests
         {
             Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
             Directory.Move(repository, moved);
-            var result = await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: control);
-            Assert.Contains("still running", result, StringComparison.OrdinalIgnoreCase);
+            var result = await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            Assert.Contains("stopped", result, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -1405,7 +1526,7 @@ public class HostLifecycleTests
         {
             Assert.Contains("health", await Run(directory, "start", expectedExitCode: 1, apiHost: wrapper), StringComparison.OrdinalIgnoreCase);
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var initial = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             var apiPid = initial.RootElement.GetProperty("processId").GetInt32();
             await File.WriteAllTextAsync(release, "");
@@ -1448,7 +1569,7 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
         var gate = Path.Combine(directory, "capture-gate");
         string? originalState = null;
         Task<string>? start = null;
@@ -1467,7 +1588,7 @@ public class HostLifecycleTests
                 Assert.Equal(0, git.ExitCode);
             }
             Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
-            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementControl, "api", "api-state.json"));
             using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
             if (failedInitialStart)
@@ -1518,8 +1639,8 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
-        var replacementStatePath = Path.Combine(replacementRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
+        var replacementStatePath = Path.Combine(replacementControl, "api", "api-state.json");
         string? originalState = null;
         try
         {
@@ -1543,7 +1664,7 @@ public class HostLifecycleTests
             var replacementState = await File.ReadAllTextAsync(replacementStatePath);
             using var state = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
-            var lockPath = Path.Combine(originalRepository, ".cylon", "api-start.lock");
+            var lockPath = Path.Combine(originalControl, "api", "api-start.lock");
             using (var gate = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 if (originalExited) { original.Kill(); await original.WaitForExitAsync(); }
@@ -1587,7 +1708,7 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
         string? originalState = null;
         try
         {
@@ -1606,7 +1727,7 @@ public class HostLifecycleTests
             Assert.Contains("API is ready", await Run(originalRepository, "start", controlDirectory: originalControl));
             Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
             originalState = await File.ReadAllTextAsync(originalStatePath);
-            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementControl, "api", "api-state.json"));
             using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(originalStatePath, replacementState);
@@ -1655,7 +1776,7 @@ public class HostLifecycleTests
             await Git("worktree", "add", "--quiet", "-b", "linked", linked);
             await Run(main, "start", apiHost: wrapper, controlDirectory: control);
             await Run(linked, "start", controlDirectory: control);
-            var statePath = Path.Combine(main, ".cylon", "api-state.json");
+            var statePath = Path.Combine(control, "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(fail, "");
@@ -1692,11 +1813,18 @@ public class HostLifecycleTests
             Assert.Equal(0, git.ExitCode);
             await Run(directory, "start");
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             Task<string> stop;
-            using (var gate = new FileStream(Path.Combine(directory, ".cylon", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            FileStream gate;
+            using var gateTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                try { gate = new FileStream(Path.Combine(directory, "data", "api", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None); break; }
+                catch (IOException) { await Task.Delay(50, gateTimeout.Token); }
+            }
+            using (gate)
             {
                 api.Kill();
                 await api.WaitForExitAsync();
@@ -1705,7 +1833,7 @@ public class HostLifecycleTests
             }
             Assert.Contains("stopped", await stop);
             await Task.Delay(2500);
-            Assert.Contains("no API instance", await Run(directory, "status"));
+            Assert.Contains("API is stopped", await Run(directory, "status"));
             Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
         }
         finally
@@ -1723,7 +1851,7 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var statePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var statePath = Path.Combine(originalControl, "api", "api-state.json");
         string? originalState = null;
         try
         {
@@ -1744,9 +1872,9 @@ public class HostLifecycleTests
             originalState = await File.ReadAllTextAsync(statePath);
             using var state = System.Text.Json.JsonDocument.Parse(originalState);
             using var original = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
-            using var replacementState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json")));
+            using var replacementState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(replacementControl, "api", "api-state.json")));
             using var replacement = Process.GetProcessById(replacementState.RootElement.GetProperty("processId").GetInt32());
-            using (var gate = new FileStream(Path.Combine(originalRepository, ".cylon", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            using (var gate = new FileStream(Path.Combine(originalControl, "api", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 original.Kill();
                 await original.WaitForExitAsync();
@@ -1781,12 +1909,14 @@ public class HostLifecycleTests
             })!;
             await git.WaitForExitAsync();
             Assert.Equal(0, git.ExitCode);
-            await Run(directory, "init");
+            var legacy = Directory.CreateDirectory(Path.Combine(directory, ".cylon")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(legacy, "work-items.sqlite"), "legacy data");
             using var host = StartProbe(Path.Combine(directory, "data"), "legacy-host");
             Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
             Assert.Contains("host is running", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(directory, "stop"));
             await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal("legacy data", await File.ReadAllTextAsync(Path.Combine(legacy, "work-items.sqlite")));
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -1840,7 +1970,7 @@ public class HostLifecycleTests
             await git.WaitForExitAsync();
             Assert.Equal(0, git.ExitCode);
             Assert.Contains("API is ready", await Run(directory, "start", apiHost: wrapper));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(fail, "");
@@ -1937,7 +2067,7 @@ public class HostLifecycleTests
             Assert.Contains("stopped", await Run(directory, "service stop api"));
             Assert.Contains("stopped", await Run(directory, "service stop api"));
             await Task.Delay(1500);
-            Assert.Contains("no API instance", await Run(directory, "status"));
+            Assert.Contains("API is stopped", await Run(directory, "status"));
             Assert.Contains("ready", await Run(directory, "service restart api"));
             Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
             Assert.Contains("API is running", await Run(directory, "status"));
@@ -1965,7 +2095,7 @@ public class HostLifecycleTests
             Assert.Equal(0, git.ExitCode);
             Assert.Contains("API is ready", await Run(directory, "start"));
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var firstState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             var apiPid = firstState.RootElement.GetProperty("processId").GetInt32();
             using var api = Process.GetProcessById(apiPid);
@@ -2059,7 +2189,11 @@ public class HostLifecycleTests
         if (collectTelemetry is not null) start.Environment["CYLON_TELEMETRY_ENABLED"] = collectTelemetry.Value.ToString();
         if (writerPort is not null) start.Environment["CYLON_TELEMETRY_STORAGE_PORT"] = writerPort.Value.ToString();
         if (gitDirectory is not null) start.Environment["PATH"] = gitDirectory + Path.PathSeparator + start.Environment["PATH"];
-        if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
+        if (apiHost is not null)
+        {
+            start.Environment["DOTNET_HOST_PATH"] = apiHost;
+            start.Environment["CYLON_TEST_HOST_API_RUNTIME"] = apiHost;
+        }
         if (apiStartGate is not null) start.Environment["CYLON_TEST_API_START_GATE"] = apiStartGate;
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
         if (launchGate is not null)

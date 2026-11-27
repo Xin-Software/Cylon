@@ -16,10 +16,25 @@ public sealed partial class StartCommandTests
         const string reference = "concept:verification/fork";
         const string read = "/api/knowledge/documents/by-reference?reference=" + reference;
         CreateRepository(main);
+        void Git(string root, params string[] args)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            start.Environment["CYLON_TEST_USER_CONTROL"] = _hostControlDirectory;
+            start.Environment["CYLON_HOME"] = _hostControlDirectory;
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            process.WaitForExit();
+            Assert.True(process.ExitCode == 0, error.GetAwaiter().GetResult());
+            _ = output.GetAwaiter().GetResult();
+        }
         try
         {
-            RunGit(main, "config", "core.autocrlf", "true");
+            Git(main, "config", "core.autocrlf", "true");
             Assert.Equal(0, RunCli(main, command: "init").ExitCode);
+            Git(main, "config", "--local", "cylon.knowledgeHookCli", HostLifecycleTests.ProbePath);
+            var project = RunCli(main, command: "project current").Output.Split('\t')[0];
             var start = RunCli(main);
             Assert.True(start.ExitCode == 0, start.Error);
             var address = ReadAddress(start.Output);
@@ -32,27 +47,27 @@ public sealed partial class StartCommandTests
             });
             create.EnsureSuccessStatusCode();
             var id = (await create.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-            RunGit(main, "commit", "--allow-empty", "-m", "Seed the document");
-            RunGit(main, "worktree", "add", "-b", "fork", linked);
+            Git(main, "commit", "--allow-empty", "-m", "Seed the document");
+            Git(main, "worktree", "add", "-b", "fork", linked);
             Assert.Equal(0, RunCli(linked, command: "init").ExitCode);
+            Git(main, "config", "--local", "cylon.knowledgeHookCli", HostLifecycleTests.ProbePath);
             using var right = Client(linked);
             await Edit(left, "Left", System.Net.HttpStatusCode.OK);
             await Edit(right, "Right", System.Net.HttpStatusCode.OK);
-            RunGit(main, "commit", "--allow-empty", "-m", "Commit left");
-            RunGit(linked, "commit", "--allow-empty", "-m", "Commit right");
+            Git(main, "commit", "--allow-empty", "-m", "Commit left");
+            Git(linked, "commit", "--allow-empty", "-m", "Commit right");
 
-            var leftBranch = new KnowledgeWorkspaceRegistry(main).Main!.Branch;
+            var leftBranch = GitBranch(main);
             var leftLeaf = Leaf(main, "Left");
             var rightLeaf = Leaf(linked, "Right");
-            RunGit(main, "merge", "--no-ff", "--no-edit", "fork");
+            Git(main, "merge", "--no-ff", "--no-edit", "fork");
             var duringFork = await left.GetFromJsonAsync<JsonElement>(read);
             Assert.Equal("Seed", duringFork.GetProperty("title").GetString());
             await Edit(left, "Blocked", System.Net.HttpStatusCode.Conflict);
-            using var output = new StringWriter();
-            using var error = new StringWriter();
-            Assert.True(Program.Execute(["knowledge", "resolve", rightLeaf, leftLeaf], main, output, error) == 0, error.ToString());
-            RunGit(main, "commit", "--allow-empty", "-m", "Resolve the fork");
-            RunGit(linked, "merge", "--ff-only", leftBranch);
+            var resolution = RunCli(main, command: $"knowledge resolve {rightLeaf} {leftLeaf}");
+            Assert.True(resolution.ExitCode == 0, resolution.Error);
+            Git(main, "commit", "--allow-empty", "-m", "Resolve the fork");
+            Git(linked, "merge", "--ff-only", leftBranch);
             foreach (var client in new[] { left, right })
             {
                 var result = await client.GetFromJsonAsync<JsonElement>(read);
@@ -63,6 +78,7 @@ public sealed partial class StartCommandTests
             HttpClient Client(string root)
             {
                 var client = new HttpClient { BaseAddress = address };
+                client.DefaultRequestHeaders.Add("X-Cylon-Project", project);
                 client.DefaultRequestHeaders.Add("X-Cylon-Workspace", RunCli(root, command: "workspace").Output.Trim());
                 client.DefaultRequestHeaders.Add("Origin", address.GetLeftPart(UriPartial.Authority));
                 return client;
@@ -85,6 +101,15 @@ public sealed partial class StartCommandTests
         {
             await StopApiIfOwnedAsync(main);
             Directory.Delete(directory, recursive: true);
+        }
+
+        static string GitBranch(string root)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, ArgumentList = { "branch", "--show-current" } };
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var branch = process.StandardOutput.ReadToEnd().Trim();
+            process.WaitForExit();
+            return branch;
         }
 
         static string Leaf(string root, string title) => KnowledgeGitEvents.ReadCommitted(root)

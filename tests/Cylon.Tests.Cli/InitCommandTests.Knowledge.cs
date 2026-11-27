@@ -6,6 +6,12 @@ namespace Cylon.Tests.Cli;
 
 public sealed partial class InitCommandTests
 {
+    private static (int ExitCode, string Error) RunLegacyInit(string root)
+    {
+        try { Cylon.Cli.RepositoryInitializer.Initialize(root); return (0, ""); }
+        catch (Cylon.Cli.InitializationException exception) { return (1, exception.Message); }
+    }
+
     private const string EventTime = "2026-11-21T01:00:00.0000000+00:00";
 
     [Fact]
@@ -23,7 +29,7 @@ public sealed partial class InitCommandTests
             var invalid = Path.Combine(clone, KnowledgeGitEvents.DirectoryName, file.Id);
             File.WriteAllText(invalid, "uncommitted changes");
             File.WriteAllText(Path.Combine(clone, KnowledgeGitEvents.DirectoryName, "invalid"), "");
-            Assert.Equal(0, RunCli(clone).ExitCode);
+            Assert.Equal(0, RunLegacyInit(clone).ExitCode);
             var workspace = new KnowledgeWorkspaceRegistry(clone).Main!;
             Assert.Equal(doc.Title, Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
             Assert.Equal(file.Id, Scalar(workspace, "SELECT event_id FROM knowledge_event_heads"));
@@ -33,10 +39,10 @@ public sealed partial class InitCommandTests
             Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_indexing_jobs"));
             Assert.Equal(0L, Scalar(workspace, "SELECT count(*) FROM sqlite_master WHERE name = 'plans'"));
             AssertIgnored(clone, ".cylon/knowledge.sqlite");
-            Assert.Equal(0, RunCli(clone).ExitCode);
+            Assert.Equal(0, RunLegacyInit(clone).ExitCode);
             Assert.Equal(1L, Scalar(workspace, "SELECT count(*) FROM knowledge_changes WHERE reference='concept:seed'"));
             RunGit(clone, "checkout", "--quiet", "-b", "wrong-branch");
-            Assert.NotEqual(0, RunCli(clone).ExitCode);
+            Assert.NotEqual(0, RunLegacyInit(clone).ExitCode);
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -49,10 +55,10 @@ public sealed partial class InitCommandTests
         {
             CreateRepository(folder);
             var file = CommitEvent(folder, Seed());
-            Assert.Equal(0, RunCli(folder).ExitCode);
+            Assert.Equal(0, RunLegacyInit(folder).ExitCode);
             RunGit(folder, "rm", "--", KnowledgeGitEvents.DirectoryName + "/" + file.Id);
             RunGit(folder, "commit", "--quiet", "--no-verify", "-m", "Remove committed event");
-            var result = RunCli(folder);
+            var result = RunLegacyInit(folder);
             Assert.NotEqual(0, result.ExitCode);
             Assert.Contains("cannot be changed or removed", result.Error);
             var workspace = new KnowledgeWorkspaceRegistry(folder).Main!;
@@ -77,7 +83,7 @@ public sealed partial class InitCommandTests
             var seed = CommitEvent(main, doc);
             RunGit(main, "worktree", "add", "--quiet", "-b", "linked", linked);
             if (scenario == "divergent") CommitEvent(main, doc with { Revision = 2 }, seed.Id);
-            var result = RunCli(main);
+            var result = RunLegacyInit(main);
             Assert.True(result.ExitCode == 0, result.Error);
             var registry = new KnowledgeWorkspaceRegistry(main);
             var source = registry.Main!;
@@ -124,7 +130,7 @@ public sealed partial class InitCommandTests
             };
             var left = CommitEvent(main, leftState, seed.Id);
             var laterLeft = CommitEvent(main, leftState with { Revision = 3, Title = "Later" }, left.Id);
-            Assert.Equal(0, RunCli(main).ExitCode);
+            Assert.Equal(0, RunLegacyInit(main).ExitCode);
             var registry = new KnowledgeWorkspaceRegistry(main);
             var source = registry.Main!;
             Scalar(source, $"""
@@ -139,7 +145,7 @@ public sealed partial class InitCommandTests
             Assert.True(copied.UsedSnapshot);
             Assert.Equal(doc.Id, Assert.Single(copied.Conflicts));
             RunGit(folder, "clone", "--quiet", main, fresh);
-            Assert.Equal(0, RunCli(fresh).ExitCode);
+            Assert.Equal(0, RunLegacyInit(fresh).ExitCode);
             Assert.Equal(doc.Id, Assert.Single(KnowledgeWorkspaceBootstrap.Initialize(registry, source.Id).Conflicts));
             var clone = new KnowledgeWorkspaceRegistry(fresh).Main!;
             var workspaces = new[] { source, snapshot, clone };
@@ -164,7 +170,7 @@ public sealed partial class InitCommandTests
             RunGit(fresh, "pull", "--ff-only");
             foreach (var workspace in workspaces)
             {
-                Assert.Equal(0, RunCli(workspace.Root).ExitCode);
+                Assert.Equal(0, RunLegacyInit(workspace.Root).ExitCode);
                 Assert.Equal("Resolved", Scalar(workspace, "SELECT title FROM knowledge_documents WHERE owner='concept'"));
                 Assert.Equal("1,4", Scalar(workspace,
                     "SELECT group_concat(revision) FROM (SELECT revision FROM knowledge_revisions WHERE reference='concept:seed' ORDER BY revision)"));
@@ -180,7 +186,7 @@ public sealed partial class InitCommandTests
         "Seed", "Description", "Stable", 1, EventTime, null, Convert.ToHexStringLower(SHA256.HashData("Body"u8)),
         "architecture", ["guide"], [new("src/Example.cs", "src", "Example")], [], []);
 
-    private static KnowledgeEventFile CommitEvent(string root, WorkspaceDocumentState doc, params string[] parents)
+    private KnowledgeEventFile CommitEvent(string root, WorkspaceDocumentState doc, params string[] parents)
     {
         var file = KnowledgeEventCodec.Encode(new(doc, parents));
         var directory = Directory.CreateDirectory(Path.Combine(root, KnowledgeGitEvents.DirectoryName));

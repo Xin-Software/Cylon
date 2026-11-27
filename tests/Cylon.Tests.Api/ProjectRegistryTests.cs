@@ -127,6 +127,41 @@ public sealed class ProjectRegistryTests
         Assert.Equal("/new/.git", Assert.Single(links.Items).CommonDirectory);
     }
 
+    [Fact]
+    public async Task RegisterCheckout_ReusesLinkedProjectAndRejectsSlugCollisions()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var attribution = new { kind = "agent" };
+        var request = new { name = "Example", commonDirectory = "/repo/.git", attribution };
+        var first = await client.PostAsJsonAsync("/api/projects/register-checkout", request);
+        first.EnsureSuccessStatusCode();
+        var project = (await first.Content.ReadFromJsonAsync<Project>())!;
+        var second = await client.PostAsJsonAsync("/api/projects/register-checkout", request);
+        Assert.Equal(project.Id, (await second.Content.ReadFromJsonAsync<Project>())!.Id);
+        var collision = await client.PostAsJsonAsync("/api/projects/register-checkout", new { name = "Example", commonDirectory = "/clone/.git", attribution });
+        Assert.Equal(HttpStatusCode.Conflict, collision.StatusCode);
+        Assert.Single((await client.GetFromJsonAsync<ProjectList>("/api/projects"))!.Items);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/checkouts?commonDirectory=%2Fclone%2F.git")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Unregister_RemovesAllLinksAndAllowsANewProject()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var project = await Create(client, "Example");
+        var attribution = new { kind = "agent" };
+        (await client.PostAsJsonAsync($"/api/projects/{project.Id}/checkouts", new { commonDirectory = "/repo/.git", attribution })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync($"/api/projects/{project.Id}/checkouts", new { commonDirectory = "/clone/.git", attribution })).EnsureSuccessStatusCode();
+        var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/projects/{project.Id}") { Content = JsonContent.Create(new { attribution }) };
+        (await client.SendAsync(request)).EnsureSuccessStatusCode();
+        Assert.Empty((await client.GetFromJsonAsync<ProjectList>("/api/projects"))!.Items);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/checkouts?commonDirectory=%2Frepo%2F.git")).StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<CheckoutList>($"/api/projects/{project.Id}/checkouts"))!.Items);
+        Assert.NotEqual(project.Id, (await Create(client, "Example")).Id);
+    }
+
     private sealed record CheckoutList(CheckoutLink[] Items);
     private sealed record CheckoutLink(Guid ProjectId, string CommonDirectory);
 

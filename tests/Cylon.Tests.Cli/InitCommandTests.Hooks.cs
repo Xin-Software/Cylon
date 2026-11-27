@@ -1,4 +1,5 @@
 using Cylon.Cli;
+using System.Net.Http.Json;
 using Cylon.Infrastructure.Knowledge;
 
 namespace Cylon.Tests.Cli;
@@ -6,82 +7,62 @@ namespace Cylon.Tests.Cli;
 public sealed partial class InitCommandTests
 {
     [Fact]
-    public void HooksStageTheirWorkspaceAcknowledgeTheCommitAndResolveMergedLeaves()
+    public async Task HooksStageCentralEventsAndPreserveUnrelatedFiles()
     {
-        var folder = CreateTestDirectory();
-        var main = Path.Combine(folder, "main");
-        var linked = Path.Combine(folder, "linked");
+        var root = CreateTestDirectory();
         try
         {
-            CreateRepository(main);
-            var state = Seed();
-            var seed = CommitEvent(main, state);
-            RunGit(main, "worktree", "add", "--quiet", "-b", "linked", linked);
-            Assert.Equal(0, RunCli(main).ExitCode);
-            Assert.Equal(0, RunCli(linked).ExitCode);
-            var registry = new KnowledgeWorkspaceRegistry(main);
-            var left = registry.Main!;
-            var right = registry.Find(linked)!;
-            var leftEvent = Pending(left, state with { Revision = 2, Title = "Left" }, seed.Id);
-            var rightEvent = Pending(right, state with { Revision = 2, Title = "Right" }, seed.Id);
-            KnowledgeWorkspaceBootstrap.Initialize(registry, left.Id);
-            KnowledgeWorkspaceBootstrap.Initialize(registry, right.Id);
-
-            var unrelated = Path.Combine(main, "unrelated");
-            File.WriteAllText(unrelated, "Do not stage.");
-            RunGit(main, "commit", "--allow-empty", "--no-verify", "-m", "Leave outbox pending");
-            Assert.Equal(1L, Scalar(left, "SELECT COUNT(*) FROM knowledge_outbox"));
-            RunGit(main, "commit", "--allow-empty", "-m", "Capture left");
-            Assert.Equal(0L, Scalar(left, "SELECT COUNT(*) FROM knowledge_outbox"));
-            Assert.Equal(1L, Scalar(right, "SELECT COUNT(*) FROM knowledge_outbox"));
-            Assert.Equal("knowledge-events/" + leftEvent.Id,
-                RunGit(main, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").Trim());
-            RunGit(main, "hook", "run", "post-commit");
-            Assert.Equal(2L, Scalar(left, "SELECT COUNT(*) FROM knowledge_applied_events"));
-            RunGit(linked, "commit", "--allow-empty", "-m", "Capture right");
-            Assert.Equal(0L, Scalar(right, "SELECT COUNT(*) FROM knowledge_outbox"));
-
-            var merged = RunGitResult(main, ["merge", "--no-ff", "--no-edit", "linked"]);
-            Assert.True(merged.ExitCode == 0, merged.Error);
-            Assert.Contains(leftEvent.Id, merged.Error);
-            Assert.Contains(rightEvent.Id, merged.Error);
-            Assert.Equal(2L, Scalar(left, "SELECT COUNT(*) FROM knowledge_event_heads"));
-
-            using var output = new StringWriter();
-            using var error = new StringWriter();
-            Assert.Equal(0, Program.Execute(["knowledge", "resolve", rightEvent.Id, leftEvent.Id], main, output, error));
-            RunGit(main, "commit", "--allow-empty", "-m", "Select right");
-            var resolved = Assert.Single(KnowledgeGitEvents.ReadCommitted(main)
-                .Select(KnowledgeEventCodec.Decode), e => e.Parents.Count == 2);
-            Assert.Contains(leftEvent.Id, resolved.Parents);
-            Assert.Contains(rightEvent.Id, resolved.Parents);
-            Assert.Equal("Right", Scalar(left, "SELECT title FROM knowledge_documents"));
-            Assert.Equal(0L, Scalar(left, "SELECT COUNT(*) FROM knowledge_outbox"));
+            CreateRepository(root);
+            var init = RunCli(root);
+            Assert.True(init.ExitCode == 0, init.Error);
+            var project = init.Output.Split('\t')[0];
+            var workspace = RunCommand(root, "workspace");
+            Assert.Equal(0, workspace.ExitCode);
+            var started = RunCommand(root, "start");
+            Assert.Equal(0, started.ExitCode);
+            var address = started.Output.Split('\'')[1];
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("Origin", address);
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", project);
+            client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Output.Trim());
+            using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+            {
+                reference = "concept:test/hook", markdown = "# Hook", title = "Hook", description = "",
+                type = "guidance", attribution = new { kind = "agent" }
+            });
+            created.EnsureSuccessStatusCode();
+            File.WriteAllText(Path.Combine(root, "unrelated"), "Keep unstaged.");
+            RunGit(root, "commit", "--allow-empty", "-m", "Export central event");
+            var events = KnowledgeGitEvents.ReadCommitted(root);
+            Assert.Single(events);
+            Assert.Contains("knowledge-events/" + events[0].Id,
+                RunGit(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"));
+            Assert.Contains("?? unrelated", RunGit(root, "status", "--porcelain"));
         }
-        finally { Directory.Delete(folder, true); }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]
-    public void InvalidPendingAndInvalidStagedEventsStopTheCommit()
+    public void InvalidStagedEventsStopTheCommit()
     {
         var root = CreateTestDirectory();
         try
         {
             CreateRepository(root);
             Assert.Equal(0, RunCli(root).ExitCode);
-            var workspace = new KnowledgeWorkspaceRegistry(root).Main!;
             var head = RunGit(root, "rev-parse", "HEAD");
-            var bad = Pending(workspace, Seed() with { Revision = 2 }, new string('a', 64));
+            var bad = KnowledgeEventCodec.Encode(new(Seed() with { Revision = 2 }, [new string('a', 64)]));
+            Directory.CreateDirectory(Path.Combine(root, KnowledgeGitEvents.DirectoryName));
+            File.WriteAllBytes(Path.Combine(root, KnowledgeGitEvents.DirectoryName, bad.Id), bad.Bytes);
+            RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
             var failed = RunGitResult(root, ["commit", "--allow-empty", "-m", "Missing parent"]);
             Assert.NotEqual(0, failed.ExitCode);
             Assert.Contains("absent parent", failed.Error);
             Assert.Equal(head, RunGit(root, "rev-parse", "HEAD"));
-            Assert.Equal(1L, Scalar(workspace, "SELECT COUNT(*) FROM knowledge_outbox"));
-
             File.WriteAllText(Path.Combine(root, KnowledgeGitEvents.DirectoryName, bad.Id), "corrupt");
-            failed = RunGitResult(root, ["commit", "--allow-empty", "-m", "Corrupt export"]);
+            RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
+            failed = RunGitResult(root, ["commit", "--allow-empty", "-m", "Corrupt event"]);
             Assert.NotEqual(0, failed.ExitCode);
-            Assert.Contains("differs from the pending event", failed.Error);
             Assert.Equal(head, RunGit(root, "rev-parse", "HEAD"));
         }
         finally { Directory.Delete(root, true); }
@@ -134,10 +115,4 @@ public sealed partial class InitCommandTests
         finally { Directory.Delete(root, true); }
     }
 
-    private static KnowledgeEventFile Pending(KnowledgeWorkspace workspace, WorkspaceDocumentState document, params string[] parents)
-    {
-        var file = KnowledgeEventCodec.Encode(new(document, parents));
-        Scalar(workspace, $"INSERT INTO knowledge_outbox VALUES ('{file.Id}',X'{Convert.ToHexString(file.Bytes)}')");
-        return file;
-    }
 }

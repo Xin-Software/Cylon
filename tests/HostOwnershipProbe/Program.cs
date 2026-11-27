@@ -2,12 +2,15 @@ using Cylon.Cli;
 using System.Net;
 using System.Net.Sockets;
 
-if (args is ["--fake-api"])
+if (args is ["--fake-api" or "--fake-api-no-stop"])
 {
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
     var address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-    await File.WriteAllTextAsync(Environment.GetEnvironmentVariable("Cylon__Api__AddressFile")!, address);
+    var addressFile = Environment.GetEnvironmentVariable("Cylon__Api__AddressFile")!;
+    var temporary = addressFile + ".tmp";
+    await File.WriteAllTextAsync(temporary, address);
+    File.Move(temporary, addressFile);
     while (true)
     {
         using var client = await listener.AcceptTcpClientAsync();
@@ -20,7 +23,7 @@ if (args is ["--fake-api"])
         var ready = File.Exists(Environment.GetEnvironmentVariable("CYLON_TEST_FAKE_RELEASE"));
         var status = stop ? "202 Accepted" : ready ? "200 OK" : "503 Service Unavailable";
         await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
-        if (stop) break;
+        if (stop && args[0] != "--fake-api-no-stop") break;
     }
     return 0;
 }
@@ -43,7 +46,7 @@ if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testPro
 
     HostLifecycle.UserControlDirectory = testProfile;
     HostLifecycle.TestHostApiPort = 0;
-    ApiStarter.TestHostApiRuntime = "dotnet";
+    ApiStarter.TestHostApiRuntime = Environment.GetEnvironmentVariable("CYLON_TEST_HOST_API_RUNTIME") ?? "dotnet";
     if (Environment.GetEnvironmentVariable("CYLON_TEST_API_START_GATE") is { } apiGate)
         HostLifecycle.TestAfterApiStart = () =>
         {

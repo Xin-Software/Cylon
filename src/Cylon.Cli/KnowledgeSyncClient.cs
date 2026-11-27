@@ -9,7 +9,7 @@ internal static class KnowledgeSyncClient
     public static Guid Synchronize(string workingDirectory, TextWriter error)
         => Synchronize(workingDirectory, error, out _, out _);
 
-    public static Guid Synchronize(string workingDirectory, TextWriter error, out IReadOnlyList<string> eventIds, out Action verifyCheckout)
+    public static Guid Synchronize(string workingDirectory, TextWriter error, out IReadOnlyList<string> eventIds, out Action verifyCheckout, string[]? resolution = null)
     {
         var root = RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
         var branch = CurrentBranch(root);
@@ -41,6 +41,21 @@ internal static class KnowledgeSyncClient
                 throw new InitializationException("The branch or commit changed during knowledge synchronization.");
         }
         VerifyCheckout();
+        if (resolution is { Length: > 0 })
+        {
+            var replay = KnowledgeEventReplay.Replay(result.Events);
+            var leaves = replay.Leaves.Values.SingleOrDefault(ids => ids.Contains(resolution[0]));
+            if (leaves == null || leaves.Count < 2)
+                throw new InvalidDataException("The selected event is not a conflicted leaf.");
+            if (resolution.Length > 1 && !leaves.ToHashSet(StringComparer.Ordinal).SetEquals(resolution))
+                throw new InvalidDataException("The supplied events do not match the current conflicting leaves.");
+            VerifyCheckout();
+            using var resolve = client.PostAsJsonAsync("/api/knowledge/sync/resolve", new { chosenLeaf = resolution[0], attribution = new { kind = "agent", label = "cylon-cli" } }).GetAwaiter().GetResult();
+            EnsureSuccess(resolve);
+            result = resolve.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>().GetAwaiter().GetResult()
+                ?? throw new ApiStartException("The knowledge resolution response is invalid.");
+            VerifyCheckout();
+        }
         KnowledgeEventReplay.Replay(result.Events);
         var returned = result.Events.ToDictionary(file => file.Id, StringComparer.Ordinal);
         if (committed.Any(file => !returned.TryGetValue(file.Id, out var match) || !file.Bytes.AsSpan().SequenceEqual(match.Bytes)))
@@ -63,7 +78,7 @@ internal static class KnowledgeSyncClient
         return workspace.Id;
     }
 
-    private static string CurrentBranch(string root)
+    internal static string CurrentBranch(string root)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("symbolic-ref"); start.ArgumentList.Add("--quiet"); start.ArgumentList.Add("--short"); start.ArgumentList.Add("HEAD");
