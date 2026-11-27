@@ -1,0 +1,131 @@
+@page "/telemetry"
+@using System.Globalization
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<PageTitle>Telemetry</PageTitle>
+<section>
+    <h1>Telemetry</h1>
+    <form @onsubmit="ApplyAsync" @onsubmit:preventDefault>
+        <label>Trace ID <input type="text" @bind="_traceId" /></label>
+        <label>Start from (UTC) <input type="datetime-local" value="@_from" @onchange="e => _from = e.Value?.ToString()" /></label>
+        <label>Start before (UTC) <input type="datetime-local" value="@_before" @onchange="e => _before = e.Value?.ToString()" /></label>
+        <button type="submit" disabled="@_busy">Apply filters</button>
+        <button type="button" @onclick="RefreshAsync" disabled="@_busy">Refresh</button>
+    </form>
+    @if (_error is not null)
+    {
+        <p role="alert">@_error</p>
+    }
+    @if (_busy)
+    {
+        <p role="status">Loading traces…</p>
+    }
+    else if (_page is not null)
+    {
+        @if (_page.Items.Count == 0)
+        {
+            <p>No traces match these filters.</p>
+        }
+        else
+        {
+            <table>
+                <thead><tr><th>Trace ID</th><th>Latest span start (UTC)</th><th>Matching spans</th></tr></thead>
+                <tbody>
+                @foreach (var trace in _page.Items)
+                {
+                    <tr><td>@trace.TraceId</td><td>@FormatTime(trace.LatestStartTime)</td><td>@trace.MatchingSpanCount</td></tr>
+                }
+                </tbody>
+            </table>
+        }
+        <button type="button" @onclick="PreviousAsync" disabled="@(_cursors.Count == 0)">Previous</button>
+        <button type="button" @onclick="NextAsync" disabled="@(_page.NextCursor is null)">Next</button>
+    }
+</section>
+
+@code {
+    private string? _traceId, _from, _before, _error, _cursor;
+    private string? _appliedTraceId, _appliedFrom, _appliedBefore;
+    private readonly Stack<string?> _cursors = new();
+    private TracePage? _page;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ApplyAsync()
+    {
+        try
+        {
+            var from = ToNanoseconds(_from);
+            var before = ToNanoseconds(_before);
+            if (from is not null && before is not null && ulong.Parse(from) >= ulong.Parse(before))
+                throw new FormatException();
+            _appliedTraceId = _traceId?.Trim();
+            _appliedFrom = from;
+            _appliedBefore = before;
+            _cursor = null;
+            _cursors.Clear();
+            await LoadAsync();
+        }
+        catch (Exception exception) when (exception is FormatException or OverflowException)
+        {
+            _error = "Enter a valid UTC time range after 1970.";
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _cursor = null;
+        _cursors.Clear();
+        await LoadAsync();
+    }
+
+    private async Task NextAsync()
+    {
+        if (_page?.NextCursor is not { } next) return;
+        _cursors.Push(_cursor);
+        _cursor = next;
+        await LoadAsync();
+    }
+
+    private async Task PreviousAsync()
+    {
+        if (_cursors.Count == 0) return;
+        _cursor = _cursors.Pop();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        try { _page = await Api.ListTracesAsync(_appliedTraceId, _appliedFrom, _appliedBefore, _cursor); }
+        catch (CylonApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            _page = null;
+            _error = "Telemetry storage is unavailable. Use Refresh to retry.";
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException
+            or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _page = null;
+            _error = "Cylon could not load traces. Check the telemetry storage service and filters.";
+        }
+        finally { _busy = false; }
+    }
+
+    private static string? ToNanoseconds(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var time = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+        return checked((ulong)(time.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) * 100).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatTime(string value)
+    {
+        if (!ulong.TryParse(value, out var nanoseconds)) return value;
+        try { return DateTimeOffset.UnixEpoch.AddTicks(checked((long)(nanoseconds / 100))).ToString("u", CultureInfo.InvariantCulture); }
+        catch (ArgumentOutOfRangeException) { return value; }
+    }
+}
