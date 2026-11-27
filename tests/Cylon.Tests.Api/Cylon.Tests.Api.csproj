@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Cylon.Api/Cylon.Api.csproj" />
+    <ProjectReference Include="../../src/Cylon.Telemetry/Cylon.Telemetry.csproj" />
     <ProjectReference Include="../../src/Cylon.Frontend/Cylon.Frontend.csproj" />
   </ItemGroup>
 
