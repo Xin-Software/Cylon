@@ -8,6 +8,89 @@ namespace Cylon.Tests.Cli;
 
 public class HostLifecycleTests
 {
+    [Fact]
+    public async Task Collector_buffers_batches_during_writer_failure_and_reports_a_full_queue()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-collector-queue-").FullName;
+        static int FreePort()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        var receiverPort = FreePort();
+        var writerPort = FreePort();
+        var apiPort = FreePort();
+        var telemetry = Path.Combine(directory, "data", "telemetry");
+        Directory.CreateDirectory(telemetry);
+        await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), $"{{\"enabled\":true,\"receiverPort\":{receiverPort}}}");
+        Process? writer = null;
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var client = new HttpClient(new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (_, certificate, _, _) => certificate is not null &&
+                    certificate.GetCertHashString() == System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(Path.Combine(telemetry, "collector.crt")).GetCertHashString()
+            });
+            using var storage = new HttpClient();
+            while (true)
+            {
+                try { (await storage.GetAsync($"http://127.0.0.1:{writerPort}/health", timeout.Token)).EnsureSuccessStatusCode(); break; }
+                catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
+            }
+            var database = Path.Combine(telemetry, "traces.sqlite");
+            var writerPid = Directory.EnumerateDirectories("/proc")
+                .Select(Path.GetFileName).Where(name => int.TryParse(name, out _))
+                .Select(name => (name, path: $"/proc/{name}/environ"))
+                .Where(entry => { try { return File.ReadAllText(entry.path).Contains($"Telemetry__DatabasePath={database}\0", StringComparison.Ordinal); } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } })
+                .Select(entry => int.Parse(entry.name!)).Single();
+            writer = Process.GetProcessById(writerPid);
+            using (var stop = Process.Start("kill", $"-STOP {writerPid}")!) { await stop.WaitForExitAsync(timeout.Token); Assert.Equal(0, stop.ExitCode); }
+
+            var padding = new string('x', 256 * 1024);
+            var accepted = 0;
+            var rejected = false;
+            for (var i = 1; i <= 160; i++)
+            {
+                var payload = $"{{\"resourceSpans\":[{{\"scopeSpans\":[{{\"spans\":[{{\"traceId\":\"01000000000000000000000000000000\",\"spanId\":\"{i:x16}\",\"name\":\"{padding}\"}}]}}]}}]}}";
+                using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                using var response = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces", content, timeout.Token);
+                if (response.IsSuccessStatusCode) accepted++;
+                else if (response.StatusCode == HttpStatusCode.ServiceUnavailable) { rejected = true; break; }
+                else Assert.Fail($"Unexpected Collector status: {response.StatusCode}");
+            }
+            Assert.True(accepted >= 32, $"Expected at least 32 accepted batches before rejection, but received {accepted}.");
+            Assert.True(rejected, "The Collector must reject a batch when its queue fills.");
+            var status = await Run(directory, "status");
+            var count = System.Text.RegularExpressions.Regex.Match(status, @"Collector queue rejected: (\d+) spans");
+            Assert.True(count.Success && long.Parse(count.Groups[1].Value) > 0, status);
+
+            writer.Kill();
+            await writer.WaitForExitAsync(timeout.Token);
+            using var apiClient = new HttpClient();
+            while (true)
+            {
+                try
+                {
+                    var detail = await apiClient.GetStringAsync($"http://127.0.0.1:{apiPort}/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token);
+                    if (detail.Contains("0000000000000001", StringComparison.Ordinal) && detail.Contains("0000000000000002", StringComparison.Ordinal)) break;
+                }
+                catch (HttpRequestException) { }
+                await Task.Delay(250, timeout.Token);
+            }
+        }
+        finally
+        {
+            if (writer is { HasExited: false }) writer.Kill();
+            writer?.Dispose();
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
