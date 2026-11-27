@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Cylon.Application.Auditing;
 using Cylon.Domain.WorkItems;
 using Cylon.Domain.WorkActors;
@@ -43,7 +44,27 @@ public static class ServiceCollectionExtensions
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton(_ => new SqliteDatabase(databasePath, workspaceKnowledge: selectWorkspace != null));
-        var projects = new System.Collections.Concurrent.ConcurrentDictionary<Guid, Lazy<SqliteDatabase>>();
+        var projects = new ConcurrentDictionary<Guid, Lazy<SqliteDatabase>>();
+        var routingSettings = new ConcurrentDictionary<Guid, Lazy<ModelRoutingSettingsStore>>();
+        var fullDatabasePath = Path.GetFullPath(databasePath);
+        string GetProjectDatabasePath(Guid id)
+        {
+            var directory = fullDatabasePath + ".projects";
+            Directory.CreateDirectory(directory);
+            return Path.Combine(directory, $"{id:D}.sqlite");
+        }
+
+        services.AddScoped(provider =>
+        {
+            var projectId = selectProject?.Invoke(provider) ?? Guid.Empty;
+            var timeProvider = provider.GetRequiredService<TimeProvider>();
+            return routingSettings.GetOrAdd(projectId, id => new Lazy<ModelRoutingSettingsStore>(() =>
+            {
+                var path = id == Guid.Empty ? fullDatabasePath : GetProjectDatabasePath(id);
+                // A routing write can hold a settings lock during a project work item transaction.
+                return new ModelRoutingSettingsStore(path + ".model-routing.sqlite", timeProvider);
+            })).Value;
+        });
         services.AddScoped(provider =>
         {
             var workspace = selectWorkspace?.Invoke(provider);
@@ -53,11 +74,7 @@ public static class ServiceCollectionExtensions
                 if (projectId == Guid.Empty)
                     return new PersistenceTarget(provider.GetRequiredService<SqliteDatabase>().ConnectionString, false);
                 var projectDatabase = projects.GetOrAdd(projectId, id => new Lazy<SqliteDatabase>(() =>
-                {
-                    var directory = Path.GetFullPath(databasePath) + ".projects";
-                    Directory.CreateDirectory(directory);
-                    return new SqliteDatabase(Path.Combine(directory, $"{id:D}.sqlite"), workspaceKnowledge: true);
-                })).Value;
+                    new SqliteDatabase(GetProjectDatabasePath(id), workspaceKnowledge: true))).Value;
                 return new PersistenceTarget(projectDatabase.ConnectionString, false);
             }
             var connection = new SqliteConnectionStringBuilder

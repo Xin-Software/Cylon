@@ -44,8 +44,6 @@ try
 
     var databasePath = LocalApiConfiguration.GetDatabasePath(builder.Configuration);
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
-    builder.Services.AddSingleton(services => new ModelRoutingSettingsStore(
-        Path.GetFullPath(databasePath) + ".model-routing.sqlite", services.GetRequiredService<TimeProvider>()));
     var hostMode = builder.Configuration.GetValue<bool>("Cylon:Api:HostMode");
     if (hostMode)
         {
