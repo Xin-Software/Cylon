@@ -288,9 +288,9 @@ internal static class HostLifecycle
         {
             lock (repositories)
             {
-                if (workers.TryGetValue(repository, out var existing) && !existing.IsCompleted) return;
-                workers.Remove(repository);
-                workers.Add(repository, Task.Run(async () =>
+                if (workers.TryGetValue(databasePath, out var existing) && !existing.IsCompleted) return;
+                workers.Remove(databasePath);
+                workers.Add(databasePath, Task.Run(async () =>
                 {
                     while (!supervisionStop.IsCancellationRequested)
                     {
@@ -304,7 +304,8 @@ internal static class HostLifecycle
                                 if (disabled.Contains(databasePath) || failureAttempts.GetValueOrDefault(databasePath) >= 3)
                                     continue;
                             string? address;
-                            try { address = ApiStarter.Status(repository, supervisionStop.Token); }
+                            try { address = ApiStarter.Status(repository, supervisionStop.Token,
+                                () => { lock (repositories) return repositories[databasePath]?.State; }); }
                             catch (ApiStartException) { address = null; }
                             if (address is null)
                             {
@@ -376,7 +377,11 @@ internal static class HostLifecycle
                                     lock (repositories) trackedApi = repositories[databasePath];
                                     if (trackedApi is null)
                                         throw new ApiStartException("The API is not supervised by this host.");
-                                    ApiStarter.StopTracked(trackedApi);
+                                    bool alreadyStopped;
+                                    lock (repositories) alreadyStopped = disabled.Contains(databasePath);
+                                    var stopped = ApiStarter.StopTracked(trackedApi, rejectReplacement: true);
+                                    if (!stopped && !alreadyStopped && action == "stop")
+                                        throw new ApiStartException("The tracked API was not stopped by this request.");
                                     lock (repositories) disabled.Add(databasePath);
                                 }
                                 if (action == "stop") result = "Cylon API stopped.";

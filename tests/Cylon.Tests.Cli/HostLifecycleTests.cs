@@ -934,6 +934,108 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Linked_worktrees_share_one_delayed_recovery_loop()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-worktree-retry-").FullName;
+        var main = Directory.CreateDirectory(Path.Combine(directory, "main")).FullName;
+        var linked = Path.Combine(directory, "linked");
+        var control = Path.Combine(directory, "control");
+        var wrapper = Path.Combine(directory, "dotnet-wrapper");
+        var fail = Path.Combine(directory, "fail");
+        var attempts = Path.Combine(directory, "attempts");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{fail}' ]; then date +%s%N >> '{attempts}'; exit 1; fi\nexec dotnet \"$@\"\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        async Task Git(params string[] arguments)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = main, RedirectStandardError = true };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            using var git = Process.Start(start)!;
+            var error = await git.StandardError.ReadToEndAsync();
+            await git.WaitForExitAsync();
+            Assert.True(git.ExitCode == 0, error);
+        }
+        try
+        {
+            await Git("init", "--quiet");
+            await Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial", "--quiet");
+            await Git("worktree", "add", "--quiet", "-b", "linked", linked);
+            await Run(main, "start", apiHost: wrapper, controlDirectory: control);
+            await Run(linked, "start", controlDirectory: control);
+            var statePath = Path.Combine(main, ".cylon", "api-state.json");
+            using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
+            await File.WriteAllTextAsync(fail, "");
+            api.Kill();
+            await api.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!File.Exists(attempts) || (await File.ReadAllLinesAsync(attempts, timeout.Token)).Length < 3)
+                await Task.Delay(100, timeout.Token);
+            var timestamps = (await File.ReadAllLinesAsync(attempts, timeout.Token)).Select(long.Parse).ToArray();
+            Assert.True(timestamps[2] - timestamps[0] >= 1_800_000_000L, "Recovery attempts must retain their delay across worktrees.");
+            await Task.Delay(1500, timeout.Token);
+            Assert.Equal(3, (await File.ReadAllLinesAsync(attempts, timeout.Token)).Length);
+        }
+        finally
+        {
+            await Run(main, "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Service_stop_rejects_a_healthy_replacement_after_the_tracked_api_exits()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-service-replacement-").FullName;
+        var originalRepository = Path.Combine(directory, "original");
+        var replacementRepository = Path.Combine(directory, "replacement");
+        var originalControl = Path.Combine(directory, "original-control");
+        var replacementControl = Path.Combine(directory, "replacement-control");
+        var statePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        string? originalState = null;
+        try
+        {
+            foreach (var repository in new[] { originalRepository, replacementRepository })
+            {
+                Directory.CreateDirectory(repository);
+                using var git = Process.Start(new ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repository,
+                    ArgumentList = { "init", "--quiet" },
+                    RedirectStandardError = true
+                })!;
+                await git.WaitForExitAsync();
+                Assert.Equal(0, git.ExitCode);
+            }
+            await Run(originalRepository, "start", controlDirectory: originalControl);
+            await Run(replacementRepository, "start", controlDirectory: replacementControl);
+            originalState = await File.ReadAllTextAsync(statePath);
+            using var state = System.Text.Json.JsonDocument.Parse(originalState);
+            using var original = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
+            using var replacementState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json")));
+            using var replacement = Process.GetProcessById(replacementState.RootElement.GetProperty("processId").GetInt32());
+            using (var gate = new FileStream(Path.Combine(originalRepository, ".cylon", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                original.Kill();
+                await original.WaitForExitAsync();
+                await File.WriteAllTextAsync(statePath, replacementState.RootElement.GetRawText());
+            }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!(await Run(originalRepository, "status", controlDirectory: originalControl)).Contains("API most recent failure"))
+                await Task.Delay(100, timeout.Token);
+            Assert.Contains("not stopped", await Run(originalRepository, "service stop api", expectedExitCode: 1, controlDirectory: originalControl));
+            Assert.False(replacement.HasExited);
+        }
+        finally
+        {
+            if (originalState is not null && File.Exists(statePath)) await File.WriteAllTextAsync(statePath, originalState);
+            await Run(originalRepository, "stop", controlDirectory: originalControl);
+            await Run(replacementRepository, "stop", controlDirectory: replacementControl);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Status_with_a_legacy_host_and_initialized_repository_succeeds()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-legacy-status-").FullName;
@@ -1020,6 +1122,7 @@ public class HostLifecycleTests
             await Task.Delay(2500, timeout.Token);
             Assert.Equal(3, (await File.ReadAllLinesAsync(attempts, timeout.Token)).Length);
             Assert.Contains("API most recent failure", await Run(directory, "status"));
+            Assert.Contains("not stopped", await Run(directory, "service stop api", expectedExitCode: 1));
             File.Delete(fail);
             Assert.Contains("ready", await Run(directory, "service restart api"));
             using var restarted = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
@@ -1062,6 +1165,7 @@ public class HostLifecycleTests
             Assert.Equal(0, git.ExitCode);
             Assert.Contains("API is ready", await Run(directory, "start"));
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            Assert.Contains("stopped", await Run(directory, "service stop api"));
             Assert.Contains("stopped", await Run(directory, "service stop api"));
             await Task.Delay(1500);
             Assert.Contains("no API instance", await Run(directory, "status"));

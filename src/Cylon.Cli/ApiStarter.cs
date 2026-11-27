@@ -84,7 +84,8 @@ internal static class ApiStarter
         }
     }
 
-    public static string? Status(string workingDirectory, CancellationToken cancellationToken = default)
+    public static string? Status(string workingDirectory, CancellationToken cancellationToken = default,
+        Func<ApiState?>? expected = null)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
@@ -105,6 +106,9 @@ internal static class ApiStarter
 
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var state = ReadStateIfPresent(statePath);
+        var expectedState = expected?.Invoke();
+        if (state is not null && expectedState is not null && !SameProcessIdentity(state, expectedState))
+            throw new ApiStartException("The tracked API state changed before recovery.");
         if (state is null)
             return null;
 
@@ -142,13 +146,13 @@ internal static class ApiStarter
 
     internal sealed record TrackedApi(string DatabasePath, ApiState State);
 
-    internal static bool StopTracked(TrackedApi tracked) =>
-        StopDatabase(tracked.DatabasePath, tracked.State);
+    internal static bool StopTracked(TrackedApi tracked, bool rejectReplacement = false) =>
+        StopDatabase(tracked.DatabasePath, tracked.State, rejectReplacement);
 
     public static bool Stop(string workingDirectory) =>
         StopDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory));
 
-    private static bool StopDatabase(string databasePath, ApiState? tracked = null)
+    private static bool StopDatabase(string databasePath, ApiState? tracked = null, bool rejectReplacement = false)
     {
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
@@ -167,7 +171,11 @@ internal static class ApiStarter
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var state = ReadStateIfPresent(statePath);
         if (tracked is not null && (state is null || !SameProcessIdentity(state, tracked)))
+        {
+            if (rejectReplacement && state is not null)
+                throw new ApiStartException("The tracked API was not stopped because its state changed.");
             return ConfirmTrackedStopped(tracked);
+        }
         if (state is null)
             return false;
 
