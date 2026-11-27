@@ -2,6 +2,20 @@ using Cylon.Cli;
 using System.Net;
 using System.Net.Sockets;
 
+if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testProfile)
+{
+    if (args is ["--host-process", ..] && Environment.GetEnvironmentVariable("CYLON_TEST_LAUNCH_GATE") is { } gate)
+    {
+        await File.WriteAllTextAsync(gate + ".paused", "");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!File.Exists(gate + ".released"))
+            await Task.Delay(25, timeout.Token);
+    }
+
+    HostLifecycle.UserControlDirectory = testProfile;
+    return Cylon.Cli.Program.Main(args);
+}
+
 if (args.Length == 2 && args[1] == "legacy-client")
 {
     var identity = File.ReadAllText(Path.Combine(args[0], "host-identity"));

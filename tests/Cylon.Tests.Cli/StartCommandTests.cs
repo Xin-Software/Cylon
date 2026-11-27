@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Cylon.Tests.Cli;
 
-public sealed partial class StartCommandTests
+public sealed partial class StartCommandTests : IDisposable
 {
     [Theory]
     [InlineData(true)]
@@ -852,7 +852,20 @@ public sealed partial class StartCommandTests
         RunGit(path, "commit", "--allow-empty", "--quiet", "-m", "initial commit");
     }
 
-    private static (int ExitCode, string Output, string Error) RunCli(
+    private readonly string _hostControlDirectory = Path.Combine(Path.GetTempPath(),
+        "cylon-cli-start-tests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (!Directory.Exists(_hostControlDirectory))
+            return;
+
+        var stop = RunCli(Path.GetTempPath(), command: "stop");
+        Assert.True(stop.ExitCode == 0, stop.Error);
+        Directory.Delete(_hostControlDirectory, recursive: true);
+    }
+
+    private (int ExitCode, string Output, string Error) RunCli(
         string workingDirectory,
         IReadOnlyDictionary<string, string?>? environment = null,
         string command = "start")
@@ -865,8 +878,9 @@ public sealed partial class StartCommandTests
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Cylon.Cli.dll"));
+        startInfo.ArgumentList.Add(HostLifecycleTests.ProbePath);
         startInfo.ArgumentList.Add(command);
+        startInfo.Environment["CYLON_TEST_USER_CONTROL"] = _hostControlDirectory;
         if (environment is not null)
             foreach (var (key, value) in environment)
                 startInfo.Environment[key] = value;

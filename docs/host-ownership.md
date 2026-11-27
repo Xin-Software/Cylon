@@ -1,9 +1,9 @@
 # Host ownership
 
 The host must hold `HostOwnership` for its lifetime.
-All host candidates for a user must use the same directory.
-The default directory is `.cylon` in the user's home directory.
-The lifecycle must resolve configuration consistently before it selects this directory.
+All host candidates for a user use the same control directory.
+The control directory is `.cylon` in the user's home directory.
+The `CYLON_HOME` setting has no effect on host ownership or discovery.
 
 Discovery returns an identity hint, not proof that a host is ready.
 A process can exit or replace its record during discovery.
@@ -14,8 +14,9 @@ An unlocked identity record is stale and does not establish ownership.
 A held lock without a published identity means the host is unavailable or still starting.
 Stop retries discovery while the lock remains held and startup has not finished.
 
-The CLI uses `CYLON_HOME` to select the host data directory when it is set.
-Otherwise, it uses the default directory.
+A start command registers a launch permit under the launch lock before it creates a host process.
+The new process must claim that permit under the launch lock before it takes ownership.
+Stop cancels any outstanding permit under the same lock.
 The host removes any previous endpoint under the ownership lock before it publishes its identity.
 The host listens on loopback and publishes its port in `host-endpoint`.
 On Unix, the host creates the identity file with read and write permissions for the owner only.

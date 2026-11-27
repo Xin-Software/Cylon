@@ -8,30 +8,79 @@ namespace Cylon.Cli;
 
 internal static class HostLifecycle
 {
-    private static string DirectoryPath => Environment.GetEnvironmentVariable("CYLON_HOME") is { Length: > 0 } path
-        ? Path.GetFullPath(path) : HostOwnership.DefaultDirectory;
+    internal static string? UserControlDirectory { private get; set; }
+
+    private static string DirectoryPath => UserControlDirectory ?? HostOwnership.DefaultDirectory;
     private static string EndpointPath => Path.Combine(DirectoryPath, HostOwnership.EndpointFileName);
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    private const int LaunchCancelledExitCode = 3;
 
     public static string Start()
     {
         using var deadline = new CancellationTokenSource(Deadline);
         if (Request("status", deadline.Token) is { } existingIdentity)
             return Ready(existingIdentity, deadline.Token);
-        var executable = Environment.ProcessPath ?? throw new ApiStartException("Cannot locate the CLI executable.");
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-        start.ArgumentList.Add("--host-process");
-        using var process = Process.Start(start) ?? throw new ApiStartException("Could not start the Cylon host.");
+        using var process = Launch(deadline.Token);
         while (!deadline.IsCancellationRequested)
         {
             if (Request("status", deadline.Token) is { } identity)
                 return Ready(identity, deadline.Token);
+            if (process is { HasExited: true, ExitCode: LaunchCancelledExitCode }
+                && !HostOwnership.DiscoverState(DirectoryPath).IsHeld)
+                throw new ApiStartException("Cylon host start was cancelled.");
             deadline.Token.WaitHandle.WaitOne(50);
         }
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
+    }
+
+    private static Process? Launch(CancellationToken deadline)
+    {
+        using var gate = LockLaunch(deadline);
+        if (HostOwnership.DiscoverState(DirectoryPath).IsHeld)
+            return null;
+
+        // Concurrent start commands can share a permit. Only one child can claim it.
+        var permit = ReadPermit(gate);
+        if (permit is null)
+        {
+            permit = Guid.NewGuid();
+            gate.SetLength(0);
+            gate.Write(permit.Value.ToByteArray());
+            gate.Flush();
+        }
+
+        var executable = Environment.ProcessPath ?? throw new ApiStartException("Cannot locate the CLI executable.");
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
+        start.ArgumentList.Add("--host-process");
+        start.ArgumentList.Add(permit.Value.ToString("D"));
+        return Process.Start(start) ?? throw new ApiStartException("Could not start the Cylon host.");
+    }
+
+    private static FileStream LockLaunch(CancellationToken deadline)
+    {
+        Directory.CreateDirectory(DirectoryPath);
+        var path = Path.Combine(DirectoryPath, "host-launch.lock");
+        while (!deadline.IsCancellationRequested)
+        {
+            if (HostOwnership.TryOpenLock(path) is { } gate)
+                return gate;
+            deadline.WaitHandle.WaitOne(50);
+        }
+        throw new ApiStartException("Cylon host launch coordination timed out.");
+    }
+
+    private static Guid? ReadPermit(FileStream gate)
+    {
+        if (gate.Length != 16)
+            return null;
+
+        Span<byte> bytes = stackalloc byte[16];
+        gate.Position = 0;
+        gate.ReadExactly(bytes);
+        return new Guid(bytes);
     }
 
     public static string Status()
@@ -46,6 +95,12 @@ internal static class HostLifecycle
     public static string Stop()
     {
         using var deadline = new CancellationTokenSource(Deadline);
+        if (!Directory.Exists(DirectoryPath))
+            return "Cylon host is not running.";
+
+        using var gate = LockLaunch(deadline.Token);
+        var cancelledLaunch = ReadPermit(gate).HasValue;
+        gate.SetLength(0);
         Guid? identity = null;
         while (!deadline.IsCancellationRequested)
         {
@@ -53,7 +108,7 @@ internal static class HostLifecycle
             if (identity.HasValue)
                 break;
             if (!HostOwnership.DiscoverState(DirectoryPath).IsHeld)
-                return "Cylon host is not running.";
+                return cancelledLaunch ? "Cylon host start was cancelled." : "Cylon host is not running.";
             deadline.Token.WaitHandle.WaitOne(50);
         }
 
@@ -115,10 +170,21 @@ internal static class HostLifecycle
         return await reader.ReadLineAsync(cancellationToken) == identity.ToString("D");
     }
 
-    public static async Task<int> RunAsync()
+    private static HostOwnership? ClaimLaunch(Guid permit)
     {
-        using var ownership = HostOwnership.TryAcquire(DirectoryPath);
-        if (ownership is null) return 0;
+        using var deadline = new CancellationTokenSource(Deadline);
+        using var gate = LockLaunch(deadline.Token);
+        if (ReadPermit(gate) != permit)
+            return null;
+
+        gate.SetLength(0);
+        return HostOwnership.TryAcquire(DirectoryPath);
+    }
+
+    public static async Task<int> RunAsync(Guid permit)
+    {
+        using var ownership = ClaimLaunch(permit);
+        if (ownership is null) return LaunchCancelledExitCode;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         File.WriteAllText(Path.Combine(DirectoryPath, "host-pid"), Environment.ProcessId.ToString());

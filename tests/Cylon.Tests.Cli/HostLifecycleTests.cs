@@ -91,6 +91,59 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Changing_data_directory_reuses_the_users_host()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-host-test-").FullName;
+        var firstData = Path.Combine(directory, "first");
+        var secondData = Path.Combine(directory, "second");
+        try
+        {
+            var first = await Run(directory, "start", dataDirectory: firstData);
+            var second = await Run(directory, "start", dataDirectory: secondData);
+            Assert.Contains("process", first);
+            Assert.Equal(first, second);
+            Assert.Contains("stopped", await Run(directory, "stop", dataDirectory: secondData));
+            Assert.Contains("not running", await Run(directory, "status", dataDirectory: firstData));
+        }
+        finally
+        {
+            await Run(directory, "stop", dataDirectory: firstData);
+            await Run(directory, "stop", dataDirectory: secondData);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_cancels_a_child_paused_before_ownership()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-host-test-").FullName;
+        var launchGate = Path.Combine(directory, "launch");
+        var start = Run(directory, "start", expectedExitCode: 1, launchGate: launchGate);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(launchGate + ".paused"))
+                await Task.Delay(25, timeout.Token);
+
+            var stop = await Run(directory, "stop");
+            await File.WriteAllTextAsync(launchGate + ".released", "");
+            Assert.Contains("cancelled", stop);
+            Assert.Contains("cancelled", await start);
+            Assert.Contains("not running", await Run(directory, "status"));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(launchGate + ".released", "");
+            try { await start; }
+            finally
+            {
+                await Run(directory, "stop");
+                Directory.Delete(directory, true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Current_client_starts_and_stops_legacy_host()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
@@ -138,16 +191,13 @@ public class HostLifecycleTests
 
     private static Process StartProbe(string directory, string mode)
     {
-        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
-        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-            "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        start.ArgumentList.Add(probe);
+        start.ArgumentList.Add(ProbePath);
         start.ArgumentList.Add(directory);
         start.ArgumentList.Add(mode);
         return Process.Start(start)!;
@@ -344,14 +394,26 @@ public class HostLifecycleTests
         }
     }
 
-    private static async Task<string> Run(string directory, string command, int expectedExitCode = 0)
+    internal static string ProbePath
     {
-        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
-        var cli = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/Cylon.Cli/bin", configuration, "net10.0/Cylon.Cli.dll"));
+        get
+        {
+            var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
+            return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
+        }
+    }
+
+    private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
+        string? dataDirectory = null, string? launchGate = null)
+    {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add(cli);
+        start.ArgumentList.Add(ProbePath);
         start.ArgumentList.Add(command);
-        start.Environment["CYLON_HOME"] = Path.Combine(directory, "data");
+        start.Environment["CYLON_TEST_USER_CONTROL"] = Path.Combine(directory, "data");
+        start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
+        if (launchGate is not null)
+            start.Environment["CYLON_TEST_LAUNCH_GATE"] = launchGate;
         using var process = Process.Start(start)!;
         try
         {

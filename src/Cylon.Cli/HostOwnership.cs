@@ -21,7 +21,7 @@ public sealed class HostOwnership : IDisposable
     public static HostOwnership? TryAcquire(string directory)
     {
         Directory.CreateDirectory(directory);
-        var ownershipLock = TryOpenLock(directory);
+        var ownershipLock = TryOpenLock(Path.Combine(directory, "host.lock"));
         if (ownershipLock is null)
             return null;
 
@@ -48,7 +48,7 @@ public sealed class HostOwnership : IDisposable
         if (!Directory.Exists(directory))
             return (false, null);
 
-        using var availableLock = TryOpenLock(directory);
+        using var availableLock = TryOpenLock(Path.Combine(directory, "host.lock"));
         if (availableLock is not null)
             return (false, null);
 
@@ -85,11 +85,11 @@ public sealed class HostOwnership : IDisposable
 
     public void Dispose() => _lock.Dispose();
 
-    private static FileStream? TryOpenLock(string directory)
+    internal static FileStream? TryOpenLock(string path)
     {
         try
         {
-            return new FileStream(Path.Combine(directory, "host.lock"), FileMode.OpenOrCreate,
+            return new FileStream(path, FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
         }
         catch (IOException exception) when ((exception.HResult & 0xffff) is 11 or 32 or 33)
