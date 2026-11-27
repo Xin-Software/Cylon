@@ -22,10 +22,25 @@ public sealed class CylonApiClient(HttpClient httpClient)
         set
         {
             if (value == Guid.Empty) throw new ArgumentException("Project ID cannot be empty.", nameof(value));
-            if (_projectId != value) _mainWorkspace = null;
+            if (_projectId != value) { _mainWorkspace = null; WorkspaceId = null; }
             _projectId = value;
         }
     }
+
+    public Guid? WorkspaceId { get; set; }
+
+    public async Task<IReadOnlyList<WorkspaceSummary>> ListWorkspacesAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/workspaces");
+        using var response = await SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<WorkspaceList>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty workspace response.");
+        return result.Items;
+    }
+
+    public sealed record WorkspaceSummary(Guid Id, string Branch, DateTimeOffset? LastSynchronizedAt);
+    private sealed record WorkspaceList(IReadOnlyList<WorkspaceSummary> Items);
 
     public async Task<IReadOnlyList<ProjectSummary>> ListProjectsAsync(CancellationToken cancellationToken = default)
     {
@@ -402,6 +417,18 @@ public sealed class CylonApiClient(HttpClient httpClient)
         MutatePlanAsync(HttpMethod.Put, $"api/plans/{id:D}/checklist/{itemId:D}/checked",
             new { isChecked, expectedRevision = revision, attribution = HumanAttribution }, etag, cancellationToken);
 
+    public async Task UpdateKnowledgeAsync(KnowledgeDocumentReadModel document, string markdown, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"api/knowledge/concepts/{document.Id:D}")
+        {
+            Content = JsonContent.Create(new { markdown, document.Title, document.Description, type = document.Type ?? "",
+                document.Tags, document.Sources, document.Lifecycle, attribution = HumanAttribution }, options: JsonOptions)
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"{document.Revision}\"");
+        using var response = await SendKnowledgeAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     private async Task<T> GetKnowledgeResponseAsync<T>(string path, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
@@ -416,7 +443,9 @@ public sealed class CylonApiClient(HttpClient httpClient)
         while (true)
         {
             var projectId = _projectId;
-            var workspace = _mainWorkspace;
+            var workspace = WorkspaceId is { } selected ? new KnowledgeWorkspaceIdentity(selected) : _mainWorkspace;
+            if (workspace is null && projectId is not null)
+                throw new InvalidOperationException("Select a knowledge workspace first.");
             if (workspace is null)
             {
                 using var workspaceRequest = new HttpRequestMessage(HttpMethod.Get, "api/workspaces/main");

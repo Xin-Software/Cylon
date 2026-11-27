@@ -11,34 +11,43 @@ namespace Cylon.Tests.Frontend;
 public sealed class KnowledgeTests
 {
     [Fact]
-    public async Task ProjectSwitch_DoesNotCacheThePreviousProjectWorkspace()
+    public async Task Edit_sends_selected_workspace_and_document_revision()
     {
-        var first = Guid.NewGuid();
-        var second = Guid.NewGuid();
-        var firstWorkspace = Guid.NewGuid();
-        var secondWorkspace = Guid.NewGuid();
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var project = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        var id = Guid.NewGuid();
         using var http = new HttpClient(new DirectHandler(async request =>
         {
-            var project = Guid.Parse(request.Headers.GetValues("X-Cylon-Project").Single());
-            if (request.RequestUri!.AbsolutePath == "/api/workspaces/main")
-            {
-                if (project == first) { started.SetResult(); await release.Task; }
-                return Json($$"""{"id":"{{(project == first ? firstWorkspace : secondWorkspace)}}"}""");
-            }
-            Assert.Equal(second, project);
-            Assert.Equal(secondWorkspace.ToString(), request.Headers.GetValues("X-Cylon-Workspace").Single());
-            return Json("""{"items":[],"snapshot":1,"continuationToken":null}""");
+            Assert.Equal(HttpMethod.Put, request.Method);
+            Assert.Equal($"/api/knowledge/concepts/{id}", request.RequestUri!.AbsolutePath);
+            Assert.Equal(workspace.ToString(), request.Headers.GetValues("X-Cylon-Workspace").Single());
+            Assert.Equal("\"3\"", request.Headers.GetValues("If-Match").Single());
+            using var body = await JsonDocument.ParseAsync(await request.Content!.ReadAsStreamAsync());
+            Assert.Equal("Updated content", body.RootElement.GetProperty("markdown").GetString());
+            Assert.Equal("human", body.RootElement.GetProperty("attribution").GetProperty("kind").GetString());
+            return Json("{}");
         })) { BaseAddress = new("http://localhost/") };
-        var api = new CylonApiClient(http) { ProjectId = first };
-        var pending = api.ListKnowledgeAsync();
-        await started.Task;
-        api.ProjectId = second;
+        var api = new CylonApiClient(http) { ProjectId = project, WorkspaceId = workspace };
+        var document = new KnowledgeDocumentReadModel(id, "test", KnowledgeDocumentType.Concept, "old", "Title", "Description", [], [], "Type", KnowledgeLifecycle.Stable, 3, "hash", DateTimeOffset.UtcNow, null, true, 1, 1, null, "indexed");
+        await api.UpdateKnowledgeAsync(document, "Updated content");
+    }
+
+    [Fact]
+    public async Task Selected_workspace_is_sent_with_project_and_cleared_on_project_change()
+    {
+        var project = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        using var http = new HttpClient(new DirectHandler(request =>
+        {
+            Assert.Equal(project.ToString(), request.Headers.GetValues("X-Cylon-Project").Single());
+            Assert.Equal(workspace.ToString(), request.Headers.GetValues("X-Cylon-Workspace").Single());
+            return Task.FromResult(Json("""{"items":[],"snapshot":1,"continuationToken":null}"""));
+        })) { BaseAddress = new("http://localhost/") };
+        var api = new CylonApiClient(http) { ProjectId = project, WorkspaceId = workspace };
         await api.ListKnowledgeAsync();
-        release.SetResult();
-        await pending;
-        await api.ListKnowledgeAsync();
+        api.ProjectId = Guid.NewGuid();
+        Assert.Null(api.WorkspaceId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.ListKnowledgeAsync());
     }
 
     [Fact]

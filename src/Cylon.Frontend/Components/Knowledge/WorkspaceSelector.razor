@@ -1,0 +1,61 @@
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Pages
+@inject CylonApiClient Api
+
+@if (_loading)
+{
+    <p>Loading workspaces.</p>
+}
+else if (_error)
+{
+    <p role="alert">Could not load workspaces.</p>
+    <button @onclick="LoadAsync">Retry</button>
+}
+else
+{
+    <label for="knowledge-workspace">Knowledge workspace</label>
+    <select id="knowledge-workspace" value="@Api.WorkspaceId" @onchange="Select">
+        <option value="">Select a workspace</option>
+        @foreach (var workspace in _workspaces)
+        {
+            <option value="@workspace.Id">@workspace.Branch</option>
+        }
+    </select>
+    @if (_workspaces.Count == 0)
+    {
+        <p>No initialized workspaces are available. Run cylon init on a named branch.</p>
+    }
+    <ul aria-label="Workspace synchronization">
+        @foreach (var workspace in _workspaces)
+        {
+            <li>@workspace.Branch: Last successful synchronization: @(workspace.LastSynchronizedAt?.ToLocalTime().ToString("g") ?? "Unknown")</li>
+        }
+    </ul>
+    @if (Api.WorkspaceId is { } selected)
+    {
+        <Knowledge @key="selected" />
+    }
+}
+
+@code {
+    private IReadOnlyList<CylonApiClient.WorkspaceSummary> _workspaces = [];
+    private bool _loading = true;
+    private bool _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = false;
+        try { _workspaces = await Api.ListWorkspacesAsync(); }
+        catch (Exception) { _error = true; }
+        _loading = false;
+    }
+
+    private void Select(ChangeEventArgs args)
+    {
+        Api.WorkspaceId = Guid.TryParse(args.Value?.ToString(), out var id) && _workspaces.Any(item => item.Id == id)
+            ? id : null;
+    }
+}

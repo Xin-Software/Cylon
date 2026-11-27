@@ -104,6 +104,22 @@
                 <div><dt>Tags</dt><dd>@(document.Tags.Length == 0 ? "None" : string.Join(", ", document.Tags))</dd></div>
             </dl>
 
+            @if (document.Kind == KnowledgeDocumentType.Concept && document.ContinuationToken is null)
+            {
+                @if (_editing)
+                {
+                    <label for="knowledge-content">Edit document content</label>
+                    <textarea id="knowledge-content" @bind="_editMarkdown"></textarea>
+                    <button disabled="@_saving" @onclick="SaveAsync">Save</button>
+                    <button disabled="@_saving" @onclick="CancelEdit">Cancel</button>
+                    @if (_editError is not null) { <p role="alert">@_editError</p> }
+                }
+                else
+                {
+                    <button @onclick="BeginEdit">Edit content</button>
+                }
+            }
+
             <details open>
                 <summary>Document content</summary>
                 <div class="document-content">
@@ -212,6 +228,28 @@
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _relationshipLoads = new();
     private readonly Stack<string?> _tokens = new();
+    private bool _editing;
+    private bool _saving;
+    private string _editMarkdown = "";
+    private string? _editError;
+
+    private void BeginEdit() { _editMarkdown = _markdown; _editError = null; _editing = true; }
+    private void CancelEdit() { _editing = false; _editError = null; }
+    private async Task SaveAsync()
+    {
+        if (_detail is not { } document) return;
+        _saving = true;
+        _editError = null;
+        try
+        {
+            await Api.UpdateKnowledgeAsync(document, _editMarkdown);
+            _editing = false;
+            await SelectAsync(document.Reference);
+        }
+        catch (Exception) { _editError = "Could not save this document. Reload it and try again."; }
+        finally { _saving = false; }
+    }
+
     private KnowledgeDocumentPage? _page;
     private KnowledgeDocumentReadModel? _detail;
     private KnowledgeRelationshipReadModel[] _relationships = [];
@@ -366,6 +404,7 @@
     private Task SelectAsync(string reference)
     {
         _reference = reference;
+        _editing = false;
         _detail = null;
         _detailToken = null;
         _markdown = "";

@@ -3,6 +3,7 @@
 @page "/projects/{Slug}/settings/model-routing"
 @using Cylon.Frontend.Api
 @using Cylon.Frontend.Components.Projects
+@using Cylon.Frontend.Components.Knowledge
 @inject CylonApiClient Api
 @inject NavigationManager Navigation
 @implements IDisposable
@@ -30,7 +31,7 @@ else
         <ProjectRename Project="_project" Renamed="ProjectRenamed" />
         @if (ProjectPage == "knowledge")
         {
-            <Knowledge />
+            <WorkspaceSelector />
         }
         else if (ProjectPage == "settings/model-routing")
         {

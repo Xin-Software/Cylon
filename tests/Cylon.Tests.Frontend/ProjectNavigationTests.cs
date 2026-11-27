@@ -12,6 +12,29 @@ namespace Cylon.Tests.Frontend;
 public sealed class ProjectNavigationTests
 {
     [Fact]
+    public async Task Knowledge_page_offers_branch_selection_and_freshness()
+    {
+        using var http = new HttpClient(new WorkspaceHandler()) { BaseAddress = new Uri("http://localhost") };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new CylonApiClient(http) { ProjectId = Guid.NewGuid() });
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Cylon.Frontend.Components.Knowledge.WorkspaceSelector>(ParameterView.Empty)).ToHtmlString());
+        Assert.Contains("feature/test", html);
+        Assert.Contains("Select a workspace", html);
+        Assert.Contains("Unknown", html);
+    }
+
+    private sealed class WorkspaceHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = JsonContent.Create(new { items = new[] { new { id = Guid.NewGuid(), branch = "feature/test", lastSynchronizedAt = (DateTimeOffset?)null } } }) });
+    }
+
+    [Fact]
     public async Task Project_list_links_to_registered_slugs()
     {
         using var client = new HttpClient(new ProjectsHandler()) { BaseAddress = new Uri("http://localhost") };
