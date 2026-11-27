@@ -30,10 +30,33 @@ public class TelemetryProgram
             catch (OperationCanceledException) when (!request.HttpContext.RequestAborted.IsCancellationRequested) { return Results.StatusCode(503); }
             catch (SqliteException) { return Results.StatusCode(503); }
         });
-        app.MapGet("/traces/{traceId}/spans", (string traceId) =>
+        var responseGate = new SemaphoreSlim(1, 1);
+        app.MapGet("/traces/{traceId}/spans", async (string traceId, HttpContext context) =>
         {
-            if (traceId.Length != 32 || !traceId.All(Uri.IsHexDigit)) return Results.BadRequest();
-            return Results.Json(store.Read(Convert.FromHexString(traceId)));
+            if (traceId.Length != 32 || !traceId.All(Uri.IsHexDigit))
+            {
+                context.Response.StatusCode = 400;
+                return;
+            }
+            if (!responseGate.Wait(0))
+            {
+                context.Response.StatusCode = 503;
+                return;
+            }
+            try
+            {
+                var bytes = store.Read(Convert.FromHexString(traceId));
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength = bytes.Length;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                await context.Response.Body.WriteAsync(bytes, timeout.Token);
+            }
+            catch (WriterBusyException) { context.Response.StatusCode = 503; }
+            catch (QueryTooLargeException) { context.Response.StatusCode = 413; }
+            catch (SqliteException) { context.Response.StatusCode = 503; }
+            catch (OperationCanceledException) { context.Abort(); }
+            finally { responseGate.Release(); }
         });
         app.Run();
     }
@@ -43,6 +66,7 @@ internal sealed class SpanStore
 {
     private readonly string connectionString;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly SemaphoreSlim queryGate = new(1, 1);
 
     public SpanStore(string path)
     {
@@ -58,6 +82,7 @@ internal sealed class SpanStore
                 PRIMARY KEY (trace_id, span_id));
             CREATE INDEX IF NOT EXISTS spans_receipt ON spans(first_receipt);
             CREATE INDEX IF NOT EXISTS spans_start ON spans(start_time, trace_id, span_id);
+            CREATE INDEX IF NOT EXISTS spans_trace_start ON spans(trace_id, start_time, span_id);
             """;
         command.ExecuteNonQuery();
     }
@@ -80,6 +105,7 @@ internal sealed class SpanStore
             }
             var batch = ExportTraceServiceRequest.Parser.ParseFrom(memory.ToArray());
             timeout.Token.ThrowIfCancellationRequested();
+            CheckExpandedSize(batch, timeout.Token);
             using var db = Open();
             using var transaction = db.BeginTransaction();
             long rejected = 0;
@@ -124,20 +150,69 @@ internal sealed class SpanStore
         finally { gate.Release(); }
     }
 
-    public object[] Read(byte[] traceId)
+    private static void CheckExpandedSize(ExportTraceServiceRequest batch, CancellationToken cancellationToken)
     {
-        using var db = Open();
-        using var command = db.CreateCommand();
-        command.CommandText = "SELECT span_id, first_receipt, payload FROM spans WHERE trace_id=$trace ORDER BY start_time, span_id";
-        command.Parameters.AddWithValue("$trace", traceId);
-        using var reader = command.ExecuteReader();
-        var rows = new List<object>();
-        while (reader.Read())
+        const long maxExpandedBytes = 8 * 1024 * 1024;
+        long expanded = 0;
+        foreach (var resource in batch.ResourceSpans)
         {
-            var payload = ResourceSpans.Parser.ParseFrom((byte[])reader[2]);
-            rows.Add(new { spanId = Convert.ToHexStringLower((byte[])reader[0]), firstReceipt = reader.GetInt64(1), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = (byte[])reader[2] });
+            long resourceBase = resource.CalculateSize();
+            foreach (var scope in resource.ScopeSpans)
+                resourceBase -= MessageSize(scope.CalculateSize());
+            foreach (var scope in resource.ScopeSpans)
+            {
+                long scopeBase = scope.CalculateSize();
+                foreach (var span in scope.Spans)
+                    scopeBase -= MessageSize(span.CalculateSize());
+                foreach (var span in scope.Spans)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!Valid(span.TraceId, 16) || !Valid(span.SpanId, 8)) continue;
+                    var singleScopeSize = checked((int)(scopeBase + MessageSize(span.CalculateSize())));
+                    expanded += resourceBase + MessageSize(singleScopeSize);
+                    if (expanded > maxExpandedBytes) throw new RequestTooLargeException();
+                }
+            }
         }
-        return rows.ToArray();
+    }
+
+    private static long MessageSize(int length) => 1L + CodedOutputStream.ComputeLengthSize(length) + length;
+
+    public byte[] Read(byte[] traceId)
+    {
+        if (!queryGate.Wait(0)) throw new WriterBusyException();
+        try
+        {
+            const int maxPayloadBytes = 1024 * 1024;
+            const int maxResponseBytes = 8 * 1024 * 1024;
+            using var db = Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                SELECT span_id, first_receipt, length(payload),
+                    CASE WHEN length(payload) <= 1048576 THEN payload END
+                FROM spans WHERE trace_id=$trace ORDER BY start_time, span_id LIMIT 51
+                """;
+            command.Parameters.AddWithValue("$trace", traceId);
+            using var reader = command.ExecuteReader();
+            using var output = new MemoryStream();
+            output.WriteByte((byte)'[');
+            var count = 0;
+            long payloadBytes = 0;
+            while (reader.Read())
+            {
+                if (++count > 50 || (payloadBytes += reader.GetInt64(2)) > maxPayloadBytes)
+                    throw new QueryTooLargeException();
+                var raw = (byte[])reader[3];
+                var payload = ResourceSpans.Parser.ParseFrom(raw);
+                var row = JsonSerializer.SerializeToUtf8Bytes(new { spanId = Convert.ToHexStringLower((byte[])reader[0]), firstReceipt = reader.GetInt64(1), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = raw });
+                if (output.Length + row.Length + 2 > maxResponseBytes) throw new QueryTooLargeException();
+                if (count > 1) output.WriteByte((byte)',');
+                output.Write(row);
+            }
+            output.WriteByte((byte)']');
+            return output.ToArray();
+        }
+        finally { queryGate.Release(); }
     }
 
     private static bool Valid(ByteString id, int size) => id.Length == size && id.Span.IndexOfAnyExcept((byte)0) >= 0;
@@ -147,3 +222,5 @@ internal sealed class SpanStore
 internal sealed class RequestTooLargeException : Exception;
 
 internal sealed class WriterBusyException : Exception;
+
+internal sealed class QueryTooLargeException : Exception;

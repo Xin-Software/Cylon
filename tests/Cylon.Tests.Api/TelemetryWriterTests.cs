@@ -190,6 +190,94 @@ public class TelemetryWriterTests
         }
     }
 
+    [Fact]
+    public async Task OversizedTraceDetailIsRejectedWithoutReturningAnUnboundedResponse()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await Send(client, Enumerable.Range(1, 51).Select(i => ((byte)i, "span", (ulong)i)).ToArray());
+            using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans");
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task BatchWithExcessiveSharedContextExpansionIsRejectedAtomically()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            var trace = new byte[16]; trace[0] = 1;
+            var scope = new ScopeSpans();
+            for (byte i = 1; i <= 12; i++)
+            {
+                var id = new byte[8]; id[0] = i;
+                scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(trace), SpanId = ByteString.CopyFrom(id), Name = "span" });
+            }
+            var resource = new ResourceSpans { Resource = new() };
+            resource.Resource.Attributes.Add(new OpenTelemetry.Proto.Common.V1.KeyValue
+            {
+                Key = "large", Value = new() { StringValue = new string('a', 900_000) }
+            });
+            resource.ScopeSpans.Add(scope);
+            var batch = new ExportTraceServiceRequest();
+            batch.ResourceSpans.Add(resource);
+            using var content = new ByteArrayContent(batch.ToByteArray());
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            using var response = await client.PostAsync("/v1/traces", content);
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            Assert.Equal("[]", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task TraceDetailRejectsExcessivePayloadBytesEvenWithFewSpans()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            var trace = new byte[16]; trace[0] = 1;
+            var scope = new ScopeSpans();
+            for (byte i = 1; i <= 2; i++)
+            {
+                var id = new byte[8]; id[0] = i;
+                scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(trace), SpanId = ByteString.CopyFrom(id) });
+            }
+            var resource = new ResourceSpans { Resource = new() };
+            resource.Resource.Attributes.Add(new OpenTelemetry.Proto.Common.V1.KeyValue
+            {
+                Key = "large", Value = new() { StringValue = new string('a', 550_000) }
+            });
+            resource.ScopeSpans.Add(scope);
+            var batch = new ExportTraceServiceRequest();
+            batch.ResourceSpans.Add(resource);
+            using var content = new ByteArrayContent(batch.ToByteArray());
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
+            using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans");
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
     private static async Task Send(HttpClient client, params (byte id, string name, ulong start)[] spans)
     {
         var batch = new ExportTraceServiceRequest();
