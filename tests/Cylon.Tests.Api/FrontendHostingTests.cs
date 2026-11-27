@@ -9,6 +9,10 @@ public sealed class FrontendHostingTests
     [Theory]
     [InlineData("/")]
     [InlineData("/work-items")]
+    [InlineData("/projects")]
+    [InlineData("/projects/knowledge")]
+    [InlineData("/projects/knowledge/knowledge")]
+    [InlineData("/projects/knowledge/settings/model-routing")]
     [InlineData("/knowledge")]
     public async Task FrontendRoutes_ReturnTheWebAssemblyShell(string path)
     {

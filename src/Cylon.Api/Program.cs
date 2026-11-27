@@ -172,6 +172,10 @@ try
     app.MapGet("/api/{**path}", () => Results.NotFound()).ExcludeFromDescription();
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
+    app.MapFallbackToFile("/projects", "index.html");
+    app.MapFallbackToFile("/projects/{slug}", "index.html");
+    app.MapFallbackToFile("/projects/{slug}/knowledge", "index.html");
+    app.MapFallbackToFile("/projects/{slug}/settings/model-routing", "index.html");
     app.MapFallbackToFile("/knowledge", "index.html");
     app.MapFallbackToFile("/telemetry", "index.html");
     app.MapFallbackToFile("/settings/model-routing", "index.html");

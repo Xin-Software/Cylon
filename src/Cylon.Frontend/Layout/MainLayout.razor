@@ -1,5 +1,6 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @using Cylon.Frontend.Theme
+@inject NavigationManager Navigation
 
 <MudThemeProvider Theme="@CylonTheme.Dark" IsDarkMode="true" />
 <MudPopoverProvider />
@@ -8,32 +9,38 @@
 
 <MudLayout>
     <MudAppBar Elevation="0" Class="app-bar">
-        <img src="images/icon.svg" alt="Cylon" width="50" height="40" />
+        <a href="/"><img src="/images/icon.svg" alt="Cylon" width="50" height="40" /></a>
         <MudSpacer />
         <nav aria-label="Main navigation" class="header-navigation">
+            <MudTooltip Text="Projects">
+                <NavLink href="/projects" class="header-link" title="Projects">Projects</NavLink>
+            </MudTooltip>
+            @if (ProjectPath is not null)
+            {
             <MudTooltip Text="Plans &amp; Work Items">
-                <WorkItemsNavLink href="/work-items" class="header-link" title="Plans &amp; Work Items"
+                <NavLink href="@ProjectPath" class="header-link" title="Plans &amp; Work Items"
                          Match="NavLinkMatch.All" ActiveClass="active">
                     <MudIcon Icon="@Icons.Material.Outlined.ViewKanban" aria-hidden="true" />
                     <span class="sr-only">Plans &amp; Work Items</span>
-                </WorkItemsNavLink>
+                </NavLink>
             </MudTooltip>
             <MudTooltip Text="Knowledge">
-                <NavLink href="/knowledge" class="header-link" title="Knowledge">
+                <NavLink href="@($"{ProjectPath}/knowledge")" class="header-link" title="Knowledge">
                     <MudIcon Icon="@Icons.Material.Outlined.MenuBook" aria-hidden="true" />
                     <span class="sr-only">Knowledge</span>
                 </NavLink>
             </MudTooltip>
+            <MudTooltip Text="Model routing settings">
+                <NavLink href="@($"{ProjectPath}/settings/model-routing")" class="header-link" title="Model routing settings">
+                    <MudIcon Icon="@Icons.Material.Outlined.Settings" aria-hidden="true" />
+                    <span class="sr-only">Model routing settings</span>
+                </NavLink>
+            </MudTooltip>
+            }
             <MudTooltip Text="Telemetry">
                 <NavLink href="/telemetry" class="header-link" title="Telemetry">
                     <MudIcon Icon="@Icons.Material.Outlined.Timeline" aria-hidden="true" />
                     <span class="sr-only">Telemetry</span>
-                </NavLink>
-            </MudTooltip>
-            <MudTooltip Text="Model routing settings">
-                <NavLink href="/settings/model-routing" class="header-link" title="Model routing settings">
-                    <MudIcon Icon="@Icons.Material.Outlined.Settings" aria-hidden="true" />
-                    <span class="sr-only">Model routing settings</span>
                 </NavLink>
             </MudTooltip>
         </nav>
@@ -45,3 +52,15 @@
         </MudContainer>
     </MudMainContent>
 </MudLayout>
+
+@code {
+    private string? ProjectPath
+    {
+        get
+        {
+            var segments = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+            return segments.Length >= 2 && segments[0] == "projects" && segments[1].Length > 0
+                ? $"/projects/{segments[1]}" : null;
+        }
+    }
+}
