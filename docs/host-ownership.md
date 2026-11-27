@@ -32,4 +32,6 @@ Use `cylon service stop api` to stop the current repository's supervised API.
 Use `cylon service restart api` to restart that API without restarting the host.
 The host retries a failed API recovery at one-second intervals, up to three times.
 An explicit API start or restart resets the retry limit.
-The status command reports the most recent failure when the host supports service status.
+The status command reports API availability and the most recent failure when the host supports service status.
+A bind failure includes the conflicting address in the failure details.
+The host retains the most recent failure after recovery or an explicit service stop.

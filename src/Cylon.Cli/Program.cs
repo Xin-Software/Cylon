@@ -91,12 +91,16 @@ internal static class Program
                 output.WriteLine(hostStatus);
                 if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))
                 {
-                    if (hostStatus == "Cylon host is running."
-                        && HostLifecycle.ApiFailureStatus(workingDirectory) is { } failureStatus)
-                        output.WriteLine(failureStatus);
+                    var failureStatus = hostStatus == "Cylon host is running."
+                        ? HostLifecycle.ApiFailureStatus(workingDirectory) : null;
+                    if (failureStatus is not null) output.WriteLine(failureStatus);
                     var address = ApiStarter.Status(workingDirectory);
                     output.WriteLine(address is null
-                        ? "Cylon repository is initialized; no API instance is registered."
+                        ? failureStatus?.StartsWith("API is stopped.\n", StringComparison.Ordinal) == true
+                            ? "Cylon repository is initialized; no API instance is registered."
+                            : failureStatus?.StartsWith("API most recent failure:", StringComparison.Ordinal) == true
+                                ? "Cylon API is unavailable; no API instance is registered."
+                                : "Cylon repository is initialized; no API instance is registered."
                         : $"Cylon repository is initialized; API is running at '{address}'.");
                 }
             }

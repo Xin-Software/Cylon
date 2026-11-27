@@ -304,11 +304,18 @@ internal static class HostLifecycle
                                 if (disabled.Contains(databasePath) || failureAttempts.GetValueOrDefault(databasePath) >= 3)
                                     continue;
                             string? address;
+                            string? statusFailure = null;
                             try { address = ApiStarter.Status(repository, supervisionStop.Token,
                                 () => { lock (repositories) return repositories[databasePath]?.State; }); }
-                            catch (ApiStartException) { address = null; }
+                            catch (ApiStartException exception)
+                            {
+                                statusFailure = exception.Message;
+                                address = null;
+                            }
                             if (address is null)
                             {
+                                lock (repositories)
+                                    failuresByDatabase[databasePath] = statusFailure ?? "The API is no longer available.";
                                 ApiStarter.Start(repository, supervisionStop.Token,
                                     tracked => { lock (repositories) repositories[databasePath] = tracked; },
                                     () => { lock (repositories) return repositories[databasePath]?.State; });
@@ -361,8 +368,11 @@ internal static class HostLifecycle
                         if (action == "status")
                         {
                             lock (repositories)
+                            {
                                 result = failuresByDatabase.TryGetValue(databasePath, out var failure)
                                     ? $"API most recent failure: {failure}" : "API has no recorded failures.";
+                                if (disabled.Contains(databasePath)) result = "API is stopped.\n" + result;
+                            }
                         }
                         else
                         {

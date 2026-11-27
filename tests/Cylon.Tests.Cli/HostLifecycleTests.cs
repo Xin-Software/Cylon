@@ -1162,6 +1162,9 @@ public class HostLifecycleTests
             Assert.Equal(3, (await File.ReadAllLinesAsync(attempts, timeout.Token)).Length);
             Assert.Contains("API most recent failure", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(directory, "service stop api"));
+            var stoppedStatus = await Run(directory, "status");
+            Assert.Contains("API is stopped", stoppedStatus);
+            Assert.Contains("API most recent failure", stoppedStatus);
             File.Delete(fail);
             Assert.Contains("ready", await Run(directory, "service restart api"));
             using var restarted = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
@@ -1180,6 +1183,40 @@ public class HostLifecycleTests
                 }
                 catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException or Xunit.Sdk.XunitException) { }
             }
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_reports_an_api_bind_conflict_and_unavailable_service()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-bind-conflict-").FullName;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var wrapper = Path.Combine(directory, "dotnet-wrapper");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nexport urls=http://127.0.0.1:{port}\nexec dotnet \"$@\"\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            using var git = Process.Start(new ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory,
+                ArgumentList = { "init", "--quiet" },
+                RedirectStandardError = true
+            })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            Assert.Contains("failed", await Run(directory, "start", expectedExitCode: 1, apiHost: wrapper));
+            var status = await Run(directory, "status");
+            Assert.Contains("API is unavailable", status);
+            Assert.Contains("API most recent failure", status);
+            Assert.Contains($"127.0.0.1:{port}", status);
         }
         finally
         {
@@ -1255,6 +1292,7 @@ public class HostLifecycleTests
                 catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException or Xunit.Sdk.XunitException) { }
             }
             Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
+            Assert.Contains("API most recent failure", await Run(directory, "status"));
         }
         finally
         {
