@@ -28,22 +28,38 @@ public static class ServiceCollectionExtensions
     private sealed record PersistenceTarget(string ConnectionString, bool IsWorkspace);
 
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath) =>
-        RegisterPersistence(services, databasePath, null);
+        RegisterPersistence(services, databasePath, null, null);
 
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
         Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace) =>
-        RegisterPersistence(services, databasePath, selectWorkspace);
+        RegisterPersistence(services, databasePath, selectWorkspace, null);
+
+    public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
+        Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace, Func<IServiceProvider, Guid> selectProject) =>
+        RegisterPersistence(services, databasePath, selectWorkspace, selectProject);
 
     private static IServiceCollection RegisterPersistence(IServiceCollection services, string databasePath,
-        Func<IServiceProvider, KnowledgeWorkspace?>? selectWorkspace)
+        Func<IServiceProvider, KnowledgeWorkspace?>? selectWorkspace, Func<IServiceProvider, Guid>? selectProject)
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton(_ => new SqliteDatabase(databasePath, workspaceKnowledge: selectWorkspace != null));
+        var projects = new System.Collections.Concurrent.ConcurrentDictionary<Guid, Lazy<SqliteDatabase>>();
         services.AddScoped(provider =>
         {
             var workspace = selectWorkspace?.Invoke(provider);
             if (workspace == null)
-                return new PersistenceTarget(provider.GetRequiredService<SqliteDatabase>().ConnectionString, false);
+            {
+                var projectId = selectProject?.Invoke(provider) ?? Guid.Empty;
+                if (projectId == Guid.Empty)
+                    return new PersistenceTarget(provider.GetRequiredService<SqliteDatabase>().ConnectionString, false);
+                var projectDatabase = projects.GetOrAdd(projectId, id => new Lazy<SqliteDatabase>(() =>
+                {
+                    var directory = Path.GetFullPath(databasePath) + ".projects";
+                    Directory.CreateDirectory(directory);
+                    return new SqliteDatabase(Path.Combine(directory, $"{id:D}.sqlite"), workspaceKnowledge: true);
+                })).Value;
+                return new PersistenceTarget(projectDatabase.ConnectionString, false);
+            }
             var connection = new SqliteConnectionStringBuilder
             {
                 DataSource = workspace.DatabasePath,

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Cylon.Api.Projects;
+using Cylon.Application.Auditing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cylon.Tests.Api;
 
@@ -30,9 +33,57 @@ public sealed class ProjectSelectionTests
         }));
         Assert.All(responses, response =>
         {
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-            Assert.Contains(response.id.ToString(), response.Body);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         });
+    }
+
+    [Fact]
+    public async Task Projects_IsolatePlansWorkItemsAndAudit()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var first = await Create(client, "First");
+        var second = await Create(client, "Second");
+
+        async Task<(Guid Plan, Guid Item)> CreateRecords(Guid project, string title)
+        {
+            async Task<Guid> Post(string path, object body)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+                request.Headers.Add("X-Cylon-Project", project.ToString());
+                using var response = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                return (await response.Content.ReadFromJsonAsync<Project>())!.Id;
+            }
+            var plan = await Post("/api/plans", new { title, body = "", attribution = new { kind = "agent" } });
+            var item = await Post("/api/work-items", new { title, description = title, kind = "general", difficulty = "low", planId = plan, attribution = new { kind = "agent" } });
+            return (plan, item);
+        }
+
+        var records = await Task.WhenAll(CreateRecords(first, "First records"), CreateRecords(second, "Second records"));
+        async Task<HttpStatusCode> Get(Guid project, string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("X-Cylon-Project", project.ToString());
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+        for (var i = 0; i < 2; i++)
+        {
+            var project = i == 0 ? first : second;
+            var other = records[1 - i];
+            Assert.Equal(HttpStatusCode.OK, await Get(project, $"/api/plans/{records[i].Plan}"));
+            Assert.Equal(HttpStatusCode.OK, await Get(project, $"/api/work-items/{records[i].Item}"));
+            Assert.Equal(HttpStatusCode.NotFound, await Get(project, $"/api/plans/{other.Plan}"));
+            Assert.Equal(HttpStatusCode.NotFound, await Get(project, $"/api/work-items/{other.Item}"));
+            using var scope = factory.Services.CreateScope();
+            typeof(ProjectSelection).GetProperty(nameof(ProjectSelection.ProjectId))!.SetValue(
+                scope.ServiceProvider.GetRequiredService<ProjectSelection>(), project);
+            var audit = await scope.ServiceProvider.GetRequiredService<IAuditLog>().ReadAllAsync();
+            Assert.Equal(2, audit.Count);
+            Assert.Contains(audit, entry => entry.AggregateId == records[i].Plan);
+            Assert.Contains(audit, entry => entry.AggregateId == records[i].Item);
+        }
     }
 
     [Theory]
@@ -69,6 +120,21 @@ public sealed class ProjectSelectionTests
             known.Headers.Add("X-Cylon-Project", project.ToString());
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(known)).StatusCode);
         }
+    }
+
+    [Theory]
+    [InlineData("/api/work-items/changes/")]
+    [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/handoff/")]
+    [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/block-routing/")]
+    public async Task SharedWorkServices_RemainBlocked(string path)
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var project = await Create(client, "First");
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("X-Cylon-Project", project.ToString());
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
     [Fact]

@@ -78,7 +78,8 @@ try
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
     builder.Services.AddScoped<ProjectSelection>();
     builder.Services.AddSingleton(new KnowledgeWorkspaceAccess(databasePath));
-    builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace);
+    builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace,
+        sp => hostMode ? sp.GetRequiredService<ProjectSelection>().ProjectId : Guid.Empty);
     builder.Services
         .AddApplicationFrameworkServices()
         .AddApplicationFrameworkMiddleware()
