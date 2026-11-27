@@ -1015,20 +1015,20 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Slow_api_recovery_does_not_block_another_api()
+    public async Task Slow_api_recovery_does_not_block_another_user_host()
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("cylon-independent-recovery-").FullName;
-        var control = Path.Combine(directory, "control");
+        var controls = new[] { Path.Combine(directory, "control-one"), Path.Combine(directory, "control-two") };
         var repositories = new[] { Path.Combine(directory, "one"), Path.Combine(directory, "two") };
         var wrapper = Path.Combine(directory, "dotnet-wrapper");
         var gate = Path.Combine(directory, "pause-recovery");
         var marker = Path.Combine(directory, "recovery-started");
-        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ] && [ \"$Cylon__Api__WorkspaceRoot\" = '{repositories[0]}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
         File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            foreach (var repository in repositories)
+            foreach (var (repository, index) in repositories.Select((repository, index) => (repository, index)))
             {
                 Directory.CreateDirectory(repository);
                 using var git = Process.Start(new ProcessStartInfo("git")
@@ -1039,9 +1039,9 @@ public class HostLifecycleTests
                 })!;
                 await git.WaitForExitAsync();
                 Assert.Equal(0, git.ExitCode);
-                Assert.Contains("API is ready", await Run(repository, "start", apiHost: wrapper, controlDirectory: control));
+                Assert.Contains("API is ready", await Run(repository, "start", apiHost: index == 0 ? wrapper : null, controlDirectory: controls[index]));
             }
-            var statePaths = repositories.Select(repository => Path.Combine(repository, ".cylon", "api-state.json")).ToArray();
+            var statePaths = controls.Select(control => Path.Combine(control, "api", "api-state.json")).ToArray();
             int ReadPid(string path)
             {
                 using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
@@ -1057,14 +1057,14 @@ public class HostLifecycleTests
             while (true)
             {
                 await Task.Delay(100, timeout.Token);
-                try { if (ReadPid(statePaths[1]) != secondPid) break; }
+                try { if (ReadPid(statePaths[1]) != secondPid && (await Run(repositories[1], "status", controlDirectory: controls[1])).Contains("API is running")) break; }
                 catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException) { }
             }
-            Assert.Contains("API is running", await Run(repositories[1], "status", controlDirectory: control));
+            Assert.Contains("API is running", await Run(repositories[1], "status", controlDirectory: controls[1]));
         }
         finally
         {
-            await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            foreach (var control in controls) await Run(Path.GetTempPath(), "stop", controlDirectory: control);
             Directory.Delete(directory, true);
         }
     }
@@ -1597,12 +1597,14 @@ public class HostLifecycleTests
             })!;
             await git.WaitForExitAsync();
             Assert.Equal(0, git.ExitCode);
-            await Run(directory, "init");
+            var legacy = Directory.CreateDirectory(Path.Combine(directory, ".cylon")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(legacy, "work-items.sqlite"), "legacy data");
             using var host = StartProbe(Path.Combine(directory, "data"), "legacy-host");
             Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
             Assert.Contains("host is running", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(directory, "stop"));
             await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal("legacy data", await File.ReadAllTextAsync(Path.Combine(legacy, "work-items.sqlite")));
         }
         finally { Directory.Delete(directory, true); }
     }

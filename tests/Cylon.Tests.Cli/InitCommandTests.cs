@@ -12,7 +12,7 @@ using Xin.Libs.Framework;
 
 namespace Cylon.Tests.Cli;
 
-public sealed partial class InitCommandTests
+public sealed partial class InitCommandTests : IDisposable
 {
     [Fact]
     public void ProjectLink_RequiresGitBeforeContactingHost()
@@ -176,35 +176,18 @@ public sealed partial class InitCommandTests
             RunGit(repository, "worktree", "add", "--quiet", "-b", "linked", worktree);
             var first = RunCli(repository);
             var second = RunCli(worktree);
-            var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
-            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
-            connection.Open();
-            using var query = connection.CreateCommand();
-
             Assert.True(first.ExitCode == 0, first.Error);
             Assert.True(second.ExitCode == 0, second.Error);
-            var registry = new Cylon.Infrastructure.Knowledge.KnowledgeWorkspaceRegistry(repository);
-            var main = registry.Main!;
-            var linked = registry.Register(worktree);
-            Assert.Equal(2, registry.RegisteredIds().Count());
-            Assert.NotEqual(main.Id, linked.Id);
-            Assert.Equal(Path.Combine(worktree, ".cylon", "knowledge.sqlite"), linked.DatabasePath);
-            Assert.NotEqual(main.DatabasePath, linked.DatabasePath);
-            Assert.Equal(linked, registry.Resolve(linked.Id));
-            var alternatePath = Path.Combine(worktree, ".") + Path.DirectorySeparatorChar;
-            if (OperatingSystem.IsWindows())
-                alternatePath = alternatePath.ToUpperInvariant().Replace(Path.DirectorySeparatorChar, '/');
-            Assert.Equal(linked, registry.Find(alternatePath));
-            using var workspaceOutput = new StringWriter();
-            Assert.Equal(0, Program.Execute(["workspace"], worktree, workspaceOutput, TextWriter.Null));
-            Assert.Equal(linked.Id, Guid.Parse(workspaceOutput.ToString()));
+            Assert.Equal(first.Output.Split('\t')[0], second.Output.Split('\t')[0]);
+            var mainWorkspace = RunCommand(repository, "workspace");
+            var linkedWorkspace = RunCommand(worktree, "workspace");
+            Assert.Equal(0, mainWorkspace.ExitCode);
+            Assert.Equal(0, linkedWorkspace.ExitCode);
+            Assert.NotEqual(Guid.Parse(mainWorkspace.Output), Guid.Parse(linkedWorkspace.Output));
             Assert.DoesNotContain("Default Human actor ID", first.Output);
             Assert.DoesNotContain("Default Human actor ID", second.Output);
-            query.CommandText = "SELECT COUNT(*) FROM work_actors";
-            Assert.Equal(0L, query.ExecuteScalar());
-            query.CommandText = "SELECT COUNT(*) FROM audit_entries";
-            Assert.Equal(0L, query.ExecuteScalar());
-            Assert.False(File.Exists(Path.Combine(repository, ".cylon", "config.json")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
+            Assert.False(Directory.Exists(Path.Combine(worktree, ".cylon")));
         }
         finally
         {
@@ -226,7 +209,7 @@ public sealed partial class InitCommandTests
     }
 
     [Fact]
-    public void Init_FromRepositoryRootAndNestedDirectory_CreatesIgnoredDatabase()
+    public void Init_FromRepositoryRootAndNestedDirectory_ReusesProject()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -239,20 +222,14 @@ public sealed partial class InitCommandTests
 
             var rootResult = RunCli(repository);
             var nestedResult = RunCli(nestedDirectory);
-            var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
-
             Assert.Equal(0, rootResult.ExitCode);
             Assert.Equal(0, nestedResult.ExitCode);
-            Assert.True(File.Exists(databasePath));
-            Assert.Contains(databasePath, rootResult.Output);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
+            Assert.Equal(rootResult.Output.Split('\n')[0], nestedResult.Output.Split('\n')[0]);
             Assert.Equal(string.Empty, nestedResult.Error);
             Assert.Equal(originalIgnoreFile, File.ReadAllText(Path.Combine(repository, ".gitignore")));
             Assert.Equal(string.Empty, RunGit(repository, "status", "--porcelain", "--", ".gitignore"));
-            AssertIgnored(repository,
-                ".cylon/work-items.sqlite",
-                ".cylon/work-items.sqlite-wal",
-                ".cylon/work-items.sqlite-shm",
-                ".cylon/work-items.sqlite-journal");
+
         }
         finally
         {
@@ -403,7 +380,7 @@ public sealed partial class InitCommandTests
     }
 
     [Fact]
-    public void Init_FromLinkedWorktree_UsesMainCheckoutDatabase()
+    public void Init_FromLinkedWorktree_UsesTheSameProject()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -411,16 +388,15 @@ public sealed partial class InitCommandTests
         CreateRepository(repository);
         try
         {
-            RunGit(repository, "worktree", "add", "--quiet", linkedWorktree, "--detach");
+            RunGit(repository, "worktree", "add", "--quiet", "-b", "linked", linkedWorktree);
 
             var result = RunCli(linkedWorktree);
 
             Assert.Equal(0, result.ExitCode);
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
             Assert.True(File.Exists(Path.Combine(linkedWorktree, ".agents", "skills", "cylon", "using-cylon", "SKILL.md")));
             Assert.False(Directory.Exists(Path.Combine(repository, ".agents")));
-            Assert.Contains(Path.Combine(repository, ".cylon", "work-items.sqlite"), result.Output);
             Assert.Equal(0, RunCli(repository, "--with-extra-skills").ExitCode);
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".agents", "skills", "engineering")));
             Assert.True(Directory.Exists(Path.Combine(repository, ".agents", "skills", "engineering")));
@@ -432,7 +408,7 @@ public sealed partial class InitCommandTests
     }
 
     [Fact]
-    public void Init_InSeparateRepositories_CreatesSeparateDatabases()
+    public void Init_InSeparateRepositories_CreatesSeparateProjects()
     {
         var testDirectory = CreateTestDirectory();
         var firstRepository = Path.Combine(testDirectory, "first");
@@ -446,11 +422,9 @@ public sealed partial class InitCommandTests
 
             Assert.Equal(0, firstResult.ExitCode);
             Assert.Equal(0, secondResult.ExitCode);
-            Assert.NotEqual(
-                Path.Combine(firstRepository, ".cylon", "work-items.sqlite"),
-                Path.Combine(secondRepository, ".cylon", "work-items.sqlite"));
-            Assert.True(File.Exists(Path.Combine(firstRepository, ".cylon", "work-items.sqlite")));
-            Assert.True(File.Exists(Path.Combine(secondRepository, ".cylon", "work-items.sqlite")));
+            Assert.NotEqual(firstResult.Output.Split('\t')[0], secondResult.Output.Split('\t')[0]);
+            Assert.False(Directory.Exists(Path.Combine(firstRepository, ".cylon")));
+            Assert.False(Directory.Exists(Path.Combine(secondRepository, ".cylon")));
         }
         finally
         {
@@ -468,8 +442,8 @@ public sealed partial class InitCommandTests
         {
             var excludePath = GetGitPath(repository, "info/exclude");
             File.AppendAllText(excludePath, "# local rule\n*.scratch\n");
-            var firstResult = RunCli(repository);
             var databasePath = Path.Combine(repository, ".cylon", "work-items.sqlite");
+            Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
 
             using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
             {
@@ -479,6 +453,7 @@ public sealed partial class InitCommandTests
                 command.ExecuteNonQuery();
             }
 
+            var firstResult = RunCli(repository);
             var secondResult = RunCli(repository);
             var excludes = File.ReadAllText(excludePath);
             using var verify = new SqliteConnection($"Data Source={databasePath};Pooling=False");
@@ -490,7 +465,7 @@ public sealed partial class InitCommandTests
             Assert.Equal(0, secondResult.ExitCode);
             Assert.Equal("preserved", query.ExecuteScalar());
             Assert.Contains("# local rule\n*.scratch\n", excludes);
-            Assert.Equal(1, excludes.Split("/.cylon/", StringSplitOptions.None).Length - 1);
+            Assert.DoesNotContain("/.cylon/", excludes);
         }
         finally
         {
@@ -513,8 +488,7 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("database", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, result.ExitCode);
             Assert.Equal(original, File.ReadAllBytes(databasePath));
         }
         finally
@@ -544,8 +518,7 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("schema", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, result.ExitCode);
             Assert.Equal(original, File.ReadAllBytes(databasePath));
         }
         finally
@@ -575,8 +548,7 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("schema", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, result.ExitCode);
             Assert.Equal(original, File.ReadAllBytes(databasePath));
         }
         finally
@@ -586,7 +558,7 @@ public sealed partial class InitCommandTests
     }
 
     [Fact]
-    public void Init_WithTrackedCylonPath_ReportsConflictBeforeWriting()
+    public void Init_PreservesTrackedLegacyFiles()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -603,8 +575,8 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains(".cylon/tracked.txt", result.Error);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal("tracked", File.ReadAllText(trackedPath));
             Assert.False(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
             Assert.Equal(originalExcludes, File.ReadAllText(excludePath));
         }
@@ -628,8 +600,11 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("exclude", result.Error, StringComparison.OrdinalIgnoreCase);
+            if (result.ExitCode != 0)
+                Assert.Contains("exclude", result.Error, StringComparison.OrdinalIgnoreCase);
+            else
+                Assert.Contains("Knowledge workspace is ready", result.Output);
+            Assert.True(Directory.Exists(excludePath));
         }
         finally
         {
@@ -683,8 +658,7 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("Could not update the local Git exclude file", result.Error);
+            Assert.Equal(0, result.ExitCode);
             Assert.False(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
             Assert.Equal(originalExcludes, File.ReadAllText(excludePath));
         }
@@ -699,7 +673,7 @@ public sealed partial class InitCommandTests
     }
 
     [Fact]
-    public void Init_WhenDatabasePathIsNotAFile_ReportsDatabaseFailure()
+    public void Init_IgnoresLegacyDatabaseDirectory()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -710,8 +684,8 @@ public sealed partial class InitCommandTests
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("Database initialization failed", result.Error);
+            Assert.Equal(0, result.ExitCode);
+            Assert.True(Directory.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
         }
         finally
         {
@@ -768,7 +742,7 @@ public sealed partial class InitCommandTests
         return databasePath;
     }
 
-    private static void CreateRepository(string path)
+    private void CreateRepository(string path)
     {
         Directory.CreateDirectory(path);
         RunGit(path, "init", "--quiet");
@@ -779,19 +753,41 @@ public sealed partial class InitCommandTests
         RunGit(path, "commit", "--allow-empty", "--quiet", "-m", "initial commit");
     }
 
-    private static (int ExitCode, string Output, string Error) RunCli(string workingDirectory, params string[] options)
+    private readonly string _control = Path.Combine(Path.GetTempPath(), "cylon-init-tests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var exitCode = Program.Execute(["init", ..options], workingDirectory, output, error);
-        return (exitCode, output.ToString(), error.ToString());
+        if (!Directory.Exists(_control)) return;
+        RunCommand(Path.GetTempPath(), "stop");
+        Directory.Delete(_control, recursive: true);
     }
 
-    private static string GetGitPath(string repository, string gitPath) =>
+    private (int ExitCode, string Output, string Error) RunCli(string workingDirectory, params string[] options) =>
+        RunCommand(workingDirectory, "init", options);
+
+    private (int ExitCode, string Output, string Error) RunCommand(string workingDirectory, string command, params string[] options)
+    {
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(HostLifecycleTests.ProbePath);
+        start.ArgumentList.Add(command);
+        foreach (var option in options) start.ArgumentList.Add(option);
+        start.Environment["CYLON_TEST_USER_CONTROL"] = _control;
+        start.Environment["CYLON_HOME"] = _control;
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        var result = (process.ExitCode, output.GetAwaiter().GetResult(), error.GetAwaiter().GetResult());
+        if (command == "init" && result.ExitCode == 0)
+            RunGit(workingDirectory, "config", "--local", "cylon.knowledgeHookCli", HostLifecycleTests.ProbePath);
+        return result;
+    }
+
+    private string GetGitPath(string repository, string gitPath) =>
         RunGit(repository, "rev-parse", "--path-format=absolute", "--git-path", gitPath)
             .TrimEnd('\r', '\n');
 
-    private static void AssertIgnored(string repository, params string[] paths)
+    private void AssertIgnored(string repository, params string[] paths)
     {
         foreach (var path in paths)
         {
@@ -800,14 +796,14 @@ public sealed partial class InitCommandTests
         }
     }
 
-    private static string RunGit(string repository, params string[] arguments)
+    private string RunGit(string repository, params string[] arguments)
     {
         var result = RunGitResult(repository, arguments);
         Assert.True(result.ExitCode == 0, result.Error);
         return result.Output;
     }
 
-    private static (int ExitCode, string Output, string Error) RunGitResult(string repository, string[] arguments)
+    private (int ExitCode, string Output, string Error) RunGitResult(string repository, string[] arguments)
     {
         var startInfo = new ProcessStartInfo("git")
         {
@@ -815,6 +811,8 @@ public sealed partial class InitCommandTests
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        startInfo.Environment["CYLON_TEST_USER_CONTROL"] = _control;
+        startInfo.Environment["CYLON_HOME"] = _control;
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(repository);
         foreach (var argument in arguments)

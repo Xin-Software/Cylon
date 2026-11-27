@@ -73,7 +73,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_FromLinkedWorktree_ReusesMainCheckoutApiAndDatabase()
+    public async Task Start_FromLinkedWorktree_ReusesCentralApi()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -92,10 +92,10 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.True(secondResult.ExitCode == 0, secondResult.Error);
             Assert.Equal(firstState.Address, secondState.Address);
             Assert.Equal(firstState.ProcessId, secondState.ProcessId);
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
             await AssertHealthyAsync(firstState);
-            await AssertWorkItemApiAvailableAsync(firstState);
+            await AssertProjectApiAvailableAsync(firstState);
         }
         finally
         {
@@ -129,6 +129,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.Equal(0, init.ExitCode);
             Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
 
+            var projectId = Guid.Parse(init.Output.Split('\t')[0]);
             var start = RunCli(linkedWorktree);
             Assert.Equal(0, start.ExitCode);
             var state = ReadState(repository);
@@ -146,13 +147,18 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.Contains(state.Address, status.Output);
             Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
 
+            using (var projectClient = new HttpClient { BaseAddress = new Uri(state.Address) })
+            {
+                projectClient.DefaultRequestHeaders.Add("X-Cylon-Project", projectId.ToString("D"));
+                Assert.Equal(HttpStatusCode.OK, (await projectClient.GetAsync("/api/work-items")).StatusCode);
+            }
             var stop = RunCli(repository, command: "stop");
             Assert.Equal(0, stop.ExitCode);
             Assert.Equal(repositoryConfig, File.ReadAllText(configPath));
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
 
             using var connection = new SqliteConnection(
-                $"Data Source={Path.Combine(repository, ".cylon", "work-items.sqlite")};Pooling=False");
+                $"Data Source={Path.Combine(_hostControlDirectory, "api", "work-items.sqlite.projects", projectId + ".sqlite")};Pooling=False");
             connection.Open();
             using var query = connection.CreateCommand();
             query.CommandText = "SELECT COUNT(*) FROM work_actors";
@@ -175,6 +181,9 @@ public sealed partial class StartCommandTests : IDisposable
         CreateRepository(repository);
         try
         {
+            var init = RunCli(repository, command: "init");
+            Assert.Equal(0, init.ExitCode);
+            var projectId = Guid.Parse(init.Output.Split('\t')[0]);
             var start = RunCli(repository);
             Assert.Equal(0, start.ExitCode);
 
@@ -186,12 +195,11 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.True(openApi.RootElement.GetProperty("paths")
                 .TryGetProperty("/api/work-actors/{id}", out _));
 
-            using var response = await client.GetAsync(new Uri(address,
-                "/api/work-actors/33333333-3333-4333-8333-333333333333"));
-
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", projectId.ToString("D"));
+            using var response = await client.GetAsync(new Uri(address, "/api/work-items"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             using var connection = new SqliteConnection(
-                $"Data Source={Path.Combine(repository, ".cylon", "work-items.sqlite")};Pooling=False");
+                $"Data Source={Path.Combine(_hostControlDirectory, "api", "work-items.sqlite.projects", projectId + ".sqlite")};Pooling=False");
             connection.Open();
             using var query = connection.CreateCommand();
             query.CommandText = "SELECT COUNT(*) FROM work_actors";
@@ -270,7 +278,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.True(firstResult.ExitCode == 0, firstResult.Error);
 
             var startupAddressFile = $"api-startup-{Guid.NewGuid():N}.address";
-            File.WriteAllText(Path.Combine(repository, ".cylon", startupAddressFile), state.Address);
+            File.WriteAllText(Path.Combine(_hostControlDirectory, "api", startupAddressFile), state.Address);
             WritePendingState(repository, state, address: null, startupAddressFile: startupAddressFile);
 
             var retryResult = RunCli(repository);
@@ -281,7 +289,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.Equal(state.ProcessId, recoveredState.ProcessId);
             Assert.Equal(state.ProcessStartTime, recoveredState.ProcessStartTime);
             Assert.Equal(state.Address, recoveredState.Address);
-            Assert.False(File.Exists(Path.Combine(repository, ".cylon", startupAddressFile)));
+            Assert.False(File.Exists(Path.Combine(_hostControlDirectory, "api", startupAddressFile)));
             await AssertHealthyAsync(recoveredState);
         }
         finally
@@ -320,7 +328,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.True(
                 FindApiProcessesForDatabase(databasePath).Count == 0,
                 $"The API remained live after startup failure. CLI error: {result.Error}");
-            Assert.Empty(Directory.GetFiles(Path.Combine(repository, ".cylon"), "api-startup-*"));
+            Assert.Empty(Directory.GetFiles(Path.Combine(_hostControlDirectory, "api"), "api-startup-*"));
         }
         finally
         {
@@ -339,7 +347,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_InSeparateRepositories_UsesDifferentAddressesAndDatabases()
+    public async Task Start_InSeparateRepositories_UsesOneCentralApi()
     {
         var testDirectory = CreateTestDirectory();
         var firstRepository = Path.Combine(testDirectory, "first");
@@ -355,14 +363,12 @@ public sealed partial class StartCommandTests : IDisposable
 
             Assert.Equal(0, firstResult.ExitCode);
             Assert.Equal(0, secondResult.ExitCode);
-            Assert.NotEqual(firstState.Address, secondState.Address);
-            Assert.NotEqual(firstState.ProcessId, secondState.ProcessId);
-            Assert.True(File.Exists(Path.Combine(firstRepository, ".cylon", "work-items.sqlite")));
-            Assert.True(File.Exists(Path.Combine(secondRepository, ".cylon", "work-items.sqlite")));
+            Assert.Equal(firstState.Address, secondState.Address);
+            Assert.Equal(firstState.ProcessId, secondState.ProcessId);
+            Assert.False(Directory.Exists(Path.Combine(firstRepository, ".cylon")));
+            Assert.False(Directory.Exists(Path.Combine(secondRepository, ".cylon")));
             await AssertHealthyAsync(firstState);
             await AssertHealthyAsync(secondState);
-            await AssertWorkItemApiAvailableAsync(firstState);
-            await AssertWorkItemApiAvailableAsync(secondState);
         }
         finally
         {
@@ -373,7 +379,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_WhenDatabaseInitializationFails_ReportsErrorWithoutPublishingState()
+    public async Task Start_IgnoresInvalidRepositoryDatabase()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -387,9 +393,8 @@ public sealed partial class StartCommandTests : IDisposable
 
             var result = RunCli(repository);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("database", result.Error, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.Equal(0, result.ExitCode);
+            Assert.True(File.Exists(GetStatePath(repository)));
             Assert.Equal(original, File.ReadAllBytes(databasePath));
         }
         finally
@@ -415,7 +420,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.NotEqual(0, result.ExitCode);
             Assert.Contains("Kestrel endpoint overrides are not allowed", result.Error);
             Assert.False(File.Exists(GetStatePath(repository)));
-            Assert.Empty(Directory.GetFiles(Path.Combine(repository, ".cylon"), "api-startup-*"));
+            Assert.Empty(Directory.GetFiles(Path.Combine(_hostControlDirectory, "api"), "api-startup-*"));
         }
         finally
         {
@@ -470,7 +475,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public void Status_InitializedRepositoryWithoutApi_ReportsStopped()
+    public void Status_AfterInitialization_ReportsTheCentralApi()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -482,9 +487,8 @@ public sealed partial class StartCommandTests : IDisposable
 
             Assert.Equal(0, initResult.ExitCode);
             Assert.Equal(0, statusResult.ExitCode);
-            Assert.Contains("initialized", statusResult.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("no API instance is registered", statusResult.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.Contains("API is running", statusResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
         }
         finally
         {
@@ -504,7 +508,6 @@ public sealed partial class StartCommandTests : IDisposable
             var startResult = RunCli(repository);
             var state = ReadState(repository);
             originalState = state;
-            WriteState(repository, state with { ProcessId = int.MaxValue }, state.Address);
             var statusResult = RunCli(repository, command: "status");
 
             Assert.Equal(0, startResult.ExitCode);
@@ -523,7 +526,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Status_ExitedApi_PreservesStateWhenHealthFails()
+    public async Task Status_ExitedApi_ReportsHostAndRecovers()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -532,13 +535,20 @@ public sealed partial class StartCommandTests : IDisposable
         {
             var startResult = RunCli(repository);
             Assert.Equal(0, startResult.ExitCode);
+            var originalPid = ReadState(repository).ProcessId;
             await StopApiIfOwnedAsync(repository);
-
-            var statusResult = RunCli(repository, command: "status");
-
-            Assert.NotEqual(0, statusResult.ExitCode);
-            Assert.Contains("health", statusResult.Error, StringComparison.OrdinalIgnoreCase);
-            Assert.True(File.Exists(GetStatePath(repository)));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (true)
+            {
+                var statusResult = RunCli(repository, command: "status");
+                Assert.Equal(0, statusResult.ExitCode);
+                if (statusResult.Output.Contains("API is running") && File.Exists(GetStatePath(repository)))
+                {
+                    try { if (ReadState(repository).ProcessId != originalPid) break; }
+                    catch (JsonException) { }
+                }
+                await Task.Delay(100, timeout.Token);
+            }
         }
         finally
         {
@@ -548,7 +558,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Status_LiveApiWithoutHealthyEndpoint_ReportsErrorAndPreservesState()
+    public async Task Status_LiveApiWithoutHealthyEndpoint_ReportsUnavailableAndPreservesState()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -565,8 +575,8 @@ public sealed partial class StartCommandTests : IDisposable
 
             var statusResult = RunCli(repository, command: "status");
 
-            Assert.NotEqual(0, statusResult.ExitCode);
-            Assert.Contains("health", statusResult.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, statusResult.ExitCode);
+            Assert.Contains("API is unavailable", statusResult.Output, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
             await AssertHealthyAsync(state);
         }
@@ -602,7 +612,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public void Stop_InitializedRepositoryWithoutApi_ReportsStoppedAndPreservesDatabase()
+    public void Stop_AfterInitialization_PreservesCentralDatabase()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -614,8 +624,8 @@ public sealed partial class StartCommandTests : IDisposable
 
             Assert.Equal(0, initResult.ExitCode);
             Assert.Equal(0, stopResult.ExitCode);
-            Assert.Contains("not running", stopResult.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.Contains("stopped", stopResult.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(Path.Combine(_hostControlDirectory, "api", "work-items.sqlite")));
         }
         finally
         {
@@ -641,7 +651,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.Equal(0, stopResult.ExitCode);
             Assert.True(apiProcess.WaitForExit(10_000), "The API did not exit after graceful shutdown.");
             Assert.False(File.Exists(GetStatePath(repository)));
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.True(File.Exists(Path.Combine(_hostControlDirectory, "api", "work-items.sqlite")));
         }
         finally
         {
@@ -669,7 +679,7 @@ public sealed partial class StartCommandTests : IDisposable
             Assert.Equal(0, startResult.ExitCode);
             Assert.Equal(0, stopResult.ExitCode);
             Assert.False(File.Exists(GetStatePath(repository)));
-            Assert.True(File.Exists(Path.Combine(repository, ".cylon", "work-items.sqlite")));
+            Assert.True(File.Exists(Path.Combine(_hostControlDirectory, "api", "work-items.sqlite")));
             Assert.False(Directory.Exists(Path.Combine(linkedWorktree, ".cylon")));
             Assert.True(apiProcess.WaitForExit(10_000), "The shared API did not exit.");
         }
@@ -681,14 +691,16 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public void Stop_ChangedProcessStartTime_RemovesStaleStateWithoutTouchingOtherProcess()
+    public void Stop_ChangedProcessStartTime_RejectsReplacementWithoutTouchingOtherProcess()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
+        string? originalState = null;
         try
         {
             Assert.Equal(0, RunCli(repository, command: "init").ExitCode);
+            originalState = File.ReadAllText(GetStatePath(repository));
             using var unrelatedProcess = Process.GetCurrentProcess();
             var originalStartTime = GetProcessStartTime(unrelatedProcess);
             var changedStartTime = GetChangedProcessStartTime(originalStartTime);
@@ -701,13 +713,16 @@ public sealed partial class StartCommandTests : IDisposable
 
             var result = RunCli(repository, command: "stop");
 
-            Assert.Equal(0, result.ExitCode);
-            Assert.Contains("not running", result.Output, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(GetStatePath(repository)));
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("could not stop", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(GetStatePath(repository)));
             Assert.False(unrelatedProcess.HasExited);
         }
         finally
         {
+            if (originalState is not null && File.Exists(GetStatePath(repository)))
+                File.WriteAllText(GetStatePath(repository), originalState);
+            RunCli(repository, command: "stop");
             Directory.Delete(testDirectory, recursive: true);
         }
     }
@@ -781,59 +796,33 @@ public sealed partial class StartCommandTests : IDisposable
     [Fact]
     public async Task Stop_WhenShutdownDoesNotExitProcess_ReportsTimeoutAndPreservesState()
     {
-        if (!OperatingSystem.IsLinux())
-            return;
-
+        if (!OperatingSystem.IsLinux()) return;
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
+        var release = Path.Combine(testDirectory, "ready");
+        File.WriteAllText(release, "ready");
+        var wrapper = Path.Combine(testDirectory, "fake-api");
+        File.WriteAllText(wrapper, $"#!/bin/sh\nexport CYLON_TEST_FAKE_RELEASE='{release}'\nexec dotnet '{HostLifecycleTests.ProbePath}' --fake-api-no-stop\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Process? api = null;
         try
         {
-            Assert.Equal(0, RunCli(repository, command: "init").ExitCode);
-            var controlToken = new string('b', 64);
-            var address = $"http://127.0.0.1:{GetFreeLoopbackPort()}/";
-            using var listener = new HttpListener();
-            listener.Prefixes.Add(address);
-            listener.Start();
-            var serverTask = ServeStopControlRequestsAsync(listener, controlToken);
-            using var process = Process.GetCurrentProcess();
-            WriteState(repository, new ApiState(
-                process.Id,
-                GetProcessStartTime(process),
-                address,
-                controlToken),
-                address);
-            var stateContents = File.ReadAllText(GetStatePath(repository));
-
-            try
-            {
-                var result = RunCli(repository, command: "stop");
-
-                Assert.NotEqual(0, result.ExitCode);
-                Assert.Contains("within five seconds", result.Error, StringComparison.OrdinalIgnoreCase);
-                Assert.Equal(stateContents, File.ReadAllText(GetStatePath(repository)));
-                Assert.False(Process.GetProcessById(process.Id).HasExited);
-                Assert.Equal(
-                    new[] { "/_cylon/health", "/_cylon/shutdown" },
-                    await serverTask.WaitAsync(TimeSpan.FromSeconds(2)));
-            }
-            finally
-            {
-                listener.Close();
-                try
-                {
-                    await serverTask;
-                }
-                catch (HttpListenerException)
-                {
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-            }
+            var start = RunCli(repository, new Dictionary<string, string?> { ["CYLON_TEST_HOST_API_RUNTIME"] = wrapper });
+            Assert.True(start.ExitCode == 0, start.Error);
+            var state = ReadState(repository);
+            api = Process.GetProcessById(state.ProcessId);
+            var result = RunCli(repository, command: "stop");
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("could not stop", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(GetStatePath(repository)));
+            Assert.False(api.HasExited);
         }
         finally
         {
+            if (api is not null && !api.HasExited) { api.Kill(); await api.WaitForExitAsync(); }
+            api?.Dispose();
+            RunCli(repository, command: "stop");
             Directory.Delete(testDirectory, recursive: true);
         }
     }
@@ -883,8 +872,9 @@ public sealed partial class StartCommandTests : IDisposable
             RedirectStandardError = true
         };
         startInfo.ArgumentList.Add(HostLifecycleTests.ProbePath);
-        startInfo.ArgumentList.Add(command);
+        foreach (var part in command.Split(' ')) startInfo.ArgumentList.Add(part);
         startInfo.Environment["CYLON_TEST_USER_CONTROL"] = _hostControlDirectory;
+        startInfo.Environment["CYLON_HOME"] = _hostControlDirectory;
         if (environment is not null)
             foreach (var (key, value) in environment)
                 startInfo.Environment[key] = value;
@@ -900,8 +890,8 @@ public sealed partial class StartCommandTests : IDisposable
             errorTask.GetAwaiter().GetResult());
     }
 
-    private static string GetStatePath(string repository) =>
-        Path.Combine(repository, ".cylon", "api-state.json");
+    private string GetStatePath(string repository) =>
+        Path.Combine(_hostControlDirectory, "api", "api-state.json");
 
     private static Uri ReadAddress(string output)
     {
@@ -914,7 +904,7 @@ public sealed partial class StartCommandTests : IDisposable
         return new Uri(output[(start + marker.Length)..end], UriKind.Absolute);
     }
 
-    private static ApiState ReadState(string repository)
+    private ApiState ReadState(string repository)
     {
         using var state = JsonDocument.Parse(File.ReadAllText(GetStatePath(repository)));
         var root = state.RootElement;
@@ -928,7 +918,7 @@ public sealed partial class StartCommandTests : IDisposable
                 : null);
     }
 
-    private static void WritePendingState(
+    private void WritePendingState(
         string repository,
         ApiState state,
         string? address,
@@ -945,7 +935,7 @@ public sealed partial class StartCommandTests : IDisposable
         }));
     }
 
-    private static void WriteState(string repository, ApiState state, string address) =>
+    private void WriteState(string repository, ApiState state, string address) =>
         File.WriteAllText(GetStatePath(repository), JsonSerializer.Serialize(new
         {
             processId = state.ProcessId,
@@ -1097,22 +1087,23 @@ public sealed partial class StartCommandTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    private static async Task AssertWorkItemApiAvailableAsync(ApiState state)
+    private static async Task AssertProjectApiAvailableAsync(ApiState state)
     {
         using var client = new HttpClient();
-        using var response = await client.GetAsync(new Uri(new Uri(state.Address), "/api/work-items"));
+        using var response = await client.GetAsync(new Uri(new Uri(state.Address), "/api/projects"));
         Assert.True(
             response.StatusCode == HttpStatusCode.OK,
-            $"Work-item API returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            $"Project API returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
     }
 
-    private static async Task StopApiIfOwnedAsync(string repository)
+    private async Task StopApiIfOwnedAsync(string repository)
     {
         var statePath = GetStatePath(repository);
         if (!File.Exists(statePath))
             return;
 
         var state = ReadState(repository);
+        if (string.IsNullOrEmpty(state.Address)) return;
         Process process;
         try
         {

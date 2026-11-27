@@ -2,7 +2,7 @@ using Cylon.Cli;
 using System.Net;
 using System.Net.Sockets;
 
-if (args is ["--fake-api"])
+if (args is ["--fake-api" or "--fake-api-no-stop"])
 {
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
@@ -20,7 +20,7 @@ if (args is ["--fake-api"])
         var ready = File.Exists(Environment.GetEnvironmentVariable("CYLON_TEST_FAKE_RELEASE"));
         var status = stop ? "202 Accepted" : ready ? "200 OK" : "503 Service Unavailable";
         await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
-        if (stop) break;
+        if (stop && args[0] != "--fake-api-no-stop") break;
     }
     return 0;
 }
