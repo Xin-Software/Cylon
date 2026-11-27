@@ -90,8 +90,8 @@ internal static class KnowledgeWorkspaceEndpoints
         {
             var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CompleteSyncRequest>(context);
             if (request.Error != null) return request.Error;
-            var sources = request.Body?.Sources ?? [];
-            if (sources.Any(source => source == null || string.IsNullOrWhiteSpace(source.Path) || source.Content == null
+            var sources = request.Body?.Sources;
+            if (sources == null || sources.Any(source => source == null || string.IsNullOrWhiteSpace(source.Path) || source.Content == null
                 || source.State is not ("current" or "missing" or "unavailable")
                 || (source.State == "current" ? source.Content.Contains('\0') : source.Content.Length != 0)))
                 return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_sources", "Supply valid repository source states.");
@@ -147,7 +147,7 @@ internal static class KnowledgeWorkspaceEndpoints
             .DescribeCallerAttribution();
     }
 
-    private sealed record CompleteSyncRequest(KnowledgeRepositorySource[]? Sources, [property: Required] CallerAttributionRequest? Attribution);
+    private sealed record CompleteSyncRequest([property: Required] KnowledgeRepositorySource[]? Sources, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record ResolveSyncRequest([property: Required] string ChosenLeaf, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record SyncRequest([property: Required] KnowledgeEventFile[] Events, [property: Required] CallerAttributionRequest? Attribution);
 

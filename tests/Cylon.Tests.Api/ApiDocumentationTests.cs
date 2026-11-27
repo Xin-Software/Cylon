@@ -146,6 +146,7 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/close", "post", "200"),
             ("/api/plans/{id}/abandon", "post", "200"),
             ("/api/knowledge/sync", "post", "200"),
+            ("/api/knowledge/sync/complete", "post", "204"),
             ("/api/knowledge/sync/resolve", "post", "200"),
             ("/api/knowledge/reviews/queue", "get", "200"),
             ("/api/knowledge/concepts/{id}/reviews", "post", "200"),
@@ -216,6 +217,7 @@ public sealed class ApiDocumentationTests
             ("/api/projects/register-checkout", "post", [("name", "string", true), ("commonDirectory", "string", true), ("attribution", "object", true)]),
             ("/api/projects/{id}", "delete", [("attribution", "object", true)]),
             ("/api/knowledge/sync", "post", [("events", "array", true), ("attribution", "object", true)]),
+            ("/api/knowledge/sync/complete", "post", [("sources", "array", true), ("attribution", "object", true)]),
             ("/api/knowledge/sync/resolve", "post", [("chosenLeaf", "string", true), ("attribution", "object", true)]),
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
@@ -303,6 +305,7 @@ public sealed class ApiDocumentationTests
         AssertProblemSchema(purgeTraces, "503");
         AssertMutationHeaders(paths, "/api/telemetry/traces", "delete", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/workspaces", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/knowledge/sync/complete", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects/{id}/name", "put", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects/register-checkout", "post", requiresIfMatch: false);
@@ -404,7 +407,7 @@ public sealed class ApiDocumentationTests
         if (path == "/api/workspaces/main")
             return ["id"];
         if (path == "/api/workspaces")
-            return method == "get" ? ["items"] : ["id", "branch"];
+            return method == "get" ? ["items"] : ["id", "branch", "lastSynchronizedAt"];
         if (path == "/api/work-actors/humans")
             return ["id"];
         if (path == "/api/work-actors/browser")
@@ -442,7 +445,7 @@ public sealed class ApiDocumentationTests
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
         if (path is "/api/knowledge/sync" or "/api/knowledge/sync/resolve")
-            return ["events", "conflicts"];
+            return ["events", "conflicts", "sourcePaths"];
         if (path == "/api/knowledge/reviews/queue")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/concepts/{id}/reviews")

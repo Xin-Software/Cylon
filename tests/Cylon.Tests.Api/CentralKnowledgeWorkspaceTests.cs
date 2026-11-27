@@ -117,7 +117,7 @@ public sealed class CentralKnowledgeWorkspaceTests
         var beforeExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
         Assert.Null(Assert.Single(beforeExport!.Items).LastSynchronizedAt);
         var started = DateTimeOffset.UtcNow;
-        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new { request.attribution });
+        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new { sources = Array.Empty<object>(), request.attribution });
         Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
         var afterExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
         var synchronized = Assert.Single(afterExport!.Items).LastSynchronizedAt;
