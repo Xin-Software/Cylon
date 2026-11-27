@@ -984,6 +984,45 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Service_stop_accepts_an_exited_api_and_prevents_recovery()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-stop-exited-").FullName;
+        try
+        {
+            using var git = Process.Start(new ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory,
+                ArgumentList = { "init", "--quiet" },
+                RedirectStandardError = true
+            })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            await Run(directory, "start");
+            var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
+            Task<string> stop;
+            using (var gate = new FileStream(Path.Combine(directory, ".cylon", "api-start.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                api.Kill();
+                await api.WaitForExitAsync();
+                stop = Run(directory, "service stop api");
+                await Task.Delay(200);
+            }
+            Assert.Contains("stopped", await stop);
+            await Task.Delay(2500);
+            Assert.Contains("no API instance", await Run(directory, "status"));
+            Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Service_stop_rejects_a_healthy_replacement_after_the_tracked_api_exits()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-service-replacement-").FullName;
@@ -1122,7 +1161,7 @@ public class HostLifecycleTests
             await Task.Delay(2500, timeout.Token);
             Assert.Equal(3, (await File.ReadAllLinesAsync(attempts, timeout.Token)).Length);
             Assert.Contains("API most recent failure", await Run(directory, "status"));
-            Assert.Contains("not stopped", await Run(directory, "service stop api", expectedExitCode: 1));
+            Assert.Contains("stopped", await Run(directory, "service stop api"));
             File.Delete(fail);
             Assert.Contains("ready", await Run(directory, "service restart api"));
             using var restarted = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));

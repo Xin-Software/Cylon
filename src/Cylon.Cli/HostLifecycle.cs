@@ -377,11 +377,9 @@ internal static class HostLifecycle
                                     lock (repositories) trackedApi = repositories[databasePath];
                                     if (trackedApi is null)
                                         throw new ApiStartException("The API is not supervised by this host.");
-                                    bool alreadyStopped;
-                                    lock (repositories) alreadyStopped = disabled.Contains(databasePath);
-                                    var stopped = ApiStarter.StopTracked(trackedApi, rejectReplacement: true);
-                                    if (!stopped && !alreadyStopped && action == "stop")
-                                        throw new ApiStartException("The tracked API was not stopped by this request.");
+                                    // False confirms that the tracked process already exited.
+                                    // A changed state still fails before supervision is disabled.
+                                    ApiStarter.StopTracked(trackedApi, rejectReplacement: true);
                                     lock (repositories) disabled.Add(databasePath);
                                 }
                                 if (action == "stop") result = "Cylon API stopped.";
