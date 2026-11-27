@@ -28,6 +28,21 @@ public sealed class ProjectNavigationTests
     }
 
     [Fact]
+    public async Task Project_list_offers_a_rename_for_each_project()
+    {
+        using var client = new HttpClient(new ProjectsHandler()) { BaseAddress = new Uri("http://localhost") };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new CylonApiClient(client));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Projects>(ParameterView.Empty)).ToHtmlString());
+        Assert.Contains("Rename Alpha", html);
+        Assert.Contains("Rename Beta", html);
+    }
+
+    [Fact]
     public async Task Unknown_slug_shows_project_not_found()
     {
         using var client = new HttpClient(new ProjectsHandler()) { BaseAddress = new Uri("http://localhost") };
@@ -43,6 +58,31 @@ public sealed class ProjectNavigationTests
             (await renderer.RenderComponentAsync<ProjectView>(parameters)).ToHtmlString());
         Assert.Contains("Project not found", html);
         Assert.Null(api.ProjectId);
+    }
+
+    [Fact]
+    public async Task Rename_sends_the_stable_project_id_and_returns_the_new_slug()
+    {
+        using var http = new HttpClient(new RenameHandler()) { BaseAddress = new Uri("http://localhost") };
+        var api = new CylonApiClient(http);
+        var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var project = await api.RenameProjectAsync(id, "New Name");
+        Assert.Equal(id, project.Id);
+        Assert.Equal("new-name", project.Slug);
+    }
+
+    private sealed class RenameHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Put, request.Method);
+            Assert.Equal("/api/projects/11111111-1111-1111-1111-111111111111/name", request.RequestUri!.AbsolutePath);
+            var body = await request.Content!.ReadFromJsonAsync<System.Text.Json.JsonElement>(cancellationToken);
+            Assert.Equal("New Name", body.GetProperty("name").GetString());
+            Assert.Equal("human", body.GetProperty("attribution").GetProperty("kind").GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new {
+                id = Guid.Parse("11111111-1111-1111-1111-111111111111"), name = "New Name", slug = "new-name" }) };
+        }
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 @page "/projects"
 @using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Projects
 @inject CylonApiClient Api
 
 <PageTitle>Projects | Cylon</PageTitle>
@@ -22,7 +23,7 @@ else
     <ul>
         @foreach (var project in _projects)
         {
-            <li><a href="@($"/projects/{project.Slug}")">@project.Name</a> (@project.Slug)</li>
+            <li><a href="@($"/projects/{project.Slug}")">@project.Name</a> (@project.Slug) <ProjectRename Project="project" Renamed="UpdateProject" /></li>
         }
     </ul>
 }
@@ -32,6 +33,11 @@ else
     private string? _error;
 
     protected override Task OnInitializedAsync() => LoadAsync();
+
+    private void UpdateProject(CylonApiClient.ProjectSummary renamed)
+    {
+        _projects = _projects!.Select(project => project.Id == renamed.Id ? renamed : project).ToArray();
+    }
 
     private async Task LoadAsync()
     {

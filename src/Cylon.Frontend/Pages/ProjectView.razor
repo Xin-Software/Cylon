@@ -2,6 +2,7 @@
 @page "/projects/{Slug}/knowledge"
 @page "/projects/{Slug}/settings/model-routing"
 @using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Projects
 @inject CylonApiClient Api
 @inject NavigationManager Navigation
 @implements IDisposable
@@ -25,6 +26,8 @@ else if (_project is null)
 else
 {
     <div @key="_project.Id">
+        <h1>@_project.Name</h1>
+        <ProjectRename Project="_project" Renamed="ProjectRenamed" />
         @if (ProjectPage == "knowledge")
         {
             <Knowledge />
@@ -54,6 +57,16 @@ else
             var segments = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
             return string.Join('/', segments.Skip(2)).TrimEnd('/').ToLowerInvariant();
         }
+    }
+
+    private void ProjectRenamed(CylonApiClient.ProjectSummary renamed)
+    {
+        _project = renamed;
+        _loadedSlug = renamed.Slug;
+        var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var suffixStart = relative.IndexOfAny(['/', '?', '#'], "projects/".Length);
+        var suffix = suffixStart < 0 ? "" : relative[suffixStart..];
+        Navigation.NavigateTo($"/projects/{renamed.Slug}{suffix}", replace: true);
     }
 
     public void Dispose()

@@ -37,6 +37,18 @@ public sealed class CylonApiClient(HttpClient httpClient)
         return result.Items;
     }
 
+    public async Task<ProjectSummary> RenameProjectAsync(Guid id, string name, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"api/projects/{id}/name")
+        {
+            Content = JsonContent.Create(new { name, attribution = HumanAttribution }, options: JsonOptions)
+        };
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<ProjectSummary>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty project response.");
+    }
+
     public sealed record ProjectSummary(Guid Id, string Name, string Slug);
     private sealed record ProjectList(IReadOnlyList<ProjectSummary> Items);
 
