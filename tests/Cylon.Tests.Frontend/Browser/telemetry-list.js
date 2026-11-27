@@ -14,8 +14,27 @@ async (page) => {
         const traceId = cursor ? "older" : revision ? "refreshed" : "newer";
         await route.fulfill({ json: { items: [{ traceId, latestStartTime: "1700000000000000000", matchingSpanCount: 2 }], nextCursor: cursor ? null : "next+/=" } });
     });
+    const spanRequests = [];
+    await page.route("**/api/telemetry/traces/*/spans?**", async route => {
+        const query = new URL(route.request().url()).searchParams;
+        spanRequests.push(Object.fromEntries(query));
+        const parent = query.get("cursor") || revision;
+        const span = parent
+            ? { spanId: "parent", name: "parent span" }
+            : { spanId: "child", name: "child span", parentSpanId: "parent", attributes: [{ key: "unknown.custom", value: { stringValue: "visible" } }] };
+        await route.fulfill({ json: { items: [{ traceId: "newer", spanId: span.spanId, startTime: "1", firstReceipt: 1,
+            payload: { resource: { attributes: [{ key: "resource.custom" }] }, scopeSpans: [{ scope: { name: "scope.custom" }, spans: [span] }] } }],
+            nextCursor: parent ? null : "next-span+/=" } });
+    });
     await page.goto(new URL("/telemetry", page.url()).href);
-    await page.getByText("newer", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "newer", exact: true }).click();
+    await page.getByText("Missing parent: parent").waitFor();
+    await page.getByText("unknown.custom", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Load more spans" }).click();
+    await page.getByText("parent span", { exact: false }).waitFor();
+    if (spanRequests.at(-1).cursor !== "next-span+/=") throw new Error("Span cursor was not preserved.");
+    if (await page.getByText("Missing parent: parent").count()) throw new Error("Parent remained missing after loading.");
+    await page.getByRole("button", { name: "newer", exact: true }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByText("older", { exact: true }).waitFor();
     if (requests.at(-1).cursor !== "next+/=") throw new Error("Next page cursor was not preserved.");

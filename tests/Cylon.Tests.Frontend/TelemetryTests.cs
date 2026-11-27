@@ -43,6 +43,41 @@ public sealed class TelemetryTests
         Assert.Contains("Refresh", html);
     }
 
+    [Fact]
+    public async Task Trace_detail_shows_missing_parents_and_unknown_payload_fields()
+    {
+        using var client = new HttpClient(new SpanResponse()) { BaseAddress = new Uri("http://localhost") };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new CylonApiClient(client));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["TraceId"] = "trace" });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<TraceDetail>(parameters)).ToHtmlString());
+        Assert.Contains("Missing parent: absent", html);
+        Assert.Contains("child span", html);
+        Assert.Contains("unknown.custom", html);
+        Assert.Contains("resource.custom", html);
+        Assert.Contains("scope.custom", html);
+        Assert.Contains("event.custom", html);
+        Assert.Contains("Load more spans", html);
+    }
+
+    private sealed class SpanResponse : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("/api/telemetry/traces/trace/spans", request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new {
+                items = new[] { new { traceId = "trace", spanId = "child", startTime = "1", firstReceipt = 1,
+                    payload = new { resource = new { attributes = new[] { new { key = "resource.custom", value = "r" } } },
+                        scopeSpans = new[] { new { scope = new { attributes = new[] { new { key = "scope.custom", value = "s" } } },
+                            spans = new[] { new { name = "child span", parentSpanId = "absent", attributes = new[] { new { key = "unknown.custom", value = "v" } },
+                                events = new[] { new { name = "event.custom" } } } } } } } } }, nextCursor = "more" }) });
+        }
+    }
+
     private sealed class FailureResponse : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -60,13 +95,27 @@ public sealed class TelemetryTests
         Assert.False(handler.HasProject);
     }
 
+    [Fact]
+    public async Task Span_query_preserves_filters_and_cursor_without_project_context()
+    {
+        using var handler = new CaptureResponse();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        var api = new CylonApiClient(client) { ProjectId = Guid.NewGuid() };
+        await api.ListTraceSpansAsync("trace", "100", "200", "a+b/=");
+        Assert.Equal("/api/telemetry/traces/trace/spans", handler.Path);
+        Assert.Equal("?pageSize=50&startFrom=100&startBefore=200&cursor=a%2Bb%2F%3D", handler.Query);
+        Assert.False(handler.HasProject);
+    }
+
     private sealed class CaptureResponse : HttpMessageHandler
     {
         public string? Query { get; private set; }
+        public string? Path { get; private set; }
         public bool HasProject { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Query = request.RequestUri!.Query;
+            Path = request.RequestUri.AbsolutePath;
             HasProject = request.Headers.Contains("X-Cylon-Project");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = JsonContent.Create(new { items = Array.Empty<object>(), nextCursor = (string?)null }) });

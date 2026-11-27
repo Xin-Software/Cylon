@@ -1,0 +1,75 @@
+@using System.Text.Json
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<div class="trace-detail">
+    <h3>Trace @TraceId</h3>
+    <button type="button" @onclick="RefreshAsync" disabled="@_busy">Refresh spans</button>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_busy) { <p role="status">Loading spans…</p> }
+    @if (!_busy && _spans.Count == 0 && _error is null) { <p>No spans match these filters.</p> }
+    @foreach (var node in Roots())
+    {
+        <TraceSpanTree Node="node" Children="_children" KnownIds="KnownIds()" />
+    }
+    @if (_next is not null)
+    {
+        <button type="button" @onclick="LoadMoreAsync" disabled="@_busy">Load more spans</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string TraceId { get; set; } = "";
+    [Parameter] public string? StartFrom { get; set; }
+    [Parameter] public string? StartBefore { get; set; }
+    private readonly List<TraceSpanNode> _spans = [];
+    private Dictionary<string, List<TraceSpanNode>> _children = [];
+    private string? _next, _error;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+    private async Task RefreshAsync() { _spans.Clear(); _next = null; await LoadAsync(null); }
+    private Task LoadMoreAsync() => LoadAsync(_next);
+    private async Task LoadAsync(string? cursor)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var page = await Api.ListTraceSpansAsync(TraceId, StartFrom, StartBefore, cursor);
+            foreach (var span in page.Items)
+            {
+                _spans.RemoveAll(x => x.Span.SpanId == span.SpanId);
+                _spans.Add(new TraceSpanNode(span));
+            }
+            _next = page.NextCursor;
+            _children = _spans.Where(x => x.ParentId is not null).GroupBy(x => x.ParentId!)
+                .ToDictionary(x => x.Key, x => x.ToList());
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException or JsonException or InvalidOperationException)
+        {
+            _error = "Cylon could not load spans. Use Refresh spans to retry.";
+        }
+        finally { _busy = false; }
+    }
+
+    private HashSet<string> KnownIds() => _spans.Select(x => x.Span.SpanId).ToHashSet();
+
+    private IEnumerable<TraceSpanNode> Roots()
+    {
+        var ids = _spans.Select(x => x.Span.SpanId).ToHashSet();
+        return _spans.Where(x => x.ParentId is null || !ids.Contains(x.ParentId) || HasCycle(x));
+    }
+
+    private bool HasCycle(TraceSpanNode node)
+    {
+        var seen = new HashSet<string>();
+        var byId = _spans.ToDictionary(x => x.Span.SpanId);
+        while (node.ParentId is { } parent && byId.TryGetValue(parent, out var next))
+        {
+            if (!seen.Add(node.Span.SpanId)) return true;
+            node = next;
+        }
+        return false;
+    }
+}
