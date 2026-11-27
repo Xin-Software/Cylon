@@ -25,11 +25,11 @@ else if (_project is null)
 else
 {
     <div @key="_project.Id">
-        @if (Navigation.ToBaseRelativePath(Navigation.Uri).Split('?')[0].EndsWith("/knowledge", StringComparison.OrdinalIgnoreCase))
+        @if (ProjectPage == "knowledge")
         {
             <Knowledge />
         }
-        else if (Navigation.ToBaseRelativePath(Navigation.Uri).Split('?')[0].EndsWith("/settings/model-routing", StringComparison.OrdinalIgnoreCase))
+        else if (ProjectPage == "settings/model-routing")
         {
             <ModelRouting />
         }
@@ -47,6 +47,14 @@ else
     private bool _loading = true;
     private int _request;
     private string? _loadedSlug;
+    private string ProjectPage
+    {
+        get
+        {
+            var segments = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+            return string.Join('/', segments.Skip(2)).TrimEnd('/').ToLowerInvariant();
+        }
+    }
 
     public void Dispose()
     {
