@@ -26,6 +26,7 @@ public sealed class FrontendHostingTests
     [Theory]
     [InlineData("/")]
     [InlineData("/knowledge?document=concept%3Aarchitecture%2Ffrontend")]
+    [InlineData("/telemetry")]
     public async Task FrontendRoutes_ReturnTheWebAssemblyShellInProduction(string path)
     {
         using var factory = new ApiFactory(environment: "Production");

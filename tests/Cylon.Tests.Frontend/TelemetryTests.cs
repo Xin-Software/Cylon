@@ -64,6 +64,42 @@ public sealed class TelemetryTests
     }
 
     [Fact]
+    public async Task Trace_detail_loads_spans_with_deeply_nested_attributes()
+    {
+        using var client = new HttpClient(new NestedSpanResponse()) { BaseAddress = new Uri("http://localhost") };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new CylonApiClient(client));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["TraceId"] = "trace" });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<TraceDetail>(parameters)).ToHtmlString());
+        Assert.Contains("nested attribute span", html);
+    }
+
+    private sealed class NestedSpanResponse : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var value = """{"stringValue":"leaf"}""";
+            for (var level = 0; level < 30; level++)
+                value = "{\"arrayValue\":{\"values\":[" + value + "]}}";
+
+            const string start = """
+                {"items":[{"traceId":"trace","spanId":"span","startTime":"1","firstReceipt":1,
+                "payload":{"scopeSpans":[{"spans":[{"name":"nested attribute span",
+                "attributes":[{"key":"nested.custom","value":
+                """;
+            const string end = "}]}]}]}}],\"nextCursor\":null}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(start + value + end, System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    [Fact]
     public async Task Large_trace_with_cycles_and_missing_parents_renders_without_excessive_delay()
     {
         using var client = new HttpClient(new LargeSpanResponse()) { BaseAddress = new Uri("http://localhost") };

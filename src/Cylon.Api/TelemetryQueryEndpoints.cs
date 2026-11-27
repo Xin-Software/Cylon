@@ -13,8 +13,13 @@ internal static class TelemetryQueryEndpoints
                 (HttpContext context, IHttpClientFactory clients, IConfiguration configuration) =>
                     Forward(context, clients, configuration, "/traces", HttpMethod.Delete))
             .WithSummary("Purge all stored traces")
-            .WithDescription("Removes retained traces across all projects and senders. Buffered spans may appear later.")
+            .WithDescription("Removes retained traces across all projects and senders. Buffered spans may appear later. "
+                + "The request requires a matching Origin and JSON content type.")
+            .DescribeOriginHeader()
             .Produces(204)
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(415, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
             .Produces<ApiProblemDetails>(503, "application/problem+json");
         const string pageParameters = " Use startFrom and startBefore for the time window. Use pageSize and cursor to read pages.";
         DescribePage<TraceSummary>(app.MapGet("/api/telemetry/traces",
