@@ -48,15 +48,15 @@ public class TelemetryWriterTests
             var client = factory.CreateClient();
             await Send(client, (1, "original", 20));
             var before = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
-            var receipt = before.RootElement[0].GetProperty("firstReceipt").GetInt64();
+            var receipt = before.RootElement.GetProperty("items")[0].GetProperty("firstReceipt").GetInt64();
             await Task.Delay(20);
             await Send(client, (1, "intermediate", 25), (1, "replacement", 30), (2, "late", 10));
             var after = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
-            Assert.Equal(2, after.RootElement.GetArrayLength());
-            Assert.Contains("late", after.RootElement[0].GetRawText());
-            Assert.Contains("replacement", after.RootElement[1].GetRawText());
-            Assert.DoesNotContain("original", after.RootElement[1].GetRawText());
-            Assert.Equal(receipt, after.RootElement[1].GetProperty("firstReceipt").GetInt64());
+            Assert.Equal(2, after.RootElement.GetProperty("items").GetArrayLength());
+            Assert.Contains("late", after.RootElement.GetProperty("items")[0].GetRawText());
+            Assert.Contains("replacement", after.RootElement.GetProperty("items")[1].GetRawText());
+            Assert.DoesNotContain("original", after.RootElement.GetProperty("items")[1].GetRawText());
+            Assert.Equal(receipt, after.RootElement.GetProperty("items")[1].GetProperty("firstReceipt").GetInt64());
         }
         finally
         {
@@ -128,6 +128,50 @@ public class TelemetryWriterTests
         }
     }
 
+    [Fact]
+    public async Task TraceListFiltersBeforeGroupingAndPaginatesEqualTimes()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            var batch = new ExportTraceServiceRequest();
+            var resource = new ResourceSpans();
+            var scope = new ScopeSpans();
+            foreach (var (trace, id, time) in new[] { (1, 1, 5UL), (1, 2, 10UL), (2, 1, 10UL), (3, 1, 20UL) })
+            {
+                var traceId = new byte[16]; traceId[0] = (byte)trace;
+                var spanId = new byte[8]; spanId[0] = (byte)id;
+                scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(traceId), SpanId = ByteString.CopyFrom(spanId), StartTimeUnixNano = time, ParentSpanId = ByteString.CopyFrom(new byte[] { 9, 0, 0, 0, 0, 0, 0, 0 }) });
+            }
+            resource.ScopeSpans.Add(scope);
+            batch.ResourceSpans.Add(resource);
+            using var content = new ByteArrayContent(batch.ToByteArray());
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
+            using var first = JsonDocument.Parse(await client.GetStringAsync("/traces?startFrom=10&startBefore=20&pageSize=1"));
+            var row = first.RootElement.GetProperty("items")[0];
+            Assert.Equal("01000000000000000000000000000000", row.GetProperty("traceId").GetString());
+            Assert.Equal("10", row.GetProperty("latestStartTime").GetString());
+            Assert.Equal(1, row.GetProperty("matchingSpanCount").GetInt32());
+            var cursor = Uri.EscapeDataString(first.RootElement.GetProperty("nextCursor").GetString()!);
+            using var second = JsonDocument.Parse(await client.GetStringAsync($"/traces?startFrom=10&startBefore=20&pageSize=1&cursor={cursor}"));
+            Assert.Equal("02000000000000000000000000000000", second.RootElement.GetProperty("items")[0].GetProperty("traceId").GetString());
+            Assert.Equal(JsonValueKind.Null, second.RootElement.GetProperty("nextCursor").ValueKind);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync($"/traces?startFrom=11&startBefore=20&cursor={cursor}")).StatusCode);
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans?startFrom=10&startBefore=20"));
+            Assert.Single(detail.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Contains("CQAAAAAAAAA=", detail.RootElement.GetRawText());
+            foreach (var query in new[] { "traceId=abc", "startFrom=-1", "startBefore=18446744073709551616", "pageSize=0", "pageSize=201", "cursor=bad" })
+                Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync("/traces?" + query)).StatusCode);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
     private sealed class SlowStream : Stream
     {
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -174,7 +218,7 @@ public class TelemetryWriterTests
             content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
             (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
             using var result = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
-            var stored = ResourceSpans.Parser.ParseFrom(result.RootElement[0].GetProperty("rawPayload").GetBytesFromBase64());
+            var stored = ResourceSpans.Parser.ParseFrom(result.RootElement.GetProperty("items")[0].GetProperty("rawPayload").GetBytesFromBase64());
             Assert.Equal("resource-schema", stored.SchemaUrl);
             Assert.Equal(3u, stored.Resource.DroppedAttributesCount);
             Assert.Equal("scope-schema", stored.ScopeSpans[0].SchemaUrl);
@@ -191,7 +235,7 @@ public class TelemetryWriterTests
     }
 
     [Fact]
-    public async Task OversizedTraceDetailIsRejectedWithoutReturningAnUnboundedResponse()
+    public async Task TraceDetailPaginatesWithoutLosingSpans()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
         try
@@ -200,7 +244,12 @@ public class TelemetryWriterTests
             using var client = factory.CreateClient();
             await Send(client, Enumerable.Range(1, 51).Select(i => ((byte)i, "span", (ulong)i)).ToArray());
             using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans");
-            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            response.EnsureSuccessStatusCode();
+            using var page = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+            Assert.Equal(50, page.RootElement.GetProperty("items").GetArrayLength());
+            var cursor = page.RootElement.GetProperty("nextCursor").GetString();
+            using var next = JsonDocument.Parse(await client.GetStringAsync($"/traces/01000000000000000000000000000000/spans?cursor={Uri.EscapeDataString(cursor!)}"));
+            Assert.Single(next.RootElement.GetProperty("items").EnumerateArray());
         }
         finally
         {
@@ -235,7 +284,8 @@ public class TelemetryWriterTests
             content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
             using var response = await client.PostAsync("/v1/traces", content);
             Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
-            Assert.Equal("[]", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            using var empty = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Empty(empty.RootElement.GetProperty("items").EnumerateArray());
         }
         finally
         {
@@ -244,7 +294,7 @@ public class TelemetryWriterTests
     }
 
     [Fact]
-    public async Task TraceDetailRejectsExcessivePayloadBytesEvenWithFewSpans()
+    public async Task TraceDetailSplitsPagesAtPayloadLimit()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
         try
@@ -253,7 +303,7 @@ public class TelemetryWriterTests
             using var client = factory.CreateClient();
             var trace = new byte[16]; trace[0] = 1;
             var scope = new ScopeSpans();
-            for (byte i = 1; i <= 6; i++)
+            for (byte i = 1; i <= 8; i++)
             {
                 var id = new byte[8]; id[0] = i;
                 scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(trace), SpanId = ByteString.CopyFrom(id) });
@@ -261,7 +311,7 @@ public class TelemetryWriterTests
             var resource = new ResourceSpans { Resource = new() };
             resource.Resource.Attributes.Add(new OpenTelemetry.Proto.Common.V1.KeyValue
             {
-                Key = "large", Value = new() { StringValue = new string('a', 750_000) }
+                Key = "large", Value = new() { StringValue = new string('\u0001', 750_000) }
             });
             resource.ScopeSpans.Add(scope);
             var batch = new ExportTraceServiceRequest();
@@ -270,7 +320,12 @@ public class TelemetryWriterTests
             content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
             (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
             using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans");
-            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            response.EnsureSuccessStatusCode();
+            using var page = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+            Assert.InRange(page.RootElement.GetProperty("items").GetArrayLength(), 1, 7);
+            var cursor = Uri.EscapeDataString(page.RootElement.GetProperty("nextCursor").GetString()!);
+            using var next = JsonDocument.Parse(await client.GetStringAsync($"/traces/01000000000000000000000000000000/spans?cursor={cursor}"));
+            Assert.Equal(8, page.RootElement.GetProperty("items").GetArrayLength() + next.RootElement.GetProperty("items").GetArrayLength());
         }
         finally
         {
@@ -291,7 +346,7 @@ public class TelemetryWriterTests
             using var response = await restarted.CreateClient().GetAsync("/traces/01000000000000000000000000000000/spans");
             response.EnsureSuccessStatusCode();
             using var result = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
-            var payload = ResourceSpans.Parser.ParseFrom(result.RootElement[0].GetProperty("rawPayload").GetBytesFromBase64());
+            var payload = ResourceSpans.Parser.ParseFrom(result.RootElement.GetProperty("items")[0].GetProperty("rawPayload").GetBytesFromBase64());
             Assert.Equal(largeName, payload.ScopeSpans[0].Spans[0].Name);
         }
         finally
