@@ -1,6 +1,7 @@
 using System.Reflection;
 using Cylon.Domain.Knowledge;
 using Cylon.Domain.Plans;
+using Cylon.Domain.Projects;
 using Cylon.Domain.WorkActors;
 using Cylon.Domain.WorkExecutions;
 using Cylon.Domain.WorkItems;
@@ -20,7 +21,7 @@ public sealed class DomainArchitectureTests
     {
         Type[] roots =
         [
-            typeof(AgentProfile), typeof(KnowledgeDocument), typeof(Plan), typeof(WorkActor),
+            typeof(AgentProfile), typeof(KnowledgeDocument), typeof(Plan), typeof(Project), typeof(WorkActor),
             typeof(WorkExecution), typeof(WorkItem), typeof(WorkReview)
         ];
         Type[] entities =

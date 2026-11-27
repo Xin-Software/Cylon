@@ -14,6 +14,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     internal KnowledgeWorkspace MainWorkspace { get; }
     private readonly bool _deleteDatabaseOnDispose;
     private readonly string? _previousDatabasePath;
+    private readonly string? _previousHostMode;
     private readonly string? _previousKnowledgePath;
     private readonly string? _previousEmbeddingWorker;
     private readonly string? _previousControlToken;
@@ -29,7 +30,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         string? controlToken = null,
         string? browserActorId = null,
         string? agentActorId = null,
-        string? repositoryConfigPath = null)
+        string? repositoryConfigPath = null,
+        bool hostMode = false)
     {
         Git("init", "--quiet", "--initial-branch=main");
         Registry = new KnowledgeWorkspaceRegistry(WorkspaceRoot);
@@ -39,6 +41,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             $"api-{Guid.NewGuid():N}.sqlite");
         Environment = environment;
         _deleteDatabaseOnDispose = deleteDatabaseOnDispose;
+        _previousHostMode = System.Environment.GetEnvironmentVariable("Cylon__Api__HostMode");
+        System.Environment.SetEnvironmentVariable("Cylon__Api__HostMode", hostMode ? "true" : "false");
         _previousDatabasePath = System.Environment.GetEnvironmentVariable("Cylon__Api__DatabasePath");
         _previousKnowledgePath = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__CorpusPath");
         _previousEmbeddingWorker = System.Environment.GetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker");
@@ -104,6 +108,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         if (disposing)
         {
+            System.Environment.SetEnvironmentVariable("Cylon__Api__HostMode", _previousHostMode);
             System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", _previousDatabasePath);
             System.Environment.SetEnvironmentVariable("Cylon__Knowledge__CorpusPath", _previousKnowledgePath);
             System.Environment.SetEnvironmentVariable("Cylon__Knowledge__EnableEmbeddingWorker", _previousEmbeddingWorker);

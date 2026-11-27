@@ -1,6 +1,10 @@
+using Cylon.Domain.Projects;
 using Microsoft.Data.Sqlite;
+using Xin.Libs.Results;
 
 namespace Cylon.Infrastructure;
+
+public sealed record ProjectSlugConflictError() : Error("The project slug is already in use.");
 
 public sealed class ProjectRegistry
 {
@@ -21,28 +25,33 @@ public sealed class ProjectRegistry
         command.ExecuteNonQuery();
     }
 
-    public Project Create(string name, string slug)
-    {
-        var project = new Project(Guid.NewGuid(), name, slug);
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO projects (id, name, slug) VALUES ($id, $name, $slug)";
-        command.Parameters.AddWithValue("$id", project.Id.ToString("D"));
-        command.Parameters.AddWithValue("$name", name);
-        command.Parameters.AddWithValue("$slug", slug);
-        command.ExecuteNonQuery();
-        return project;
-    }
+    public Result<Project> Create(string? name) => Write(Project.Create(Guid.NewGuid(), name), false);
 
-    public Project? Rename(Guid id, string name, string slug)
+    public Result<Project> Rename(Guid id, string? name) => Write(Project.Create(id, name), true);
+
+    private Result<Project> Write(Result<Project> candidate, bool rename)
     {
+        if (candidate.IsFailure)
+            return candidate;
+        var project = candidate.Value!;
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE projects SET name = $name, slug = $slug WHERE id = $id";
-        command.Parameters.AddWithValue("$id", id.ToString("D"));
-        command.Parameters.AddWithValue("$name", name);
-        command.Parameters.AddWithValue("$slug", slug);
-        return command.ExecuteNonQuery() == 0 ? null : new Project(id, name, slug);
+        command.CommandText = rename
+            ? "UPDATE projects SET name = $name, slug = $slug WHERE id = $id"
+            : "INSERT INTO projects (id, name, slug) VALUES ($id, $name, $slug)";
+        command.Parameters.AddWithValue("$id", project.Id.ToString("D"));
+        command.Parameters.AddWithValue("$name", project.Name);
+        command.Parameters.AddWithValue("$slug", project.Slug);
+        try
+        {
+            if (command.ExecuteNonQuery() == 0)
+                return Result<Project>.Failure(NotFoundError.WithId("Project", project.Id.ToString("D")));
+            return Result<Project>.Success(project);
+        }
+        catch (SqliteException exception) when (exception.SqliteExtendedErrorCode == 2067)
+        {
+            return Result<Project>.Failure(new ProjectSlugConflictError());
+        }
     }
 
     public IReadOnlyList<Project> List()
@@ -53,7 +62,12 @@ public sealed class ProjectRegistry
         using var reader = command.ExecuteReader();
         var projects = new List<Project>();
         while (reader.Read())
-            projects.Add(new Project(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2)));
+        {
+            var project = Project.Restore(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2));
+            if (project.IsFailure)
+                throw new InvalidDataException($"Invalid stored project: {project.Error!.Message}");
+            projects.Add(project.Value!);
+        }
         return projects;
     }
 
@@ -63,6 +77,4 @@ public sealed class ProjectRegistry
         connection.Open();
         return connection;
     }
-
-    public sealed record Project(Guid Id, string Name, string Slug);
 }

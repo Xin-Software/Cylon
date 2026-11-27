@@ -8,7 +8,7 @@ public sealed class ProjectRegistryTests
     [Fact]
     public async Task RegistrationAndRename_RejectCollisionsAndPreserveIds()
     {
-        using var factory = new ApiFactory();
+        using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var first = await Create(client, "First Project");
         var second = await Create(client, "Second Project");
@@ -34,7 +34,7 @@ public sealed class ProjectRegistryTests
         try
         {
             Guid id;
-            using (var factory = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false))
+            using (var factory = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false, hostMode: true))
             using (var client = factory.CreateClient())
             {
                 var invalid = await client.PostAsJsonAsync("/api/projects", new { name = "!!!", attribution = new { kind = "agent" } });
@@ -42,7 +42,7 @@ public sealed class ProjectRegistryTests
                 id = (await Create(client, "Example Project")).Id;
             }
 
-            using var restarted = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false);
+            using var restarted = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false, hostMode: true);
             using var nextClient = restarted.CreateClient();
             var projects = (await nextClient.GetFromJsonAsync<ProjectList>("/api/projects"))!;
             Assert.Contains(projects.Items, project => project.Id == id && project.Slug == "example-project");
@@ -52,6 +52,42 @@ public sealed class ProjectRegistryTests
             foreach (var file in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + "*"))
                 File.Delete(file);
         }
+    }
+
+    [Fact]
+    public async Task Registration_RejectsConcurrentSlugCollisions()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-projects-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var first = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false, hostMode: true);
+            using var firstClient = first.CreateClient();
+            using var second = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false, hostMode: true);
+            using var secondClient = second.CreateClient();
+            var requests = Enumerable.Range(0, 8).Select(index => (index % 2 == 0 ? firstClient : secondClient)
+                .PostAsJsonAsync("/api/projects", new { name = "Concurrent Project", attribution = new { kind = "agent" } }));
+            var responses = await Task.WhenAll(requests);
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Equal(7, responses.Count(response => response.StatusCode == HttpStatusCode.Conflict));
+            var firstList = (await firstClient.GetFromJsonAsync<ProjectList>("/api/projects"))!;
+            var secondList = (await secondClient.GetFromJsonAsync<ProjectList>("/api/projects"))!;
+            Assert.Equal(Assert.Single(firstList.Items), Assert.Single(secondList.Items));
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + "*"))
+                File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task RepositoryApi_DoesNotExposeOrCreateProjectRegistry()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/projects", new { name = "Example", attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
+        Assert.False(File.Exists(factory.DatabasePath + ".projects.sqlite"));
     }
 
     private static async Task<Project> Create(HttpClient client, string name)

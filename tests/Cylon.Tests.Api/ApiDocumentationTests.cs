@@ -73,7 +73,7 @@ public sealed class ApiDocumentationTests
     [Fact]
     public async Task OpenApi_DescribesEveryBusinessOperationAndExcludesInternalRoutes()
     {
-        using var factory = new ApiFactory(environment: "Production", controlToken: "test-token");
+        using var factory = new ApiFactory(environment: "Production", controlToken: "test-token", hostMode: true);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/openapi/v1.json");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -280,6 +280,8 @@ public sealed class ApiDocumentationTests
         AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
+        AssertMutationHeaders(paths, "/api/projects", "post", requiresIfMatch: false);
+        AssertMutationHeaders(paths, "/api/projects/{id}/name", "put", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
         foreach (var action in new[] { "start", "complete", "fail" })
             AssertMutationHeaders(paths, $"/api/work-items/{{id}}/retrospective/{action}", "post", requiresIfMatch: false);
