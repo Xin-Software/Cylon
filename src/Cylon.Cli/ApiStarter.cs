@@ -13,7 +13,8 @@ internal static class ApiStarter
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static string Start(string workingDirectory, CancellationToken cancellationToken = default)
+    public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
+        Action<TrackedApi>? capture = null, ApiState? expected = null)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
@@ -30,32 +31,56 @@ internal static class ApiStarter
         cancellationToken.ThrowIfCancellationRequested();
         databasePath = RepositoryInitializer.Initialize(workingDirectory);
         var statePath = Path.Combine(stateDirectory, "api-state.json");
-        var existingState = ReadStateIfPresent(statePath);
-        if (existingState is not null)
+        var captureAllowed = false;
+        try
         {
-            if (existingState.Address is not null && IsHealthy(existingState, cancellationToken))
-                return existingState.Address;
-
-            if (existingState.Address is null)
+            var existingState = ReadStateIfPresent(statePath);
+            if (expected is not null)
             {
-                var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath, cancellationToken);
-                if (recoveredAddress is not null)
-                    return recoveredAddress;
+                if (existingState is not null && !SameProcessIdentity(existingState, expected))
+                    throw new ApiStartException("The tracked API state changed before recovery.");
+                if (existingState is null && IsSameLiveProcess(expected))
+                    throw new ApiStartException("The tracked API state is unavailable while its process is running.");
+            }
+            captureAllowed = true;
+            if (existingState is not null)
+            {
+                if (existingState.Address is not null && IsHealthy(existingState, cancellationToken))
+                    return existingState.Address;
+
+                if (existingState.Address is null)
+                {
+                    var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath, cancellationToken);
+                    if (recoveredAddress is not null)
+                        return recoveredAddress;
+                }
+
+                var processStatus = GetProcessStatus(existingState);
+                if (processStatus is not ProcessStatus.Exited)
+                {
+                    var detail = processStatus is ProcessStatus.Running
+                        ? "The Cylon API process is still running but failed token-verified health."
+                        : "The Cylon API state exists, but this process cannot confirm that its API has stopped.";
+                    throw new ApiStartException($"{detail} Preserving state and refusing to start another API.");
+                }
+
+                DeleteState(statePath);
             }
 
-            var processStatus = GetProcessStatus(existingState);
-            if (processStatus is not ProcessStatus.Exited)
-            {
-                var detail = processStatus is ProcessStatus.Running
-                    ? "The Cylon API process is still running but failed token-verified health."
-                    : "The Cylon API state exists, but this process cannot confirm that its API has stopped.";
-                throw new ApiStartException($"{detail} Preserving state and refusing to start another API.");
-            }
-
-            DeleteState(statePath);
+            return LaunchApi(databasePath, stateDirectory, statePath, cancellationToken, capture);
         }
-
-        return LaunchApi(databasePath, stateDirectory, statePath, cancellationToken);
+        finally
+        {
+            if (captureAllowed && capture is not null)
+            {
+                try
+                {
+                    var state = ReadStateIfPresent(statePath);
+                    if (state is not null) capture(new TrackedApi(databasePath, state));
+                }
+                catch (ApiStartException) { }
+            }
+        }
     }
 
     public static string? Status(string workingDirectory, CancellationToken cancellationToken = default)
@@ -115,14 +140,6 @@ internal static class ApiStarter
     }
 
     internal sealed record TrackedApi(string DatabasePath, ApiState State);
-
-    internal static TrackedApi? Track(string workingDirectory)
-    {
-        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
-        var statePath = Path.Combine(Path.GetDirectoryName(databasePath)!, "api-state.json");
-        var state = ReadStateIfPresent(statePath);
-        return state is null ? null : new TrackedApi(databasePath, state);
-    }
 
     internal static bool StopTracked(TrackedApi tracked) =>
         StopDatabase(tracked.DatabasePath, tracked.State);
@@ -241,7 +258,7 @@ internal static class ApiStarter
     private static bool ConfirmTrackedStopped(ApiState tracked)
     {
         if (IsSameLiveProcess(tracked))
-            throw new ApiStartException("The tracked API process is still running but its state is unavailable or changed.");
+            throw new ApiStartException("The tracked API process is still running but its state is unavailable or changed. Token-verified health was not checked.");
         return false;
     }
 
@@ -390,7 +407,8 @@ internal static class ApiStarter
         return OperatingSystem.IsWindows() ? "windows" : null;
     }
 
-    private static string LaunchApi(string databasePath, string stateDirectory, string statePath, CancellationToken cancellationToken)
+    private static string LaunchApi(string databasePath, string stateDirectory, string statePath,
+        CancellationToken cancellationToken, Action<TrackedApi>? capture)
     {
         var apiAssembly = Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll");
         if (!File.Exists(apiAssembly))
@@ -448,6 +466,7 @@ internal static class ApiStarter
                     controlToken,
                     Path.GetFileName(addressFile),
                     GetProcessNamespace());
+                capture?.Invoke(new TrackedApi(databasePath, state));
             }
             catch (Exception exception) when (exception is InvalidOperationException
                 or System.ComponentModel.Win32Exception or IOException)

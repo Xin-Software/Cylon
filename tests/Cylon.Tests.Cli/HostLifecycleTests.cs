@@ -746,6 +746,74 @@ public class HostLifecycleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stop_does_not_adopt_a_replacement_during_start(bool failedInitialStart)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-start-replacement-").FullName;
+        var originalRepository = Path.Combine(directory, "original");
+        var replacementRepository = Path.Combine(directory, "replacement");
+        var originalControl = Path.Combine(directory, "original-control");
+        var replacementControl = Path.Combine(directory, "replacement-control");
+        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var gate = Path.Combine(directory, "capture-gate");
+        string? originalState = null;
+        Task<string>? start = null;
+        try
+        {
+            foreach (var repository in new[] { originalRepository, replacementRepository })
+            {
+                Directory.CreateDirectory(repository);
+                using var git = Process.Start(new ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repository,
+                    ArgumentList = { "init", "--quiet" },
+                    RedirectStandardError = true
+                })!;
+                await git.WaitForExitAsync();
+                Assert.Equal(0, git.ExitCode);
+            }
+            Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
+            using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
+            if (failedInitialStart)
+            {
+                if (!OperatingSystem.IsLinux()) return;
+                var wrapper = Path.Combine(directory, "failed-dotnet");
+                await File.WriteAllTextAsync(wrapper, "#!/bin/sh\nexit 1\n");
+                File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                await Run(originalRepository, "start", expectedExitCode: 1, controlDirectory: originalControl, apiHost: wrapper);
+                Assert.False(File.Exists(originalStatePath));
+            }
+            else
+            {
+                start = Run(originalRepository, "start", controlDirectory: originalControl, apiStartGate: gate);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while (!File.Exists(gate + ".paused")) await Task.Delay(25, timeout.Token);
+                originalState = await File.ReadAllTextAsync(originalStatePath);
+            }
+            await File.WriteAllTextAsync(originalStatePath, replacementState);
+            await File.WriteAllTextAsync(gate + ".released", "");
+            if (start is not null) await start;
+            var stop = await Run(Path.GetTempPath(), "stop", expectedExitCode: failedInitialStart ? 0 : 1, controlDirectory: originalControl);
+            Assert.Contains(failedInitialStart ? "stopped" : "still running", stop, StringComparison.OrdinalIgnoreCase);
+            Assert.False(replacement.HasExited);
+            Assert.Contains("API is running", await Run(replacementRepository, "status", controlDirectory: replacementControl));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(gate + ".released", "");
+            if (start is not null) { try { await start; } catch { } }
+            if (originalState is not null && File.Exists(originalStatePath)) await File.WriteAllTextAsync(originalStatePath, originalState);
+            else if (File.Exists(originalStatePath)) File.Delete(originalStatePath);
+            await Run(originalRepository, "stop", controlDirectory: originalControl);
+            await Run(replacementRepository, "stop", controlDirectory: replacementControl);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -902,13 +970,14 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         start.ArgumentList.Add(command);
         start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
         if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
+        if (apiStartGate is not null) start.Environment["CYLON_TEST_API_START_GATE"] = apiStartGate;
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
         if (launchGate is not null)
             start.Environment["CYLON_TEST_LAUNCH_GATE"] = launchGate;

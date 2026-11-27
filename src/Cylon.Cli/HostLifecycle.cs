@@ -10,6 +10,7 @@ namespace Cylon.Cli;
 internal static class HostLifecycle
 {
     internal static string? UserControlDirectory { private get; set; }
+    internal static Action? TestAfterApiStart { private get; set; }
 
     private static string DirectoryPath => UserControlDirectory ?? HostOwnership.DefaultDirectory;
     private static string EndpointPath => Path.Combine(DirectoryPath, HostOwnership.EndpointFileName);
@@ -275,10 +276,11 @@ internal static class HostLifecycle
                             catch (ApiStartException) { address = null; }
                             if (address is null)
                             {
-                                ApiStarter.Start(repository, supervisionStop.Token);
-                                var tracked = ApiStarter.Track(repository);
-                                if (tracked is not null)
-                                    lock (repositories) repositories[repository] = tracked;
+                                ApiStarter.TrackedApi? expected;
+                                lock (repositories) expected = repositories[repository];
+                                ApiStarter.Start(repository, supervisionStop.Token,
+                                    tracked => { lock (repositories) repositories[repository] = tracked; },
+                                    expected?.State);
                             }
                         }
                         catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
@@ -308,27 +310,21 @@ internal static class HostLifecycle
                     {
                         repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
                         lock (repositories) repositories.TryAdd(repository, null);
-                        result = ApiStarter.Start(repository, supervisionStop.Token);
-                        var tracked = ApiStarter.Track(repository);
-                        if (tracked is not null)
-                            lock (repositories) repositories[repository] = tracked;
-                        if (!supervisionStop.IsCancellationRequested) StartWorker(repository);
+                        result = ApiStarter.Start(repository, supervisionStop.Token,
+                            tracked => { lock (repositories) repositories[repository] = tracked; });
+                        TestAfterApiStart?.Invoke();
+                        bool tracked;
+                        lock (repositories) tracked = repositories[repository] is not null;
+                        if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository);
                         outcome = "ok";
                     }
                     catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException or OperationCanceledException)
                     {
-                        if (repository is not null)
+                        if (repository is not null && !supervisionStop.IsCancellationRequested)
                         {
-                            try
-                            {
-                                var tracked = ApiStarter.Track(repository);
-                                if (tracked is not null)
-                                {
-                                    lock (repositories) repositories[repository] = tracked;
-                                    if (!supervisionStop.IsCancellationRequested) StartWorker(repository);
-                                }
-                            }
-                            catch (Exception trackingError) when (trackingError is ApiStartException or InitializationException) { }
+                            bool tracked;
+                            lock (repositories) tracked = repositories[repository] is not null;
+                            if (tracked) StartWorker(repository);
                         }
                         result = exception.Message;
                         outcome = "error";
@@ -369,7 +365,6 @@ internal static class HostLifecycle
             try
             {
                 if (entry.Value is not null) ApiStarter.StopTracked(entry.Value);
-                else if (Directory.Exists(entry.Key)) ApiStarter.Stop(entry.Key);
                 return (string?)null;
             }
             catch (Exception exception) when (exception is ApiStartException or InitializationException)

@@ -42,6 +42,13 @@ if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testPro
     }
 
     HostLifecycle.UserControlDirectory = testProfile;
+    if (Environment.GetEnvironmentVariable("CYLON_TEST_API_START_GATE") is { } apiGate)
+        HostLifecycle.TestAfterApiStart = () =>
+        {
+            File.WriteAllText(apiGate + ".paused", "");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            while (!File.Exists(apiGate + ".released") && DateTime.UtcNow < deadline) Thread.Sleep(25);
+        };
     return Cylon.Cli.Program.Main(args);
 }
 
