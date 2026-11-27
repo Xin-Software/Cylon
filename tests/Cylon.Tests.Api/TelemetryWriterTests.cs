@@ -10,6 +10,27 @@ namespace Cylon.Tests.Api;
 public class TelemetryWriterTests
 {
     [Fact]
+    public async Task PurgeRemovesAllTracesAndAllowsLaterIngestion()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await Send(client, (1, "before", 20));
+            (await client.DeleteAsync("/traces")).EnsureSuccessStatusCode();
+            using var empty = JsonDocument.Parse(await client.GetStringAsync("/traces"));
+            Assert.Equal(0, empty.RootElement.GetProperty("items").GetArrayLength());
+            await Send(client, (2, "after", 30));
+            Assert.Contains("after", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task AcceptedSpanRemainsAvailableAfterRestart()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");

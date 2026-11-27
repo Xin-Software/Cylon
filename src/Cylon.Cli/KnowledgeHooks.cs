@@ -109,10 +109,7 @@ internal static class KnowledgeHooks
             var root = ResolveCurrentRoot(directory);
             if (args[1] == "resolve")
             {
-                var registry = KnowledgeWorkspaceRegistry.Discover(root);
-                var workspace = registry.Find(root);
-                if (workspace == null) throw new InvalidOperationException("Initialize this knowledge workspace first.");
-                KnowledgeWorkspaceOutbox.ChooseResolution(registry, workspace.Id, args[2..]);
+                KnowledgeSyncClient.Synchronize(root, error, out _, out _, args[2..]);
                 output.WriteLine("Knowledge resolution queued for commit.");
             }
             else

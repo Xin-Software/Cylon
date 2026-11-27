@@ -31,6 +31,49 @@ public sealed class CylonApiClient(HttpClient httpClient)
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
+    // The storage service allows 256 levels per span response row.
+    // The page adds the response object and items array.
+    private static readonly JsonSerializerOptions TraceSpanJsonOptions = new(JsonOptions) { MaxDepth = 258 };
+
+    public async Task PurgeTracesAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "api/telemetry/traces")
+        {
+            Content = JsonContent.Create(new { })
+        };
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<TracePage> ListTracesAsync(string? traceId, string? startFrom, string? startBefore,
+        string? cursor, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { "pageSize=50" };
+        foreach (var (key, value) in new[] { ("traceId", traceId), ("startFrom", startFrom),
+                     ("startBefore", startBefore), ("cursor", cursor) })
+            if (!string.IsNullOrWhiteSpace(value))
+                query.Add($"{key}={Uri.EscapeDataString(value)}");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"api/telemetry/traces?{string.Join("&", query)}");
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<TracePage>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty trace response.");
+    }
+
+    public async Task<TraceSpanPage> ListTraceSpansAsync(string traceId, string? startFrom, string? startBefore,
+        string? cursor, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { "pageSize=50" };
+        foreach (var (key, value) in new[] { ("startFrom", startFrom), ("startBefore", startBefore), ("cursor", cursor) })
+            if (!string.IsNullOrWhiteSpace(value)) query.Add($"{key}={Uri.EscapeDataString(value)}");
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"api/telemetry/traces/{Uri.EscapeDataString(traceId)}/spans?{string.Join("&", query)}");
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<TraceSpanPage>(TraceSpanJsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty span response.");
+    }
+
     private const string ModelRoutingPath = "api/settings/model-routing";
 
     public Task<Versioned<ModelRoutingSettings>> GetModelRoutingSettingsAsync(
@@ -485,3 +528,9 @@ public sealed class WorkItemDecompositionResponseException(Exception innerExcept
 internal sealed record WorkItemIdsApiResponse(Guid[] Ids);
 
 internal sealed record ApiProblem(string? Title, string? Detail, string? Code, string? TraceId);
+
+public sealed record TraceSummary(string TraceId, string LatestStartTime, long MatchingSpanCount);
+public sealed record TracePage(IReadOnlyList<TraceSummary> Items, string? NextCursor);
+
+public sealed record TraceSpan(string TraceId, string SpanId, string StartTime, long FirstReceipt, JsonElement Payload);
+public sealed record TraceSpanPage(IReadOnlyList<TraceSpan> Items, string? NextCursor);

@@ -36,8 +36,6 @@ internal static class HostLifecycle
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
     }
 
-    public static string StartApi(string workingDirectory) => ApiRequest(workingDirectory, "start-api")!;
-
     public static string? StartHostApi() => ApiRequest(null, "start-api", allowLegacy: true);
 
     public static string? HostApiStatus() =>
@@ -52,12 +50,6 @@ internal static class HostLifecycle
     public static string ControlTelemetryStorage(string action) => ApiRequest(null, $"{action}-telemetry")!;
 
     public static string ControlApi(string? workingDirectory, string action) => ApiRequest(workingDirectory, $"{action}-api")!;
-
-    public static string? ApiFailureStatus(string workingDirectory)
-    {
-        try { return ApiRequest(workingDirectory, "status-api", TimeSpan.FromSeconds(1)); }
-        catch (ApiStartException) { return null; }
-    }
 
     private static string? ApiRequest(string? workingDirectory, string command, TimeSpan? timeout = null, bool allowLegacy = false)
     {
@@ -507,7 +499,7 @@ internal static class HostLifecycle
                                         failureAttempts[databasePath] = 0;
                                     }
                                     result = StartApiService(repository, databasePath);
-                                    if (repository is not null) TestAfterApiStart?.Invoke();
+                                    TestAfterApiStart?.Invoke();
                                     bool tracked;
                                     lock (services) tracked = services[databasePath] is not null;
                                     if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository, databasePath);
