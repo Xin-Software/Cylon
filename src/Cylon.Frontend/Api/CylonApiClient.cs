@@ -31,6 +31,21 @@ public sealed class CylonApiClient(HttpClient httpClient)
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
+    public async Task<TracePage> ListTracesAsync(string? traceId, string? startFrom, string? startBefore,
+        string? cursor, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { "pageSize=50" };
+        foreach (var (key, value) in new[] { ("traceId", traceId), ("startFrom", startFrom),
+                     ("startBefore", startBefore), ("cursor", cursor) })
+            if (!string.IsNullOrWhiteSpace(value))
+                query.Add($"{key}={Uri.EscapeDataString(value)}");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"api/telemetry/traces?{string.Join("&", query)}");
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<TracePage>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The API returned an empty trace response.");
+    }
+
     private const string ModelRoutingPath = "api/settings/model-routing";
 
     public Task<Versioned<ModelRoutingSettings>> GetModelRoutingSettingsAsync(
@@ -485,3 +500,6 @@ public sealed class WorkItemDecompositionResponseException(Exception innerExcept
 internal sealed record WorkItemIdsApiResponse(Guid[] Ids);
 
 internal sealed record ApiProblem(string? Title, string? Detail, string? Code, string? TraceId);
+
+public sealed record TraceSummary(string TraceId, string LatestStartTime, long MatchingSpanCount);
+public sealed record TracePage(IReadOnlyList<TraceSummary> Items, string? NextCursor);
