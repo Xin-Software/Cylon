@@ -27,6 +27,12 @@ public sealed class CylonApiClient(HttpClient httpClient)
         }
     }
 
+    public CylonApiClient CaptureKnowledgeContext() => new(httpClient)
+    {
+        ProjectId = ProjectId,
+        WorkspaceId = WorkspaceId
+    };
+
     public Guid? WorkspaceId { get; set; }
 
     public async Task<IReadOnlyList<WorkspaceSummary>> ListWorkspacesAsync(CancellationToken cancellationToken = default)

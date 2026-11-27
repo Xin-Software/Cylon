@@ -10,6 +10,60 @@ namespace Cylon.Tests.Frontend;
 
 public sealed class KnowledgeTests
 {
+    [Theory]
+    [InlineData("pagination", false)]
+    [InlineData("pagination", true)]
+    [InlineData("relationships", false)]
+    [InlineData("relationships", true)]
+    [InlineData("save", false)]
+    [InlineData("save", true)]
+    public async Task Pending_knowledge_operations_keep_their_original_context(string operation, bool switchProject)
+    {
+        var project = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contexts = new List<(string Project, string Workspace)>();
+        using var http = new HttpClient(new DirectHandler(async request =>
+        {
+            contexts.Add((request.Headers.GetValues("X-Cylon-Project").Single(), request.Headers.GetValues("X-Cylon-Workspace").Single()));
+            if (contexts.Count == 1) { started.SetResult(); await release.Task; }
+            if (request.Method == HttpMethod.Put) return Json("{}");
+            if (request.Method == HttpMethod.Post) return Json("""{"items":[],"snapshot":1,"isComplete":true,"continuationToken":null}""");
+            if (request.RequestUri!.AbsolutePath.EndsWith("by-reference"))
+                return Json("""{"id":"44444444-4444-4444-4444-444444444444","reference":"test","kind":"concept","markdown":"content","title":"Title","description":"Description","tags":[],"sources":[],"type":"Type","lifecycle":"stable","revision":1,"contentHash":"hash","createdAt":"2026-11-27T12:00:00Z","isComplete":true,"firstLine":1,"lastLine":1,"indexingState":"indexed"}""");
+            return Json(contexts.Count == 1 && operation == "pagination"
+                ? """{"items":[],"snapshot":1,"continuationToken":"next"}"""
+                : """{"items":[],"snapshot":1,"continuationToken":null}""");
+        })) { BaseAddress = new("http://localhost/") };
+        var api = new CylonApiClient(http) { ProjectId = project, WorkspaceId = workspace };
+        var page = new Knowledge();
+        typeof(Knowledge).GetProperty("Api", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, api);
+        if (operation == "pagination") SetField(page, "_referenceFilter", "test");
+        if (operation == "save")
+        {
+            SetField(page, "_detail", new KnowledgeDocumentReadModel(Guid.NewGuid(), "test", KnowledgeDocumentType.Concept,
+                "old", "Title", "Description", [], [], "Type", KnowledgeLifecycle.Stable, 1, "hash", DateTimeOffset.UtcNow, null, true, 1, 1, null, "indexed"));
+            SetField(page, "_editMarkdown", "new");
+        }
+        var pending = operation switch
+        {
+            "pagination" => Invoke(page, "LoadCatalogIndexAsync"),
+            "relationships" => Invoke(page, "SelectAsync", "test"),
+            _ => Invoke(page, "SaveAsync")
+        };
+        await started.Task;
+        if (switchProject) api.ProjectId = Guid.NewGuid();
+        api.WorkspaceId = Guid.NewGuid();
+        release.SetResult();
+        await pending;
+        Assert.True(contexts.Count >= 2);
+        Assert.All(contexts, context => Assert.Equal((project.ToString(), workspace.ToString()), context));
+    }
+
+    private static void SetField(object page, string field, object value) =>
+        page.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
+
     [Fact]
     public async Task Edit_sends_selected_workspace_and_document_revision()
     {

@@ -228,6 +228,9 @@
     private readonly LatestRequest _loads = new();
     private readonly LatestRequest _relationshipLoads = new();
     private readonly Stack<string?> _tokens = new();
+    private CylonApiClient? _knowledgeApi;
+    private CylonApiClient KnowledgeApi => _knowledgeApi ??= Api.CaptureKnowledgeContext();
+
     private bool _editing;
     private bool _saving;
     private string _editMarkdown = "";
@@ -242,7 +245,7 @@
         _editError = null;
         try
         {
-            await Api.UpdateKnowledgeAsync(document, _editMarkdown);
+            await KnowledgeApi.UpdateKnowledgeAsync(document, _editMarkdown);
             _editing = false;
             await SelectAsync(document.Reference);
         }
@@ -323,11 +326,11 @@
         _catalogIndexError = null;
         try
         {
-            var page = await Api.ListKnowledgeAsync();
+            var page = await KnowledgeApi.ListKnowledgeAsync();
             var documents = new List<KnowledgeDocumentSummary>(page.Items);
             while (page.ContinuationToken is { } token)
             {
-                page = await Api.ListKnowledgeAsync(token);
+                page = await KnowledgeApi.ListKnowledgeAsync(token);
                 documents.AddRange(page.Items);
             }
 
@@ -360,7 +363,7 @@
         {
             if (_reference is null)
             {
-                var page = await Api.ListKnowledgeAsync(_token);
+                var page = await KnowledgeApi.ListKnowledgeAsync(_token);
                 refreshFilter = _loads.TryApply(request, () =>
                 {
                     if (_page?.Snapshot != page.Snapshot && _catalogIndex?.Snapshot != page.Snapshot)
@@ -370,7 +373,7 @@
             }
             else
             {
-                var detail = await Api.GetKnowledgeAsync(_reference, _detailToken);
+                var detail = await KnowledgeApi.GetKnowledgeAsync(_reference, _detailToken);
                 var applied = _loads.TryApply(request, () =>
                 {
                     _markdown = _detailToken is null ? detail.Markdown : _markdown + "\n" + detail.Markdown;
@@ -448,7 +451,7 @@
         _relationshipError = null;
         try
         {
-            var page = await Api.GetKnowledgeRelationshipsAsync(reference, continuationToken);
+            var page = await KnowledgeApi.GetKnowledgeRelationshipsAsync(reference, continuationToken);
             _relationshipLoads.TryApply(request, () =>
             {
                 _relationships = append ? [.. _relationships, .. page.Items] : page.Items;
