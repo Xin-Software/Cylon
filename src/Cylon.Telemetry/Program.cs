@@ -1,0 +1,134 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+using Google.Protobuf;
+using Microsoft.Data.Sqlite;
+using OpenTelemetry.Proto.Collector.Trace.V1;
+using OpenTelemetry.Proto.Trace.V1;
+
+public class TelemetryProgram
+{
+    public static void Main(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
+        var app = builder.Build();
+        var path = builder.Configuration["Telemetry:DatabasePath"] ?? throw new InvalidOperationException("Telemetry:DatabasePath is required.");
+        var store = new SpanStore(path);
+        app.MapPost("/v1/traces", async (HttpRequest request) =>
+        {
+            if (request.ContentType != "application/x-protobuf") return Results.StatusCode(415);
+            try
+            {
+                var rejected = await store.Write(request.Body);
+                var response = new ExportTraceServiceResponse();
+                if (rejected > 0) response.PartialSuccess = new ExportTracePartialSuccess { RejectedSpans = rejected, ErrorMessage = "Invalid span identifiers." };
+                return Results.Bytes(response.ToByteArray(), "application/x-protobuf");
+            }
+            catch (InvalidProtocolBufferException) { return Results.BadRequest(); }
+            catch (RequestTooLargeException) { return Results.StatusCode(413); }
+            catch (SqliteException) { return Results.StatusCode(503); }
+        });
+        app.MapGet("/traces/{traceId}/spans", (string traceId) =>
+        {
+            if (traceId.Length != 32 || !traceId.All(Uri.IsHexDigit)) return Results.BadRequest();
+            return Results.Json(store.Read(Convert.FromHexString(traceId)));
+        });
+        app.Run();
+    }
+}
+
+internal sealed class SpanStore
+{
+    private readonly string connectionString;
+    private readonly SemaphoreSlim gate = new(1, 1);
+
+    public SpanStore(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        using var db = Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS spans (
+                trace_id BLOB NOT NULL, span_id BLOB NOT NULL, start_time BLOB NOT NULL,
+                first_receipt INTEGER NOT NULL, payload BLOB NOT NULL,
+                PRIMARY KEY (trace_id, span_id));
+            CREATE INDEX IF NOT EXISTS spans_receipt ON spans(first_receipt);
+            CREATE INDEX IF NOT EXISTS spans_start ON spans(start_time, trace_id, span_id);
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    public async Task<long> Write(Stream body)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            var receipt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            using var memory = new MemoryStream();
+            var buffer = new byte[81920];
+            int count;
+            while ((count = await body.ReadAsync(buffer)) != 0)
+            {
+                if (memory.Length + count > 4 * 1024 * 1024) throw new RequestTooLargeException();
+                memory.Write(buffer, 0, count);
+            }
+            var batch = ExportTraceServiceRequest.Parser.ParseFrom(memory.ToArray());
+            using var db = Open();
+            using var transaction = db.BeginTransaction();
+            long rejected = 0;
+            foreach (var resource in batch.ResourceSpans)
+            foreach (var scope in resource.ScopeSpans)
+            foreach (var span in scope.Spans)
+            {
+                if (!Valid(span.TraceId, 16) || !Valid(span.SpanId, 8)) { rejected++; continue; }
+                var context = resource.Clone();
+                context.ScopeSpans.Clear();
+                var scopeCopy = scope.Clone();
+                scopeCopy.Spans.Clear();
+                scopeCopy.Spans.Add(span.Clone());
+                context.ScopeSpans.Add(scopeCopy);
+                var start = new byte[8];
+                BinaryPrimitives.WriteUInt64BigEndian(start, span.StartTimeUnixNano);
+                using var command = db.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO spans(trace_id, span_id, start_time, first_receipt, payload)
+                    VALUES ($trace, $span, $start, $receipt, $payload)
+                    ON CONFLICT(trace_id, span_id) DO UPDATE SET start_time=excluded.start_time, payload=excluded.payload;
+                    """;
+                command.Parameters.AddWithValue("$trace", span.TraceId.ToByteArray());
+                command.Parameters.AddWithValue("$span", span.SpanId.ToByteArray());
+                command.Parameters.AddWithValue("$start", start);
+                command.Parameters.AddWithValue("$receipt", receipt);
+                command.Parameters.AddWithValue("$payload", context.ToByteArray());
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+            return rejected;
+        }
+        finally { gate.Release(); }
+    }
+
+    public object[] Read(byte[] traceId)
+    {
+        using var db = Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT span_id, first_receipt, payload FROM spans WHERE trace_id=$trace ORDER BY start_time, span_id";
+        command.Parameters.AddWithValue("$trace", traceId);
+        using var reader = command.ExecuteReader();
+        var rows = new List<object>();
+        while (reader.Read())
+        {
+            var payload = ResourceSpans.Parser.ParseFrom((byte[])reader[2]);
+            rows.Add(new { spanId = Convert.ToHexStringLower((byte[])reader[0]), firstReceipt = reader.GetInt64(1), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)) });
+        }
+        return rows.ToArray();
+    }
+
+    private static bool Valid(ByteString id, int size) => id.Length == size && id.Span.IndexOfAnyExcept((byte)0) >= 0;
+    private SqliteConnection Open() { var db = new SqliteConnection(connectionString); db.Open(); return db; }
+}
+
+internal sealed class RequestTooLargeException : Exception;

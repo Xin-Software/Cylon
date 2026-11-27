@@ -11,6 +11,7 @@
     <Project Path="src/Cylon.Domain/Cylon.Domain.csproj" />
     <Project Path="src/Cylon.Frontend/Cylon.Frontend.csproj" />
     <Project Path="src/Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
+    <Project Path="src/Cylon.Telemetry/Cylon.Telemetry.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csproj" />
