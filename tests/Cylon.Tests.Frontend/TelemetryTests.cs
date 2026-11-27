@@ -22,6 +22,9 @@ public sealed class TelemetryTests
         await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
         var html = await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<Telemetry>(ParameterView.Empty)).ToHtmlString());
+        Assert.Contains("Purge all traces", html);
+        Assert.Contains("all projects and senders", html);
+        Assert.Contains("Buffered traces may appear", html);
         Assert.Contains("Refresh", html);
         Assert.Contains("Trace ID", html);
         Assert.Contains("newer-trace", html);

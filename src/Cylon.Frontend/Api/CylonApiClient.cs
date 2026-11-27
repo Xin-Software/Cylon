@@ -31,6 +31,16 @@ public sealed class CylonApiClient(HttpClient httpClient)
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
+    public async Task PurgeTracesAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "api/telemetry/traces")
+        {
+            Content = JsonContent.Create(new { })
+        };
+        using var response = await SendAsync(request, cancellationToken, null);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task<TracePage> ListTracesAsync(string? traceId, string? startFrom, string? startBefore,
         string? cursor, CancellationToken cancellationToken = default)
     {

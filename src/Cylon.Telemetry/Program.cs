@@ -64,6 +64,12 @@ public class TelemetryProgram
             catch (OperationCanceledException) { context.Abort(); }
             finally { responseGate.Release(); }
         }
+        app.MapDelete("/traces", () =>
+        {
+            try { store.Purge(); return Results.NoContent(); }
+            catch (WriterBusyException) { return Results.StatusCode(503); }
+            catch (SqliteException) { return Results.StatusCode(503); }
+        });
         app.MapGet("/traces", (HttpContext context) => Query(context, null, false));
         app.MapGet("/traces/{traceId}/spans", (string traceId, HttpContext context) => Query(context, traceId, true));
         if (readyProof is not null)
@@ -102,6 +108,19 @@ internal sealed class SpanStore
             CREATE INDEX IF NOT EXISTS spans_trace_start ON spans(trace_id, start_time, span_id);
             """;
         command.ExecuteNonQuery();
+    }
+
+    public void Purge()
+    {
+        if (!gate.Wait(0)) throw new WriterBusyException();
+        try
+        {
+            using var db = Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "DELETE FROM spans";
+            command.ExecuteNonQuery();
+        }
+        finally { gate.Release(); }
     }
 
     public async Task<long> Write(Stream body, CancellationToken cancellationToken)
