@@ -9,6 +9,41 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Startup_cleanup_expires_spans_without_waiting_for_periodic_cleanup()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-startup-retention-").FullName;
+        static int FreePort()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        var apiPort = FreePort();
+        var writerPort = FreePort();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true, retentionDays: "0.00001", cleanupSeconds: "86400");
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
+            (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
+            using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
+            packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            Assert.Contains("test", await client.GetStringAsync(tracePath, timeout.Token));
+            await Run(directory, "stop");
+            await Task.Delay(1200, timeout.Token);
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false, retentionDays: "0.00001", cleanupSeconds: "86400");
+            while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("test")) await Task.Delay(100, timeout.Token);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Collector_buffers_batches_during_writer_failure_and_reports_a_full_queue()
     {
         if (!OperatingSystem.IsLinux()) return;

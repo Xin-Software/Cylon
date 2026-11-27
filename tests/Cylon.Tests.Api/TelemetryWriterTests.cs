@@ -10,6 +10,40 @@ namespace Cylon.Tests.Api;
 public class TelemetryWriterTests
 {
     [Fact]
+    public async Task QueryRemainsAvailableWhileCleanupWaitsForWriteLock()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await Send(client, (1, "available", 1));
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var transaction = db.BeginTransaction();
+            var cleanup = Task.Run(() => client.PostAsync("/retention/cleanup", null));
+            try
+            {
+                await Task.Delay(150);
+                Assert.False(cleanup.IsCompleted, "Cleanup must still wait for the write lock.");
+                using var concurrent = await client.PostAsync("/retention/cleanup", null).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, concurrent.StatusCode);
+                using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans").WaitAsync(TimeSpan.FromSeconds(2));
+                response.EnsureSuccessStatusCode();
+                Assert.Contains("available", await response.Content.ReadAsStringAsync());
+                Assert.False(cleanup.IsCompleted, "The query must finish before cleanup resumes.");
+            }
+            finally { transaction.Rollback(); }
+            using var result = await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+            result.EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task PurgeRemovesAllTracesAndAllowsLaterIngestion()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
