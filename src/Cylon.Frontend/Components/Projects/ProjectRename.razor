@@ -1,0 +1,56 @@
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+@if (!_editing)
+{
+    <button type="button" @onclick="Begin">Rename @Project.Name</button>
+}
+else
+{
+    <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+        <label>Project name <input @bind="_name" /></label>
+        <button type="submit" disabled="@_saving">Save</button>
+        <button type="button" @onclick="Cancel" disabled="@_saving">Cancel</button>
+        @if (_error is not null)
+        {
+            <p role="alert">@_error</p>
+        }
+    </form>
+}
+
+@code {
+    [Parameter, EditorRequired] public CylonApiClient.ProjectSummary Project { get; set; } = default!;
+    [Parameter] public EventCallback<CylonApiClient.ProjectSummary> Renamed { get; set; }
+    private bool _editing;
+    private bool _saving;
+    private string _name = "";
+    private string? _error;
+
+    private void Begin() { _name = Project.Name; _error = null; _editing = true; }
+    private void Cancel() { _editing = false; _error = null; }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _error = null;
+        try
+        {
+            var renamed = await Api.RenameProjectAsync(Project.Id, _name);
+            _editing = false;
+            await Renamed.InvokeAsync(renamed);
+        }
+        catch (CylonApiException exception) when (exception.Code == "slug_conflict")
+        {
+            _error = "Another project already uses this URL. Choose a different name.";
+        }
+        catch (CylonApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            _error = "Enter a name that contains letters or digits.";
+        }
+        catch (Exception)
+        {
+            _error = "Could not rename the project. Try again.";
+        }
+        finally { _saving = false; }
+    }
+}
