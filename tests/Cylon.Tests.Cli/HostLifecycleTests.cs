@@ -64,9 +64,13 @@ public class HostLifecycleTests
             }
             Assert.True(accepted >= 32, $"Expected at least 32 accepted batches before rejection, but received {accepted}.");
             Assert.True(rejected, "The Collector must reject a batch when its queue fills.");
-            var status = await Run(directory, "status");
-            var count = System.Text.RegularExpressions.Regex.Match(status, @"Collector queue rejected: (\d+) spans");
-            Assert.True(count.Success && long.Parse(count.Groups[1].Value) > 0, status);
+            while (true)
+            {
+                var status = await Run(directory, "status");
+                var count = System.Text.RegularExpressions.Regex.Match(status, @"Collector queue rejected: (\d+) spans");
+                if (count.Success && long.Parse(count.Groups[1].Value) > 0) break;
+                await Task.Delay(100, timeout.Token);
+            }
 
             writer.Kill();
             await writer.WaitForExitAsync(timeout.Token);
