@@ -37,6 +37,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private string? writerFailure;
     private string? collectorFailure;
     private string? configurationFailure;
+    private string? cleanupConfigurationFailure;
     private bool administrativelyStopped;
     private bool collectorStopped;
     private bool writerStopped;
@@ -76,6 +77,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             var failures = new[]
             {
                 configurationFailure is null ? null : $"Telemetry configuration failure: {configurationFailure}",
+                cleanupConfigurationFailure is null ? null : $"Telemetry configuration failure: {cleanupConfigurationFailure}",
                 writerFailure is null ? null : $"Telemetry storage most recent failure: {writerFailure}",
                 collectorFailure is null ? null : $"Collector most recent failure: {collectorFailure}"
             };
@@ -129,7 +131,6 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         try
         {
             LoadConfiguration();
-            _ = Endpoint;
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
         {
@@ -140,7 +141,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         var interval = TimeSpan.FromHours(1);
         if (configuredCleanup is not null && (!double.TryParse(configuredCleanup, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var seconds) || !double.IsFinite(seconds) || seconds < 1 || seconds > 86400))
-            configurationFailure = "CYLON_TELEMETRY_CLEANUP_SECONDS must be between 1 and 86400.";
+            cleanupConfigurationFailure = "CYLON_TELEMETRY_CLEANUP_SECONDS must be between 1 and 86400.";
         else if (configuredCleanup is not null)
             interval = TimeSpan.FromSeconds(double.Parse(configuredCleanup, System.Globalization.CultureInfo.InvariantCulture));
         long nextCleanup = 0;
@@ -234,8 +235,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         }
         if (value is not null && !bool.TryParse(value, out _))
             throw new InvalidOperationException("CYLON_TELEMETRY_ENABLED must be true or false.");
+        _ = Endpoint;
         configuredCollection = value;
         receiverPort = newReceiverPort;
+        configurationFailure = null;
     }
 
     private static void CheckCertificateAccess()
@@ -704,17 +707,18 @@ service:
             if (failures.Length > 0) throw new ApiStartException(failures);
             if (!restart) return "Telemetry storage stopped.";
 
-            try { LoadConfiguration(); }
-            catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
-            {
-                configurationFailure = $"Invalid telemetry configuration: {exception.Message}";
-                throw new ApiStartException(configurationFailure!);
-            }
             administrativelyStopped = false;
             collectorStopped = false;
             writerStopped = false;
             retryAfter = 0;
             collectorRetryAfter = 0;
+            try { LoadConfiguration(); }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
+            {
+                configuredCollection = null;
+                configurationFailure = $"Invalid telemetry configuration: {exception.Message}";
+                throw new ApiStartException(configurationFailure);
+            }
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))
                 throw new ApiStartException(writerFailure ?? "Telemetry storage is unavailable.");

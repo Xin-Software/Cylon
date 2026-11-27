@@ -88,6 +88,8 @@ public class HostLifecycleTests
                 .Select(entry => int.Parse(entry.name!)).Single();
             writer = Process.GetProcessById(writerPid);
             using (var stop = Process.Start("kill", $"-STOP {writerPid}")!) { await stop.WaitForExitAsync(timeout.Token); Assert.Equal(0, stop.ExitCode); }
+            using var apiClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            Assert.Equal(HttpStatusCode.OK, (await apiClient.GetAsync("/api/projects", timeout.Token)).StatusCode);
 
             var padding = new string('x', 256 * 1024);
             var accepted = 0;
@@ -113,12 +115,11 @@ public class HostLifecycleTests
 
             writer.Kill();
             await writer.WaitForExitAsync(timeout.Token);
-            using var apiClient = new HttpClient();
             while (true)
             {
                 try
                 {
-                    var detail = await apiClient.GetStringAsync($"http://127.0.0.1:{apiPort}/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token);
+                    var detail = await apiClient.GetStringAsync("/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token);
                     if (detail.Contains("0000000000000001", StringComparison.Ordinal) && detail.Contains("0000000000000002", StringComparison.Ordinal)) break;
                 }
                 catch (HttpRequestException) { }
@@ -209,8 +210,23 @@ public class HostLifecycleTests
                 await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), expiringKey.ExportPkcs8PrivateKeyPem());
                 var expiringPem = expiringCertificate.ExportCertificatePem();
                 await File.WriteAllTextAsync(certificatePath, expiringPem);
-                Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
-                Assert.NotEqual(expiringPem, await File.ReadAllTextAsync(certificatePath));
+                while (expiringPem == await File.ReadAllTextAsync(certificatePath, timeout.Token))
+                    await Task.Delay(100, timeout.Token);
+                using var afterRenewal = new HttpClient(new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = handler.ServerCertificateCustomValidationCallback
+                });
+                while (true)
+                {
+                    try
+                    {
+                        using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                        using var response = await afterRenewal.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces", content, timeout.Token);
+                        response.EnsureSuccessStatusCode();
+                        break;
+                    }
+                    catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
+                }
 
             }
             if (protobuf)
@@ -314,6 +330,53 @@ public class HostLifecycleTests
             Directory.Delete(directory, true);
         }
 #endif
+    }
+
+    [Fact]
+    public async Task Invalid_collection_settings_leave_core_and_trace_inspection_available()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-invalid-collection-config-").FullName;
+        using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var receiverReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiReservation.Start();
+        writerReservation.Start();
+        receiverReservation.Start();
+        var apiPort = ((IPEndPoint)apiReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerReservation.LocalEndpoint).Port;
+        var receiverPort = ((IPEndPoint)receiverReservation.LocalEndpoint).Port;
+        apiReservation.Stop();
+        writerReservation.Stop();
+        receiverReservation.Stop();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            Assert.Contains("Collector is disabled", await Run(directory, "status"));
+            var telemetry = Path.Combine(directory, "data", "telemetry");
+            Directory.CreateDirectory(telemetry);
+            var config = Path.Combine(telemetry, "config.json");
+            await File.WriteAllTextAsync(config, $$"""{"enabled":true,"receiverPort":{{receiverPort}}}""");
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            Assert.Contains("Collector is running", await Run(directory, "status"));
+
+            await File.WriteAllTextAsync(config, """{"enabled":true,"receiverPort":0}""");
+            Assert.Contains("Invalid telemetry configuration", await Run(directory, "service restart telemetry-storage", expectedExitCode: 1));
+
+            using var api = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/projects", timeout.Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/telemetry/traces", timeout.Token)).StatusCode);
+            Assert.Contains("Collector is disabled", await Run(directory, "status"));
+
+            await File.WriteAllTextAsync(config, """{"enabled":false}""");
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            Assert.DoesNotContain("Telemetry configuration failure", await Run(directory, "status"));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
     }
 
     [Fact]
