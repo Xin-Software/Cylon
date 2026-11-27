@@ -84,6 +84,8 @@ public sealed class ApiDocumentationTests
         var expectedOperations = new (string Path, string Method, string Success)[]
         {
             ("/api/workspaces/main", "get", "200"),
+            ("/api/workspaces", "get", "200"),
+            ("/api/workspaces", "post", "200"),
             ("/api/projects", "get", "200"),
             ("/api/projects", "post", "200"),
             ("/api/projects/checkouts", "get", "200"),
@@ -203,6 +205,7 @@ public sealed class ApiDocumentationTests
 
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
+            ("/api/workspaces", "post", [("branch", "string", true), ("attribution", "object", true)]),
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/retrospective/start", "post", [("attribution", "object", true)]),
@@ -284,6 +287,7 @@ public sealed class ApiDocumentationTests
         AssertQueryParameters(paths.GetProperty("/api/plans").GetProperty("get"),
             ("page", "integer", false), ("pageSize", "integer", false), ("status", "string", false));
 
+        AssertMutationHeaders(paths, "/api/workspaces", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects", "post", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/projects/{id}/name", "put", requiresIfMatch: false);
         AssertMutationHeaders(paths, "/api/work-items", "post", requiresIfMatch: false);
@@ -376,6 +380,8 @@ public sealed class ApiDocumentationTests
             return ["id", "name", "slug"];
         if (path == "/api/workspaces/main")
             return ["id"];
+        if (path == "/api/workspaces")
+            return method == "get" ? ["items"] : ["id", "branch"];
         if (path == "/api/work-actors/humans")
             return ["id"];
         if (path == "/api/work-actors/browser")

@@ -1,5 +1,9 @@
 using Cylon.Application.Contracts.Knowledge;
 using Cylon.Infrastructure.Knowledge;
+using Cylon.Api.Projects;
+using Cylon.Api.WorkItems;
+using Cylon.Application.Auditing;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.OpenApi;
 
 namespace Cylon.Api.Knowledge;
@@ -29,6 +33,16 @@ internal static class KnowledgeWorkspaceEndpoints
                 return KnowledgeApiProblems.Create(context, 400, "invalid_workspace", "Supply one registered workspace ID.");
 
             var registry = context.RequestServices.GetRequiredService<KnowledgeWorkspaceRegistry>();
+            var central = context.RequestServices.GetService<CentralKnowledgeWorkspaces>();
+            if (central != null)
+            {
+                var project = context.RequestServices.GetRequiredService<ProjectSelection>().ProjectId;
+                var selected = central.Resolve(project, id);
+                if (selected == null)
+                    return KnowledgeApiProblems.Create(context, 404, "unknown_workspace", "The knowledge workspace is unknown.");
+                context.RequestServices.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace = selected.AsWorkspace();
+                return await next(invocation);
+            }
             try
             {
                 var workspace = registry.Resolve(id);
@@ -48,6 +62,36 @@ internal static class KnowledgeWorkspaceEndpoints
             return await next(invocation);
         });
     }
+
+    public static void MapCentralKnowledgeWorkspaces(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet("/api/workspaces", (ProjectSelection project, CentralKnowledgeWorkspaces registry) =>
+            TypedResults.Ok(new WorkspaceList(registry.List(project.ProjectId).Select(item => new WorkspaceResponse(item.Id, item.Branch)).ToArray())))
+            .WithSummary("List initialized branch workspaces")
+            .WithDescription("Returns the initialized branch workspaces for the selected project.")
+            .Produces<WorkspaceList>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json");
+        endpoints.MapPost("/api/workspaces", async (HttpContext context, ProjectSelection project, CentralKnowledgeWorkspaces registry) =>
+        {
+            var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<RegisterWorkspaceRequest>(context);
+            if (request.Error != null) return request.Error;
+            if (string.IsNullOrWhiteSpace(request.Body?.Branch))
+                return KnowledgeApiProblems.Create(context, 400, "invalid_branch", "Supply a named branch.");
+            var workspace = registry.Register(project.ProjectId, request.Body.Branch);
+            return TypedResults.Ok(new WorkspaceResponse(workspace.Id, workspace.Branch));
+        }).WithSummary("Initialize a named branch workspace")
+            .WithDescription("Creates or returns the workspace for the selected project and branch name.")
+            .Accepts<RegisterWorkspaceRequest>("application/json")
+            .Produces<WorkspaceResponse>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
+            .DescribeCallerAttribution();
+    }
+
+    private sealed record WorkspaceResponse(Guid Id, string Branch);
+    private sealed record WorkspaceList(WorkspaceResponse[] Items);
+    private sealed record RegisterWorkspaceRequest([property: Required] string? Branch, [property: Required] CallerAttributionRequest? Attribution);
 
     public static IResult GetMain(HttpContext context, KnowledgeWorkspaceRegistry registry)
     {

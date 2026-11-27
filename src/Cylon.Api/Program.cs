@@ -48,7 +48,10 @@ try
         Path.GetFullPath(databasePath) + ".model-routing.sqlite", services.GetRequiredService<TimeProvider>()));
     var hostMode = builder.Configuration.GetValue<bool>("Cylon:Api:HostMode");
     if (hostMode)
+        {
         builder.Services.AddSingleton(_ => new ProjectRegistry(Path.GetFullPath(databasePath) + ".projects.sqlite"));
+        builder.Services.AddSingleton(_ => new CentralKnowledgeWorkspaces(databasePath));
+    }
     var embeddingEndpoint = new Uri(
         builder.Configuration["Cylon:Knowledge:EmbeddingEndpoint"] ?? "http://127.0.0.1:11434",
         UriKind.Absolute);
@@ -156,6 +159,8 @@ try
         .Produces<ApiProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")
         .Produces<ApiProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")
         .Produces<ApiProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json");
+    if (hostMode)
+        app.MapCentralKnowledgeWorkspaces();
     app.MapKnowledgeEndpoints();
     app.MapPlansEndpoints();
     if (hostMode)
