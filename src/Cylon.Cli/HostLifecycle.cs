@@ -14,8 +14,8 @@ internal static class HostLifecycle
 
     public static string Start()
     {
-        if (Request("status") is { } existingIdentity)
-            return $"Cylon host is ready ({existingIdentity:D}).";
+        if (Request("status") is { } existingHost)
+            return $"Cylon host is ready (process {existingHost.ProcessId}).";
         var executable = Environment.ProcessPath ?? throw new ApiStartException("Cannot locate the CLI executable.");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -26,8 +26,8 @@ internal static class HostLifecycle
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < Deadline)
         {
-            if (Request("status") is { } identity)
-                return $"Cylon host is ready ({identity:D}).";
+            if (Request("status") is { } host)
+                return $"Cylon host is ready (process {host.ProcessId}).";
             Thread.Sleep(50);
         }
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
@@ -43,8 +43,8 @@ internal static class HostLifecycle
 
     public static string Stop()
     {
-        var identity = Request("stop");
-        if (identity is null)
+        var host = Request("stop");
+        if (host is null)
         {
             if (HostOwnership.Discover(DirectoryPath) is not null)
                 throw new ApiStartException("Cylon host did not respond to the shutdown request.");
@@ -53,14 +53,16 @@ internal static class HostLifecycle
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < Deadline)
         {
-            if (HostOwnership.Discover(DirectoryPath) != identity)
+            if (HostOwnership.Discover(DirectoryPath) != host.Value.Identity)
                 return "Cylon host stopped.";
             Thread.Sleep(50);
         }
         throw new ApiStartException("The Cylon host did not stop within 10 seconds.");
     }
 
-    private static Guid? Request(string command)
+    private readonly record struct HostResponse(Guid Identity, int ProcessId);
+
+    private static HostResponse? Request(string command)
     {
         // A discovery result is only a hint until the owner echoes its identity.
         for (var attempt = 0; attempt < 3; attempt++)
@@ -79,7 +81,10 @@ internal static class HostLifecycle
                 using var writer = new StreamWriter(stream) { AutoFlush = true };
                 using var reader = new StreamReader(stream);
                 writer.WriteLine($"{identity:D} {command}");
-                if (reader.ReadLine() == identity.Value.ToString("D")) return identity;
+                var response = reader.ReadLine()?.Split(' ');
+                if (response is { Length: 2 } && response[0] == identity.Value.ToString("D")
+                    && int.TryParse(response[1], out var processId) && processId > 0)
+                    return new HostResponse(identity.Value, processId);
             }
             catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or UnauthorizedAccessException) { }
             Thread.Sleep(50);
@@ -108,7 +113,7 @@ internal static class HostLifecycle
                 var request = reader.ReadLine();
                 if (request == $"{ownership.Identity:D} status" || request == $"{ownership.Identity:D} stop")
                 {
-                    writer.WriteLine(ownership.Identity.ToString("D"));
+                    writer.WriteLine($"{ownership.Identity:D} {Environment.ProcessId}");
                     if (request.EndsWith(" stop", StringComparison.Ordinal)) break;
                 }
             }

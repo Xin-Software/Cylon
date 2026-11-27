@@ -42,13 +42,17 @@ public class HostLifecycleTests
         {
             var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Run(directory, "start")));
             Assert.All(results, result => Assert.Contains("ready", result));
-            var identities = results.Select(result =>
+            var processIds = results.Select(result =>
             {
-                var match = System.Text.RegularExpressions.Regex.Match(result, @"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b");
-                Assert.True(match.Success, "Each start must report the host identity it verified.");
-                return Guid.Parse(match.Value);
+                var match = System.Text.RegularExpressions.Regex.Match(result, @"\bprocess (\d+)\b");
+                Assert.True(match.Success, "Each start must report the host process it verified.");
+                return int.Parse(match.Groups[1].Value);
             });
-            Assert.Single(identities.Distinct());
+            var pid = Assert.Single(processIds.Distinct());
+            using var host = Process.GetProcessById(pid);
+            Assert.False(host.HasExited);
+            var credential = await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-identity"));
+            Assert.All(results, result => Assert.DoesNotContain(credential, result));
             Assert.Contains("running", await Run(directory, "status"));
             Assert.Contains("stopped", await Run(directory, "stop"));
         }
