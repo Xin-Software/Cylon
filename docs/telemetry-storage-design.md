@@ -111,6 +111,13 @@ Use lower-case hex for IDs.
 Use decimal strings for nanosecond timestamps.
 Use OTLP JSON value encoding for stored span details to preserve types and integer precision in the browser.
 
+The public routes are `GET /api/telemetry/traces` and `GET /api/telemetry/traces/{traceId}/spans`.
+Both return an `items` array and a `nextCursor` value.
+Detail rows include the OTLP JSON payload and its original protobuf as base64 `rawPayload`.
+The raw payload preserves protobuf fields that OTLP JSON cannot represent.
+Until host lifecycle integration, set `Cylon:Telemetry:StorageEndpoint` to the writer's loopback HTTP origin.
+The API returns HTTP 503 when the configured storage service is unavailable.
+
 | Operation | Request and result |
 | --- | --- |
 | `GET /traces` | Accept optional `traceId`, inclusive `startFrom`, exclusive `startBefore`, `pageSize`, and `cursor`. Return trace ID, latest matching span start time, matching span count, and optional next cursor. |

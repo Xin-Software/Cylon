@@ -65,6 +65,8 @@ try
     });
     builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
     builder.Services.AddHttpClient("KnowledgeEmbedding");
+    builder.Services.AddHttpClient("TelemetryStorage", client => client.Timeout = TimeSpan.FromSeconds(10))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
     builder.Services.AddSingleton<IKnowledgeEmbeddingService>(provider =>
         new OllamaKnowledgeEmbeddingService(
             provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
@@ -151,6 +153,7 @@ try
     app.MapOpenApi("/openapi");
     app.MapScalarApiReference();
     app.MapWorkItemsEndpoints();
+    app.MapTelemetryQueryEndpoints();
     app.MapGet("/api/workspaces/main", KnowledgeWorkspaceEndpoints.GetMain)
         .Produces<Cylon.Application.Contracts.Knowledge.KnowledgeWorkspaceIdentity>()
         .WithSummary("Read the main knowledge workspace ID")

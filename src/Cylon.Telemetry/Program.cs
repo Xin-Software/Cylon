@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Globalization;
 using Google.Protobuf;
 using Microsoft.Data.Sqlite;
 using OpenTelemetry.Proto.Collector.Trace.V1;
@@ -31,21 +32,17 @@ public class TelemetryProgram
             catch (SqliteException) { return Results.StatusCode(503); }
         });
         var responseGate = new SemaphoreSlim(1, 1);
-        app.MapGet("/traces/{traceId}/spans", async (string traceId, HttpContext context) =>
+        async Task Query(HttpContext context, string? traceId, bool detail)
         {
-            if (traceId.Length != 32 || !traceId.All(Uri.IsHexDigit))
+            if (!QueryOptions.TryParse(context.Request.Query, traceId, detail, out var options))
             {
                 context.Response.StatusCode = 400;
                 return;
             }
-            if (!responseGate.Wait(0))
-            {
-                context.Response.StatusCode = 503;
-                return;
-            }
+            if (!responseGate.Wait(0)) { context.Response.StatusCode = 503; return; }
             try
             {
-                var bytes = store.Read(Convert.FromHexString(traceId));
+                var bytes = store.Query(options!);
                 context.Response.ContentType = "application/json";
                 context.Response.ContentLength = bytes.Length;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
@@ -53,11 +50,12 @@ public class TelemetryProgram
                 await context.Response.Body.WriteAsync(bytes, timeout.Token);
             }
             catch (WriterBusyException) { context.Response.StatusCode = 503; }
-            catch (QueryTooLargeException) { context.Response.StatusCode = 413; }
             catch (SqliteException) { context.Response.StatusCode = 503; }
             catch (OperationCanceledException) { context.Abort(); }
             finally { responseGate.Release(); }
-        });
+        }
+        app.MapGet("/traces", (HttpContext context) => Query(context, null, false));
+        app.MapGet("/traces/{traceId}/spans", (string traceId, HttpContext context) => Query(context, traceId, true));
         app.Run();
     }
 }
@@ -178,41 +176,77 @@ internal sealed class SpanStore
 
     private static long MessageSize(int length) => 1L + CodedOutputStream.ComputeLengthSize(length) + length;
 
-    public byte[] Read(byte[] traceId)
+    public byte[] Query(QueryOptions options)
     {
         if (!queryGate.Wait(0)) throw new WriterBusyException();
         try
         {
-            const int maxPayloadBytes = 4 * 1024 * 1024;
-            const int maxResponseBytes = 32 * 1024 * 1024;
             using var db = Open();
+            using var transaction = db.BeginTransaction(deferred: true);
             using var command = db.CreateCommand();
-            command.CommandText = """
-                SELECT span_id, first_receipt, length(payload),
-                    CASE WHEN length(payload) <= 4194304 THEN payload END
-                FROM spans WHERE trace_id=$trace ORDER BY start_time, span_id LIMIT 51
-                """;
-            command.Parameters.AddWithValue("$trace", traceId);
+            command.Transaction = transaction;
+            var where = " WHERE 1=1";
+            if (options.TraceId is not null) { where += " AND trace_id=$trace"; command.Parameters.AddWithValue("$trace", Convert.FromHexString(options.TraceId)); }
+            if (options.From is not null) { where += " AND start_time >= $from"; command.Parameters.AddWithValue("$from", TimeBytes(options.From.Value)); }
+            if (options.Before is not null) { where += " AND start_time < $before"; command.Parameters.AddWithValue("$before", TimeBytes(options.Before.Value)); }
+            if (options.Detail)
+            {
+                if (options.LastTime is not null) { where += " AND (start_time > $last OR (start_time = $last AND span_id > $id))"; }
+                command.CommandText = "SELECT start_time, span_id, first_receipt, payload FROM spans" + where + " ORDER BY start_time, span_id LIMIT $limit";
+            }
+            else
+            {
+                command.CommandText = "SELECT MAX(start_time) AS latest, trace_id, COUNT(*) FROM spans" + where + " GROUP BY trace_id";
+                if (options.LastTime is not null) command.CommandText += " HAVING latest < $last OR (latest = $last AND trace_id > $id)";
+                command.CommandText += " ORDER BY latest DESC, trace_id LIMIT $limit";
+            }
+            if (options.LastTime is not null)
+            {
+                command.Parameters.AddWithValue("$last", TimeBytes(options.LastTime.Value));
+                command.Parameters.AddWithValue("$id", Convert.FromHexString(options.LastId!));
+            }
+            command.Parameters.AddWithValue("$limit", options.PageSize + 1);
             using var reader = command.ExecuteReader();
-            using var output = new MemoryStream();
-            output.WriteByte((byte)'[');
-            var count = 0;
-            long payloadBytes = 0;
+            var rows = new List<byte[]>();
+            ulong lastTime = 0;
+            string? lastId = null;
+            var more = false;
+            var bytes = 0;
             while (reader.Read())
             {
-                if (++count > 50 || (payloadBytes += reader.GetInt64(2)) > maxPayloadBytes)
-                    throw new QueryTooLargeException();
-                var raw = (byte[])reader[3];
-                var payload = ResourceSpans.Parser.ParseFrom(raw);
-                var row = JsonSerializer.SerializeToUtf8Bytes(new { spanId = Convert.ToHexStringLower((byte[])reader[0]), firstReceipt = reader.GetInt64(1), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = raw });
-                if (output.Length + row.Length + 2 > maxResponseBytes) throw new QueryTooLargeException();
-                if (count > 1) output.WriteByte((byte)',');
-                output.Write(row);
+                if (rows.Count == options.PageSize) { more = true; break; }
+                var time = BinaryPrimitives.ReadUInt64BigEndian((byte[])reader[0]);
+                var id = Convert.ToHexStringLower((byte[])reader[1]);
+                byte[] row;
+                if (options.Detail)
+                {
+                    var raw = (byte[])reader[3];
+                    var payload = ResourceSpans.Parser.ParseFrom(raw);
+                    row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = options.TraceId, spanId = id, startTime = time.ToString(CultureInfo.InvariantCulture), firstReceipt = reader.GetInt64(2), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = raw });
+                    if (rows.Count > 0 && bytes + row.Length > 32 * 1024 * 1024) { more = true; break; }
+                }
+                else row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = id, latestStartTime = time.ToString(CultureInfo.InvariantCulture), matchingSpanCount = reader.GetInt64(2) });
+                rows.Add(row);
+                bytes += row.Length;
+                lastTime = time;
+                lastId = id;
             }
-            output.WriteByte((byte)']');
+            using var output = new MemoryStream();
+            output.Write("{\"items\":["u8);
+            for (var i = 0; i < rows.Count; i++) { if (i > 0) output.WriteByte((byte)','); output.Write(rows[i]); }
+            output.Write("],\"nextCursor\":"u8);
+            output.Write(JsonSerializer.SerializeToUtf8Bytes(more ? options.Cursor(lastTime, lastId!) : null));
+            output.WriteByte((byte)'}');
             return output.ToArray();
         }
         finally { queryGate.Release(); }
+    }
+
+    private static byte[] TimeBytes(ulong time)
+    {
+        var bytes = new byte[8];
+        BinaryPrimitives.WriteUInt64BigEndian(bytes, time);
+        return bytes;
     }
 
     private static bool Valid(ByteString id, int size) => id.Length == size && id.Span.IndexOfAnyExcept((byte)0) >= 0;
@@ -223,4 +257,49 @@ internal sealed class RequestTooLargeException : Exception;
 
 internal sealed class WriterBusyException : Exception;
 
-internal sealed class QueryTooLargeException : Exception;
+
+internal sealed record QueryOptions(bool Detail, string? TraceId, ulong? From, ulong? Before, int PageSize, ulong? LastTime, string? LastId)
+{
+    private sealed record CursorData(bool Detail, string? TraceId, ulong? From, ulong? Before, ulong Time, string Id);
+    public string Cursor(ulong time, string id) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new CursorData(Detail, TraceId, From, Before, time, id))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static bool TryParse(IQueryCollection query, string? routeTrace, bool detail, out QueryOptions? options)
+    {
+        options = null;
+        foreach (var key in new[] { "traceId", "startFrom", "startBefore", "pageSize", "cursor" })
+            if (query.TryGetValue(key, out var values) && values.Count != 1) return false;
+        var trace = detail ? routeTrace : query["traceId"].FirstOrDefault();
+        if (detail && query.ContainsKey("traceId")) return false;
+        if (trace is not null && (!ValidId(trace, 32))) return false;
+        trace = trace?.ToLowerInvariant();
+        if (!ParseTime(query["startFrom"].FirstOrDefault(), out var from) || !ParseTime(query["startBefore"].FirstOrDefault(), out var before)) return false;
+        var pageSize = 50;
+        if (query.ContainsKey("pageSize") && (!int.TryParse(query["pageSize"], NumberStyles.None, CultureInfo.InvariantCulture, out pageSize) || pageSize < 1 || pageSize > 200)) return false;
+        ulong? lastTime = null;
+        string? lastId = null;
+        if (query.TryGetValue("cursor", out var cursor))
+        {
+            try
+            {
+                if (cursor.ToString().Length > 1024) return false;
+                var encoded = cursor.ToString().Replace('-', '+').Replace('_', '/');
+                encoded = encoded.PadRight((encoded.Length + 3) / 4 * 4, '=');
+                var data = JsonSerializer.Deserialize<CursorData>(Convert.FromBase64String(encoded));
+                if (data is null || data.Detail != detail || data.TraceId != trace || data.From != from || data.Before != before || !ValidId(data.Id, detail ? 16 : 32)) return false;
+                lastTime = data.Time; lastId = data.Id;
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException) { return false; }
+        }
+        options = new(detail, trace, from, before, pageSize, lastTime, lastId);
+        return true;
+    }
+    private static bool ValidId(string? value, int length) => value is not null && value.Length == length && value.All(Uri.IsHexDigit) && value.Any(c => c != '0');
+    private static bool ParseTime(string? value, out ulong? result)
+    {
+        result = null;
+        if (value is null) return true;
+        if (!ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)) return false;
+        result = parsed;
+        return true;
+    }
+}
