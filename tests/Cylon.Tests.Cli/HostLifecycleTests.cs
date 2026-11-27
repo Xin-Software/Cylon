@@ -7,6 +7,64 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Host_starts_the_api_without_a_repository_and_restarts_it_on_the_same_address()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-central-api-").FullName;
+        using var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        var port = ((IPEndPoint)blocker.LocalEndpoint).Port;
+        var address = $"http://127.0.0.1:{port}";
+        try
+        {
+            var failed = await Run(directory, "start", expectedExitCode: 1, centralPort: port);
+            Assert.Contains(address, failed);
+            var status = await Run(directory, "status");
+            Assert.Contains("Cylon host is running", status);
+            Assert.Contains("API is unavailable", status);
+            Assert.Contains(address, status);
+            var hostPid = await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"));
+
+            blocker.Stop();
+            Assert.Contains(address, await Run(directory, "service restart api"));
+            using var client = new HttpClient();
+            Assert.True((await client.GetAsync(address + "/openapi/v1.json")).IsSuccessStatusCode);
+
+            Assert.Contains("API stopped", await Run(directory, "service stop api"));
+            Assert.Contains("API is stopped", await Run(directory, "status"));
+            Assert.Contains(address, await Run(directory, "service restart api"));
+            Assert.Equal(hostPid, await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
+            using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
+            api.Kill();
+            await api.WaitForExitAsync();
+
+            Assert.Contains("API is unavailable", await Run(directory, "status"));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!(await Run(directory, "status")).Contains($"API is running at '{address}'"))
+                await Task.Delay(100, timeout.Token);
+            Assert.Equal(hostPid, await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            Assert.Contains("API most recent failure", await Run(directory, "status"));
+
+            using var git = Process.Start(new ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory,
+                ArgumentList = { "init", "--quiet" }
+            })!;
+            await git.WaitForExitAsync(timeout.Token);
+            Assert.Equal(0, git.ExitCode);
+            Assert.Contains(address, await Run(directory, "status --host"));
+            Assert.Contains(address, await Run(directory, "service restart api --host"));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Host_commands_repeat_and_recover_after_interruption_outside_git()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
@@ -1343,12 +1401,13 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         foreach (var argument in command.Split(' ')) start.ArgumentList.Add(argument);
         start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
+        if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
         if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
         if (apiStartGate is not null) start.Environment["CYLON_TEST_API_START_GATE"] = apiStartGate;
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");

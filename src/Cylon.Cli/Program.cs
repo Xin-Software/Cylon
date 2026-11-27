@@ -17,16 +17,20 @@ internal static class Program
             || args is ["knowledge", "resolve", _, _, ..])
             return KnowledgeHooks.Run(args, workingDirectory, output, error);
 
-        var isService = args is ["service", "stop" or "restart", "api"];
+        var isService = args is ["service", "stop" or "restart", "api"]
+            or ["service", "stop" or "restart", "api", "--host"];
+        var hostOnly = args is ["start" or "status", "--host"]
+            or ["service", "stop" or "restart", "api", "--host"];
         var withExtraSkills = args is ["init", "--with-extra-skills"];
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isInit && !isWorkList && !isService && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
+        if (!isInit && !isWorkList && !isService && !hostOnly && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
         {
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
-            error.WriteLine("       cylon service stop|restart api");
+            error.WriteLine("       cylon start|status --host");
+            error.WriteLine("       cylon service stop|restart api [--host]");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
             error.WriteLine("       cylon knowledge backup <new-file>");
@@ -39,7 +43,7 @@ internal static class Program
         {
             if (isService)
             {
-                output.WriteLine(HostLifecycle.ControlApi(workingDirectory, args[1]));
+                output.WriteLine(HostLifecycle.ControlApi(!hostOnly && InRepository(workingDirectory) ? workingDirectory : null, args[1]));
                 return 0;
             }
 
@@ -76,19 +80,26 @@ internal static class Program
             }
 
             // Host commands also work when Git is unavailable or no checkout exists.
-            var inRepository = false;
-            try { RepositoryInitializer.ResolveCurrentRoot(workingDirectory); inRepository = true; }
-            catch (InitializationException) { }
+            var inRepository = !hostOnly && InRepository(workingDirectory);
 
             if (args[0] == "start")
             {
                 var hostStatus = HostLifecycle.Start();
-                output.WriteLine(inRepository ? $"Cylon API is ready at '{HostLifecycle.StartApi(workingDirectory)}'." : hostStatus);
+                if (inRepository)
+                    output.WriteLine($"Cylon API is ready at '{HostLifecycle.StartApi(workingDirectory)}'.");
+                else
+                {
+                    output.WriteLine(hostStatus);
+                    if (HostLifecycle.StartHostApi() is { } address)
+                        output.WriteLine($"Cylon API is ready at '{address}'.");
+                }
             }
             else if (args[0] == "status")
             {
                 var hostStatus = HostLifecycle.Status();
                 output.WriteLine(hostStatus);
+                if (!inRepository && hostStatus == "Cylon host is running." && HostLifecycle.HostApiStatus() is { } apiStatus)
+                    output.WriteLine(apiStatus);
                 if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))
                 {
                     var failureStatus = hostStatus == "Cylon host is running."
@@ -124,5 +135,15 @@ internal static class Program
             error.WriteLine($"Could not list work items: {exception.Message}");
             return 1;
         }
+    }
+
+    private static bool InRepository(string workingDirectory)
+    {
+        try
+        {
+            RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
+            return true;
+        }
+        catch (InitializationException) { return false; }
     }
 }

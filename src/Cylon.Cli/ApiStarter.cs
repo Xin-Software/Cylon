@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Cylon.Infrastructure.Persistence;
 
 namespace Cylon.Cli;
 
@@ -13,10 +14,30 @@ internal static class ApiStarter
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    internal static string? TestHostApiRuntime { private get; set; }
+
     public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
-        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null)
+        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null) =>
+        StartDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory),
+            () => RepositoryInitializer.Initialize(workingDirectory), null, cancellationToken, capture, expected);
+
+    internal static string StartHostApi(string databasePath, int port, CancellationToken cancellationToken,
+        Action<TrackedApi> capture, Func<ApiState?> expected) =>
+        StartDatabase(databasePath, () => InitializeHostDatabase(databasePath),
+            port, cancellationToken, capture, expected);
+
+    private static void InitializeHostDatabase(string databasePath)
     {
-        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
+        try { SqliteDatabaseInitializer.InitializeShared(databasePath); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            throw new ApiStartException($"Could not initialize the host API database: {exception.Message}");
+        }
+    }
+
+    private static string StartDatabase(string databasePath, Action initialize, int? port, CancellationToken cancellationToken,
+        Action<TrackedApi>? capture, Func<ApiState?>? expected)
+    {
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         try
         {
@@ -29,7 +50,7 @@ internal static class ApiStarter
 
         using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        databasePath = RepositoryInitializer.Initialize(workingDirectory);
+        initialize();
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var captureAllowed = false;
         try
@@ -68,7 +89,7 @@ internal static class ApiStarter
                 DeleteState(statePath);
             }
 
-            return LaunchApi(databasePath, stateDirectory, statePath, cancellationToken, capture);
+            return LaunchApi(databasePath, stateDirectory, statePath, port, cancellationToken, capture);
         }
         finally
         {
@@ -85,9 +106,12 @@ internal static class ApiStarter
     }
 
     public static string? Status(string workingDirectory, CancellationToken cancellationToken = default,
-        Func<ApiState?>? expected = null)
+        Func<ApiState?>? expected = null) =>
+        StatusDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory), cancellationToken, expected);
+
+    internal static string? StatusDatabase(string databasePath, CancellationToken cancellationToken,
+        Func<ApiState?>? expected)
     {
-        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
             throw NotInitialized();
@@ -145,6 +169,12 @@ internal static class ApiStarter
     }
 
     internal sealed record TrackedApi(string DatabasePath, ApiState State);
+
+    internal static TrackedApi? FindTracked(string databasePath)
+    {
+        var statePath = Path.Combine(Path.GetDirectoryName(databasePath)!, "api-state.json");
+        return ReadStateIfPresent(statePath) is { } state ? new TrackedApi(databasePath, state) : null;
+    }
 
     internal static bool StopTracked(TrackedApi tracked, bool rejectReplacement = false) =>
         StopDatabase(tracked.DatabasePath, tracked.State, rejectReplacement);
@@ -417,7 +447,7 @@ internal static class ApiStarter
     }
 
     private static string LaunchApi(string databasePath, string stateDirectory, string statePath,
-        CancellationToken cancellationToken, Action<TrackedApi>? capture)
+        int? port, CancellationToken cancellationToken, Action<TrackedApi>? capture)
     {
         var apiAssembly = Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll");
         if (!File.Exists(apiAssembly))
@@ -426,7 +456,9 @@ internal static class ApiStarter
 
         var addressFile = Path.Combine(stateDirectory, $"api-startup-{Guid.NewGuid():N}.address");
         var controlToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        var runtime = (port.HasValue ? TestHostApiRuntime : null)
+            ?? Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var startInfo = new ProcessStartInfo(runtime)
         {
             WorkingDirectory = Path.GetDirectoryName(apiAssembly)!,
             UseShellExecute = false,
@@ -436,11 +468,13 @@ internal static class ApiStarter
             RedirectStandardError = true
         };
         startInfo.ArgumentList.Add(apiAssembly);
-        startInfo.Environment["Cylon__Api__WorkspaceRoot"] = Directory.GetParent(stateDirectory)!.FullName;
+        startInfo.Environment["Cylon__Api__HostMode"] = port.HasValue ? "true" : "false";
+        if (!port.HasValue)
+            startInfo.Environment["Cylon__Api__WorkspaceRoot"] = Directory.GetParent(stateDirectory)!.FullName;
         startInfo.Environment["Cylon__Api__DatabasePath"] = databasePath;
         startInfo.Environment["Cylon__Api__ControlToken"] = controlToken;
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;
-        startInfo.Environment["urls"] = "http://127.0.0.1:0";
+        startInfo.Environment["urls"] = $"http://127.0.0.1:{port ?? 0}";
 
         cancellationToken.ThrowIfCancellationRequested();
         Process process;

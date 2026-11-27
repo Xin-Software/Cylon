@@ -63,9 +63,14 @@ try
             provider.GetRequiredService<IHttpClientFactory>().CreateClient("KnowledgeEmbedding"),
             embeddingEndpoint,
             embeddingModel));
-    builder.Services.AddSingleton(_ => builder.Configuration["Cylon:Api:WorkspaceRoot"] is { Length: > 0 } mainRoot
-        ? new KnowledgeWorkspaceRegistry(mainRoot)
-        : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath));
+    builder.Services.AddSingleton(_ =>
+    {
+        if (builder.Configuration.GetValue<bool>("Cylon:Api:HostMode"))
+            return new KnowledgeWorkspaceRegistry(null);
+        return builder.Configuration["Cylon:Api:WorkspaceRoot"] is { Length: > 0 } mainRoot
+            ? new KnowledgeWorkspaceRegistry(mainRoot)
+            : KnowledgeWorkspaceRegistry.Discover(builder.Environment.ContentRootPath);
+    });
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
     builder.Services.AddSingleton(new KnowledgeWorkspaceAccess(databasePath));
     builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace);

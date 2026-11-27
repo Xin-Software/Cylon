@@ -27,11 +27,20 @@ The host allows one second to read a request and send its response.
 The endpoint and process ID files are hints and can remain after a process exits.
 The ownership lock determines whether those hints can identify a running host.
 Start and stop wait at most ten seconds for the host to become ready or release ownership.
-The host supervises each API that it starts.
-Use `cylon service stop api` to stop the current repository's supervised API.
-Use `cylon service restart api` to restart that API without restarting the host.
-The host retries a failed API recovery at one-second intervals, up to three times.
+The host starts its API on `http://127.0.0.1:5280`.
+Set `CYLON_API_PORT` before starting the host to use a different fixed port.
+Set `CYLON_HOME` before starting the host to change its API data directory.
+The API data directory defaults to `.cylon/api` in the account's home directory.
+
+Run `cylon start` or `cylon status` outside a Git checkout to see host and API readiness.
+Add `--host` to select the host API from a Git checkout.
+Run `cylon service stop api` outside a Git checkout to stop the host API.
+Run `cylon service restart api` outside a Git checkout to restart it.
+Add `--host` to these service commands to target the host API from a Git checkout.
+These commands also support the repository-local API when run in a checkout without `--host`.
+
+The host waits before a recovery attempt and makes up to three attempts at one-second intervals.
 An explicit API start or restart resets the retry limit.
-The status command reports API availability and the most recent failure when the host supports service status.
+Status shows the API as unavailable until it passes its health check.
 A bind failure includes the conflicting address in the failure details.
 The host retains the most recent failure after recovery or an explicit service stop.
