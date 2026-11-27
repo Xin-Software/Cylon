@@ -30,6 +30,7 @@ Set `CYLON_COLLECTOR_ARCHIVES` to a directory containing the verified archives f
 The package requires both executables.
 The release artifacts and checksums are published in the [official release](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.166.0).
 
-The status command reports known queue rejections and terminal export losses separately.
+The status command reports queue rejections, terminal export losses, and writer rejections separately.
 These counts cover the current host session.
 A process crash can prevent the host from observing a final count.
+Writer rejections count invalid spans after the valid spans commit.
