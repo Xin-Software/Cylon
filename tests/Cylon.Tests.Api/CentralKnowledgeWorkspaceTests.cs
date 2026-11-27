@@ -114,10 +114,11 @@ public sealed class CentralKnowledgeWorkspaceTests
         client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
         using var sync = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), request.attribution });
         sync.EnsureSuccessStatusCode();
+        var snapshot = (await sync.Content.ReadFromJsonAsync<SyncResult>())!.Snapshot;
         var beforeExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
         Assert.Null(Assert.Single(beforeExport!.Items).LastSynchronizedAt);
         var started = DateTimeOffset.UtcNow;
-        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new { sources = Array.Empty<object>(), request.attribution });
+        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new { snapshot, sources = Array.Empty<object>(), request.attribution });
         Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
         var afterExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
         var synchronized = Assert.Single(afterExport!.Items).LastSynchronizedAt;
@@ -125,6 +126,49 @@ public sealed class CentralKnowledgeWorkspaceTests
         Assert.InRange(synchronized.Value, started, DateTimeOffset.UtcNow);
         using var registeredAgain = await client.PostAsJsonAsync("/api/workspaces", request);
         Assert.Equal(synchronized, (await registeredAgain.Content.ReadFromJsonAsync<Workspace>())!.LastSynchronizedAt);
+    }
+
+    [Fact]
+    public async Task Completion_rejects_an_export_after_a_central_edit_with_the_same_sources()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var attribution = new { kind = "agent" };
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Snapshot", attribution });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution });
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+
+        async Task<SyncResult> Reconcile()
+        {
+            using var response = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<SyncResult>())!;
+        }
+
+        Task<HttpResponseMessage> Complete(SyncResult snapshot) => client.PostAsJsonAsync("/api/knowledge/sync/complete",
+            new { snapshot.Snapshot, sources = Array.Empty<object>(), attribution });
+
+        var before = await Reconcile();
+        using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+        {
+            reference = "concept:test/concurrent-edit", markdown = "# Concurrent edit", title = "Concurrent edit",
+            description = "", type = "guidance", attribution
+        });
+        created.EnsureSuccessStatusCode();
+        using var rejected = await Complete(before);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Contains("knowledge_snapshot_changed", await rejected.Content.ReadAsStringAsync());
+        var workspaces = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
+        Assert.Null(Assert.Single(workspaces!.Items).LastSynchronizedAt);
+        var after = await Reconcile();
+        Assert.Single(after.Events);
+        Assert.Empty(after.SourcePaths);
+        using var completed = await Complete(after);
+        Assert.Equal(HttpStatusCode.NoContent, completed.StatusCode);
     }
 
     [Fact]
@@ -154,12 +198,12 @@ public sealed class CentralKnowledgeWorkspaceTests
         Assert.Equal([path], snapshot.SourcePaths);
         using var invalid = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new
         {
-            sources = new[] { new { path = "unreferenced.txt", state = "current", content = "ignored" } }, attribution
+            snapshot.Snapshot, sources = new[] { new { path = "unreferenced.txt", state = "current", content = "ignored" } }, attribution
         });
         Assert.Equal(HttpStatusCode.Conflict, invalid.StatusCode);
         using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new
         {
-            sources = new[] { new { path, state = "current", content = "quartzneedle" } }, attribution
+            snapshot.Snapshot, sources = new[] { new { path, state = "current", content = "quartzneedle" } }, attribution
         });
         Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
         using var source = await client.GetAsync("/api/knowledge/documents/by-reference?reference=source%3Asrc%2FExample.cs");
@@ -250,7 +294,7 @@ public sealed class CentralKnowledgeWorkspaceTests
         Assert.Equal(System.Text.Json.JsonValueKind.String, reviewed.GetProperty("lastReviewedAt").ValueKind);
     }
 
-    private sealed record SyncResult(KnowledgeEventFile[] Events, Guid[] Conflicts, string[] SourcePaths);
+    private sealed record SyncResult(KnowledgeEventFile[] Events, Guid[] Conflicts, string[] SourcePaths, string Snapshot);
     private sealed record Identity(Guid Id);
     private sealed record Workspace(Guid Id, string Branch, DateTimeOffset? LastSynchronizedAt);
     private sealed record WorkspaceList(Workspace[] Items);

@@ -82,7 +82,7 @@ internal static class KnowledgeWorkspaceEndpoints
                 return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_events", exception.Message);
             }
         }).WithSummary("Reconcile knowledge events")
-            .WithDescription("Imports committed event files and returns retained events, conflicts, and referenced repository source paths.")
+            .WithDescription("Imports committed events and returns retained events, conflicts, referenced source paths, and an event snapshot token.")
             .Accepts<SyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>()
             .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(500, "application/problem+json").DescribeCallerAttribution();
@@ -90,12 +90,20 @@ internal static class KnowledgeWorkspaceEndpoints
         {
             var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<CompleteSyncRequest>(context);
             if (request.Error != null) return request.Error;
+            var snapshot = request.Body?.Snapshot;
+            if (string.IsNullOrWhiteSpace(snapshot))
+                return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_snapshot", "Supply the reconciled event snapshot.");
             var sources = request.Body?.Sources;
             if (sources == null || sources.Any(source => source == null || string.IsNullOrWhiteSpace(source.Path) || source.Content == null
                 || source.State is not ("current" or "missing" or "unavailable")
                 || (source.State == "current" ? source.Content.Contains('\0') : source.Content.Length != 0)))
                 return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_sources", "Supply valid repository source states.");
-            try { CentralKnowledgeSync.ProjectSources(selection.Workspace!, sources); }
+            try
+            {
+                if (!CentralKnowledgeSync.TryComplete(selection.Workspace!, snapshot, sources))
+                    return KnowledgeApiProblems.Create(context, 409, "knowledge_snapshot_changed",
+                        "Knowledge events changed before export completed. Run 'cylon workspace' again.");
+            }
             catch (InvalidDataException exception)
             {
                 return KnowledgeApiProblems.Create(context, 409, "knowledge_sources_changed", exception.Message);
@@ -103,7 +111,7 @@ internal static class KnowledgeWorkspaceEndpoints
             registry.RecordSynchronization(selection.Workspace!.Id);
             return Results.NoContent();
         }).WithSummary("Record a successful knowledge synchronization")
-            .WithDescription("Updates derived source search documents and freshness after the local client exports reconciled events.")
+            .WithDescription("Updates source search and freshness if the exported event snapshot remains current.")
             .Accepts<CompleteSyncRequest>("application/json").Produces(204)
             .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(409, "application/problem+json")
@@ -147,7 +155,7 @@ internal static class KnowledgeWorkspaceEndpoints
             .DescribeCallerAttribution();
     }
 
-    private sealed record CompleteSyncRequest([property: Required] KnowledgeRepositorySource[]? Sources, [property: Required] CallerAttributionRequest? Attribution);
+    private sealed record CompleteSyncRequest([property: Required] string? Snapshot, [property: Required] KnowledgeRepositorySource[]? Sources, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record ResolveSyncRequest([property: Required] string ChosenLeaf, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record SyncRequest([property: Required] KnowledgeEventFile[] Events, [property: Required] CallerAttributionRequest? Attribution);
 

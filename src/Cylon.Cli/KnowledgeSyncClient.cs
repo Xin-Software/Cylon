@@ -75,7 +75,7 @@ internal static class KnowledgeSyncClient
         VerifyCheckout();
         var sources = KnowledgeGitEvents.ReadSources(root, commit, result.SourcePaths);
         VerifyCheckout();
-        using var completion = client.PostAsJsonAsync("/api/knowledge/sync/complete", new { sources, attribution }).GetAwaiter().GetResult();
+        using var completion = client.PostAsJsonAsync("/api/knowledge/sync/complete", new { result.Snapshot, sources, attribution }).GetAwaiter().GetResult();
         EnsureSuccess(completion);
         VerifyCheckout();
         foreach (var conflict in result.Conflicts) error.WriteLine($"Knowledge document {conflict:D} has conflicting event histories.");

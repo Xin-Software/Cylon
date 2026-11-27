@@ -1,10 +1,12 @@
+using System.Security.Cryptography;
+using System.Text;
 using Cylon.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Cylon.Infrastructure.Knowledge;
 
-public sealed record CentralKnowledgeSyncResult(IReadOnlyList<KnowledgeEventFile> Events, IReadOnlyList<Guid> Conflicts, IReadOnlyList<string> SourcePaths);
+public sealed record CentralKnowledgeSyncResult(IReadOnlyList<KnowledgeEventFile> Events, IReadOnlyList<Guid> Conflicts, IReadOnlyList<string> SourcePaths, string Snapshot);
 
 public static class CentralKnowledgeSync
 {
@@ -18,7 +20,7 @@ public static class CentralKnowledgeSync
         db.Open();
         var result = KnowledgeWorkspaceBootstrap.Apply(db, events, events.Select(e => e.Id).ToHashSet(StringComparer.Ordinal),
             false, workspace.Root, () => { }, central: true);
-        return new(result.Events, result.Conflicts, result.SourcePaths);
+        return new(result.Events, result.Conflicts, result.SourcePaths, Snapshot(result.Events.Select(file => file.Id)));
     }
 
     public static CentralKnowledgeSyncResult Resolve(KnowledgeWorkspace workspace, string chosenLeaf)
@@ -46,7 +48,7 @@ public static class CentralKnowledgeSync
         return Reconcile(workspace, []);
     }
 
-    public static void ProjectSources(KnowledgeWorkspace workspace, IReadOnlyList<KnowledgeRepositorySource> sources)
+    public static bool TryComplete(KnowledgeWorkspace workspace, string snapshot, IReadOnlyList<KnowledgeRepositorySource> sources)
     {
         var options = new DbContextOptionsBuilder<SqlitePersistenceContext>().UseSqlite(new SqliteConnectionStringBuilder
         {
@@ -56,10 +58,19 @@ public static class CentralKnowledgeSync
         using var context = new SqlitePersistenceContext(options);
         using var transaction = new Persistence.SqliteTransaction(context);
         transaction.Begin();
+        // Validate under the same write transaction that projects sources.
+        var retainedIds = context.Database.SqlQueryRaw<string>("SELECT event_id AS Value FROM knowledge_outbox").ToArray();
+        if (!StringComparer.Ordinal.Equals(snapshot, Snapshot(retainedIds)))
+            return false;
+
         var synchronizer = new SqliteKnowledgeSourceSynchronizer(transaction);
         if (!sources.Select(source => source.Path).Order(StringComparer.Ordinal).SequenceEqual(synchronizer.SourcePaths()))
             throw new InvalidDataException("The supplied sources do not match the workspace's current source paths.");
         synchronizer.ProjectSources(sources, verifyOnly: false);
         transaction.Transaction!.Commit();
+        return true;
     }
+
+    private static string Snapshot(IEnumerable<string> eventIds) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(string.Concat(eventIds.Order(StringComparer.Ordinal)))));
 }

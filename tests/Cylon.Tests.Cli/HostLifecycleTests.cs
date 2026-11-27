@@ -644,6 +644,50 @@ public class HostLifecycleTests
                 Assert.Contains("changed", changed);
                 Assert.DoesNotContain(workspace.ToString(), changed);
             }
+            if (!OperatingSystem.IsWindows())
+            {
+                var completionShim = Path.Combine(directory, "completion-shim");
+                Directory.CreateDirectory(completionShim);
+                var entered = Path.Combine(completionShim, "entered");
+                var release = Path.Combine(completionShim, "release");
+                var script = Path.Combine(completionShim, "git");
+                await File.WriteAllTextAsync(script, $"""
+                    #!/bin/sh
+                    if [ "$1" = ls-tree ] && [ "$#" = 4 ]; then
+                      touch '{entered}'
+                      for attempt in $(seq 1 200); do
+                        if [ -f '{release}' ]; then exec /usr/bin/git "$@"; fi
+                        sleep 0.05
+                      done
+                      exit 1
+                    fi
+                    exec /usr/bin/git "$@"
+                    """);
+                File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var stale = Run(repo, "workspace", expectedExitCode: 1,
+                    controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: completionShim);
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    while (!File.Exists(entered))
+                        await Task.Delay(25, timeout.Token);
+                    using var edited = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+                    {
+                        reference = "concept:test/concurrent-export", markdown = "# Concurrent export",
+                        title = "Concurrent export", description = "", type = "guidance", attribution = new { kind = "agent" }
+                    });
+                    edited.EnsureSuccessStatusCode();
+                }
+                finally { await File.WriteAllTextAsync(release, ""); }
+                var rejected = await stale;
+                Assert.Contains("knowledge_snapshot_changed", rejected);
+                Assert.DoesNotContain(workspace.ToString(), rejected);
+                var retried = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+                Assert.Equal(workspace, Guid.Parse(retried.Trim()));
+                Assert.Contains(Directory.GetFiles(Path.Combine(repo, "knowledge-events")), path =>
+                    KnowledgeEventCodec.Decode(new(Path.GetFileName(path), File.ReadAllBytes(path)))
+                        .Document.Reference == "concept:test/concurrent-export");
+            }
             var clone = Path.Combine(directory, "clone");
             using (var cloneProcess = Process.Start(new ProcessStartInfo("git")
             {

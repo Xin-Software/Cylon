@@ -194,15 +194,16 @@ Non-semantic retrieval remains available when the model is unavailable.
 
 The local client reads committed event files from Git.
 It sends those files to `POST /api/knowledge/sync` with project and workspace headers.
-The response includes all retained events, conflicted document IDs, and referenced repository source paths.
+The response includes retained events, conflicted document IDs, repository source paths, and an event snapshot token.
 The client writes missing events into `knowledge-events/` without creating a Git commit.
 The host retains divergent histories and rejects edits to conflicted documents.
 Use `POST /api/knowledge/sync/resolve` with `chosenLeaf` to select a conflicting version.
 The resolution joins all current leaves of that document.
 The client reads the requested source paths from the same committed Git tree.
-After a successful export, it sends the source states and contents to `POST /api/knowledge/sync/complete`.
+After export, it sends the snapshot token, source states, and contents to `POST /api/knowledge/sync/complete`.
 The host rebuilds the source search documents from this snapshot.
-If concurrent edits change the source paths, retry synchronization before completing it.
+If concurrent edits change the events, the host rejects completion and preserves the previous freshness time.
+Run `cylon workspace` again to export the new events.
 All synchronization operations require caller attribution.
 
 `GET /api/workspaces` returns `lastSynchronizedAt` for each initialized branch workspace.

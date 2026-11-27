@@ -217,7 +217,7 @@ public sealed class ApiDocumentationTests
             ("/api/projects/register-checkout", "post", [("name", "string", true), ("commonDirectory", "string", true), ("attribution", "object", true)]),
             ("/api/projects/{id}", "delete", [("attribution", "object", true)]),
             ("/api/knowledge/sync", "post", [("events", "array", true), ("attribution", "object", true)]),
-            ("/api/knowledge/sync/complete", "post", [("sources", "array", true), ("attribution", "object", true)]),
+            ("/api/knowledge/sync/complete", "post", [("snapshot", "string", true), ("sources", "array", true), ("attribution", "object", true)]),
             ("/api/knowledge/sync/resolve", "post", [("chosenLeaf", "string", true), ("attribution", "object", true)]),
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
@@ -445,7 +445,7 @@ public sealed class ApiDocumentationTests
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
         if (path is "/api/knowledge/sync" or "/api/knowledge/sync/resolve")
-            return ["events", "conflicts", "sourcePaths"];
+            return ["events", "conflicts", "sourcePaths", "snapshot"];
         if (path == "/api/knowledge/reviews/queue")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/concepts/{id}/reviews")
