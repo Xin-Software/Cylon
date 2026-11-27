@@ -117,9 +117,9 @@ internal static class KnowledgeHooks
             }
             else
             {
-                KnowledgeSyncClient.Synchronize(root, error, out var eventIds);
+                KnowledgeSyncClient.Synchronize(root, error, out var eventIds, out var verifyCheckout);
                 if (args[2] == "pre-commit")
-                    KnowledgeGitEvents.StageAndVerify(root, eventIds);
+                    KnowledgeGitEvents.StageAndVerify(root, eventIds, verifyCheckout);
             }
             return 0;
         }

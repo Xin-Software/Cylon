@@ -24,18 +24,50 @@ public static class KnowledgeGitEvents
         return ReadTree(root, commit);
     }
 
-    public static void StageAndVerify(string root, IReadOnlyList<string> pending)
+    public static void StageAndVerify(string root, IReadOnlyList<string> pending, Action verifyCheckout)
     {
-        foreach (var batch in pending.Chunk(64))
-            Git(root, ["add", "--", ..batch.Select(id => DirectoryName + "/" + id)]);
-
-        // Git sets GIT_INDEX_FILE during partial commits. Inspect exactly the tree Git will commit.
-        var tree = Encoding.ASCII.GetString(Git(root, ["write-tree"])).Trim();
-        var staged = ReadTree(root, tree);
-        var ids = staged.Select(file => file.Id).ToHashSet(StringComparer.Ordinal);
-        if (ReadCommitted(root).Any(file => !ids.Contains(file.Id)) || pending.Any(id => !ids.Contains(id)))
-            throw new InvalidDataException("The index must retain all committed and exported knowledge events.");
-        KnowledgeEventReplay.Replay(staged);
+        // Lock the real index while a temporary index receives and verifies the export.
+        var configuredIndex = Environment.GetEnvironmentVariable("GIT_INDEX_FILE");
+        var index = configuredIndex == null
+            ? Encoding.UTF8.GetString(Git(root, ["rev-parse", "--git-path", "index"])).TrimEnd('\r', '\n')
+            : configuredIndex;
+        index = Path.GetFullPath(index, root);
+        var lockPath = index + ".lock";
+        var temporary = index + ".cylon-" + Guid.NewGuid().ToString("N");
+        using var indexLock = new FileStream(lockPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var ownsLock = true;
+        try
+        {
+            verifyCheckout();
+            if (File.Exists(index)) File.Copy(index, temporary);
+            foreach (var batch in pending.Chunk(64))
+            {
+                Git(root, ["add", "--", ..batch.Select(id => DirectoryName + "/" + id)], indexFile: temporary);
+                verifyCheckout();
+            }
+            var tree = Encoding.ASCII.GetString(Git(root, ["write-tree"], indexFile: temporary)).Trim();
+            var staged = ReadTree(root, tree);
+            var ids = staged.Select(file => file.Id).ToHashSet(StringComparer.Ordinal);
+            if (ReadCommitted(root).Any(file => !ids.Contains(file.Id)) || pending.Any(id => !ids.Contains(id)))
+                throw new InvalidDataException("The index must retain all committed and exported knowledge events.");
+            KnowledgeEventReplay.Replay(staged);
+            verifyCheckout();
+            using (var source = File.OpenRead(temporary)) source.CopyTo(indexLock);
+            indexLock.Flush(flushToDisk: true);
+            verifyCheckout();
+            indexLock.Dispose();
+            File.Move(lockPath, index, overwrite: true);
+            ownsLock = false;
+            // Git does not lock HEAD with the index. Detect changes after publication too.
+            verifyCheckout();
+        }
+        finally
+        {
+            File.Delete(temporary);
+            File.Delete(temporary + ".lock");
+            indexLock.Dispose();
+            if (ownsLock) File.Delete(lockPath);
+        }
     }
 
     private static List<KnowledgeEventFile> ReadTree(string root, string treeId)
@@ -78,12 +110,13 @@ public static class KnowledgeGitEvents
 
     internal static byte[] ReadBlob(string root, string blob) => Git(root, ["cat-file", "blob", blob]);
 
-    private static byte[] Git(string root, string[] arguments, bool allowUnborn = false)
+    private static byte[] Git(string root, string[] arguments, bool allowUnborn = false, string? indexFile = null)
     {
         var start = new ProcessStartInfo("git")
         {
             WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
         };
+        if (indexFile != null) start.Environment["GIT_INDEX_FILE"] = indexFile;
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Git did not start.");
         var error = process.StandardError.ReadToEndAsync();

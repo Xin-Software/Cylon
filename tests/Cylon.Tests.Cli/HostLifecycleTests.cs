@@ -49,6 +49,7 @@ public class HostLifecycleTests
             using var workspaceJson = System.Text.Json.JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
             var workspace = workspaceJson.RootElement.GetProperty("id").GetGuid();
             client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.ToString());
+            await Git("hook", "run", "pre-commit");
             var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", attribution = new { kind = "agent" } });
             concept.EnsureSuccessStatusCode();
             await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
@@ -60,8 +61,36 @@ public class HostLifecycleTests
                 Assert.Contains("failed", hookFailure, StringComparison.OrdinalIgnoreCase);
                 Assert.False(Directory.Exists(Path.Combine(repo, "knowledge-events")));
             }
+            if (!OperatingSystem.IsWindows())
+            {
+                var exportShim = Path.Combine(directory, "export-shim");
+                Directory.CreateDirectory(exportShim);
+                var marker = Path.Combine(directory, "export-check");
+                var exportScript = Path.Combine(exportShim, "git");
+                await File.WriteAllTextAsync(exportScript, $"#!/bin/sh\nif [ \"$1\" = symbolic-ref ]; then\n  if [ -f '{marker}.second' ]; then /usr/bin/git symbolic-ref HEAD refs/heads/switched; elif [ -f '{marker}' ]; then touch '{marker}.second'; else touch '{marker}'; fi\nfi\nexec /usr/bin/git \"$@\"\n");
+                File.SetUnixFileMode(exportScript, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var exportFailure = await Run(repo, "knowledge hook pre-commit", expectedExitCode: 1,
+                    controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: exportShim);
+                Assert.Contains("changed", exportFailure);
+                Assert.Empty(await GitOutput(repo, "diff", "--cached", "--name-only"));
+                await Git("symbolic-ref", "HEAD", "refs/heads/main");
+                var shim = Path.Combine(directory, "switch-shim");
+                Directory.CreateDirectory(shim);
+                var script = Path.Combine(shim, "git");
+                await File.WriteAllTextAsync(script, "#!/bin/sh\nif [ \"$1\" = add ]; then /usr/bin/git symbolic-ref HEAD refs/heads/switched; fi\nexec /usr/bin/git \"$@\"\n");
+                File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var switched = await Run(repo, "knowledge hook pre-commit", expectedExitCode: 1,
+                    controlDirectory: control, dataDirectory: storage, centralPort: port, gitDirectory: shim);
+                Assert.Contains("changed", switched);
+                Assert.Empty(await GitOutput(repo, "diff", "--cached", "--name-only"));
+                await Git("symbolic-ref", "HEAD", "refs/heads/main");
+            }
+            await File.WriteAllTextAsync(Path.Combine(repo, "user-file"), "Keep staged changes.");
+            await Git("add", "user-file");
             await Git("hook", "run", "pre-commit");
-            Assert.Single(Directory.GetFiles(Path.Combine(repo, "knowledge-events")));
+            Assert.Contains("user-file", await GitOutput(repo, "diff", "--cached", "--name-only"));
+            var exported = Assert.Single(Directory.GetFiles(Path.Combine(repo, "knowledge-events")));
+            Assert.Contains("knowledge-events/" + Path.GetFileName(exported), await GitOutput(repo, "diff", "--cached", "--name-only"));
             Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
             var output = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains(workspace.ToString(), output);
@@ -1598,6 +1627,18 @@ public class HostLifecycleTests
             return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
                 "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
         }
+    }
+
+    private static async Task<string> GitOutput(string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = await process.StandardOutput.ReadToEndAsync();
+        var error = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.True(process.ExitCode == 0, error);
+        return output;
     }
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
