@@ -35,9 +35,19 @@ internal static class HostLifecycle
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
     }
 
-    public static string StartApi(string workingDirectory)
+    public static string StartApi(string workingDirectory) => ApiRequest(workingDirectory, "start-api");
+
+    public static string ControlApi(string workingDirectory, string action) => ApiRequest(workingDirectory, $"{action}-api");
+
+    public static string? ApiFailureStatus(string workingDirectory)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try { return ApiRequest(workingDirectory, "status-api", TimeSpan.FromSeconds(1)); }
+        catch (ApiStartException) { return null; }
+    }
+
+    private static string ApiRequest(string workingDirectory, string command, TimeSpan? timeout = null)
+    {
+        using var deadline = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(60));
         var identity = Request("status", deadline.Token)
             ?? throw new ApiStartException("The Cylon host is unavailable.");
         try
@@ -48,7 +58,7 @@ internal static class HostLifecycle
             using var stream = client.GetStream();
             using var reader = new StreamReader(stream);
             var directory = Convert.ToBase64String(Encoding.UTF8.GetBytes(workingDirectory));
-            var request = Encoding.UTF8.GetBytes($"{identity:D} start-api {directory}\n");
+            var request = Encoding.UTF8.GetBytes($"{identity:D} {command} {directory}\n");
             stream.WriteAsync(request, deadline.Token).AsTask().GetAwaiter().GetResult();
             var response = reader.ReadLineAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
             var prefix = $"{identity:D} ";
@@ -260,18 +270,39 @@ internal static class HostLifecycle
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var repositories = new Dictionary<string, ApiStarter.TrackedApi?>(pathComparer);
         var workers = new Dictionary<string, Task>(pathComparer);
+        var gates = new Dictionary<string, SemaphoreSlim>(pathComparer);
+        var disabled = new HashSet<string>(pathComparer);
+        var failuresByDatabase = new Dictionary<string, string>(pathComparer);
+        var failureAttempts = new Dictionary<string, int>(pathComparer);
+        SemaphoreSlim Gate(string databasePath)
+        {
+            lock (repositories)
+            {
+                if (!gates.TryGetValue(databasePath, out var gate))
+                    gates.Add(databasePath, gate = new SemaphoreSlim(1, 1));
+                return gate;
+            }
+        }
         using var supervisionStop = new CancellationTokenSource();
         void StartWorker(string repository, string databasePath)
         {
             lock (repositories)
             {
-                if (workers.ContainsKey(repository)) return;
+                if (workers.TryGetValue(repository, out var existing) && !existing.IsCompleted) return;
+                workers.Remove(repository);
                 workers.Add(repository, Task.Run(async () =>
                 {
                     while (!supervisionStop.IsCancellationRequested)
                     {
+                        try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
+                        catch (OperationCanceledException) { break; }
+                        try { await Gate(databasePath).WaitAsync(supervisionStop.Token); }
+                        catch (OperationCanceledException) { break; }
                         try
                         {
+                            lock (repositories)
+                                if (disabled.Contains(databasePath) || failureAttempts.GetValueOrDefault(databasePath) >= 3)
+                                    continue;
                             string? address;
                             try { address = ApiStarter.Status(repository, supervisionStop.Token); }
                             catch (ApiStartException) { address = null; }
@@ -281,10 +312,17 @@ internal static class HostLifecycle
                                     tracked => { lock (repositories) repositories[databasePath] = tracked; },
                                     () => { lock (repositories) return repositories[databasePath]?.State; });
                             }
+                            lock (repositories) failureAttempts[databasePath] = 0;
                         }
-                        catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
-                        try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
-                        catch (OperationCanceledException) { break; }
+                        catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException)
+                        {
+                            lock (repositories)
+                            {
+                                failuresByDatabase[databasePath] = exception.Message;
+                                failureAttempts[databasePath] = failureAttempts.GetValueOrDefault(databasePath) + 1;
+                            }
+                        }
+                        finally { Gate(databasePath).Release(); }
                     }
                 }));
             }
@@ -300,9 +338,18 @@ internal static class HostLifecycle
                 using var reader = new StreamReader(stream);
                 var request = await reader.ReadLineAsync(timeout.Token);
                 var apiPrefix = $"{ownership.Identity:D} start-api ";
+                var stopPrefix = $"{ownership.Identity:D} stop-api ";
+                var statusPrefix = $"{ownership.Identity:D} status-api ";
+                var restartPrefix = $"{ownership.Identity:D} restart-api ";
+                var action = request?.StartsWith(statusPrefix, StringComparison.Ordinal) == true ? "status"
+                    : request?.StartsWith(stopPrefix, StringComparison.Ordinal) == true ? "stop"
+                    : request?.StartsWith(restartPrefix, StringComparison.Ordinal) == true ? "restart" : "start";
+                if (action == "status") apiPrefix = statusPrefix;
+                if (action == "stop") apiPrefix = stopPrefix;
+                if (action == "restart") apiPrefix = restartPrefix;
                 if (request is not null && request.StartsWith(apiPrefix, StringComparison.Ordinal))
                 {
-                    string result;
+                    string result = string.Empty;
                     string outcome;
                     string? repository = null;
                     string? databasePath = null;
@@ -310,20 +357,55 @@ internal static class HostLifecycle
                     {
                         repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
                         databasePath = RepositoryInitializer.ResolveDatabasePath(repository);
-                        lock (repositories) repositories.TryAdd(databasePath, null);
-                        result = ApiStarter.Start(repository, supervisionStop.Token,
-                            tracked => { lock (repositories) repositories[databasePath] = tracked; },
-                            () => { lock (repositories) return repositories[databasePath]?.State; });
-                        TestAfterApiStart?.Invoke();
-                        bool tracked;
-                        lock (repositories) tracked = repositories[databasePath] is not null;
-                        if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository, databasePath);
+                        if (action == "status")
+                        {
+                            lock (repositories)
+                                result = failuresByDatabase.TryGetValue(databasePath, out var failure)
+                                    ? $"API most recent failure: {failure}" : "API has no recorded failures.";
+                        }
+                        else
+                        {
+                            var gate = Gate(databasePath);
+                            await gate.WaitAsync(supervisionStop.Token);
+                            try
+                            {
+                                lock (repositories) repositories.TryAdd(databasePath, null);
+                                if (action != "start")
+                                {
+                                    ApiStarter.TrackedApi? trackedApi;
+                                    lock (repositories) trackedApi = repositories[databasePath];
+                                    if (trackedApi is null)
+                                        throw new ApiStartException("The API is not supervised by this host.");
+                                    ApiStarter.StopTracked(trackedApi);
+                                    lock (repositories) disabled.Add(databasePath);
+                                }
+                                if (action == "stop") result = "Cylon API stopped.";
+                                else
+                                {
+                                    lock (repositories)
+                                    {
+                                        disabled.Remove(databasePath);
+                                        failureAttempts[databasePath] = 0;
+                                    }
+                                    result = ApiStarter.Start(repository, supervisionStop.Token,
+                                        tracked => { lock (repositories) repositories[databasePath] = tracked; },
+                                        () => { lock (repositories) return repositories[databasePath]?.State; });
+                                    TestAfterApiStart?.Invoke();
+                                    bool tracked;
+                                    lock (repositories) tracked = repositories[databasePath] is not null;
+                                    if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository, databasePath);
+                                    if (action == "restart") result = $"Cylon API is ready at '{result}'.";
+                                }
+                            }
+                            finally { gate.Release(); }
+                        }
                         outcome = "ok";
                     }
                     catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException or OperationCanceledException)
                     {
                         if (repository is not null && databasePath is not null && !supervisionStop.IsCancellationRequested)
                         {
+                            lock (repositories) failuresByDatabase[databasePath] = exception.Message;
                             bool tracked;
                             lock (repositories) tracked = repositories.TryGetValue(databasePath, out var state) && state is not null;
                             if (tracked) StartWorker(repository, databasePath);

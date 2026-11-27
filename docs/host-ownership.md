@@ -27,4 +27,9 @@ The host allows one second to read a request and send its response.
 The endpoint and process ID files are hints and can remain after a process exits.
 The ownership lock determines whether those hints can identify a running host.
 Start and stop wait at most ten seconds for the host to become ready or release ownership.
-Service startup and supervision are separate work.
+The host supervises each API that it starts.
+Use `cylon service stop api` to stop the current repository's supervised API.
+Use `cylon service restart api` to restart that API without restarting the host.
+The host retries a failed API recovery at one-second intervals, up to three times.
+An explicit API start or restart resets the retry limit.
+The status command reports the most recent failure when the host supports service status.

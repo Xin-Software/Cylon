@@ -17,14 +17,16 @@ internal static class Program
             || args is ["knowledge", "resolve", _, _, ..])
             return KnowledgeHooks.Run(args, workingDirectory, output, error);
 
+        var isService = args is ["service", "stop" or "restart", "api"];
         var withExtraSkills = args is ["init", "--with-extra-skills"];
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isInit && !isWorkList && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
+        if (!isInit && !isWorkList && !isService && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
         {
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
+            error.WriteLine("       cylon service stop|restart api");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
             error.WriteLine("       cylon knowledge backup <new-file>");
@@ -35,6 +37,12 @@ internal static class Program
 
         try
         {
+            if (isService)
+            {
+                output.WriteLine(HostLifecycle.ControlApi(workingDirectory, args[1]));
+                return 0;
+            }
+
             if (args is ["workspace"])
             {
                 output.WriteLine(RepositoryInitializer.ResolveWorkspaceId(workingDirectory));
@@ -83,6 +91,9 @@ internal static class Program
                 output.WriteLine(hostStatus);
                 if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))
                 {
+                    if (hostStatus == "Cylon host is running."
+                        && HostLifecycle.ApiFailureStatus(workingDirectory) is { } failureStatus)
+                        output.WriteLine(failureStatus);
                     var address = ApiStarter.Status(workingDirectory);
                     output.WriteLine(address is null
                         ? "Cylon repository is initialized; no API instance is registered."
