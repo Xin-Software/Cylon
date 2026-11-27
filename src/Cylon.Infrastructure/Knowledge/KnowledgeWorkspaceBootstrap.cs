@@ -56,7 +56,7 @@ public static class KnowledgeWorkspaceBootstrap
     }
 
     internal static KnowledgeBootstrapResult Apply(SqliteConnection db, IReadOnlyList<KnowledgeEventFile> committed,
-        HashSet<string> committedIds, bool usedSnapshot, string root, Action verifyBranch, KnowledgeEvent? resolution = null)
+        HashSet<string> committedIds, bool usedSnapshot, string root, Action verifyBranch, KnowledgeEvent? resolution = null, bool central = false)
     {
         using var version = Command(db, null, "PRAGMA user_version");
         if (Convert.ToInt32(version.ExecuteScalar()) != 1)
@@ -68,7 +68,7 @@ public static class KnowledgeWorkspaceBootstrap
         unit.Begin();
         var tx = (Microsoft.Data.Sqlite.SqliteTransaction)unit.Transaction!.GetDbTransaction();
         var applied = ReadStrings(db, tx, "SELECT event_id FROM knowledge_applied_events");
-        if (!applied.IsSubsetOf(committedIds))
+        if (!central && !applied.IsSubsetOf(committedIds))
             throw new InvalidDataException("Committed knowledge events disappeared from the workspace history.");
 
         var files = committed.ToDictionary(f => f.Id, StringComparer.Ordinal);
@@ -85,6 +85,14 @@ public static class KnowledgeWorkspaceBootstrap
         if (resolution != null)
             QueueResolution(db, tx, files, resolution);
         var replay = KnowledgeEventReplay.Replay(files.Values, out var verified);
+        if (central)
+            foreach (var file in committed)
+            {
+                using var save = Command(db, tx, "INSERT OR IGNORE INTO knowledge_outbox(event_id,payload) VALUES ($event,$payload)");
+                save.Parameters.AddWithValue("$event", file.Id);
+                save.Parameters.AddWithValue("$payload", file.Bytes);
+                save.ExecuteNonQuery();
+            }
         var priorHeads = ReadStrings(db, tx, "SELECT event_id FROM knowledge_event_heads");
         var heads = replay.Leaves.Values.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
         if (!heads.SetEquals(priorHeads))
@@ -111,7 +119,7 @@ public static class KnowledgeWorkspaceBootstrap
         foreach (var file in committed.Where(file => !applied.Contains(file.Id)))
             InsertEvent(db, tx, "INSERT INTO knowledge_applied_events(document_id,event_id) VALUES ($doc,$event)",
                 verified[file.Id].Document.Id, file.Id);
-        new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(root, verifyOnly: false);
+        if (!central) new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(root, verifyOnly: false);
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray());

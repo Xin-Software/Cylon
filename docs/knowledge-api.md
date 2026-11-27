@@ -187,6 +187,17 @@ A successful job stores the model tag, vector dimensions, and vector in the same
 A stale job cannot publish a vector for newer document content.
 Non-semantic retrieval remains available when the model is unavailable.
 
+## Central workspace synchronization
+
+The local client reads committed event files from Git.
+It sends those files to `POST /api/knowledge/sync` with project and workspace headers.
+The response includes all retained events and conflicted document IDs.
+The client writes missing events into `knowledge-events/` without creating a Git commit.
+The host retains divergent histories and rejects edits to conflicted documents.
+Use `POST /api/knowledge/sync/resolve` with `chosenLeaf` to select a conflicting version.
+The resolution joins all current leaves of that document.
+Both operations require caller attribution.
+
 ## Current limits
 
 Workspace search includes concepts and local projections of referenced, committed UTF-8 files.

@@ -8,6 +8,60 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Workspace_exports_central_events_without_creating_a_commit()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-sync-").FullName;
+        var repo = Path.Combine(directory, "repo");
+        var control = Path.Combine(directory, "control");
+        var storage = Path.Combine(directory, "storage");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        async Task Git(params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = repo, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start)!;
+            var error = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, error);
+        }
+        try
+        {
+            Directory.CreateDirectory(repo);
+            await Git("init", "--quiet", "--initial-branch=main");
+            await Run(directory, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            var created = await client.PostAsJsonAsync("/api/projects", new { name = "Sync", attribution = new { kind = "agent" } });
+            using var projectJson = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+            var project = projectJson.RootElement.GetProperty("id").GetGuid();
+            await Run(repo, $"project link {project}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+            var registered = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution = new { kind = "agent" } });
+            using var workspaceJson = System.Text.Json.JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
+            var workspace = workspaceJson.RootElement.GetProperty("id").GetGuid();
+            client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.ToString());
+            var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", attribution = new { kind = "agent" } });
+            concept.EnsureSuccessStatusCode();
+            var output = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(workspace.ToString(), output);
+            var eventPath = Assert.Single(Directory.GetFiles(Path.Combine(repo, "knowledge-events")));
+            await File.WriteAllTextAsync(eventPath, "local damage");
+            var failure = await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("differs", failure);
+            Assert.Equal("local damage", await File.ReadAllTextAsync(eventPath));
+            Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
+        }
+        finally
+        {
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Checkout_commands_link_worktrees_and_relink_moved_clones()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-checkout-").FullName;

@@ -126,7 +126,7 @@ public static class KnowledgeWorkspaceOutbox
         return db;
     }
 
-    internal static void WriteImmutableFile(string directory, KnowledgeEventFile file)
+    public static void WriteImmutableFile(string directory, KnowledgeEventFile file)
     {
         var path = Path.Combine(directory, file.Id);
         if (!File.Exists(path))

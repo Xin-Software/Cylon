@@ -67,7 +67,7 @@ internal static class Program
 
             if (args is ["workspace"])
             {
-                output.WriteLine(RepositoryInitializer.ResolveWorkspaceId(workingDirectory));
+                output.WriteLine(KnowledgeSyncClient.Synchronize(workingDirectory, error));
                 return 0;
             }
 
@@ -157,9 +157,9 @@ internal static class Program
             error.WriteLine(exception.Message);
             return 1;
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or OperationCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            error.WriteLine($"Could not list work items: {exception.Message}");
+            error.WriteLine($"Could not complete the command: {exception.Message}");
             return 1;
         }
     }

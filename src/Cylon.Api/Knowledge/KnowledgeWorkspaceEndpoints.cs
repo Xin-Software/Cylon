@@ -65,6 +65,37 @@ internal static class KnowledgeWorkspaceEndpoints
 
     public static void MapCentralKnowledgeWorkspaces(this IEndpointRouteBuilder endpoints)
     {
+        var sync = endpoints.MapGroup("/api/knowledge");
+        sync.RequireWorkspace();
+        sync.MapPost("/sync", async (HttpContext context, KnowledgeWorkspaceSelection selection) =>
+        {
+            var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<SyncRequest>(context);
+            if (request.Error != null) return request.Error;
+            if (request.Body?.Events is null)
+                return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_events", "Supply an event array.");
+            try
+            {
+                return Results.Ok(CentralKnowledgeSync.Reconcile(selection.Workspace!, request.Body.Events));
+            }
+            catch (InvalidDataException exception)
+            {
+                return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_events", exception.Message);
+            }
+        }).WithSummary("Reconcile knowledge events")
+            .WithDescription("Imports committed event files and returns all retained event files and conflicted document IDs.")
+            .Accepts<SyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>().DescribeCallerAttribution();
+        sync.MapPost("/sync/resolve", async (HttpContext context, KnowledgeWorkspaceSelection selection) =>
+        {
+            var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<ResolveSyncRequest>(context);
+            if (request.Error != null) return request.Error;
+            if (string.IsNullOrWhiteSpace(request.Body?.ChosenLeaf))
+                return KnowledgeApiProblems.Create(context, 400, "invalid_knowledge_events", "Supply the chosen leaf.");
+            try { return Results.Ok(CentralKnowledgeSync.Resolve(selection.Workspace!, request.Body.ChosenLeaf)); }
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException)
+            { return KnowledgeApiProblems.Create(context, 409, "knowledge_conflict", exception.Message); }
+        }).WithSummary("Resolve a knowledge event conflict")
+            .WithDescription("Selects one conflicted leaf and joins all current leaves for its document.")
+            .Accepts<ResolveSyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>().DescribeCallerAttribution();
         endpoints.MapGet("/api/workspaces", (ProjectSelection project, CentralKnowledgeWorkspaces registry) =>
             TypedResults.Ok(new WorkspaceList(registry.List(project.ProjectId).Select(item => new WorkspaceResponse(item.Id, item.Branch)).ToArray())))
             .WithSummary("List initialized branch workspaces")
@@ -88,6 +119,9 @@ internal static class KnowledgeWorkspaceEndpoints
             .Produces<ApiProblemDetails>(500, "application/problem+json")
             .DescribeCallerAttribution();
     }
+
+    private sealed record ResolveSyncRequest([property: Required] string ChosenLeaf, [property: Required] CallerAttributionRequest? Attribution);
+    private sealed record SyncRequest([property: Required] KnowledgeEventFile[] Events, [property: Required] CallerAttributionRequest? Attribution);
 
     private sealed record WorkspaceResponse(Guid Id, string Branch);
     private sealed record WorkspaceList(WorkspaceResponse[] Items);

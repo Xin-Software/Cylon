@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Cylon.Infrastructure.Knowledge;
 
 namespace Cylon.Tests.Api;
 
@@ -76,6 +77,73 @@ public sealed class CentralKnowledgeWorkspaceTests
         Assert.Equal(HttpStatusCode.NotFound, await Read(second, main.Id));
     }
 
+    [Fact]
+    public async Task Synchronization_exports_pending_events_without_a_checkout()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Sync", attribution = new { kind = "agent" } });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution = new { kind = "agent" } });
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+        using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/sync", markdown = "# Sync", title = "Sync", description = "", type = "guidance", attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var sync = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.OK, sync.StatusCode);
+        using var result = System.Text.Json.JsonDocument.Parse(await sync.Content.ReadAsStringAsync());
+        Assert.Single(result.RootElement.GetProperty("events").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Synchronization_preserves_divergent_events_and_rejects_edits()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Fork", attribution = new { kind = "agent" } });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution = new { kind = "agent" } });
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+        using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/fork", markdown = "# Fork", title = "Fork", description = "", type = "guidance", attribution = new { kind = "agent" } });
+        var identity = (await created.Content.ReadFromJsonAsync<Identity>())!;
+        using var initial = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution = new { kind = "agent" } });
+        var root = Assert.Single((await initial.Content.ReadFromJsonAsync<SyncResult>())!.Events);
+        var state = KnowledgeEventCodec.Decode(root).Document;
+        var left = KnowledgeEventCodec.Encode(new(state with { Revision = 2, Title = "Left" }, [root.Id]));
+        var right = KnowledgeEventCodec.Encode(new(state with { Revision = 2, Title = "Right" }, [root.Id]));
+        var uploads = await Task.WhenAll(new[] { left, right }.Select(file =>
+            client.PostAsJsonAsync("/api/knowledge/sync", new { events = new[] { file }, attribution = new { kind = "agent" } })));
+        foreach (var upload in uploads)
+        {
+            Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+            upload.Dispose();
+        }
+        using var response = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var fork = (await response.Content.ReadFromJsonAsync<SyncResult>())!;
+        Assert.Equal(3, fork.Events.Length);
+        Assert.Contains(identity.Id, fork.Conflicts);
+        using var edit = new HttpRequestMessage(HttpMethod.Put, $"/api/knowledge/concepts/{identity.Id}")
+        { Content = JsonContent.Create(new { markdown = "# Changed", title = "Changed", description = "", type = "guidance", lifecycle = "stable", attribution = new { kind = "agent" } }) };
+        edit.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
+        using var rejected = await client.SendAsync(edit);
+        Assert.True(rejected.StatusCode == HttpStatusCode.Conflict, await rejected.Content.ReadAsStringAsync());
+        using var resolved = await client.PostAsJsonAsync("/api/knowledge/sync/resolve", new { chosenLeaf = left.Id, attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.OK, resolved.StatusCode);
+        var joined = (await resolved.Content.ReadFromJsonAsync<SyncResult>())!;
+        Assert.Empty(joined.Conflicts);
+        Assert.Equal(4, joined.Events.Length);
+        var resolution = KnowledgeEventCodec.Decode(joined.Events.Single(e => e.Id != root.Id && e.Id != left.Id && e.Id != right.Id));
+        Assert.Equal("Left", resolution.Document.Title);
+        Assert.Equal(new[] { left.Id, right.Id }.Order(), resolution.Parents.Order());
+    }
+
+    private sealed record SyncResult(KnowledgeEventFile[] Events, Guid[] Conflicts);
     private sealed record Identity(Guid Id);
     private sealed record Workspace(Guid Id, string Branch);
     private sealed record WorkspaceList(Workspace[] Items);
