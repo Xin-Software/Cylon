@@ -56,8 +56,12 @@ Allow the Collector a bounded interval to flush.
 Then refuse new writer ingestion.
 Allow a bounded interval for the active transaction to finish.
 Report drain timeouts.
-Start storage on demand for queries and cleanup when collection is disabled.
-Keep it running until concurrent operations finish.
+Start storage on demand for queries, purge, or cleanup when collection is disabled.
+Coordinate these requests through one host lifecycle operation.
+Share a writer start across concurrent requests.
+Keep the writer running until the last operation finishes.
+Make the idle stop decision under the same lifecycle coordination.
+A request that arrives during stop waits for that stop before it restarts storage.
 The API reports a storage failure on the telemetry page and keeps other routes available.
 
 ## Stored span
@@ -142,7 +146,23 @@ Refresh starts a new listing from the first page.
 Each page can use its own snapshot.
 The interface can omit an exact global count.
 
-The retention module uses first receipt time and owns its cleanup schedule and size policy.
+## Retention scheduling
+
+The host requests cleanup at startup to remove spans that expired during downtime.
+This runs independently of API readiness.
+The host requests cleanup periodically while it runs.
+The same schedule applies when collection is disabled.
+The host starts storage in inspection mode if scheduled cleanup needs it.
+The host coalesces cleanup requests while a cleanup is pending or running.
+On failure, the host reports the storage error.
+The host retries after a delay.
+
+The host calls the private `POST /retention/cleanup` operation.
+The writer runs cleanup through its single mutation path.
+The operation completes after the cleanup transaction finishes.
+It applies the retention policy using first receipt time.
+Cleanup can run alongside queries.
+The host counts cleanup as an active storage operation until it finishes.
 Storage size accounting and SQLite reclamation require measurements before implementation.
 
 ## Verification
@@ -152,6 +172,19 @@ The probe used generated OTLP messages and the proposed row and cursor model.
 It checked full span, resource, and scope values after reopening the database.
 It also checked replacement, first receipt preservation, late arrival, time filtering, and pagination at equal timestamps.
 
+Run the [SQLite and OTLP design probe](telemetry-storage-probe.py) from the repository root.
+The probe creates a temporary SQLite database.
+It exercises the proposed schema and queries with generated Python OTLP messages.
+
+```sh
+cylon_probe_dir=$(mktemp -d)
+python3 -m venv "$cylon_probe_dir/venv"
+"$cylon_probe_dir/venv/bin/python" -m pip install opentelemetry-proto==1.45.2 protobuf==7.36.2
+"$cylon_probe_dir/venv/bin/python" docs/telemetry-storage-probe.py
+```
+
+The output begins with `PASS` when the probe assertions succeed.
+
 Implementation checks must exercise the live Collector and writer on the chosen release builds.
 Use a mock sender to verify HTTPS with JSON and protobuf.
 Check queue overflow.
@@ -160,6 +193,9 @@ Check duplicate delivery.
 Check bounded shutdown.
 Check storage inspection with collection disabled.
 Check purge with collection disabled.
+Check cleanup at startup with collection disabled.
+Check periodic cleanup with collection disabled.
+Check that the writer stays available to a query that overlaps cleanup.
 Measure query behavior with representative data.
 Measure write behavior with representative data.
 Measure size accounting with representative data.
