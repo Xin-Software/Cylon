@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
+using System.Reflection;
 
 namespace Cylon.Cli;
 
@@ -20,6 +21,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private Process? process;
     private Process? collector;
     private int receiverPort = 4318;
+    private int metricsPort;
+    private long queueRejected;
+    private long lastQueueRejected;
+    private long exportLoss;
     private int operations;
     private string? failure;
     private bool administrativelyStopped;
@@ -48,10 +53,12 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             var status = administrativelyStopped ? "Telemetry storage is stopped."
                 : process is { HasExited: false } ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
                 : unavailable || CollectionEnabled ? "Telemetry storage is unavailable." : "Telemetry storage is idle.";
+            await ReadCollectorMetrics(cancellationToken);
             var collectorStatus = collector is { HasExited: false }
                 ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
                 : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
-            return failure is null ? $"{status}\n{collectorStatus}" : $"{status}\n{collectorStatus}\nTelemetry most recent failure: {failure}";
+            var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.";
+            return failure is null ? $"{status}\n{collectorStatus}\n{counts}" : $"{status}\n{collectorStatus}\n{counts}\nTelemetry most recent failure: {failure}";
         }
         finally { gate.Release(); }
     }
@@ -117,7 +124,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 try
                 {
                     if (!administrativelyStopped && CollectionEnabled && await EnsureStorage(stopping))
+                    {
                         await EnsureCollector(stopping);
+                        await ReadCollectorMetrics(stopping);
+                    }
                 }
                 finally { gate.Release(); }
                 await Task.Delay(RetryDelay, stopping);
@@ -184,7 +194,14 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             Directory.CreateDirectory(directory);
             var certificate = Path.Combine(directory, "collector.crt");
             var key = Path.Combine(directory, "collector.key");
-            if (!File.Exists(certificate) || !File.Exists(key) || X509CertificateLoader.LoadCertificateFromFile(certificate).NotAfter < DateTime.UtcNow.AddDays(30))
+            var renew = true;
+            try
+            {
+                using var existing = X509Certificate2.CreateFromPemFile(certificate, key);
+                renew = existing.NotBefore > DateTime.UtcNow || existing.NotAfter < DateTime.UtcNow.AddDays(30);
+            }
+            catch (Exception exception) when (exception is IOException or CryptographicException or ArgumentException) { }
+            if (renew)
             {
                 using var rsa = RSA.Create(2048);
                 var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -195,13 +212,30 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
                 request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
                 using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1));
-                var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
-                if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                using (var output = new StreamWriter(new FileStream(key, options)))
-                    output.Write(rsa.ExportPkcs8PrivateKeyPem());
-                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(key, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                File.WriteAllText(certificate, generated.ExportCertificatePem());
+                var newKey = key + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                var newCertificate = certificate + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+                    if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    using (var output = new StreamWriter(new FileStream(newKey, options)))
+                        output.Write(rsa.ExportPkcs8PrivateKeyPem());
+                    File.WriteAllText(newCertificate, generated.ExportCertificatePem());
+                    File.Move(newKey, key, true);
+                    File.Move(newCertificate, certificate, true);
+                }
+                finally
+                {
+                    File.Delete(newKey);
+                    File.Delete(newCertificate);
+                }
             }
+            using (var listener = new TcpListener(IPAddress.Loopback, 0))
+            {
+                listener.Start();
+                metricsPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+            }
+            lastQueueRejected = 0;
             var config = Path.Combine(directory, "collector.yaml");
             static string Quote(string value) => JsonSerializer.Serialize(value);
             var yaml = $"""
@@ -238,7 +272,13 @@ exporters:
 service:
   telemetry:
     metrics:
-      level: none
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: {metricsPort}
   pipelines:
     traces:
       receivers: [otlp]
@@ -246,10 +286,24 @@ service:
       exporters: [otlp_http]
 """;
             File.WriteAllText(config, yaml);
-            var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add("--config");
-            start.ArgumentList.Add(config);
+            var program = OperatingSystem.IsWindows() ? Environment.ProcessPath! : executable;
+            var start = new ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            if (OperatingSystem.IsWindows())
+            {
+                if (Path.GetFileNameWithoutExtension(program).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                    start.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
+                start.ArgumentList.Add("--collector-run");
+                start.ArgumentList.Add(executable);
+                start.ArgumentList.Add(config);
+            }
+            else
+            {
+                start.ArgumentList.Add("--config");
+                start.ArgumentList.Add(config);
+            }
             collector = Process.Start(start) ?? throw new InvalidOperationException("Could not start Collector.");
+            collector.OutputDataReceived += (_, args) => RecordCollectorOutput(args.Data);
+            collector.ErrorDataReceived += (_, args) => RecordCollectorOutput(args.Data);
             collector.BeginOutputReadLine();
             collector.BeginErrorReadLine();
             await Task.Delay(500, stopping);
@@ -263,21 +317,112 @@ service:
         }
     }
 
+    private void RecordCollectorOutput(string? line)
+    {
+        if (line is null || !(line.Contains("Exporting failed. Dropping data.", StringComparison.Ordinal)
+            || line.Contains("Failed to split request.", StringComparison.Ordinal))) return;
+        var start = line.IndexOf('{');
+        if (start < 0) return;
+        try
+        {
+            using var payload = JsonDocument.Parse(line[start..]);
+            if (!payload.RootElement.TryGetProperty("otelcol.signal", out var signal) || signal.GetString() != "traces") return;
+            if (payload.RootElement.TryGetProperty("dropped_items", out var dropped) && dropped.TryGetInt64(out var count) && count > 0)
+                Interlocked.Add(ref exportLoss, count);
+            else if (payload.RootElement.TryGetProperty("error", out var error))
+            {
+                var text = error.GetString();
+                var marker = "dropping items: ";
+                var index = text?.LastIndexOf(marker, StringComparison.Ordinal) ?? -1;
+                if (index >= 0 && long.TryParse(text![(index + marker.Length)..], out var splitCount) && splitCount > 0)
+                    Interlocked.Add(ref exportLoss, splitCount);
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private async Task ReadCollectorMetrics(CancellationToken cancellationToken)
+    {
+        if (collector is not { HasExited: false } || metricsPort == 0) return;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+            var metrics = await client.GetStringAsync($"http://127.0.0.1:{metricsPort}/metrics", timeout.Token);
+            long total = 0;
+            foreach (var line in metrics.Split('\n'))
+            {
+                if (!line.StartsWith("otelcol_exporter_enqueue_failed_spans", StringComparison.Ordinal)) continue;
+                var index = line.LastIndexOf(' ');
+                if (index >= 0 && long.TryParse(line[(index + 1)..], out var value)) total += value;
+            }
+            if (total >= lastQueueRejected)
+            {
+                queueRejected += total - lastQueueRejected;
+                lastQueueRejected = total;
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) { }
+    }
+
     [DllImport("libc", SetLastError = true)]
     private static extern int kill(int pid, int signal);
+
+    private delegate bool ConsoleControlHandler(uint controlEvent);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetConsoleWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetConsoleCtrlHandler(ConsoleControlHandler handler, bool add);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
+
+    internal static async Task<int> RunWindowsCollector(string executable, string config)
+    {
+        if (!OperatingSystem.IsWindows()) return 1;
+        ShowWindow(GetConsoleWindow(), 0);
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = false };
+        start.ArgumentList.Add("--config");
+        start.ArgumentList.Add(config);
+        using var child = Process.Start(start);
+        if (child is null) return 1;
+        var exited = child.WaitForExitAsync();
+        if (await Task.WhenAny(exited, Console.In.ReadLineAsync()) != exited)
+        {
+            ConsoleControlHandler ignore = _ => true;
+            if (!SetConsoleCtrlHandler(ignore, true) || !GenerateConsoleCtrlEvent(1, 0)) return 1;
+            await exited;
+            GC.KeepAlive(ignore);
+        }
+        return child.ExitCode;
+    }
 
     private async Task StopCollector()
     {
         if (collector is null) return;
         try
         {
+            await ReadCollectorMetrics(CancellationToken.None);
             if (!collector.HasExited)
             {
                 if (OperatingSystem.IsLinux()) kill(collector.Id, 15);
-                else collector.Kill(entireProcessTree: true);
+                else if (OperatingSystem.IsWindows())
+                {
+                    try { await collector.StandardInput.WriteLineAsync("stop"); }
+                    catch (IOException) { RecordFailure("Could not request a graceful Collector shutdown."); }
+                }
             }
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await collector.WaitForExitAsync(timeout.Token); }
+            try
+            {
+                await collector.WaitForExitAsync(timeout.Token);
+                collector.WaitForExit();
+            }
             catch (OperationCanceledException)
             {
                 if (!collector.HasExited) collector.Kill(entireProcessTree: true);

@@ -10,6 +10,8 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
+        if (args is ["--collector-run", var collectorExecutable, var collectorConfig])
+            return TelemetryStorageService.RunWindowsCollector(collectorExecutable, collectorConfig).GetAwaiter().GetResult();
         if (args is ["--host-process", var launchPermit] && Guid.TryParse(launchPermit, out var permit))
             return HostLifecycle.RunAsync(permit).GetAwaiter().GetResult();
         if (args is ["knowledge", "migrate" or "verify" or "cutover"] or ["knowledge", "backup", _])

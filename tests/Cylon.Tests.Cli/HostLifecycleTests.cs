@@ -53,6 +53,62 @@ public class HostLifecycleTests
                 }
                 catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
             }
+            if (!protobuf)
+            {
+                var certificatePath = Path.Combine(telemetry, "collector.crt");
+                var previousCertificate = await File.ReadAllTextAsync(certificatePath);
+                await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), "interrupted write");
+                Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                Assert.NotEqual(previousCertificate, await File.ReadAllTextAsync(certificatePath));
+                using var afterRestart = new HttpClient(new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, certificate, _, _) => certificate is not null &&
+                        certificate.GetCertHashString() == System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(certificatePath).GetCertHashString()
+                });
+                using var retry = await afterRestart.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(payload, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                retry.EnsureSuccessStatusCode();
+                using (var mismatchedKey = System.Security.Cryptography.RSA.Create(2048))
+                {
+                    var oldCertificate = await File.ReadAllTextAsync(certificatePath);
+                    await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), mismatchedKey.ExportPkcs8PrivateKeyPem());
+                    Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                    Assert.NotEqual(oldCertificate, await File.ReadAllTextAsync(certificatePath));
+                }
+
+                using var expiringKey = System.Security.Cryptography.RSA.Create(2048);
+                var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost", expiringKey,
+                    System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+                using var expiringCertificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+                await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), expiringKey.ExportPkcs8PrivateKeyPem());
+                var expiringPem = expiringCertificate.ExportCertificatePem();
+                await File.WriteAllTextAsync(certificatePath, expiringPem);
+                Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                Assert.NotEqual(expiringPem, await File.ReadAllTextAsync(certificatePath));
+            }
+            if (protobuf)
+            {
+                var hugeName = new string('x', 5 * 1024 * 1024);
+                var oversized = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"02000000000000000000000000000000\",\"spanId\":\"0200000000000000\",\"name\":\"" + hugeName + "\"}]}]}]}";
+                using var largeResponse = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(oversized, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                largeResponse.EnsureSuccessStatusCode();
+                string status;
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("Collector export loss: 1")) await Task.Delay(250, timeout.Token);
+                } while (!status.Contains("Collector export loss: 1"));
+                var overQueue = oversized.Replace(hugeName, new string('y', 17 * 1024 * 1024));
+                using var queueResponse = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(overQueue, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, queueResponse.StatusCode);
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("Collector queue rejected: 1")) await Task.Delay(250, timeout.Token);
+                } while (!status.Contains("Collector queue rejected: 1"));
+            }
             using var apiClient = new HttpClient();
             while (!(await apiClient.GetStringAsync($"http://127.0.0.1:{apiPort}/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token)).Contains(protobuf ? "test" : "https-json"))
                 await Task.Delay(100, timeout.Token);
