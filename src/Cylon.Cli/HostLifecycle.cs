@@ -46,6 +46,8 @@ internal static class HostLifecycle
     public static string? TelemetryStatus() =>
         ApiRequest(null, "status-telemetry", TimeSpan.FromSeconds(8), allowLegacy: true);
 
+    public static string ControlTelemetryStorage(string action) => ApiRequest(null, $"{action}-telemetry")!;
+
     public static string ControlApi(string? workingDirectory, string action) => ApiRequest(workingDirectory, $"{action}-api")!;
 
     public static string? ApiFailureStatus(string workingDirectory)
@@ -315,7 +317,7 @@ internal static class HostLifecycle
             }
 
             if (repository is not null)
-                return ApiStarter.Start(repository, supervisionStop.Token, Capture, Expected);
+                return ApiStarter.Start(repository, supervisionStop.Token, Capture, Expected, DirectoryPath);
 
             var configuredPort = Environment.GetEnvironmentVariable("CYLON_API_PORT");
             var port = TestHostApiPort ?? 5280;
@@ -408,12 +410,29 @@ internal static class HostLifecycle
                     await telemetry.ServeLease(stream, ownership.Identity, supervisionStop.Token);
                     return;
                 }
-                if (request == $"{ownership.Identity:D} status-telemetry ")
+                var controlPrefix = $"{ownership.Identity:D} ";
+                if (request is not null && request.StartsWith(controlPrefix, StringComparison.Ordinal))
                 {
-                    var status = await telemetry.Status(supervisionStop.Token);
-                    var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(status));
-                    await stream.WriteAsync(Encoding.UTF8.GetBytes($"{ownership.Identity:D} ok {encoded}\n"), supervisionStop.Token);
-                    return;
+                    var command = request[controlPrefix.Length..];
+                    if (command is "status-telemetry " or "stop-telemetry " or "restart-telemetry ")
+                    {
+                        string result;
+                        var outcome = "ok";
+                        try
+                        {
+                            result = command == "status-telemetry "
+                                ? await telemetry.Status(supervisionStop.Token)
+                                : await telemetry.Control(command == "restart-telemetry ", supervisionStop.Token);
+                        }
+                        catch (ApiStartException exception)
+                        {
+                            result = exception.Message;
+                            outcome = "error";
+                        }
+                        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(result));
+                        await stream.WriteAsync(Encoding.UTF8.GetBytes($"{ownership.Identity:D} {outcome} {encoded}\n"), supervisionStop.Token);
+                        return;
+                    }
                 }
                 var apiPrefix = $"{ownership.Identity:D} start-api ";
                 var stopPrefix = $"{ownership.Identity:D} stop-api ";

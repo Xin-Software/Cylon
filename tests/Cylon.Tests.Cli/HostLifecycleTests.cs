@@ -9,6 +9,56 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Storage_restart_preserves_ingested_traces_and_the_host()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-telemetry-restart-").FullName;
+        using var apiPortReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerPortReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiPortReservation.Start();
+        writerPortReservation.Start();
+        var apiPort = ((IPEndPoint)apiPortReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerPortReservation.LocalEndpoint).Port;
+        apiPortReservation.Stop();
+        writerPortReservation.Stop();
+
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
+            (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
+
+            // The packet contains one resource, one scope, and one span named "test".
+            using var packet = new ByteArrayContent(Convert.FromHexString(
+                "0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
+            packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            var writerAddress = $"http://127.0.0.1:{writerPort}";
+            (await client.PostAsync(writerAddress + "/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            Assert.Contains("\"name\":\"test\"", await client.GetStringAsync(tracePath, timeout.Token));
+
+            var hostStatus = (await Run(directory, "start")).Split('\n')[0];
+            Assert.Contains("stopped", await Run(directory, "service stop telemetry-storage"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync(tracePath, timeout.Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/projects", timeout.Token)).StatusCode);
+            Assert.Contains("stopped", await Run(directory, "status"));
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            Assert.Contains("\"name\":\"test\"", await client.GetStringAsync(tracePath, timeout.Token));
+            Assert.Equal(hostStatus, (await Run(directory, "start")).Split('\n')[0]);
+
+            await Run(directory, "stop");
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false);
+            Assert.Contains("Telemetry storage is idle", await Run(directory, "status"));
+            Assert.Contains("\"name\":\"test\"", await client.GetStringAsync(tracePath, timeout.Token));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Disabled_collection_starts_storage_for_trace_queries_and_stops_it_when_idle()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-telemetry-host-").FullName;
@@ -1628,13 +1678,14 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         foreach (var argument in command.Split(' ')) start.ArgumentList.Add(argument);
         start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
         if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
+        if (collectTelemetry is not null) start.Environment["CYLON_TELEMETRY_ENABLED"] = collectTelemetry.Value.ToString();
         if (writerPort is not null) start.Environment["CYLON_TELEMETRY_STORAGE_PORT"] = writerPort.Value.ToString();
         if (gitDirectory is not null) start.Environment["PATH"] = gitDirectory + Path.PathSeparator + start.Environment["PATH"];
         if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;

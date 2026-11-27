@@ -28,9 +28,14 @@ public class TelemetryWriterTests
                 var response = await factory.CreateClient().PostAsync("/v1/traces", content);
                 response.EnsureSuccessStatusCode();
             }
-            using var restarted = CreateFactory(path);
-            var result = await restarted.CreateClient().GetStringAsync("/traces/01000000000000000000000000000000/spans");
+            using var restarted = CreateFactory(path, inspectionOnly: true);
+            using var reader = restarted.CreateClient();
+            var result = await reader.GetStringAsync("/traces/01000000000000000000000000000000/spans");
             Assert.Contains("first", result);
+            using var packet = new ByteArrayContent([]);
+            packet.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            using var rejected = await reader.PostAsync("/v1/traces", packet);
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, rejected.StatusCode);
         }
         finally
         {
@@ -143,7 +148,15 @@ public class TelemetryWriterTests
             {
                 var traceId = new byte[16]; traceId[0] = (byte)trace;
                 var spanId = new byte[8]; spanId[0] = (byte)id;
-                scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(traceId), SpanId = ByteString.CopyFrom(spanId), StartTimeUnixNano = time, ParentSpanId = ByteString.CopyFrom(new byte[] { 9, 0, 0, 0, 0, 0, 0, 0 }) });
+                scope.Spans.Add(new Span
+                {
+                    TraceId = ByteString.CopyFrom(traceId),
+                    SpanId = ByteString.CopyFrom(spanId),
+                    StartTimeUnixNano = time,
+                    ParentSpanId = ByteString.CopyFrom(new byte[] { 9, 0, 0, 0, 0, 0, 0, 0 }),
+                    Kind = Span.Types.SpanKind.Server,
+                    Links = { new Span.Types.Link { TraceId = ByteString.CopyFrom(traceId), SpanId = ByteString.CopyFrom(spanId) } }
+                });
             }
             resource.ScopeSpans.Add(scope);
             batch.ResourceSpans.Add(resource);
@@ -162,7 +175,12 @@ public class TelemetryWriterTests
             Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync($"/traces?startFrom=11&startBefore=20&cursor={cursor}")).StatusCode);
             using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans?startFrom=10&startBefore=20"));
             Assert.Single(detail.RootElement.GetProperty("items").EnumerateArray());
-            Assert.Contains("CQAAAAAAAAA=", detail.RootElement.GetRawText());
+            var span = detail.RootElement.GetProperty("items")[0].GetProperty("payload")
+                .GetProperty("scopeSpans")[0].GetProperty("spans")[0];
+            Assert.Equal("01000000000000000000000000000000", span.GetProperty("traceId").GetString());
+            Assert.Equal("0900000000000000", span.GetProperty("parentSpanId").GetString());
+            Assert.Equal("0200000000000000", span.GetProperty("links")[0].GetProperty("spanId").GetString());
+            Assert.Equal(2, span.GetProperty("kind").GetInt32());
             foreach (var query in new[] { "traceId=abc", "startFrom=-1", "startBefore=18446744073709551616", "pageSize=0", "pageSize=201", "cursor=bad" })
                 Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync("/traces?" + query)).StatusCode);
         }
@@ -405,7 +423,10 @@ public class TelemetryWriterTests
         (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
     }
 
-    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path) =>
+    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false) =>
         new WebApplicationFactory<TelemetryProgram>().WithWebHostBuilder(builder =>
-            builder.UseSetting("Telemetry:DatabasePath", path));
+        {
+            builder.UseSetting("Telemetry:DatabasePath", path);
+            builder.UseSetting("Telemetry:InspectionOnly", inspectionOnly.ToString());
+        });
 }

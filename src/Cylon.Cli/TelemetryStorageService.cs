@@ -16,6 +16,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private Process? process;
     private int operations;
     private string? failure;
+    private bool administrativelyStopped;
+    private bool unavailable;
     private long retryAfter;
 
     private bool CollectionEnabled => bool.TryParse(configuredCollection, out var enabled) && enabled;
@@ -33,12 +35,13 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
 
     public async Task<string> Status(CancellationToken cancellationToken)
     {
-        await gate.WaitAsync(cancellationToken);
+        if (!await gate.WaitAsync(0, cancellationToken))
+            return "Telemetry storage is starting or stopping.";
         try
         {
-            var status = process is { HasExited: false }
-                ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
-                : failure is null && !CollectionEnabled ? "Telemetry storage is idle." : "Telemetry storage is unavailable.";
+            var status = administrativelyStopped ? "Telemetry storage is stopped."
+                : process is { HasExited: false } ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
+                : unavailable || CollectionEnabled ? "Telemetry storage is unavailable." : "Telemetry storage is idle.";
             return failure is null ? status : $"{status}\nTelemetry storage most recent failure: {failure}";
         }
         finally { gate.Release(); }
@@ -52,7 +55,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             await gate.WaitAsync(stopping);
             try
             {
-                if (await EnsureStorage(stopping))
+                if (!administrativelyStopped && await EnsureStorage(stopping))
                 {
                     operations++;
                     leased = true;
@@ -89,10 +92,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         try
         {
             if (configuredCollection is not null && !bool.TryParse(configuredCollection, out _))
-                failure = "CYLON_TELEMETRY_ENABLED must be true or false.";
+                RecordFailure("CYLON_TELEMETRY_ENABLED must be true or false.");
             _ = Endpoint;
         }
-        catch (InvalidOperationException exception) { failure = exception.Message; }
+        catch (InvalidOperationException exception) { RecordFailure(exception.Message); }
 
         if (!CollectionEnabled) return;
         try
@@ -100,7 +103,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             while (!stopping.IsCancellationRequested)
             {
                 await gate.WaitAsync(stopping);
-                try { await EnsureStorage(stopping); }
+                try
+                {
+                    if (!administrativelyStopped) await EnsureStorage(stopping);
+                }
                 finally { gate.Release(); }
                 await Task.Delay(RetryDelay, stopping);
             }
@@ -155,7 +161,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                     using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attempt.Token);
                     if (response.IsSuccessStatusCode && response.Headers.TryGetValues("X-Cylon-Telemetry-Ready", out var values)
                         && values.SequenceEqual([readyProof]))
+                    {
+                        unavailable = false;
                         return true;
+                    }
                 }
                 catch (HttpRequestException) { }
                 catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
@@ -174,7 +183,27 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private void RecordFailure(string message)
     {
         failure = message;
+        unavailable = true;
         retryAfter = Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds;
+    }
+
+    public async Task<string> Control(bool restart, CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            administrativelyStopped = true;
+            if (await StopStorage() is { } error) throw new ApiStartException(error);
+            if (!restart) return "Telemetry storage stopped.";
+
+            administrativelyStopped = false;
+            retryAfter = 0;
+            if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
+            if (!await EnsureStorage(cancellationToken))
+                throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
+            return $"Telemetry storage is ready at '{Endpoint}'.";
+        }
+        finally { gate.Release(); }
     }
 
     public async Task<string?> Stop(CancellationToken cancellationToken)

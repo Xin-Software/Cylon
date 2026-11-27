@@ -239,7 +239,15 @@ internal sealed class SpanStore
                 {
                     var raw = (byte[])reader[3];
                     var payload = ResourceSpans.Parser.ParseFrom(raw);
-                    row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = options.TraceId, spanId = id, startTime = time.ToString(CultureInfo.InvariantCulture), firstReceipt = reader.GetInt64(2), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = raw });
+                    row = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        traceId = options.TraceId,
+                        spanId = id,
+                        startTime = time.ToString(CultureInfo.InvariantCulture),
+                        firstReceipt = reader.GetInt64(2),
+                        payload = OtlpTraceJson.Format(payload),
+                        rawPayload = raw
+                    }, OtlpTraceJson.SerializationOptions);
                     if (rows.Count > 0 && bytes + row.Length > 32 * 1024 * 1024) { more = true; break; }
                 }
                 else row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = id, latestStartTime = time.ToString(CultureInfo.InvariantCulture), matchingSpanCount = reader.GetInt64(2) });

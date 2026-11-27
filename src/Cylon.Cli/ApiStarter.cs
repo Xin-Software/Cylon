@@ -17,9 +17,9 @@ internal static class ApiStarter
     internal static string? TestHostApiRuntime { private get; set; }
 
     public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
-        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null) =>
+        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null, string? hostControlDirectory = null) =>
         StartDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory),
-            () => RepositoryInitializer.Initialize(workingDirectory), null, null, cancellationToken, capture, expected);
+            () => RepositoryInitializer.Initialize(workingDirectory), null, null, cancellationToken, capture, expected, hostControlDirectory);
 
     internal static string StartHostApi(string databasePath, string stateDirectory, int port, CancellationToken cancellationToken,
         Action<TrackedApi> capture, Func<ApiState?> expected, string hostControlDirectory) =>
