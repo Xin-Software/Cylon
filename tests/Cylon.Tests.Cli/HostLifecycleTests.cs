@@ -1,4 +1,8 @@
 using System.Net.Http.Json;
+using System.Text.Json;
+using Cylon.Application.Contracts.WorkExecutions;
+using Cylon.Application.Contracts.WorkItems;
+using Cylon.Application.Contracts.WorkItemRetrospectives;
 using Cylon.Infrastructure.Knowledge;
 using System.Diagnostics;
 using System.Net;
@@ -468,7 +472,7 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Retention_runs_after_downtime_and_periodically_with_collection_disabled()
+    public async Task Retention_runs_with_collection_disabled_and_preserves_work_and_retrospectives()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-retention-").FullName;
         using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
@@ -485,15 +489,21 @@ public class HostLifecycleTests
             client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
             using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Retention", attribution = new { kind = "agent" } }, timeout.Token);
             projectResponse.EnsureSuccessStatusCode();
-            using var project = System.Text.Json.JsonDocument.Parse(await projectResponse.Content.ReadAsStringAsync(timeout.Token));
-            client.DefaultRequestHeaders.Add("X-Cylon-Project", project.RootElement.GetProperty("id").GetGuid().ToString());
+            using var project = JsonDocument.Parse(await projectResponse.Content.ReadAsStringAsync(timeout.Token));
+            var projectId = project.RootElement.GetProperty("id").GetGuid().ToString();
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", projectId);
             using var itemResponse = await client.PostAsJsonAsync("/api/work-items", new { title = "Preserved work", description = "test", kind = "general", difficulty = "low", attribution = new { kind = "agent" } }, timeout.Token);
             itemResponse.EnsureSuccessStatusCode();
+            var item = await itemResponse.Content.ReadFromJsonAsync<WorkItemIdResponse>(timeout.Token);
+            var itemPath = $"/api/work-items/{item!.Id}";
+            var retrospective = await CompleteRetrospective(client, itemPath, timeout.Token);
+            client.DefaultRequestHeaders.Remove("X-Cylon-Project");
             var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
             (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
             using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
             packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
             (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            Assert.Contains("test", await client.GetStringAsync(tracePath, timeout.Token));
             await Task.Delay(6000, timeout.Token);
             using var later = new ByteArrayContent(Convert.FromHexString("0A27122512230A1001000000000000000000000000000000120802000000000000002A056C61746572"));
             later.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
@@ -506,13 +516,70 @@ public class HostLifecycleTests
             while (result.Contains("test"));
             Assert.Contains("later", result);
             while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("later")) await Task.Delay(100, timeout.Token);
-            Assert.Contains("Preserved work", await client.GetStringAsync("/api/work-items", timeout.Token));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", projectId);
+            Assert.Contains("Preserved work", await client.GetStringAsync(itemPath, timeout.Token));
+            Assert.Equal(retrospective, await client.GetStringAsync($"{itemPath}/retrospective", timeout.Token));
         }
         finally
         {
             await Run(directory, "stop");
             Directory.Delete(directory, true);
         }
+    }
+
+    private static async Task<string> CompleteRetrospective(HttpClient client, string itemPath, CancellationToken token)
+    {
+        var attribution = new { kind = "agent" };
+
+        async Task<HttpResponseMessage> Post(string action, object body, bool requiresVersion = true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{itemPath}/{action}");
+            request.Content = JsonContent.Create(body);
+            if (requiresVersion)
+            {
+                using var item = await client.GetAsync(itemPath, token);
+                item.EnsureSuccessStatusCode();
+                request.Headers.IfMatch.Add(item.Headers.ETag!);
+            }
+            var response = await client.SendAsync(request, token);
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+
+        using var ready = await Post("ready", new { attribution });
+        Guid executionId = default;
+        // Three attempts qualify the item for a retrospective regardless of its generated ID.
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            using var started = await Post("executions", new { provider = "unknown", model = "unknown", attribution });
+            executionId = (await started.Content.ReadFromJsonAsync<WorkExecutionIdResponse>(token))!.Id;
+            var executionPath = $"executions/{executionId}";
+            var success = attempt == 3;
+            using var completed = await Post($"{executionPath}/complete", new
+            {
+                outcome = success ? "succeeded" : "failed", summary = "Test attempt.", attribution
+            });
+            using var reviewed = success
+                ? await Post($"{executionPath}/review/success", new { criterionResults = Array.Empty<object>(), attribution })
+                : await Post($"{executionPath}/review/failure", new
+                {
+                    recoveryDecision = "retry", cause = "Test failure.", recommendation = "Retry.", attribution
+                });
+        }
+
+        using var retrospectiveStarted = await Post("retrospective/start", new { attribution }, requiresVersion: false);
+        var criteria = Enum.GetNames<RetrospectiveCriterion>().Select(criterion => new
+        {
+            criterion = JsonNamingPolicy.CamelCase.ConvertName(criterion),
+            rating = "insufficientEvidence",
+            explanation = "The recorded execution summary has limited evidence.",
+            evidenceReferences = new[] { $"execution:{executionId}" }
+        }).ToArray();
+        using var retrospectiveCompleted = await Post("retrospective/complete", new
+        {
+            criteria, missingEvidence = Array.Empty<object>(), attribution
+        }, requiresVersion: false);
+        return await retrospectiveCompleted.Content.ReadAsStringAsync(token);
     }
 
     [Fact]
