@@ -43,8 +43,11 @@ internal static class HostLifecycle
     public static string? HostApiStatus() =>
         ApiRequest(null, "status-api", TimeSpan.FromSeconds(5), allowLegacy: true);
 
-    public static string? TelemetryStatus() =>
-        ApiRequest(null, "status-telemetry", TimeSpan.FromSeconds(8), allowLegacy: true);
+    public static string? TelemetryStatus()
+    {
+        try { return ApiRequest(null, "status-telemetry", TimeSpan.FromSeconds(2), allowLegacy: true); }
+        catch (ApiStartException) { return "Telemetry storage status is unavailable."; }
+    }
 
     public static string ControlTelemetryStorage(string action) => ApiRequest(null, $"{action}-telemetry")!;
 
