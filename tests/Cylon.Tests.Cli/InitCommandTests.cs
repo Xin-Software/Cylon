@@ -15,6 +15,19 @@ namespace Cylon.Tests.Cli;
 public sealed partial class InitCommandTests
 {
     [Fact]
+    public void ProjectLink_RequiresGitBeforeContactingHost()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-no-git-").FullName;
+        try
+        {
+            using var error = new StringWriter();
+            Assert.Equal(1, Program.Execute(["project", "link", Guid.NewGuid().ToString()], directory, TextWriter.Null, error));
+            Assert.Contains("not inside a Git working tree", error.ToString());
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void ProjectCheckout_ReportsSameGitCommonDirectoryForLinkedWorktrees()
     {
         var testDirectory = CreateTestDirectory();

@@ -25,6 +25,22 @@ internal static class ProjectEndpoints
             .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(404, "application/problem+json")
             .Produces<ApiProblemDetails>(500, "application/problem+json");
+        group.MapGet("/{id:guid}/checkouts", (Guid id, ProjectRegistry registry) => TypedResults.Ok(new CheckoutList(registry.ListCheckouts(id))))
+            .WithSummary("List project checkout links")
+            .WithDescription("Returns stored links without inspecting client files.")
+            .Produces<CheckoutList>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json");
+        group.MapPut("/{id:guid}/checkouts", MoveCheckout)
+            .WithSummary("Move a checkout link")
+            .WithDescription("Replaces a linked common directory with a client-reported path.")
+            .Accepts<MoveCheckoutRequest>("application/json")
+            .Produces<CheckoutLink>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(404, "application/problem+json")
+            .Produces<ApiProblemDetails>(409, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
+            .DescribeCallerAttribution();
         group.MapPost("/{id:guid}/checkouts", LinkCheckout)
             .WithSummary("Link a Git common directory to a project")
             .WithDescription("Links a client-reported Git common directory to an existing project.")
@@ -54,6 +70,23 @@ internal static class ProjectEndpoints
             .Produces<ApiProblemDetails>(409, "application/problem+json")
             .Produces<ApiProblemDetails>(500, "application/problem+json")
             .DescribeCallerAttribution();
+    }
+
+    private static async Task<IResult> MoveCheckout(Guid id, HttpContext context, ProjectRegistry registry)
+    {
+        var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<MoveCheckoutRequest>(context);
+        if (request.Error is not null) return request.Error;
+        var oldPath = request.Body?.OldCommonDirectory;
+        var newPath = request.Body?.CommonDirectory;
+        if (string.IsNullOrWhiteSpace(oldPath) || !Path.IsPathFullyQualified(oldPath)
+            || string.IsNullOrWhiteSpace(newPath) || !Path.IsPathFullyQualified(newPath))
+            return ApiProblems.Create(context, 400, "invalid_request", "Absolute Git common directories are required.");
+        return registry.MoveCheckout(id, oldPath, newPath) switch
+        {
+            "ok" => TypedResults.Ok(new CheckoutLink(id, newPath)),
+            "not_found" => ApiProblems.Create(context, 404, "checkout_not_found", "Checkout link not found."),
+            _ => ApiProblems.Create(context, 409, "checkout_conflict", "The checkout is already linked.")
+        };
     }
 
     private static async Task<IResult> LinkCheckout(Guid id, HttpContext context, ProjectRegistry registry)
@@ -93,6 +126,8 @@ internal static class ProjectEndpoints
         };
     }
 
+    private sealed record CheckoutList(IReadOnlyList<CheckoutLink> Items);
+    private sealed record MoveCheckoutRequest([property: Required] string? OldCommonDirectory, [property: Required] string? CommonDirectory, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record CheckoutRequest([property: Required] string? CommonDirectory, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record ProjectList(IReadOnlyList<Project> Items);
     private sealed record NameRequest([property: Required] string? Name, [property: Required] CallerAttributionRequest? Attribution);

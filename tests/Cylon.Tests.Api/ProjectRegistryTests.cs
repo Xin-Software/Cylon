@@ -108,6 +108,26 @@ public sealed class ProjectRegistryTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    [Fact]
+    public async Task CheckoutLinks_MovePreservesProjectAndRejectsAnotherProjectsPath()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var first = await Create(client, "First");
+        var second = await Create(client, "Second");
+        var attribution = new { kind = "agent" };
+        (await client.PostAsJsonAsync($"/api/projects/{first.Id}/checkouts", new { commonDirectory = "/old/.git", attribution })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync($"/api/projects/{second.Id}/checkouts", new { commonDirectory = "/other/.git", attribution })).EnsureSuccessStatusCode();
+        var conflict = await client.PutAsJsonAsync($"/api/projects/{first.Id}/checkouts", new { oldCommonDirectory = "/old/.git", commonDirectory = "/other/.git", attribution });
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        var move = await client.PutAsJsonAsync($"/api/projects/{first.Id}/checkouts", new { oldCommonDirectory = "/old/.git", commonDirectory = "/new/.git", attribution });
+        move.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/checkouts?commonDirectory=%2Fold%2F.git")).StatusCode);
+        var links = (await client.GetFromJsonAsync<CheckoutList>($"/api/projects/{first.Id}/checkouts"))!;
+        Assert.Equal("/new/.git", Assert.Single(links.Items).CommonDirectory);
+    }
+
+    private sealed record CheckoutList(CheckoutLink[] Items);
     private sealed record CheckoutLink(Guid ProjectId, string CommonDirectory);
 
     private static async Task<Project> Create(HttpClient client, string name)

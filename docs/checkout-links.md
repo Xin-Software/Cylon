@@ -5,13 +5,21 @@ Run `cylon project checkout` to print this directory.
 Linked worktrees report the same directory.
 Separate clones report different directories.
 
-The host API stores explicit links between common directories and projects.
-`POST /api/projects/{id}/checkouts` creates a link.
-The request includes `commonDirectory` and caller `attribution`.
-`GET /api/projects/checkouts?commonDirectory=...` resolves a link.
+Run `cylon project link <project-id>` to link the current checkout explicitly.
+Run `cylon project current` to find its project.
+Run `cylon project checkouts <project-id>` to list links and their availability.
+The client checks availability on its local filesystem.
 The host does not inspect repository files.
-A client can link a moved checkout by sending its new common directory.
-The old link remains stored.
 
-Project-scoped work storage and CLI registration require further integration.
-Checkout availability and removal also require further integration.
+After moving a checkout, run `cylon project relink <project-id> <old-common-directory>` from its new location.
+This command replaces the old link with the new Git common directory.
+The command rejects a path linked to another project.
+
+The host API stores links between common directories and projects.
+`POST /api/projects/{id}/checkouts` creates a link.
+`PUT /api/projects/{id}/checkouts` moves a link.
+`GET /api/projects/{id}/checkouts` lists stored links.
+`GET /api/projects/checkouts?commonDirectory=...` resolves a link.
+Write requests include caller attribution.
+
+Project-scoped work storage and initialization require further integration.

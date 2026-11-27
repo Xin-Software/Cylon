@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +7,65 @@ namespace Cylon.Tests.Cli;
 
 public class HostLifecycleTests
 {
+    [Fact]
+    public async Task Checkout_commands_link_worktrees_and_relink_moved_clones()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-checkout-").FullName;
+        var repo = Path.Combine(directory, "repo");
+        var clone = Path.Combine(directory, "clone");
+        var moved = Path.Combine(directory, "moved");
+        var tree = Path.Combine(directory, "tree");
+        var control = Path.Combine(directory, "control");
+        var storage = Path.Combine(directory, "storage");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        async Task Git(string cwd, params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start)!;
+            var error = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, error);
+        }
+        try
+        {
+            Directory.CreateDirectory(repo);
+            await Git(repo, "init", "--quiet");
+            await Git(repo, "config", "user.name", "Test");
+            await Git(repo, "config", "user.email", "test@example.invalid");
+            await Git(repo, "commit", "--allow-empty", "--quiet", "-m", "initial");
+            await Git(repo, "worktree", "add", "--quiet", "-b", "other", tree);
+            await Git(directory, "clone", "--quiet", repo, clone);
+            await Run(directory, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            var created = await client.PostAsJsonAsync("/api/projects", new { name = "Example", attribution = new { kind = "agent" } });
+            created.EnsureSuccessStatusCode();
+            using var json = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+            var id = json.RootElement.GetProperty("id").GetGuid();
+            await Run(repo, $"project link {id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(id.ToString(), await Run(tree, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            await Run(clone, "project current", 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(clone, $"project link {id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var oldPath = Path.Combine(clone, ".git");
+            Directory.Move(clone, moved);
+            Assert.Contains($"{oldPath}\tunavailable", await Run(directory, $"project checkouts {id}", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            await Run(moved, $"project relink {id} {oldPath}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(id.ToString(), await Run(moved, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            var links = await Run(directory, $"project checkouts {id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.DoesNotContain(oldPath, links);
+            Assert.Contains($"{Path.Combine(moved, ".git")}\tavailable", links);
+        }
+        finally
+        {
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Host_starts_the_api_without_a_repository_and_restarts_it_on_the_same_address()
     {

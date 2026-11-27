@@ -17,6 +17,9 @@ internal static class Program
             || args is ["knowledge", "resolve", _, _, ..])
             return KnowledgeHooks.Run(args, workingDirectory, output, error);
 
+        var isCheckoutCommand = args is ["project", "current"]
+            || args.Length == 3 && args[0] == "project" && args[1] is "link" or "checkouts" && Guid.TryParse(args[2], out _)
+            || args.Length == 4 && args[0] == "project" && args[1] == "relink" && Guid.TryParse(args[2], out _);
         var isCheckout = args is ["project", "checkout"];
         var isService = args is ["service", "stop" or "restart", "api"]
             or ["service", "stop" or "restart", "api", "--host"];
@@ -26,13 +29,13 @@ internal static class Program
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isInit && !isWorkList && !isCheckout && !isService && !hostOnly && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
+        if (!isInit && !isWorkList && !isCheckout && !isCheckoutCommand && !isService && !hostOnly && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
         {
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon start|status --host");
             error.WriteLine("       cylon service stop|restart api [--host]");
-            error.WriteLine("       cylon project checkout");
+            error.WriteLine("       cylon project checkout|current|link <project-id>|checkouts <project-id>|relink <project-id> <old-common-directory>");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
             error.WriteLine("       cylon knowledge backup <new-file>");
@@ -43,6 +46,12 @@ internal static class Program
 
         try
         {
+            if (isCheckoutCommand)
+            {
+                CheckoutCommands.Run(args, workingDirectory, output);
+                return 0;
+            }
+
             if (isCheckout)
             {
                 output.WriteLine(RepositoryInitializer.ResolveCommonDirectory(workingDirectory));

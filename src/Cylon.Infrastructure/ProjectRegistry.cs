@@ -99,6 +99,30 @@ public sealed class ProjectRegistry
         return FindCheckout(commonDirectory)?.ProjectId == projectId;
     }
 
+    public IReadOnlyList<CheckoutLink> ListCheckouts(Guid projectId)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT common_directory FROM checkout_links WHERE project_id = $id ORDER BY common_directory";
+        command.Parameters.AddWithValue("$id", projectId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        var links = new List<CheckoutLink>();
+        while (reader.Read()) links.Add(new CheckoutLink(projectId, reader.GetString(0)));
+        return links;
+    }
+
+    public string MoveCheckout(Guid projectId, string oldPath, string newPath)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE checkout_links SET common_directory = $new WHERE project_id = $id AND common_directory = $old";
+        command.Parameters.AddWithValue("$id", projectId.ToString("D"));
+        command.Parameters.AddWithValue("$old", oldPath);
+        command.Parameters.AddWithValue("$new", newPath);
+        try { return command.ExecuteNonQuery() == 1 ? "ok" : "not_found"; }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19) { return "conflict"; }
+    }
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
