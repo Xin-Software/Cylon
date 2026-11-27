@@ -178,6 +178,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 throw new InvalidOperationException("The bundled Collector supports x64 only.");
             var executable = Path.Combine(AppContext.BaseDirectory, "collector", platform, OperatingSystem.IsWindows() ? "otelcol.exe" : "otelcol");
             if (!File.Exists(executable)) throw new InvalidOperationException("The bundled Collector is missing.");
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(executable, File.GetUnixFileMode(executable) | UnixFileMode.UserExecute);
             var directory = Path.Combine(dataDirectory, "telemetry");
             Directory.CreateDirectory(directory);
             var certificate = Path.Combine(directory, "collector.crt");
