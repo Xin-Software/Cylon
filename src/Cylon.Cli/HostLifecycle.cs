@@ -499,7 +499,7 @@ internal static class HostLifecycle
                                         failureAttempts[databasePath] = 0;
                                     }
                                     result = StartApiService(repository, databasePath);
-                                    if (repository is not null) TestAfterApiStart?.Invoke();
+                                    TestAfterApiStart?.Invoke();
                                     bool tracked;
                                     lock (services) tracked = services[databasePath] is not null;
                                     if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository, databasePath);

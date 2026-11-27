@@ -952,7 +952,7 @@ public class HostLifecycleTests
         try
         {
             Assert.Contains("API is ready", await Run(directory, "start", apiHost: wrapper));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(gate, "");
@@ -973,7 +973,7 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Stop_shuts_down_apis_from_multiple_repositories()
+    public async Task Stop_shuts_down_the_shared_api_for_multiple_repositories()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-multiple-api-").FullName;
         var control = Path.Combine(directory, "control");
@@ -993,11 +993,9 @@ public class HostLifecycleTests
                 Assert.Equal(0, git.ExitCode);
                 Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
             }
-            var pids = repositories.Select(repository =>
-            {
-                using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(repository, ".cylon", "api-state.json")));
-                return state.RootElement.GetProperty("processId").GetInt32();
-            }).ToArray();
+            using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(control, "api", "api-state.json")));
+            var pids = new[] { state.RootElement.GetProperty("processId").GetInt32() };
+            Assert.All(repositories, repository => Assert.False(Directory.Exists(Path.Combine(repository, ".cylon"))));
             Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", controlDirectory: control));
             foreach (var pid in pids)
             {
@@ -1084,7 +1082,7 @@ public class HostLifecycleTests
         })!;
         await git.WaitForExitAsync();
         Assert.Equal(0, git.ExitCode);
-        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        var path = Path.Combine(control, "api", "api-state.json");
         string? original = null;
         try
         {
@@ -1139,7 +1137,7 @@ public class HostLifecycleTests
             }
             catch (OperationCanceledException) { }
         });
-        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        var path = Path.Combine(control, "api", "api-state.json");
         string? original = null;
         try
         {
@@ -1165,7 +1163,7 @@ public class HostLifecycleTests
     }
 
     [Fact]
-    public async Task Stop_reports_a_live_api_when_its_repository_is_unavailable()
+    public async Task Stop_shuts_down_the_host_when_its_repository_is_unavailable()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-missing-repository-").FullName;
         var repository = Path.Combine(directory, "repository");
@@ -1184,8 +1182,8 @@ public class HostLifecycleTests
         {
             Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
             Directory.Move(repository, moved);
-            var result = await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: control);
-            Assert.Contains("still running", result, StringComparison.OrdinalIgnoreCase);
+            var result = await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            Assert.Contains("stopped", result, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -1216,7 +1214,7 @@ public class HostLifecycleTests
         {
             Assert.Contains("health", await Run(directory, "start", expectedExitCode: 1, apiHost: wrapper), StringComparison.OrdinalIgnoreCase);
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var initial = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             var apiPid = initial.RootElement.GetProperty("processId").GetInt32();
             await File.WriteAllTextAsync(release, "");
@@ -1259,7 +1257,7 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
         var gate = Path.Combine(directory, "capture-gate");
         string? originalState = null;
         Task<string>? start = null;
@@ -1278,7 +1276,7 @@ public class HostLifecycleTests
                 Assert.Equal(0, git.ExitCode);
             }
             Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
-            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementControl, "api", "api-state.json"));
             using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
             if (failedInitialStart)
@@ -1329,8 +1327,8 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
-        var replacementStatePath = Path.Combine(replacementRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
+        var replacementStatePath = Path.Combine(replacementControl, "api", "api-state.json");
         string? originalState = null;
         try
         {
@@ -1354,7 +1352,7 @@ public class HostLifecycleTests
             var replacementState = await File.ReadAllTextAsync(replacementStatePath);
             using var state = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
-            var lockPath = Path.Combine(originalRepository, ".cylon", "api-start.lock");
+            var lockPath = Path.Combine(originalControl, "api", "api-start.lock");
             using (var gate = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 if (originalExited) { original.Kill(); await original.WaitForExitAsync(); }
@@ -1398,7 +1396,7 @@ public class HostLifecycleTests
         var replacementRepository = Path.Combine(directory, "replacement");
         var originalControl = Path.Combine(directory, "original-control");
         var replacementControl = Path.Combine(directory, "replacement-control");
-        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        var originalStatePath = Path.Combine(originalControl, "api", "api-state.json");
         string? originalState = null;
         try
         {
@@ -1417,7 +1415,7 @@ public class HostLifecycleTests
             Assert.Contains("API is ready", await Run(originalRepository, "start", controlDirectory: originalControl));
             Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
             originalState = await File.ReadAllTextAsync(originalStatePath);
-            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementControl, "api", "api-state.json"));
             using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
             using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(originalStatePath, replacementState);
@@ -1466,7 +1464,7 @@ public class HostLifecycleTests
             await Git("worktree", "add", "--quiet", "-b", "linked", linked);
             await Run(main, "start", apiHost: wrapper, controlDirectory: control);
             await Run(linked, "start", controlDirectory: control);
-            var statePath = Path.Combine(main, ".cylon", "api-state.json");
+            var statePath = Path.Combine(control, "api", "api-state.json");
             using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
             await File.WriteAllTextAsync(fail, "");
@@ -1755,7 +1753,7 @@ public class HostLifecycleTests
             Assert.Contains("stopped", await Run(directory, "service stop api"));
             Assert.Contains("stopped", await Run(directory, "service stop api"));
             await Task.Delay(1500);
-            Assert.Contains("no API instance", await Run(directory, "status"));
+            Assert.Contains("API is stopped", await Run(directory, "status"));
             Assert.Contains("ready", await Run(directory, "service restart api"));
             Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
             Assert.Contains("API is running", await Run(directory, "status"));
@@ -1783,7 +1781,7 @@ public class HostLifecycleTests
             Assert.Equal(0, git.ExitCode);
             Assert.Contains("API is ready", await Run(directory, "start"));
             var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
-            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            var statePath = Path.Combine(directory, "data", "api", "api-state.json");
             using var firstState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
             var apiPid = firstState.RootElement.GetProperty("processId").GetInt32();
             using var api = Process.GetProcessById(apiPid);
