@@ -13,7 +13,7 @@ internal static class ApiStarter
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static string Start(string workingDirectory)
+    public static string Start(string workingDirectory, CancellationToken cancellationToken = default)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
@@ -26,18 +26,19 @@ internal static class ApiStarter
             throw new ApiStartException($"Could not create API state directory: {exception.Message}");
         }
 
-        using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
+        using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         databasePath = RepositoryInitializer.Initialize(workingDirectory);
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var existingState = ReadStateIfPresent(statePath);
         if (existingState is not null)
         {
-            if (existingState.Address is not null && IsHealthy(existingState))
+            if (existingState.Address is not null && IsHealthy(existingState, cancellationToken))
                 return existingState.Address;
 
             if (existingState.Address is null)
             {
-                var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath);
+                var recoveredAddress = RecoverPendingStart(existingState, stateDirectory, statePath, cancellationToken);
                 if (recoveredAddress is not null)
                     return recoveredAddress;
             }
@@ -54,7 +55,7 @@ internal static class ApiStarter
             DeleteState(statePath);
         }
 
-        return LaunchApi(databasePath, stateDirectory, statePath);
+        return LaunchApi(databasePath, stateDirectory, statePath, cancellationToken);
     }
 
     public static string? Status(string workingDirectory)
@@ -64,7 +65,11 @@ internal static class ApiStarter
         if (!Directory.Exists(stateDirectory))
             throw NotInitialized();
 
-        using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
+        using var statusDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        FileStream startLock;
+        try { startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"), statusDeadline.Token); }
+        catch (OperationCanceledException) { throw new ApiStartException("Cylon API is unavailable or starting."); }
+        using var heldLock = startLock;
         if (!File.Exists(databasePath))
             throw NotInitialized();
 
@@ -203,11 +208,12 @@ internal static class ApiStarter
     private static InitializationException NotInitialized() =>
         new("The Cylon repository is not initialized. Run 'cylon init' first.");
 
-    private static FileStream AcquireLock(string lockPath)
+    private static FileStream AcquireLock(string lockPath, CancellationToken cancellationToken = default)
     {
         var deadline = DateTime.UtcNow + LockTimeout;
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -218,7 +224,7 @@ internal static class ApiStarter
                     throw new ApiStartException(
                         $"Timed out waiting for another Cylon API start command: {exception.Message}");
 
-                Thread.Sleep(50);
+                cancellationToken.WaitHandle.WaitOne(50);
             }
             catch (UnauthorizedAccessException exception)
             {
@@ -344,7 +350,7 @@ internal static class ApiStarter
         return OperatingSystem.IsWindows() ? "windows" : null;
     }
 
-    private static string LaunchApi(string databasePath, string stateDirectory, string statePath)
+    private static string LaunchApi(string databasePath, string stateDirectory, string statePath, CancellationToken cancellationToken)
     {
         var apiAssembly = Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll");
         if (!File.Exists(apiAssembly))
@@ -369,6 +375,7 @@ internal static class ApiStarter
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;
         startInfo.Environment["urls"] = "http://127.0.0.1:0";
 
+        cancellationToken.ThrowIfCancellationRequested();
         Process process;
         try
         {
@@ -423,7 +430,19 @@ internal static class ApiStarter
             string address;
             try
             {
-                address = WaitForAddress(process, addressFile, outputTask, errorTask);
+                address = WaitForAddress(process, addressFile, outputTask, errorTask, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    process.WaitForExit(2000);
+                    ClearStateIfProcessExited(process, statePath);
+                    TryDeleteFile(addressFile);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                throw;
             }
             catch (ApiStartException)
             {
@@ -444,7 +463,21 @@ internal static class ApiStarter
                 throw new ApiStartException($"Could not publish the Cylon API address: {exception.Message}");
             }
 
-            if (!IsHealthy(state))
+            bool healthy;
+            try { healthy = IsHealthy(state, cancellationToken); }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    process.WaitForExit(2000);
+                    ClearStateIfProcessExited(process, statePath);
+                    TryDeleteFile(addressFile);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                throw;
+            }
+            if (!healthy)
             {
                 TryDeleteFile(addressFile);
                 ClearStateIfProcessExited(process, statePath);
@@ -457,7 +490,7 @@ internal static class ApiStarter
         }
     }
 
-    private static string? RecoverPendingStart(ApiState state, string stateDirectory, string statePath)
+    private static string? RecoverPendingStart(ApiState state, string stateDirectory, string statePath, CancellationToken cancellationToken)
     {
         if (state.StartupAddressFile is null)
             throw new ApiStartException(
@@ -467,6 +500,7 @@ internal static class ApiStarter
         var deadline = DateTime.UtcNow + StartupTimeout;
         while (DateTime.UtcNow < deadline)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(addressFile))
             {
                 string address;
@@ -483,7 +517,7 @@ internal static class ApiStarter
                     throw new ApiStartException("The Cylon API recovery file contains an invalid loopback address.");
 
                 var recoveredState = state with { Address = address, StartupAddressFile = null };
-                if (IsHealthy(recoveredState))
+                if (IsHealthy(recoveredState, cancellationToken))
                 {
                     try
                     {
@@ -505,18 +539,19 @@ internal static class ApiStarter
                 return null;
             }
 
-            Thread.Sleep(50);
+            cancellationToken.WaitHandle.WaitOne(50);
         }
 
         throw new ApiStartException(
             "The Cylon API startup state could not be verified. Its state was preserved; refusing to start another API.");
     }
 
-    private static string WaitForAddress(Process process, string addressFile, Task<string> outputTask, Task<string> errorTask)
+    private static string WaitForAddress(Process process, string addressFile, Task<string> outputTask, Task<string> errorTask, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + StartupTimeout;
         while (DateTime.UtcNow < deadline)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var errorPath = $"{addressFile}.error";
             if (File.Exists(errorPath))
             {
@@ -563,14 +598,14 @@ internal static class ApiStarter
                         : $"The Cylon API exited during startup: {detail.Trim()}");
             }
 
-            Thread.Sleep(50);
+            cancellationToken.WaitHandle.WaitOne(50);
         }
 
         throw new ApiStartException(
             "The Cylon API did not publish its bound address before the startup timeout. Its process state was retained.");
     }
 
-    private static bool IsHealthy(ApiState state)
+    private static bool IsHealthy(ApiState state, CancellationToken cancellationToken = default)
     {
         if (state.Address is null)
             return false;
@@ -578,11 +613,12 @@ internal static class ApiStarter
         using var client = CreateControlClient(state);
         try
         {
-            using var response = client.GetAsync(new Uri(new Uri(state.Address), "/_cylon/health"))
-                .WaitAsync(HealthTimeout).GetAwaiter().GetResult();
+            using var response = client.GetAsync(new Uri(new Uri(state.Address), "/_cylon/health"), cancellationToken)
+                .WaitAsync(HealthTimeout, cancellationToken).GetAwaiter().GetResult();
             return response.StatusCode == HttpStatusCode.OK;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or TimeoutException)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is HttpRequestException or TaskCanceledException or TimeoutException)
         {
             return false;
         }

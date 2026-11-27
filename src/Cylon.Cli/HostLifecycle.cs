@@ -233,17 +233,18 @@ internal static class HostLifecycle
                 foreach (var repository in snapshot)
                 {
                     if (supervisionStop.IsCancellationRequested) break;
-                    try { ApiStarter.Start(repository); }
-                    catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
+                    try { ApiStarter.Start(repository, supervisionStop.Token); }
+                    catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
                 }
                 try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
                 catch (OperationCanceledException) { break; }
             }
         });
-        while (true)
+        var requests = new List<Task>();
+        async Task HandleClient(TcpClient client)
         {
-            using var client = await listener.AcceptTcpClientAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            using (client)
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
             try
             {
                 using var stream = client.GetStream();
@@ -257,11 +258,11 @@ internal static class HostLifecycle
                     try
                     {
                         var repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
-                        result = ApiStarter.Start(repository);
                         lock (repositories) repositories.Add(repository);
+                        result = ApiStarter.Start(repository, supervisionStop.Token);
                         outcome = "ok";
                     }
-                    catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException)
+                    catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException or OperationCanceledException)
                     {
                         result = exception.Message;
                         outcome = "error";
@@ -273,18 +274,34 @@ internal static class HostLifecycle
                 {
                     var response = Encoding.UTF8.GetBytes($"{ownership.Identity:D}\n");
                     await stream.WriteAsync(response, timeout.Token);
-                    if (request.EndsWith(" stop", StringComparison.Ordinal)) break;
+                    if (request.EndsWith(" stop", StringComparison.Ordinal)) supervisionStop.Cancel();
                 }
             }
             catch (Exception exception) when (exception is IOException or OperationCanceledException) { }
         }
+
+        try
+        {
+            while (!supervisionStop.IsCancellationRequested)
+            {
+                var client = await listener.AcceptTcpClientAsync(supervisionStop.Token);
+                requests.RemoveAll(task => task.IsCompleted);
+                requests.Add(Task.Run(() => HandleClient(client)));
+            }
+        }
+        catch (OperationCanceledException) { }
         supervisionStop.Cancel();
-        await supervisor;
-        foreach (var repository in repositories)
+        try { await Task.WhenAll(requests.Append(supervisor)).WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { }
+        string[] remaining;
+        lock (repositories) remaining = repositories.ToArray();
+        var stops = remaining.Select(repository => Task.Run(() =>
         {
             try { ApiStarter.Stop(repository); }
             catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
-        }
+        }));
+        try { await Task.WhenAll(stops).WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException) { }
         return 0;
     }
 }

@@ -391,6 +391,128 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Host_remains_responsive_and_stops_during_slow_api_start()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-slow-api-").FullName;
+        var wrapper = Path.Combine(directory, "slow-dotnet");
+        var marker = Path.Combine(directory, "api-started");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\ntouch '{marker}'\nsleep 30\nexec dotnet \"$@\"\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        var start = Run(directory, "start", expectedExitCode: 1, apiHost: wrapper);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(marker)) await Task.Delay(25, timeout.Token);
+            var watch = Stopwatch.StartNew();
+            Assert.Contains("host is running", await Run(Path.GetTempPath(), "status", controlDirectory: Path.Combine(directory, "data")));
+            Assert.Contains("unavailable or starting", await Run(directory, "status", expectedExitCode: 1));
+            Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", dataDirectory: Path.Combine(directory, "data"), controlDirectory: Path.Combine(directory, "data")));
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+            await start;
+        }
+        finally
+        {
+            try { await start; } catch { }
+            await Run(Path.GetTempPath(), "stop", dataDirectory: Path.Combine(directory, "data"), controlDirectory: Path.Combine(directory, "data"));
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Host_stops_during_api_recovery()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-recovery-stop-").FullName;
+        var wrapper = Path.Combine(directory, "dotnet-wrapper");
+        var gate = Path.Combine(directory, "pause-recovery");
+        var marker = Path.Combine(directory, "recovery-started");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        try
+        {
+            Assert.Contains("API is ready", await Run(directory, "start", apiHost: wrapper));
+            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            using var api = Process.GetProcessById(state.RootElement.GetProperty("processId").GetInt32());
+            await File.WriteAllTextAsync(gate, "");
+            api.Kill();
+            await api.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(marker)) await Task.Delay(25, timeout.Token);
+            var watch = Stopwatch.StartNew();
+            Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", controlDirectory: Path.Combine(directory, "data")));
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+            Assert.False(File.Exists(statePath));
+        }
+        finally
+        {
+            await Run(Path.GetTempPath(), "stop", controlDirectory: Path.Combine(directory, "data"));
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_shuts_down_apis_from_multiple_repositories()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-multiple-api-").FullName;
+        var control = Path.Combine(directory, "control");
+        var repositories = new[] { Path.Combine(directory, "one"), Path.Combine(directory, "two") };
+        try
+        {
+            foreach (var repository in repositories)
+            {
+                Directory.CreateDirectory(repository);
+                using var git = Process.Start(new ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repository,
+                    ArgumentList = { "init", "--quiet" },
+                    RedirectStandardError = true
+                })!;
+                await git.WaitForExitAsync();
+                Assert.Equal(0, git.ExitCode);
+                Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
+            }
+            var pids = repositories.Select(repository =>
+            {
+                using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(repository, ".cylon", "api-state.json")));
+                return state.RootElement.GetProperty("processId").GetInt32();
+            }).ToArray();
+            Assert.Contains("stopped", await Run(Path.GetTempPath(), "stop", controlDirectory: control));
+            foreach (var pid in pids)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    Assert.True(process.HasExited);
+                }
+                catch (ArgumentException) { }
+            }
+        }
+        finally
+        {
+            await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Host_recovers_an_exited_api_without_restarting()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-supervision-").FullName;
@@ -475,12 +597,14 @@ public class HostLifecycleTests
     }
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
-        string? dataDirectory = null, string? launchGate = null, string? accountHome = null)
+        string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
+        string? apiHost = null, string? controlDirectory = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         start.ArgumentList.Add(command);
-        start.Environment["CYLON_TEST_USER_CONTROL"] = Path.Combine(directory, "data");
+        start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
+        if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
         if (launchGate is not null)
             start.Environment["CYLON_TEST_LAUNCH_GATE"] = launchGate;
