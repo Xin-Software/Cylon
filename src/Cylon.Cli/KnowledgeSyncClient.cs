@@ -7,6 +7,9 @@ namespace Cylon.Cli;
 internal static class KnowledgeSyncClient
 {
     public static Guid Synchronize(string workingDirectory, TextWriter error)
+        => Synchronize(workingDirectory, error, out _);
+
+    public static Guid Synchronize(string workingDirectory, TextWriter error, out IReadOnlyList<string> eventIds)
     {
         var root = RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
         var branch = CurrentBranch(root);
@@ -48,6 +51,7 @@ internal static class KnowledgeSyncClient
         if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
             throw new InitializationException("The branch or commit changed during knowledge synchronization.");
         foreach (var conflict in result.Conflicts) error.WriteLine($"Knowledge document {conflict:D} has conflicting event histories.");
+        eventIds = result.Events.Select(file => file.Id).ToArray();
         return workspace.Id;
     }
 

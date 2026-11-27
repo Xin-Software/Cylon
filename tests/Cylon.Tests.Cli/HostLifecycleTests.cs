@@ -23,6 +23,9 @@ public class HostLifecycleTests
         {
             var start = new ProcessStartInfo("git") { WorkingDirectory = repo, RedirectStandardError = true };
             foreach (var arg in args) start.ArgumentList.Add(arg);
+            start.Environment["CYLON_TEST_USER_CONTROL"] = control;
+            start.Environment["CYLON_HOME"] = storage;
+            start.Environment["CYLON_API_PORT"] = port.ToString();
             using var process = Process.Start(start)!;
             var error = await process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
@@ -32,6 +35,8 @@ public class HostLifecycleTests
         {
             Directory.CreateDirectory(repo);
             await Git("init", "--quiet", "--initial-branch=main");
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Git("config", "--local", "cylon.knowledgeHookCli", ProbePath);
             await Run(directory, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
@@ -46,6 +51,18 @@ public class HostLifecycleTests
             client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.ToString());
             var concept = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/export", markdown = "# Export", title = "Export", description = "", type = "guidance", attribution = new { kind = "agent" } });
             concept.EnsureSuccessStatusCode();
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            using (var occupied = new TcpListener(IPAddress.Loopback, port))
+            {
+                occupied.Start();
+                var hookFailure = await Run(repo, "knowledge hook pre-commit", expectedExitCode: 1,
+                    controlDirectory: control, dataDirectory: storage, centralPort: port);
+                Assert.Contains("failed", hookFailure, StringComparison.OrdinalIgnoreCase);
+                Assert.False(Directory.Exists(Path.Combine(repo, "knowledge-events")));
+            }
+            await Git("hook", "run", "pre-commit");
+            Assert.Single(Directory.GetFiles(Path.Combine(repo, "knowledge-events")));
+            Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
             var output = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains(workspace.ToString(), output);
             Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
@@ -98,7 +115,7 @@ public class HostLifecycleTests
             await CloneGit("add", "knowledge-events");
             await CloneGit("commit", "--quiet", "-m", "clone event");
             await Run(clone, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
-            await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Git("hook", "run", "post-merge");
             Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
             var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);
             await File.WriteAllTextAsync(eventPath, "local damage");
