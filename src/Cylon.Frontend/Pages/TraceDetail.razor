@@ -1,0 +1,107 @@
+@using System.Text.Json
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<div class="trace-detail">
+    <h3>Trace @TraceId</h3>
+    <button type="button" @onclick="RefreshAsync" disabled="@_busy">Refresh spans</button>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_busy) { <p role="status">Loading spans…</p> }
+    @if (!_busy && _spans.Count == 0 && _error is null) { <p>No spans match these filters.</p> }
+    @foreach (var row in _rows)
+    {
+        <div style="margin-left: @(Math.Min(row.Depth, 20))em">
+            @if (row.MissingParent is not null) { <p>Missing parent: @row.MissingParent</p> }
+            @if (row.Cycle) { <p>Cycle in parent links</p> }
+            <button type="button" @onclick="() => Toggle(row.Node.Span.SpanId)" aria-expanded="@_expanded.Contains(row.Node.Span.SpanId)">
+                @row.Node.Name (@row.Node.Span.SpanId)
+            </button>
+            @if (_expanded.Contains(row.Node.Span.SpanId))
+            {
+                <p>Start: @row.Node.Span.StartTime</p>
+                <p>Received span, events, resource and scope</p>
+                <pre>@row.Node.Span.Payload.ToString()</pre>
+            }
+        </div>
+    }
+    @if (_next is not null)
+    {
+        <button type="button" @onclick="LoadMoreAsync" disabled="@_busy">Load more spans</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string TraceId { get; set; } = "";
+    [Parameter] public string? StartFrom { get; set; }
+    [Parameter] public string? StartBefore { get; set; }
+    private readonly Dictionary<string, TraceSpanNode> _spans = [];
+    private readonly HashSet<string> _expanded = [];
+    private List<SpanRow> _rows = [];
+    private string? _next, _error;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+    private async Task RefreshAsync() { _spans.Clear(); _rows.Clear(); _expanded.Clear(); _next = null; await LoadAsync(null); }
+    private Task LoadMoreAsync() => LoadAsync(_next);
+    private void Toggle(string id) { if (!_expanded.Add(id)) _expanded.Remove(id); }
+    private async Task LoadAsync(string? cursor)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var page = await Api.ListTraceSpansAsync(TraceId, StartFrom, StartBefore, cursor);
+            foreach (var span in page.Items) _spans[span.SpanId] = new TraceSpanNode(span);
+            _next = page.NextCursor;
+            BuildRows();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException or JsonException or InvalidOperationException)
+        {
+            _error = "Cylon could not load spans. Use Refresh spans to retry.";
+        }
+        finally { _busy = false; }
+    }
+
+    private void BuildRows()
+    {
+        var children = new Dictionary<string, List<TraceSpanNode>>();
+        var roots = new List<(TraceSpanNode Node, string? Missing)>();
+        foreach (var node in _spans.Values)
+        {
+            var parent = node.ParentId;
+            if (string.IsNullOrEmpty(parent)) roots.Add((node, null));
+            else if (!_spans.ContainsKey(parent)) roots.Add((node, parent));
+            else
+            {
+                if (!children.TryGetValue(parent, out var list)) children[parent] = list = [];
+                list.Add(node);
+            }
+        }
+        var rows = new List<SpanRow>(_spans.Count);
+        var visited = new HashSet<string>();
+        void AddTree(TraceSpanNode root, string? missing, bool cycle)
+        {
+            var pending = new Stack<(TraceSpanNode Node, int Depth)>();
+            pending.Push((root, 0));
+            while (pending.TryPop(out var entry))
+            {
+                if (!visited.Add(entry.Node.Span.SpanId)) continue;
+                rows.Add(new SpanRow(entry.Node, entry.Depth, entry.Depth == 0 ? missing : null, entry.Depth == 0 && cycle));
+                if (!children.TryGetValue(entry.Node.Span.SpanId, out var list)) continue;
+                for (var i = list.Count - 1; i >= 0; i--) pending.Push((list[i], entry.Depth + 1));
+            }
+        }
+        foreach (var root in roots) AddTree(root.Node, root.Missing, false);
+        foreach (var node in _spans.Values)
+        {
+            if (visited.Contains(node.Span.SpanId)) continue;
+            var path = new HashSet<string>();
+            var current = node;
+            while (path.Add(current.Span.SpanId)) current = _spans[current.ParentId!];
+            AddTree(current, null, true);
+        }
+        _rows = rows;
+    }
+
+    private sealed record SpanRow(TraceSpanNode Node, int Depth, string? MissingParent, bool Cycle);
+}
