@@ -53,6 +53,41 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Start_times_out_when_owner_is_unresponsive_and_recovers_after_owner_exits()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(directory, "data");
+        Directory.CreateDirectory(data);
+        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true };
+        start.ArgumentList.Add(probe);
+        start.ArgumentList.Add(data);
+        using var owner = Process.Start(start)!;
+        try
+        {
+            Assert.True(Guid.TryParse(await owner.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)), out _));
+            await File.WriteAllTextAsync(Path.Combine(data, "host-endpoint"), "invalid stale endpoint");
+            var failure = await Run(directory, "start", expectedExitCode: 1);
+            Assert.Contains("did not become ready within 10 seconds", failure);
+            Assert.False(owner.HasExited);
+            owner.Kill();
+            await owner.WaitForExitAsync();
+            Assert.Contains("not running", await Run(directory, "status"));
+            Assert.Contains("ready", await Run(directory, "start"));
+            Assert.Contains("stopped", await Run(directory, "stop"));
+        }
+        finally
+        {
+            if (!owner.HasExited) owner.Kill();
+            await owner.WaitForExitAsync();
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Git_checkout_reports_host_state_before_and_after_repository_initialization()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
@@ -82,7 +117,7 @@ public class HostLifecycleTests
         }
     }
 
-    private static async Task<string> Run(string directory, string command)
+    private static async Task<string> Run(string directory, string command, int expectedExitCode = 0)
     {
         var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
         var cli = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/Cylon.Cli/bin", configuration, "net10.0/Cylon.Cli.dll"));
@@ -94,7 +129,7 @@ public class HostLifecycleTests
         var output = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(20));
         var error = await process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, error);
-        return output;
+        Assert.True(process.ExitCode == expectedExitCode, error);
+        return output + error;
     }
 }
