@@ -26,7 +26,9 @@ internal static class Program
             || args.Length == 4 && args[0] == "project" && args[1] == "relink" && Guid.TryParse(args[2], out _);
         var isCheckout = args is ["project", "checkout"];
         var isStorageService = args is ["service", "stop" or "restart", "telemetry-storage"];
-        var isService = isStorageService || args is ["service", "stop" or "restart", "api"]
+        var isWriterService = args is ["service", "stop" or "restart", "telemetry-writer"];
+        var isCollectorService = args is ["service", "stop" or "restart", "collector"];
+        var isService = isStorageService || isWriterService || isCollectorService || args is ["service", "stop" or "restart", "api"]
             or ["service", "stop" or "restart", "api", "--host"];
         var hostOnly = args is ["start" or "status", "--host"]
             or ["service", "stop" or "restart", "api", "--host"];
@@ -40,7 +42,7 @@ internal static class Program
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon start|status --host");
             error.WriteLine("       cylon service stop|restart api [--host]");
-            error.WriteLine("       cylon service stop|restart telemetry-storage");
+            error.WriteLine("       cylon service stop|restart telemetry-storage|telemetry-writer|collector");
             error.WriteLine("       cylon project list|unregister|checkout|current|link <project-id>|checkouts <project-id>|relink <project-id> <old-common-directory>");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
@@ -74,6 +76,8 @@ internal static class Program
             {
                 output.WriteLine(isStorageService
                     ? HostLifecycle.ControlTelemetryStorage(args[1])
+                    : isWriterService ? HostLifecycle.ControlWriter(args[1])
+                    : isCollectorService ? HostLifecycle.ControlCollector(args[1])
                     : HostLifecycle.ControlApi(null, args[1]));
                 return 0;
             }

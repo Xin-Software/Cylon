@@ -49,6 +49,10 @@ internal static class HostLifecycle
 
     public static string ControlTelemetryStorage(string action) => ApiRequest(null, $"{action}-telemetry")!;
 
+    public static string ControlWriter(string action) => ApiRequest(null, $"{action}-writer")!;
+
+    public static string ControlCollector(string action) => ApiRequest(null, $"{action}-collector")!;
+
     public static string ControlApi(string? workingDirectory, string action) => ApiRequest(workingDirectory, $"{action}-api")!;
 
     private static string? ApiRequest(string? workingDirectory, string command, TimeSpan? timeout = null, bool allowLegacy = false)
@@ -146,7 +150,7 @@ internal static class HostLifecycle
 
     public static string Stop()
     {
-        using var deadline = new CancellationTokenSource(Deadline);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         if (!Directory.Exists(DirectoryPath))
             return "Cylon host is not running.";
 
@@ -177,7 +181,7 @@ internal static class HostLifecycle
             }
             deadline.Token.WaitHandle.WaitOne(50);
         }
-        throw new ApiStartException("The Cylon host did not stop within 10 seconds.");
+        throw new ApiStartException("The Cylon host did not stop within 15 seconds.");
     }
 
     private static string StopResultPath(Guid identity)
@@ -409,7 +413,7 @@ internal static class HostLifecycle
                 if (request is not null && request.StartsWith(controlPrefix, StringComparison.Ordinal))
                 {
                     var command = request[controlPrefix.Length..];
-                    if (command is "status-telemetry " or "stop-telemetry " or "restart-telemetry ")
+                    if (command is "status-telemetry " or "stop-telemetry " or "restart-telemetry " or "stop-collector " or "restart-collector " or "stop-writer " or "restart-writer ")
                     {
                         string result;
                         var outcome = "ok";
@@ -417,7 +421,11 @@ internal static class HostLifecycle
                         {
                             result = command == "status-telemetry "
                                 ? await telemetry.Status(supervisionStop.Token)
-                                : await telemetry.Control(command == "restart-telemetry ", supervisionStop.Token);
+                                : command.EndsWith("writer ", StringComparison.Ordinal)
+                                    ? await telemetry.ControlWriter(command == "restart-writer ", supervisionStop.Token)
+                                : command.EndsWith("collector ", StringComparison.Ordinal)
+                                    ? await telemetry.ControlCollector(command == "restart-collector ", supervisionStop.Token)
+                                    : await telemetry.Control(command == "restart-telemetry ", supervisionStop.Token);
                         }
                         catch (ApiStartException exception)
                         {
@@ -546,7 +554,7 @@ internal static class HostLifecycle
         }
         catch (OperationCanceledException) { }
         supervisionStop.Cancel();
-        using var telemetryStopDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        using var telemetryStopDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
         var telemetryStop = telemetry.Stop(telemetryStopDeadline.Token);
         Task[] workerSnapshot;
         lock (services) workerSnapshot = workers.Values.ToArray();
@@ -577,7 +585,7 @@ internal static class HostLifecycle
             if (await telemetryStop.WaitAsync(telemetryStopDeadline.Token) is { } telemetryFailure)
                 failures.Add(telemetryFailure);
         }
-        catch (OperationCanceledException) { failures.Add("Could not stop telemetry storage within nine seconds."); }
+        catch (OperationCanceledException) { failures.Add("Could not stop telemetry storage within fourteen seconds."); }
         File.WriteAllText(resultPath, failures.Count == 0 ? "ok" : "error\n" + string.Join(" ", failures));
         return 0;
     }

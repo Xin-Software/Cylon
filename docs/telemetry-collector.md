@@ -9,16 +9,25 @@ Create `telemetry/config.json` under the Cylon data directory to enable it.
 
 Run `cylon service restart telemetry-storage` after you change this file.
 This restarts the telemetry services without restarting the host.
+If the new collection settings are invalid, Cylon reports the error and disables capture.
+You can still inspect and purge stored traces.
+Correct the settings and restart the telemetry services to enable capture again.
+Run `cylon service stop collector` to stop only the Collector.
+Run `cylon service restart collector` to start it again.
+Run `cylon service stop telemetry-writer` to stop only the writer.
+Run `cylon service restart telemetry-writer` to start it again.
+The Collector can buffer traces while the writer is stopped.
 The receiver accepts OTLP HTTP JSON and protobuf at `https://127.0.0.1:4318/v1/traces`.
 Change `receiverPort` to select another loopback port.
 Configure each sender separately to export traces.
 
 Cylon creates `telemetry/collector.crt` and `telemetry/collector.key` when collection starts.
-Configure senders to trust `collector.crt`.
+Set the sender's OTLP TLS certificate setting to the full path of `collector.crt`.
 Keep the private key private.
-Cylon renews the certificate before expiry and restarts the Collector.
+Cylon renews the certificate within 30 days of expiry and restarts the Collector.
 Update sender trust after renewal.
 Check `cylon status` for telemetry failures.
+Status retains the most recent Collector and writer failures separately.
 
 # Release preparation
 
