@@ -30,6 +30,7 @@ Start and stop wait at most ten seconds for the host to become ready or release 
 The host starts its API on `http://127.0.0.1:5280`.
 Set `CYLON_API_PORT` before starting the host to use a different fixed port.
 Set `CYLON_HOME` before starting the host to change its API data directory.
+The host keeps API process state under its control directory.
 The API data directory defaults to `.cylon/api` in the account's home directory.
 
 Run `cylon start` or `cylon status` outside a Git checkout to see host and API readiness.

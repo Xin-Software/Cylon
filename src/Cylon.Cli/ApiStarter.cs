@@ -19,26 +19,30 @@ internal static class ApiStarter
     public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
         Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null) =>
         StartDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory),
-            () => RepositoryInitializer.Initialize(workingDirectory), null, cancellationToken, capture, expected);
+            () => RepositoryInitializer.Initialize(workingDirectory), null, null, cancellationToken, capture, expected);
 
-    internal static string StartHostApi(string databasePath, int port, CancellationToken cancellationToken,
+    internal static string StartHostApi(string databasePath, string stateDirectory, int port, CancellationToken cancellationToken,
         Action<TrackedApi> capture, Func<ApiState?> expected) =>
         StartDatabase(databasePath, () => InitializeHostDatabase(databasePath),
-            port, cancellationToken, capture, expected);
+            stateDirectory, port, cancellationToken, capture, expected);
 
     private static void InitializeHostDatabase(string databasePath)
     {
-        try { SqliteDatabaseInitializer.InitializeShared(databasePath); }
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+            SqliteDatabaseInitializer.InitializeShared(databasePath);
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
             throw new ApiStartException($"Could not initialize the host API database: {exception.Message}");
         }
     }
 
-    private static string StartDatabase(string databasePath, Action initialize, int? port, CancellationToken cancellationToken,
-        Action<TrackedApi>? capture, Func<ApiState?>? expected)
+    private static string StartDatabase(string databasePath, Action initialize, string? stateDirectory, int? port,
+        CancellationToken cancellationToken, Action<TrackedApi>? capture, Func<ApiState?>? expected)
     {
-        var stateDirectory = Path.GetDirectoryName(databasePath)!;
+        stateDirectory ??= Path.GetDirectoryName(databasePath)!;
         try
         {
             Directory.CreateDirectory(stateDirectory);
@@ -98,7 +102,7 @@ internal static class ApiStarter
                 try
                 {
                     var state = ReadStateIfPresent(statePath);
-                    if (state is not null) capture(new TrackedApi(databasePath, state));
+                    if (state is not null) capture(new TrackedApi(stateDirectory, port.HasValue ? null : databasePath, state));
                 }
                 catch (ApiStartException) { }
             }
@@ -110,9 +114,9 @@ internal static class ApiStarter
         StatusDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory), cancellationToken, expected);
 
     internal static string? StatusDatabase(string databasePath, CancellationToken cancellationToken,
-        Func<ApiState?>? expected)
+        Func<ApiState?>? expected, string? hostStateDirectory = null)
     {
-        var stateDirectory = Path.GetDirectoryName(databasePath)!;
+        var stateDirectory = hostStateDirectory ?? Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
             throw NotInitialized();
 
@@ -125,7 +129,7 @@ internal static class ApiStarter
             throw new ApiStartException("Cylon API is unavailable or starting.");
         }
         using var heldLock = startLock;
-        if (!File.Exists(databasePath))
+        if (hostStateDirectory is null && !File.Exists(databasePath))
             throw NotInitialized();
 
         var statePath = Path.Combine(stateDirectory, "api-state.json");
@@ -168,23 +172,26 @@ internal static class ApiStarter
         return address;
     }
 
-    internal sealed record TrackedApi(string DatabasePath, ApiState State);
+    internal sealed record TrackedApi(string StateDirectory, string? RepositoryDatabasePath, ApiState State);
 
-    internal static TrackedApi? FindTracked(string databasePath)
+    internal static TrackedApi? FindTrackedHostApi(string stateDirectory)
     {
-        var statePath = Path.Combine(Path.GetDirectoryName(databasePath)!, "api-state.json");
-        return ReadStateIfPresent(statePath) is { } state ? new TrackedApi(databasePath, state) : null;
+        var statePath = Path.Combine(stateDirectory, "api-state.json");
+        return ReadStateIfPresent(statePath) is { } state ? new TrackedApi(stateDirectory, null, state) : null;
     }
 
     internal static bool StopTracked(TrackedApi tracked, bool rejectReplacement = false) =>
-        StopDatabase(tracked.DatabasePath, tracked.State, rejectReplacement);
+        StopDatabase(tracked.StateDirectory, tracked.RepositoryDatabasePath, tracked.State, rejectReplacement);
 
-    public static bool Stop(string workingDirectory) =>
-        StopDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory));
-
-    private static bool StopDatabase(string databasePath, ApiState? tracked = null, bool rejectReplacement = false)
+    public static bool Stop(string workingDirectory)
     {
-        var stateDirectory = Path.GetDirectoryName(databasePath)!;
+        var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
+        return StopDatabase(Path.GetDirectoryName(databasePath)!, databasePath);
+    }
+
+    private static bool StopDatabase(string stateDirectory, string? repositoryDatabasePath,
+        ApiState? tracked = null, bool rejectReplacement = false)
+    {
         if (!Directory.Exists(stateDirectory))
         {
             if (tracked is not null) return ConfirmTrackedStopped(tracked);
@@ -192,7 +199,7 @@ internal static class ApiStarter
         }
 
         using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
-        if (!File.Exists(databasePath))
+        if (repositoryDatabasePath is not null && !File.Exists(repositoryDatabasePath))
         {
             if (tracked is not null) return ConfirmTrackedStopped(tracked);
             throw NotInitialized();
@@ -509,7 +516,7 @@ internal static class ApiStarter
                     controlToken,
                     Path.GetFileName(addressFile),
                     GetProcessNamespace());
-                capture?.Invoke(new TrackedApi(databasePath, state));
+                capture?.Invoke(new TrackedApi(stateDirectory, port.HasValue ? null : databasePath, state));
             }
             catch (Exception exception) when (exception is InvalidOperationException
                 or System.ComponentModel.Win32Exception or IOException)

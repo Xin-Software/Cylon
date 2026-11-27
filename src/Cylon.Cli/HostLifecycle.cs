@@ -275,6 +275,7 @@ internal static class HostLifecycle
         File.WriteAllText(Path.Combine(DirectoryPath, "host-pid"), Environment.ProcessId.ToString());
         File.WriteAllText(EndpointPath, ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var hostApiStateDirectory = Path.Combine(DirectoryPath, "api");
         var hostDataDirectory = Environment.GetEnvironmentVariable("CYLON_HOME");
         var hostDatabase = Path.Combine(
             string.IsNullOrWhiteSpace(hostDataDirectory) ? DirectoryPath : Path.GetFullPath(hostDataDirectory),
@@ -316,7 +317,7 @@ internal static class HostLifecycle
             var port = TestHostApiPort ?? 5280;
             if (configuredPort is not null && (!int.TryParse(configuredPort, out port) || port is < 1 or > 65535))
                 throw new ApiStartException("CYLON_API_PORT must be a port from 1 through 65535.");
-            return ApiStarter.StartHostApi(databasePath, port, supervisionStop.Token, Capture, Expected);
+            return ApiStarter.StartHostApi(databasePath, hostApiStateDirectory, port, supervisionStop.Token, Capture, Expected);
         }
 
         void StartWorker(string? repository, string databasePath)
@@ -346,7 +347,8 @@ internal static class HostLifecycle
                             try
                             {
                                 if (expected is not null && (repository is not null || expected.Address is not null))
-                                    address = ApiStarter.StatusDatabase(databasePath, supervisionStop.Token, () => expected);
+                                    address = ApiStarter.StatusDatabase(databasePath, supervisionStop.Token, () => expected,
+                                        repository is null ? hostApiStateDirectory : null);
                             }
                             catch (Exception exception) when (exception is ApiStartException or InitializationException)
                             {
@@ -384,7 +386,7 @@ internal static class HostLifecycle
                 }));
             }
         }
-        try { services[hostDatabase] = ApiStarter.FindTracked(hostDatabase); }
+        try { services[hostDatabase] = ApiStarter.FindTrackedHostApi(hostApiStateDirectory); }
         catch (ApiStartException exception) { failuresByDatabase[hostDatabase] = exception.Message; }
         StartWorker(null, hostDatabase);
         var requests = new List<Task>();
@@ -432,7 +434,7 @@ internal static class HostLifecycle
                                 try
                                 {
                                     address = ApiStarter.StatusDatabase(databasePath, supervisionStop.Token,
-                                        () => { lock (services) return services[databasePath]?.State; });
+                                        () => { lock (services) return services[databasePath]?.State; }, hostApiStateDirectory);
                                 }
                                 catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
                                 var state = address is null ? "API is unavailable."

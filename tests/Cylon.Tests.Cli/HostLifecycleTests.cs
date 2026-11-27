@@ -16,7 +16,8 @@ public class HostLifecycleTests
         var address = $"http://127.0.0.1:{port}";
         try
         {
-            var failed = await Run(directory, "start", expectedExitCode: 1, centralPort: port);
+            var storage = Path.Combine(directory, "storage");
+            var failed = await Run(directory, "start", expectedExitCode: 1, centralPort: port, dataDirectory: storage);
             Assert.Contains(address, failed);
             var status = await Run(directory, "status");
             Assert.Contains("Cylon host is running", status);
@@ -26,6 +27,7 @@ public class HostLifecycleTests
 
             blocker.Stop();
             Assert.Contains(address, await Run(directory, "service restart api"));
+            Assert.True(File.Exists(Path.Combine(storage, "api", "work-items.sqlite")));
             using var client = new HttpClient();
             Assert.True((await client.GetAsync(address + "/openapi/v1.json")).IsSuccessStatusCode);
 
@@ -56,6 +58,13 @@ public class HostLifecycleTests
             Assert.Equal(0, git.ExitCode);
             Assert.Contains(address, await Run(directory, "status --host"));
             Assert.Contains(address, await Run(directory, "service restart api --host"));
+
+            using var currentState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            using var currentApi = Process.GetProcessById(currentState.RootElement.GetProperty("processId").GetInt32());
+            if (OperatingSystem.IsLinux())
+                Directory.Move(storage, Path.Combine(directory, "moved-storage"));
+            Assert.Contains("host stopped", await Run(directory, "stop"));
+            await currentApi.WaitForExitAsync(timeout.Token);
         }
         finally
         {
