@@ -7,6 +7,9 @@ namespace Cylon.Cli;
 internal static class KnowledgeSyncClient
 {
     public static Guid Synchronize(string workingDirectory, TextWriter error)
+        => Synchronize(workingDirectory, error, out _, out _);
+
+    public static Guid Synchronize(string workingDirectory, TextWriter error, out IReadOnlyList<string> eventIds, out Action verifyCheckout)
     {
         var root = RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
         var branch = CurrentBranch(root);
@@ -32,8 +35,12 @@ internal static class KnowledgeSyncClient
         EnsureSuccess(response);
         var result = response.Content.ReadFromJsonAsync<CentralKnowledgeSyncResult>().GetAwaiter().GetResult()
             ?? throw new ApiStartException("The knowledge synchronization response is invalid.");
-        if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
-            throw new InitializationException("The branch or commit changed during knowledge synchronization.");
+        void VerifyCheckout()
+        {
+            if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
+                throw new InitializationException("The branch or commit changed during knowledge synchronization.");
+        }
+        VerifyCheckout();
         KnowledgeEventReplay.Replay(result.Events);
         var returned = result.Events.ToDictionary(file => file.Id, StringComparer.Ordinal);
         if (committed.Any(file => !returned.TryGetValue(file.Id, out var match) || !file.Bytes.AsSpan().SequenceEqual(match.Bytes)))
@@ -43,11 +50,16 @@ internal static class KnowledgeSyncClient
         {
             Directory.CreateDirectory(directory);
             if (new DirectoryInfo(directory).LinkTarget != null) throw new IOException("The event directory cannot be a symbolic link.");
-            foreach (var file in result.Events) KnowledgeWorkspaceOutbox.WriteImmutableFile(directory, file);
+            foreach (var file in result.Events)
+            {
+                VerifyCheckout();
+                KnowledgeWorkspaceOutbox.WriteImmutableFile(directory, file);
+            }
         }
-        if (CurrentBranch(root) != branch || KnowledgeGitEvents.ReadHead(root) != commit)
-            throw new InitializationException("The branch or commit changed during knowledge synchronization.");
+        VerifyCheckout();
         foreach (var conflict in result.Conflicts) error.WriteLine($"Knowledge document {conflict:D} has conflicting event histories.");
+        eventIds = result.Events.Select(file => file.Id).ToArray();
+        verifyCheckout = VerifyCheckout;
         return workspace.Id;
     }
 
