@@ -274,10 +274,12 @@ internal static class HostLifecycle
                             try { address = ApiStarter.Status(repository, supervisionStop.Token); }
                             catch (ApiStartException) { address = null; }
                             if (address is null)
+                            {
                                 ApiStarter.Start(repository, supervisionStop.Token);
-                            var tracked = ApiStarter.Track(repository);
-                            if (tracked is not null)
-                                lock (repositories) repositories[repository] = tracked;
+                                var tracked = ApiStarter.Track(repository);
+                                if (tracked is not null)
+                                    lock (repositories) repositories[repository] = tracked;
+                            }
                         }
                         catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
                         try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }

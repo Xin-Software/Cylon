@@ -124,36 +124,32 @@ internal static class ApiStarter
         return state is null ? null : new TrackedApi(databasePath, state);
     }
 
-    internal static bool StopTracked(TrackedApi tracked)
-    {
-        var statePath = Path.Combine(Path.GetDirectoryName(tracked.DatabasePath)!, "api-state.json");
-        if (!File.Exists(tracked.DatabasePath) || !File.Exists(statePath))
-        {
-            if (IsSameLiveProcess(tracked.State))
-                throw new ApiStartException("The API process is still running but its state is unavailable.");
-            return false;
-        }
-        var stopped = StopDatabase(tracked.DatabasePath);
-        if (IsSameLiveProcess(tracked.State))
-            throw new ApiStartException("The tracked API process is still running.");
-        return stopped;
-    }
+    internal static bool StopTracked(TrackedApi tracked) =>
+        StopDatabase(tracked.DatabasePath, tracked.State);
 
     public static bool Stop(string workingDirectory) =>
         StopDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory));
 
-    private static bool StopDatabase(string databasePath)
+    private static bool StopDatabase(string databasePath, ApiState? tracked = null)
     {
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
+        {
+            if (tracked is not null) return ConfirmTrackedStopped(tracked);
             throw NotInitialized();
+        }
 
         using var startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"));
         if (!File.Exists(databasePath))
+        {
+            if (tracked is not null) return ConfirmTrackedStopped(tracked);
             throw NotInitialized();
+        }
 
         var statePath = Path.Combine(stateDirectory, "api-state.json");
         var state = ReadStateIfPresent(statePath);
+        if (tracked is not null && (state is null || !SameProcessIdentity(state, tracked)))
+            return ConfirmTrackedStopped(tracked);
         if (state is null)
             return false;
 
@@ -234,6 +230,19 @@ internal static class ApiStarter
 
         throw new ApiStartException(
             "The Cylon API did not stop within five seconds. Its process state was retained.");
+    }
+
+    private static bool SameProcessIdentity(ApiState first, ApiState second) =>
+        first.ProcessId == second.ProcessId
+        && first.ProcessStartTime == second.ProcessStartTime
+        && first.ProcessNamespace == second.ProcessNamespace
+        && first.ControlToken == second.ControlToken;
+
+    private static bool ConfirmTrackedStopped(ApiState tracked)
+    {
+        if (IsSameLiveProcess(tracked))
+            throw new ApiStartException("The tracked API process is still running but its state is unavailable or changed.");
+        return false;
     }
 
     private static InitializationException NotInitialized() =>
