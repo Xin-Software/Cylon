@@ -96,6 +96,11 @@ Concept writes commit the document and pending event together.
 The pre-commit hook validates the event graph and stages pending events for the current workspace.
 The post-commit hook acknowledges events present in the commit.
 The post-merge hook verifies and replays merged events.
+The hook checks the branch and commit during export and staging.
+It locks the Git index while it validates staged events.
+A separate process can still change HEAD without taking that lock.
+Do not change branches or commits while a knowledge hook runs.
+If the hook reports a change, inspect the index and run the hook again.
 A fresh clone rebuilds its projection during initialization.
 A linked worktree can use SQLite online backup when main has no pending events and its events are ancestors.
 The bootstrap process rebuilds local indexes and excludes private reviews from that snapshot.

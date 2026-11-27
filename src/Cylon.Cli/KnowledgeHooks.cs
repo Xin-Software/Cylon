@@ -107,39 +107,25 @@ internal static class KnowledgeHooks
         try
         {
             var root = ResolveCurrentRoot(directory);
-            var registry = KnowledgeWorkspaceRegistry.Discover(root);
-            var workspace = registry.Find(root);
             if (args[1] == "resolve")
             {
+                var registry = KnowledgeWorkspaceRegistry.Discover(root);
+                var workspace = registry.Find(root);
                 if (workspace == null) throw new InvalidOperationException("Initialize this knowledge workspace first.");
                 KnowledgeWorkspaceOutbox.ChooseResolution(registry, workspace.Id, args[2..]);
                 output.WriteLine("Knowledge resolution queued for commit.");
             }
-            else if (args[2] == "pre-commit")
+            else
             {
-                var pending = workspace == null ? [] : KnowledgeWorkspaceOutbox.Export(registry, workspace.Id);
-                KnowledgeGitEvents.StageAndVerify(root, pending);
-            }
-            else if (workspace != null && args[2] == "post-commit")
-                KnowledgeWorkspaceOutbox.Acknowledge(registry, workspace.Id);
-            else if (workspace != null)
-            {
-                var result = KnowledgeWorkspaceBootstrap.Initialize(registry, workspace.Id);
-                foreach (var document in result.Conflicts)
-                {
-                    var leaves = KnowledgeWorkspaceOutbox.Leaves(workspace, document);
-                    error.WriteLine($"Unresolved knowledge fork for {document}. Leaves: {string.Join(" ", leaves)}");
-                }
-                if (result.Conflicts.Count > 0)
-                {
-                    error.WriteLine("Use 'cylon knowledge resolve <chosen-leaf> <other-leaf>...' to select a version.");
-                    return 1;
-                }
+                KnowledgeSyncClient.Synchronize(root, error, out var eventIds, out var verifyCheckout);
+                if (args[2] == "pre-commit")
+                    KnowledgeGitEvents.StageAndVerify(root, eventIds, verifyCheckout);
             }
             return 0;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-            or InvalidOperationException or InitializationException or SqliteException or ArgumentException or OverflowException)
+            or InvalidOperationException or InitializationException or ApiStartException or SqliteException or ArgumentException or OverflowException
+            or HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
         {
             error.WriteLine($"Knowledge {args[1]} failed: {ex.Message}");
             return 1;
