@@ -10,17 +10,20 @@ Query-only POST requests require `Origin` but do not require attribution.
 
 ## Select a workspace
 
-Run `cylon workspace` in the initialized worktree.
-Send its UUID in one `X-Cylon-Workspace` header on every `/api/knowledge` request.
-The read-only web browser gets its main workspace ID from `GET /api/workspaces/main`.
-The API checks the registered branch before opening the workspace database.
+Run `cylon workspace` in a worktree on an initialized branch.
+Send the returned UUID in one `X-Cylon-Workspace` header on every `/api/knowledge` request.
+For the central host, also send one `X-Cylon-Project` header with the project's UUID.
+Use `cylon project current` to find this UUID.
+Use `GET /api/workspaces` with the project header to list its initialized branches.
+The central host serves workspace requests independently of the current Git checkout.
 
 | HTTP status | Code | Action |
 |---|---|---|
 | 400 | `invalid_workspace` | Send one valid workspace ID. |
-| 404 | `unknown_workspace` | Check the registered worktree and ID. |
-| 409 | `workspace_branch_mismatch` | Restore the registered branch or initialize a separate worktree. |
-| 409 | `knowledge_cutover_required` | Verify the legacy corpus and complete the approved cutover. |
+| 404 | `unknown_workspace` | Check the project and workspace IDs. |
+
+Legacy repository-local installations use `GET /api/workspaces/main` for the browser and check the checkout branch during requests.
+Follow the running OpenAPI contract for legacy cutover and branch errors.
 
 See the [repository guide](repository-local-use.md#knowledge-workspaces) for hooks, migration, fork resolution, and recovery.
 
