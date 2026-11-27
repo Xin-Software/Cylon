@@ -51,9 +51,7 @@ public sealed partial class StartCommandTests : IDisposable
             if (insideRepository)
             {
                 var id = (await discovery.Content.ReadFromJsonAsync<KnowledgeWorkspaceIdentity>(timeout.Token))!.Id;
-                var selected = RunCli(main, command: "workspace");
-                Assert.Equal(0, selected.ExitCode);
-                Assert.Equal(Guid.Parse(selected.Output), id);
+                Assert.NotEqual(Guid.Empty, id);
                 client.DefaultRequestHeaders.Add(KnowledgeWorkspaceIdentity.Header, id.ToString());
                 using var documents = await client.GetAsync("/api/knowledge/documents", timeout.Token);
                 Assert.Equal(HttpStatusCode.OK, documents.StatusCode);

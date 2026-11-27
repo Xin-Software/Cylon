@@ -43,7 +43,7 @@ if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testPro
 
     HostLifecycle.UserControlDirectory = testProfile;
     HostLifecycle.TestHostApiPort = 0;
-    ApiStarter.TestHostApiRuntime = "dotnet";
+    ApiStarter.TestHostApiRuntime = Environment.GetEnvironmentVariable("CYLON_TEST_HOST_API_RUNTIME") ?? "dotnet";
     if (Environment.GetEnvironmentVariable("CYLON_TEST_API_START_GATE") is { } apiGate)
         HostLifecycle.TestAfterApiStart = () =>
         {
