@@ -395,7 +395,12 @@ service:
         if (await Task.WhenAny(exited, Console.In.ReadLineAsync()) != exited)
         {
             ConsoleControlHandler ignore = _ => true;
-            if (!SetConsoleCtrlHandler(ignore, true) || !GenerateConsoleCtrlEvent(1, 0)) return 1;
+            if (!SetConsoleCtrlHandler(ignore, true) || !GenerateConsoleCtrlEvent(1, 0))
+            {
+                if (!child.HasExited) child.Kill(entireProcessTree: true);
+                await exited;
+                return 1;
+            }
             await exited;
             GC.KeepAlive(ignore);
         }
@@ -422,6 +427,8 @@ service:
             {
                 await collector.WaitForExitAsync(timeout.Token);
                 collector.WaitForExit();
+                if (OperatingSystem.IsWindows() && collector.ExitCode != 0)
+                    RecordFailure("The Collector did not stop cleanly.");
             }
             catch (OperationCanceledException)
             {
