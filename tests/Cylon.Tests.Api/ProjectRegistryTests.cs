@@ -1,0 +1,66 @@
+using System.Net;
+using System.Net.Http.Json;
+
+namespace Cylon.Tests.Api;
+
+public sealed class ProjectRegistryTests
+{
+    [Fact]
+    public async Task RegistrationAndRename_RejectCollisionsAndPreserveIds()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var first = await Create(client, "First Project");
+        var second = await Create(client, "Second Project");
+
+        var collision = await client.PostAsJsonAsync("/api/projects", new { name = "First project", attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.Conflict, collision.StatusCode);
+        var renameCollision = await client.PutAsJsonAsync($"/api/projects/{second.Id}/name", new { name = "First Project", attribution = new { kind = "agent" } });
+        Assert.Equal(HttpStatusCode.Conflict, renameCollision.StatusCode);
+
+        var renamed = await client.PutAsJsonAsync($"/api/projects/{first.Id}/name", new { name = "New Name", attribution = new { kind = "agent" } });
+        renamed.EnsureSuccessStatusCode();
+        var updated = (await renamed.Content.ReadFromJsonAsync<Project>())!;
+        Assert.Equal(first.Id, updated.Id);
+        Assert.Equal("new-name", updated.Slug);
+        var reused = await Create(client, "First Project");
+        Assert.NotEqual(first.Id, reused.Id);
+    }
+
+    [Fact]
+    public async Task Registration_RejectsEmptySlugsAndPersistsAcrossHostRestarts()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-projects-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            Guid id;
+            using (var factory = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false))
+            using (var client = factory.CreateClient())
+            {
+                var invalid = await client.PostAsJsonAsync("/api/projects", new { name = "!!!", attribution = new { kind = "agent" } });
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+                id = (await Create(client, "Example Project")).Id;
+            }
+
+            using var restarted = new ApiFactory(databasePath: path, deleteDatabaseOnDispose: false);
+            using var nextClient = restarted.CreateClient();
+            var projects = (await nextClient.GetFromJsonAsync<ProjectList>("/api/projects"))!;
+            Assert.Contains(projects.Items, project => project.Id == id && project.Slug == "example-project");
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + "*"))
+                File.Delete(file);
+        }
+    }
+
+    private static async Task<Project> Create(HttpClient client, string name)
+    {
+        var response = await client.PostAsJsonAsync("/api/projects", new { name, attribution = new { kind = "agent" } });
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<Project>())!;
+    }
+
+    private sealed record ProjectList(Project[] Items);
+    private sealed record Project(Guid Id, string Name, string Slug);
+}

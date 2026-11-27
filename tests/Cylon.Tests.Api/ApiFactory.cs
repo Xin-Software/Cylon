@@ -117,6 +117,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
                 Directory.Delete(WorkspaceRoot, recursive: true);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
+            if (_deleteDatabaseOnDispose && File.Exists(DatabasePath + ".projects.sqlite"))
+                File.Delete(DatabasePath + ".projects.sqlite");
         }
     }
 }

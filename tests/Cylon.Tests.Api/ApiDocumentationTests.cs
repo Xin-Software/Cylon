@@ -84,6 +84,9 @@ public sealed class ApiDocumentationTests
         var expectedOperations = new (string Path, string Method, string Success)[]
         {
             ("/api/workspaces/main", "get", "200"),
+            ("/api/projects", "get", "200"),
+            ("/api/projects", "post", "200"),
+            ("/api/projects/{id}/name", "put", "200"),
             ("/api/work-items", "get", "200"),
             ("/api/work-items", "post", "201"),
             ("/api/work-items/changes", "get", "200"),
@@ -358,6 +361,10 @@ public sealed class ApiDocumentationTests
 
     private static string[] SuccessFields(string path, string method)
     {
+        if (path == "/api/projects")
+            return method == "get" ? ["items"] : ["id", "name", "slug"];
+        if (path == "/api/projects/{id}/name")
+            return ["id", "name", "slug"];
         if (path == "/api/workspaces/main")
             return ["id"];
         if (path == "/api/work-actors/humans")
