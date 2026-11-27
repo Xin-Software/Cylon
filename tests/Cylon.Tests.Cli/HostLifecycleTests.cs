@@ -8,6 +8,92 @@ namespace Cylon.Tests.Cli;
 
 public class HostLifecycleTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Collector_accepts_traces_over_https(bool protobuf)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-collector-https-").FullName;
+        using var ports = new TcpListener(IPAddress.Loopback, 0);
+        ports.Start();
+        var receiverPort = ((IPEndPoint)ports.LocalEndpoint).Port;
+        ports.Stop();
+        using var writer = new TcpListener(IPAddress.Loopback, 0);
+        writer.Start();
+        var writerPort = ((IPEndPoint)writer.LocalEndpoint).Port;
+        writer.Stop();
+        using var api = new TcpListener(IPAddress.Loopback, 0);
+        api.Start();
+        var apiPort = ((IPEndPoint)api.LocalEndpoint).Port;
+        api.Stop();
+        var telemetry = Path.Combine(directory, "data", "telemetry");
+        Directory.CreateDirectory(telemetry);
+        await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), $"{{\"enabled\":true,\"receiverPort\":{receiverPort}}}");
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var handler = new HttpClientHandler();
+            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                certificate is not null && certificate.GetCertHashString() ==
+                    System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(Path.Combine(telemetry, "collector.crt")).GetCertHashString();
+            using var client = new HttpClient(handler);
+            var payload = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"01000000000000000000000000000000\",\"spanId\":\"0100000000000000\",\"name\":\"https-json\"}]}]}]}";
+            while (true)
+            {
+                try
+                {
+                    using HttpContent content = protobuf
+                        ? new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"))
+                        : new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                    if (protobuf) content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+                    using var response = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces", content, timeout.Token);
+                    response.EnsureSuccessStatusCode();
+                    break;
+                }
+                catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
+            }
+            using var apiClient = new HttpClient();
+            while (!(await apiClient.GetStringAsync($"http://127.0.0.1:{apiPort}/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token)).Contains(protobuf ? "test" : "https-json"))
+                await Task.Delay(100, timeout.Token);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Storage_restart_applies_manual_collection_settings_without_restarting_the_host()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-telemetry-config-").FullName;
+        using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiReservation.Start();
+        writerReservation.Start();
+        var apiPort = ((IPEndPoint)apiReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerReservation.LocalEndpoint).Port;
+        apiReservation.Stop();
+        writerReservation.Stop();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            var host = (await Run(directory, "start")).Split('\n')[0];
+            var configDirectory = Path.Combine(directory, "data", "telemetry");
+            Directory.CreateDirectory(configDirectory);
+            await File.WriteAllTextAsync(Path.Combine(configDirectory, "config.json"), "{\"enabled\":true}");
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            Assert.Contains("(collection)", await Run(directory, "status"));
+            Assert.Equal(host, (await Run(directory, "start")).Split('\n')[0]);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Storage_restart_preserves_ingested_traces_and_the_host()
     {

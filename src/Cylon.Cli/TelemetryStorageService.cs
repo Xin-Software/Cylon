@@ -3,6 +3,10 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Runtime.InteropServices;
 
 namespace Cylon.Cli;
 
@@ -12,8 +16,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly HttpClient client = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     private readonly string? configuredPort = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_STORAGE_PORT");
-    private readonly string? configuredCollection = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
+    private string? configuredCollection = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
     private Process? process;
+    private Process? collector;
+    private int receiverPort = 4318;
     private int operations;
     private string? failure;
     private bool administrativelyStopped;
@@ -42,7 +48,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             var status = administrativelyStopped ? "Telemetry storage is stopped."
                 : process is { HasExited: false } ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
                 : unavailable || CollectionEnabled ? "Telemetry storage is unavailable." : "Telemetry storage is idle.";
-            return failure is null ? status : $"{status}\nTelemetry storage most recent failure: {failure}";
+            var collectorStatus = collector is { HasExited: false }
+                ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
+                : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
+            return failure is null ? $"{status}\n{collectorStatus}" : $"{status}\n{collectorStatus}\nTelemetry most recent failure: {failure}";
         }
         finally { gate.Release(); }
     }
@@ -91,13 +100,15 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     {
         try
         {
-            if (configuredCollection is not null && !bool.TryParse(configuredCollection, out _))
-                RecordFailure("CYLON_TELEMETRY_ENABLED must be true or false.");
+            LoadConfiguration();
             _ = Endpoint;
         }
-        catch (InvalidOperationException exception) { RecordFailure(exception.Message); }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
+        {
+            configuredCollection = null;
+            RecordFailure($"Invalid telemetry configuration: {exception.Message}");
+        }
 
-        if (!CollectionEnabled) return;
         try
         {
             while (!stopping.IsCancellationRequested)
@@ -105,13 +116,173 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 await gate.WaitAsync(stopping);
                 try
                 {
-                    if (!administrativelyStopped) await EnsureStorage(stopping);
+                    if (!administrativelyStopped && CollectionEnabled && await EnsureStorage(stopping))
+                        await EnsureCollector(stopping);
                 }
                 finally { gate.Release(); }
                 await Task.Delay(RetryDelay, stopping);
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+    }
+
+    private void LoadConfiguration()
+    {
+        var value = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
+        var newReceiverPort = 4318;
+        var path = Path.Combine(dataDirectory, "telemetry", "config.json");
+        if (File.Exists(path))
+        {
+            using var config = JsonDocument.Parse(File.ReadAllText(path));
+            if (config.RootElement.TryGetProperty("receiverPort", out var port) &&
+                (!port.TryGetInt32(out newReceiverPort) || newReceiverPort is < 1 or > 65535))
+                throw new InvalidOperationException("Telemetry receiverPort must be a port from 1 through 65535.");
+            if (config.RootElement.TryGetProperty("enabled", out var enabled))
+                value = enabled.ValueKind switch
+                {
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    _ => throw new InvalidOperationException("Telemetry enabled must be true or false.")
+                };
+        }
+        if (value is not null && !bool.TryParse(value, out _))
+            throw new InvalidOperationException("CYLON_TELEMETRY_ENABLED must be true or false.");
+        configuredCollection = value;
+        receiverPort = newReceiverPort;
+    }
+
+    private async Task EnsureCollector(CancellationToken stopping)
+    {
+        if (collector is { HasExited: false })
+        {
+            var currentCertificate = Path.Combine(dataDirectory, "telemetry", "collector.crt");
+            try
+            {
+                using var current = X509CertificateLoader.LoadCertificateFromFile(currentCertificate);
+                if (current.NotAfter >= DateTime.UtcNow.AddDays(30)) return;
+                await StopCollector();
+            }
+            catch (Exception exception) when (exception is IOException or CryptographicException)
+            {
+                await StopCollector();
+            }
+        }
+        else if (collector is not null)
+            RecordFailure($"The Collector exited unexpectedly with code {collector.ExitCode}.");
+        collector?.Dispose();
+        collector = null;
+        try
+        {
+            var platform = OperatingSystem.IsWindows() ? "windows-amd64" : OperatingSystem.IsLinux() ? "linux-amd64" : "unsupported";
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+                throw new InvalidOperationException("The bundled Collector supports x64 only.");
+            var executable = Path.Combine(AppContext.BaseDirectory, "collector", platform, OperatingSystem.IsWindows() ? "otelcol.exe" : "otelcol");
+            if (!File.Exists(executable)) throw new InvalidOperationException("The bundled Collector is missing.");
+            var directory = Path.Combine(dataDirectory, "telemetry");
+            Directory.CreateDirectory(directory);
+            var certificate = Path.Combine(directory, "collector.crt");
+            var key = Path.Combine(directory, "collector.key");
+            if (!File.Exists(certificate) || !File.Exists(key) || X509CertificateLoader.LoadCertificateFromFile(certificate).NotAfter < DateTime.UtcNow.AddDays(30))
+            {
+                using var rsa = RSA.Create(2048);
+                var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                var san = new SubjectAlternativeNameBuilder();
+                san.AddDnsName("localhost");
+                san.AddIpAddress(IPAddress.Loopback);
+                request.CertificateExtensions.Add(san.Build());
+                request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+                request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+                using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1));
+                var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+                if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                using (var output = new StreamWriter(new FileStream(key, options)))
+                    output.Write(rsa.ExportPkcs8PrivateKeyPem());
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(key, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.WriteAllText(certificate, generated.ExportCertificatePem());
+            }
+            var config = Path.Combine(directory, "collector.yaml");
+            static string Quote(string value) => JsonSerializer.Serialize(value);
+            var yaml = $"""
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:{receiverPort}
+        tls:
+          cert_file: {Quote(certificate)}
+          key_file: {Quote(key)}
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+exporters:
+  otlp_http:
+    endpoint: {Quote(Endpoint.AbsoluteUri.TrimEnd('/'))}
+    compression: none
+    timeout: 5s
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      sizer: bytes
+      queue_size: 16777216
+      batch:
+        min_size: 65536
+        max_size: 1048576
+        flush_timeout: 200ms
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 30s
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http]
+""";
+            File.WriteAllText(config, yaml);
+            var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add("--config");
+            start.ArgumentList.Add(config);
+            collector = Process.Start(start) ?? throw new InvalidOperationException("Could not start Collector.");
+            collector.BeginOutputReadLine();
+            collector.BeginErrorReadLine();
+            await Task.Delay(500, stopping);
+            if (collector.HasExited) throw new InvalidOperationException($"Collector exited with code {collector.ExitCode}.");
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or CryptographicException or Win32Exception)
+        {
+            RecordFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
+            collector?.Dispose();
+            collector = null;
+        }
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int kill(int pid, int signal);
+
+    private async Task StopCollector()
+    {
+        if (collector is null) return;
+        try
+        {
+            if (!collector.HasExited)
+            {
+                if (OperatingSystem.IsLinux()) kill(collector.Id, 15);
+                else collector.Kill(entireProcessTree: true);
+            }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await collector.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!collector.HasExited) collector.Kill(entireProcessTree: true);
+                RecordFailure("Collector did not drain within five seconds.");
+            }
+        }
+        finally { collector.Dispose(); collector = null; }
     }
 
     private async Task<bool> EnsureStorage(CancellationToken stopping)
@@ -193,14 +364,24 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         try
         {
             administrativelyStopped = true;
+            await StopCollector();
             if (await StopStorage() is { } error) throw new ApiStartException(error);
             if (!restart) return "Telemetry storage stopped.";
 
+            try { LoadConfiguration(); }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
+            {
+                RecordFailure($"Invalid telemetry configuration: {exception.Message}");
+                throw new ApiStartException(failure!);
+            }
             administrativelyStopped = false;
             retryAfter = 0;
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))
                 throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
+            await EnsureCollector(cancellationToken);
+            if (collector is not { HasExited: false })
+                throw new ApiStartException(failure ?? "Collector is unavailable.");
             return $"Telemetry storage is ready at '{Endpoint}'.";
         }
         finally { gate.Release(); }
@@ -209,7 +390,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     public async Task<string?> Stop(CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
-        try { return await StopStorage(); }
+        try { await StopCollector(); return await StopStorage(); }
         finally { gate.Release(); }
     }
 
@@ -239,6 +420,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
 
     public void Dispose()
     {
+        collector?.Dispose();
         process?.Dispose();
         client.Dispose();
     }

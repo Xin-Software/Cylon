@@ -15,6 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Include="collector/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
     <EmbeddedResource Include="LegacySkillHashes.json" LogicalName="Cylon.LegacySkillHashes" />
     <EmbeddedResource Include="Hooks/knowledge-hook.sh" LogicalName="Cylon.KnowledgeHook" />
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
@@ -33,6 +34,11 @@
       Link="skills/productivity/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
   </ItemGroup>
+
+  <Target Name="RequireCollectorForPackage" BeforeTargets="Pack">
+    <Error Condition="!Exists('collector/linux-amd64/otelcol') Or !Exists('collector/windows-amd64/otelcol.exe')"
+      Text="Prepare the official Collector binaries with scripts/prepare-collector.sh before packaging." />
+  </Target>
 
   <Target Name="CopyApiCompanion" AfterTargets="Build">
     <ItemGroup>
