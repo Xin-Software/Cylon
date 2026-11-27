@@ -7,6 +7,7 @@ internal sealed class KnowledgeIndexingBackgroundService(
     IServiceScopeFactory scopeFactory,
     KnowledgeWorkspaceRegistry registry,
     KnowledgeWorkspaceAccess access,
+    IServiceProvider services,
     ILogger<KnowledgeIndexingBackgroundService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -15,7 +16,7 @@ internal sealed class KnowledgeIndexingBackgroundService(
         {
             try
             {
-                if (access.NeedsCutover() || !await ProcessWorkspaces(stoppingToken))
+                if ((services.GetService<CentralKnowledgeWorkspaces>() == null && access.NeedsCutover()) || !await ProcessWorkspaces(stoppingToken))
                     await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
             }
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
@@ -29,12 +30,16 @@ internal sealed class KnowledgeIndexingBackgroundService(
     internal async Task<bool> ProcessWorkspaces(CancellationToken cancellationToken)
     {
         var progressed = false;
-        foreach (var id in registry.RegisteredIds())
+        var central = services.GetService<CentralKnowledgeWorkspaces>();
+        var ids = central != null
+            ? central.ListAll().Select(item => (item.Id, Workspace: (KnowledgeWorkspace?)item.AsWorkspace()))
+            : registry.RegisteredIds().Select(id => (Id: id, Workspace: (KnowledgeWorkspace?)null));
+        foreach (var (id, stored) in ids)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var workspace = registry.Resolve(id);
+                var workspace = stored ?? registry.Resolve(id);
                 if (workspace == null || !File.Exists(workspace.DatabasePath)) continue;
                 using var scope = scopeFactory.CreateScope();
                 scope.ServiceProvider.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace = workspace;
