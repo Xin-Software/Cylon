@@ -7,7 +7,10 @@ if (args is ["--fake-api" or "--fake-api-no-stop"])
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
     var address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-    await File.WriteAllTextAsync(Environment.GetEnvironmentVariable("Cylon__Api__AddressFile")!, address);
+    var addressFile = Environment.GetEnvironmentVariable("Cylon__Api__AddressFile")!;
+    var temporary = addressFile + ".tmp";
+    await File.WriteAllTextAsync(temporary, address);
+    File.Move(temporary, addressFile);
     while (true)
     {
         using var client = await listener.AcceptTcpClientAsync();
