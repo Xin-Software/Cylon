@@ -513,6 +513,185 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Slow_api_recovery_does_not_block_another_api()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-independent-recovery-").FullName;
+        var control = Path.Combine(directory, "control");
+        var repositories = new[] { Path.Combine(directory, "one"), Path.Combine(directory, "two") };
+        var wrapper = Path.Combine(directory, "dotnet-wrapper");
+        var gate = Path.Combine(directory, "pause-recovery");
+        var marker = Path.Combine(directory, "recovery-started");
+        await File.WriteAllTextAsync(wrapper, $"#!/bin/sh\nif [ -f '{gate}' ] && [ \"$Cylon__Api__WorkspaceRoot\" = '{repositories[0]}' ]; then touch '{marker}'; sleep 30; fi\nexec dotnet \"$@\"\n");
+        File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            foreach (var repository in repositories)
+            {
+                Directory.CreateDirectory(repository);
+                using var git = Process.Start(new ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repository,
+                    ArgumentList = { "init", "--quiet" },
+                    RedirectStandardError = true
+                })!;
+                await git.WaitForExitAsync();
+                Assert.Equal(0, git.ExitCode);
+                Assert.Contains("API is ready", await Run(repository, "start", apiHost: wrapper, controlDirectory: control));
+            }
+            var statePaths = repositories.Select(repository => Path.Combine(repository, ".cylon", "api-state.json")).ToArray();
+            int ReadPid(string path)
+            {
+                using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                return state.RootElement.GetProperty("processId").GetInt32();
+            }
+            var firstPid = ReadPid(statePaths[0]);
+            var secondPid = ReadPid(statePaths[1]);
+            await File.WriteAllTextAsync(gate, "");
+            using (var first = Process.GetProcessById(firstPid)) { first.Kill(); await first.WaitForExitAsync(); }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(marker)) await Task.Delay(25, timeout.Token);
+            using (var second = Process.GetProcessById(secondPid)) { second.Kill(); await second.WaitForExitAsync(); }
+            while (true)
+            {
+                await Task.Delay(100, timeout.Token);
+                try { if (ReadPid(statePaths[1]) != secondPid) break; }
+                catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException) { }
+            }
+            Assert.Contains("API is running", await Run(repositories[1], "status", controlDirectory: control));
+        }
+        finally
+        {
+            await Run(Path.GetTempPath(), "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_reports_failure_when_an_api_cannot_stop()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-stop-failure-").FullName;
+        var control = Path.Combine(directory, "control");
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        string? original = null;
+        try
+        {
+            Assert.Contains("API is ready", await Run(directory, "start", controlDirectory: control));
+            original = await File.ReadAllTextAsync(path);
+            var state = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+            state["address"] = "http://127.0.0.1:1";
+            await File.WriteAllTextAsync(path, state.ToJsonString());
+            var result = await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: control);
+            Assert.Contains("could not stop", result, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            if (original is not null && File.Exists(path)) await File.WriteAllTextAsync(path, original);
+            await Run(directory, "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_reports_timeout_when_an_api_does_not_exit()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-stop-timeout-").FullName;
+        var control = Path.Combine(directory, "control");
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var cancellation = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await listener.AcceptTcpClientAsync(cancellation.Token);
+                    using var stream = client.GetStream();
+                    using var reader = new StreamReader(stream);
+                    var request = await reader.ReadLineAsync(cancellation.Token);
+                    string? line;
+                    do { line = await reader.ReadLineAsync(cancellation.Token); } while (!string.IsNullOrEmpty(line));
+                    var status = request!.StartsWith("POST ", StringComparison.Ordinal) ? "202 Accepted" : "200 OK";
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), cancellation.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+        var path = Path.Combine(directory, ".cylon", "api-state.json");
+        string? original = null;
+        try
+        {
+            Assert.Contains("API is ready", await Run(directory, "start", controlDirectory: control));
+            original = await File.ReadAllTextAsync(path);
+            var state = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+            state["address"] = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            await File.WriteAllTextAsync(path, state.ToJsonString());
+            var watch = Stopwatch.StartNew();
+            var result = await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: control);
+            Assert.Contains("could not stop", result, StringComparison.OrdinalIgnoreCase);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            cancellation.Cancel();
+            await server;
+            if (original is not null && File.Exists(path)) await File.WriteAllTextAsync(path, original);
+            await Run(directory, "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_reports_a_live_api_when_its_repository_is_unavailable()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-missing-repository-").FullName;
+        var repository = Path.Combine(directory, "repository");
+        var moved = Path.Combine(directory, "moved");
+        var control = Path.Combine(directory, "control");
+        Directory.CreateDirectory(repository);
+        using var git = Process.Start(new ProcessStartInfo("git")
+        {
+            WorkingDirectory = repository,
+            ArgumentList = { "init", "--quiet" },
+            RedirectStandardError = true
+        })!;
+        await git.WaitForExitAsync();
+        Assert.Equal(0, git.ExitCode);
+        try
+        {
+            Assert.Contains("API is ready", await Run(repository, "start", controlDirectory: control));
+            Directory.Move(repository, moved);
+            var result = await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: control);
+            Assert.Contains("still running", result, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(moved)) await Run(moved, "stop", controlDirectory: control);
+            else await Run(repository, "stop", controlDirectory: control);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Host_recovers_an_exited_api_without_restarting()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-supervision-").FullName;

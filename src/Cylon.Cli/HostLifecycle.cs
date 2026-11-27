@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Cylon.Cli;
@@ -152,10 +153,38 @@ internal static class HostLifecycle
         {
             var (isHeld, currentIdentity) = HostOwnership.DiscoverState(DirectoryPath);
             if (!isHeld || currentIdentity.HasValue && currentIdentity != identity)
+            {
+                CheckStopResult(identity.Value);
                 return "Cylon host stopped.";
+            }
             deadline.Token.WaitHandle.WaitOne(50);
         }
         throw new ApiStartException("The Cylon host did not stop within 10 seconds.");
+    }
+
+    private static string StopResultPath(Guid identity)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString("D")));
+        return Path.Combine(DirectoryPath, $"host-stop-{Convert.ToHexString(hash)}");
+    }
+
+    private static void CheckStopResult(Guid identity)
+    {
+        var path = StopResultPath(identity);
+        if (!File.Exists(path)) return; // Older hosts do not publish a shutdown result.
+        try
+        {
+            var result = File.ReadAllText(path);
+            File.Delete(path);
+            if (result == "ok") return;
+            if (result.StartsWith("error\n", StringComparison.Ordinal))
+                throw new ApiStartException(result[6..]);
+            throw new ApiStartException("The Cylon host could not confirm service shutdown.");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new ApiStartException($"Could not read the Cylon host shutdown result: {exception.Message}");
+        }
     }
 
     private static string Ready(Guid identity, CancellationToken deadline)
@@ -218,28 +247,45 @@ internal static class HostLifecycle
     {
         using var ownership = ClaimLaunch(permit);
         if (ownership is null) return LaunchCancelledExitCode;
+        var resultPath = StopResultPath(ownership.Identity);
+        var resultOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+            resultOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using (var resultFile = new StreamWriter(resultPath, resultOptions)) resultFile.Write("pending");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         File.WriteAllText(Path.Combine(DirectoryPath, "host-pid"), Environment.ProcessId.ToString());
         File.WriteAllText(EndpointPath, ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
-        var repositories = new HashSet<string>(StringComparer.Ordinal);
+        var repositories = new Dictionary<string, ApiStarter.TrackedApi?>(StringComparer.Ordinal);
+        var workers = new Dictionary<string, Task>(StringComparer.Ordinal);
         using var supervisionStop = new CancellationTokenSource();
-        var supervisor = Task.Run(async () =>
+        void StartWorker(string repository)
         {
-            while (!supervisionStop.IsCancellationRequested)
+            lock (repositories)
             {
-                string[] snapshot;
-                lock (repositories) snapshot = repositories.ToArray();
-                foreach (var repository in snapshot)
+                if (workers.ContainsKey(repository)) return;
+                workers.Add(repository, Task.Run(async () =>
                 {
-                    if (supervisionStop.IsCancellationRequested) break;
-                    try { ApiStarter.Start(repository, supervisionStop.Token); }
-                    catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
-                }
-                try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
-                catch (OperationCanceledException) { break; }
+                    while (!supervisionStop.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            string? address;
+                            try { address = ApiStarter.Status(repository, supervisionStop.Token); }
+                            catch (ApiStartException) { address = null; }
+                            if (address is null)
+                                ApiStarter.Start(repository, supervisionStop.Token);
+                            var tracked = ApiStarter.Track(repository);
+                            if (tracked is not null)
+                                lock (repositories) repositories[repository] = tracked;
+                        }
+                        catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
+                        try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
+                        catch (OperationCanceledException) { break; }
+                    }
+                }));
             }
-        });
+        }
         var requests = new List<Task>();
         async Task HandleClient(TcpClient client)
         {
@@ -255,15 +301,30 @@ internal static class HostLifecycle
                 {
                     string result;
                     string outcome;
+                    string? repository = null;
                     try
                     {
-                        var repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
-                        lock (repositories) repositories.Add(repository);
+                        repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
+                        lock (repositories) repositories.TryAdd(repository, null);
                         result = ApiStarter.Start(repository, supervisionStop.Token);
+                        var tracked = ApiStarter.Track(repository);
+                        if (tracked is not null)
+                            lock (repositories) repositories[repository] = tracked;
+                        if (!supervisionStop.IsCancellationRequested) StartWorker(repository);
                         outcome = "ok";
                     }
                     catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException or OperationCanceledException)
                     {
+                        if (repository is not null)
+                        {
+                            try
+                            {
+                                var tracked = ApiStarter.Track(repository);
+                                if (tracked is not null)
+                                    lock (repositories) repositories[repository] = tracked;
+                            }
+                            catch (Exception trackingError) when (trackingError is ApiStartException or InitializationException) { }
+                        }
                         result = exception.Message;
                         outcome = "error";
                     }
@@ -291,17 +352,31 @@ internal static class HostLifecycle
         }
         catch (OperationCanceledException) { }
         supervisionStop.Cancel();
-        try { await Task.WhenAll(requests.Append(supervisor)).WaitAsync(TimeSpan.FromSeconds(3)); }
-        catch (TimeoutException) { }
-        string[] remaining;
+        Task[] workerSnapshot;
+        lock (repositories) workerSnapshot = workers.Values.ToArray();
+        var failures = new List<string>();
+        try { await Task.WhenAll(requests.Concat(workerSnapshot)).WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { failures.Add("API startup did not stop within three seconds."); }
+        KeyValuePair<string, ApiStarter.TrackedApi?>[] remaining;
         lock (repositories) remaining = repositories.ToArray();
-        var stops = remaining.Select(repository => Task.Run(() =>
+        var stops = remaining.Select(entry => Task.Run(() =>
         {
-            try { ApiStarter.Stop(repository); }
-            catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
-        }));
+            try
+            {
+                if (entry.Value is not null) ApiStarter.StopTracked(entry.Value);
+                else if (Directory.Exists(entry.Key)) ApiStarter.Stop(entry.Key);
+                return (string?)null;
+            }
+            catch (Exception exception) when (exception is ApiStartException or InitializationException)
+            {
+                return $"Could not stop API for '{entry.Key}': {exception.Message}";
+            }
+        })).ToArray();
         try { await Task.WhenAll(stops).WaitAsync(TimeSpan.FromSeconds(5)); }
-        catch (TimeoutException) { }
+        catch (TimeoutException) { failures.Add("Could not stop all APIs within five seconds."); }
+        foreach (var stop in stops.Where(task => task.IsCompletedSuccessfully))
+            if (stop.Result is { } failure) failures.Add(failure);
+        File.WriteAllText(resultPath, failures.Count == 0 ? "ok" : "error\n" + string.Join(" ", failures));
         return 0;
     }
 }

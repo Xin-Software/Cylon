@@ -58,17 +58,21 @@ internal static class ApiStarter
         return LaunchApi(databasePath, stateDirectory, statePath, cancellationToken);
     }
 
-    public static string? Status(string workingDirectory)
+    public static string? Status(string workingDirectory, CancellationToken cancellationToken = default)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
             throw NotInitialized();
 
-        using var statusDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        using var statusDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        statusDeadline.CancelAfter(TimeSpan.FromSeconds(1));
         FileStream startLock;
         try { startLock = AcquireLock(Path.Combine(stateDirectory, "api-start.lock"), statusDeadline.Token); }
-        catch (OperationCanceledException) { throw new ApiStartException("Cylon API is unavailable or starting."); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ApiStartException("Cylon API is unavailable or starting.");
+        }
         using var heldLock = startLock;
         if (!File.Exists(databasePath))
             throw NotInitialized();
@@ -103,16 +107,43 @@ internal static class ApiStarter
                 "The Cylon API state has no published address. Its state was preserved because health cannot be checked.");
 
         var healthState = state with { Address = address };
-        if (!IsHealthy(healthState))
+        if (!IsHealthy(healthState, cancellationToken))
             throw new ApiStartException(
                 "The Cylon API health check failed. Its state was preserved because the API may be unreachable.");
 
         return address;
     }
 
-    public static bool Stop(string workingDirectory)
+    internal sealed record TrackedApi(string DatabasePath, ApiState State);
+
+    internal static TrackedApi? Track(string workingDirectory)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
+        var statePath = Path.Combine(Path.GetDirectoryName(databasePath)!, "api-state.json");
+        var state = ReadStateIfPresent(statePath);
+        return state is null ? null : new TrackedApi(databasePath, state);
+    }
+
+    internal static bool StopTracked(TrackedApi tracked)
+    {
+        var statePath = Path.Combine(Path.GetDirectoryName(tracked.DatabasePath)!, "api-state.json");
+        if (!File.Exists(tracked.DatabasePath) || !File.Exists(statePath))
+        {
+            if (IsSameLiveProcess(tracked.State))
+                throw new ApiStartException("The API process is still running but its state is unavailable.");
+            return false;
+        }
+        var stopped = StopDatabase(tracked.DatabasePath);
+        if (IsSameLiveProcess(tracked.State))
+            throw new ApiStartException("The tracked API process is still running.");
+        return stopped;
+    }
+
+    public static bool Stop(string workingDirectory) =>
+        StopDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory));
+
+    private static bool StopDatabase(string databasePath)
+    {
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
         if (!Directory.Exists(stateDirectory))
             throw NotInitialized();
@@ -905,7 +936,7 @@ internal static class ApiStarter
         }
     }
 
-    private sealed record ApiState(
+    internal sealed record ApiState(
         int ProcessId,
         string ProcessStartTime,
         string? Address,
