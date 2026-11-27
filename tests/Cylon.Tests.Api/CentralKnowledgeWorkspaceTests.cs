@@ -10,6 +10,7 @@ public sealed class CentralKnowledgeWorkspaceTests
     {
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
+        Directory.Delete(factory.WorkspaceRoot, recursive: true);
         async Task<Guid> Project(string name)
         {
             using var response = await client.PostAsJsonAsync("/api/projects", new { name, attribution = new { kind = "agent" } });
