@@ -80,22 +80,22 @@ internal static class Program
             else if (args[0] == "status")
             {
                 var hostStatus = HostLifecycle.Status();
-                if (inRepository)
+                output.WriteLine(hostStatus);
+                if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))
                 {
                     var address = ApiStarter.Status(workingDirectory);
                     output.WriteLine(address is null
                         ? "Cylon repository is initialized; no API instance is registered."
                         : $"Cylon repository is initialized; API is running at '{address}'.");
                 }
-                else output.WriteLine(hostStatus);
             }
             else
             {
                 var hostStatus = HostLifecycle.Stop();
-                if (inRepository)
+                if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))
                     output.WriteLine(ApiStarter.Stop(workingDirectory) ? "Cylon API stopped."
                         : "Cylon repository is initialized; API is not running.");
-                else output.WriteLine(hostStatus);
+                output.WriteLine(hostStatus);
             }
             return 0;
         }

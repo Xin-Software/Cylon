@@ -445,17 +445,18 @@ public sealed partial class StartCommandTests
     }
 
     [Fact]
-    public void Status_UninitializedRepository_ReportsErrorWithoutCreatingDatabase()
+    public void Status_UninitializedRepository_ReportsHostWithoutCreatingDatabase()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
         try
         {
-            var result = RunCli(repository, command: "status");
+            var result = RunCli(repository, new Dictionary<string, string?>
+                { ["CYLON_HOME"] = Path.Combine(testDirectory, "host") }, command: "status");
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("not initialized", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains("host is not running", result.Output, StringComparison.OrdinalIgnoreCase);
             Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
         }
         finally
@@ -576,17 +577,18 @@ public sealed partial class StartCommandTests
     }
 
     [Fact]
-    public void Stop_UninitializedRepository_ReportsErrorWithoutCreatingDatabase()
+    public void Stop_UninitializedRepository_ReportsHostWithoutCreatingDatabase()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
         CreateRepository(repository);
         try
         {
-            var result = RunCli(repository, command: "stop");
+            var result = RunCli(repository, new Dictionary<string, string?>
+                { ["CYLON_HOME"] = Path.Combine(testDirectory, "host") }, command: "stop");
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("not initialized", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains("host is not running", result.Output, StringComparison.OrdinalIgnoreCase);
             Assert.False(Directory.Exists(Path.Combine(repository, ".cylon")));
         }
         finally
