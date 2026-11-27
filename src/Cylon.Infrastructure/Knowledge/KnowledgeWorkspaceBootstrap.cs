@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Cylon.Infrastructure.Knowledge;
 
-public sealed record KnowledgeBootstrapResult(bool UsedSnapshot, IReadOnlyList<Guid> Conflicts, IReadOnlyList<KnowledgeEventFile> Events);
+public sealed record KnowledgeBootstrapResult(bool UsedSnapshot, IReadOnlyList<Guid> Conflicts, IReadOnlyList<KnowledgeEventFile> Events, IReadOnlyList<string> SourcePaths);
 
 public static class KnowledgeWorkspaceBootstrap
 {
@@ -119,11 +119,16 @@ public static class KnowledgeWorkspaceBootstrap
         foreach (var file in committed.Where(file => !applied.Contains(file.Id)))
             InsertEvent(db, tx, "INSERT INTO knowledge_applied_events(document_id,event_id) VALUES ($doc,$event)",
                 verified[file.Id].Document.Id, file.Id);
-        if (!central) new SqliteKnowledgeSourceSynchronizer(unit).SyncLocalSources(root, verifyOnly: false);
+        var sources = new SqliteKnowledgeSourceSynchronizer(unit);
+        IReadOnlyList<string> sourcePaths = [];
+        if (central)
+            sourcePaths = sources.SourcePaths();
+        else
+            sources.SyncLocalSources(root, verifyOnly: false);
         verifyBranch();
         tx.Commit();
         return new(usedSnapshot, replay.Leaves.Where(e => e.Value.Count > 1).Select(e => e.Key).Order().ToArray(),
-            files.Values.OrderBy(file => file.Id, StringComparer.Ordinal).ToArray());
+            files.Values.OrderBy(file => file.Id, StringComparer.Ordinal).ToArray(), sourcePaths);
     }
 
     private static void QueueResolution(SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction tx,

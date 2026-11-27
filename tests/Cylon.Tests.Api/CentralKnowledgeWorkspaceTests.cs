@@ -98,6 +98,123 @@ public sealed class CentralKnowledgeWorkspaceTests
     }
 
     [Fact]
+    public async Task Workspace_freshness_changes_only_after_the_client_finishes_exporting()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Freshness", attribution = new { kind = "agent" } });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        var request = new { branch = "main", attribution = new { kind = "agent" } };
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", request);
+        workspaceResponse.EnsureSuccessStatusCode();
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        Assert.Null(workspace.LastSynchronizedAt);
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+        using var sync = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), request.attribution });
+        sync.EnsureSuccessStatusCode();
+        var snapshot = (await sync.Content.ReadFromJsonAsync<SyncResult>())!.Snapshot;
+        var beforeExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
+        Assert.Null(Assert.Single(beforeExport!.Items).LastSynchronizedAt);
+        var started = DateTimeOffset.UtcNow;
+        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new { snapshot, sources = Array.Empty<object>(), request.attribution });
+        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
+        var afterExport = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
+        var synchronized = Assert.Single(afterExport!.Items).LastSynchronizedAt;
+        Assert.NotNull(synchronized);
+        Assert.InRange(synchronized.Value, started, DateTimeOffset.UtcNow);
+        using var registeredAgain = await client.PostAsJsonAsync("/api/workspaces", request);
+        Assert.Equal(synchronized, (await registeredAgain.Content.ReadFromJsonAsync<Workspace>())!.LastSynchronizedAt);
+    }
+
+    [Fact]
+    public async Task Completion_rejects_an_export_after_a_central_edit_with_the_same_sources()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var attribution = new { kind = "agent" };
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Snapshot", attribution });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution });
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+
+        async Task<SyncResult> Reconcile()
+        {
+            using var response = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<SyncResult>())!;
+        }
+
+        Task<HttpResponseMessage> Complete(SyncResult snapshot) => client.PostAsJsonAsync("/api/knowledge/sync/complete",
+            new { snapshot.Snapshot, sources = Array.Empty<object>(), attribution });
+
+        var before = await Reconcile();
+        using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+        {
+            reference = "concept:test/concurrent-edit", markdown = "# Concurrent edit", title = "Concurrent edit",
+            description = "", type = "guidance", attribution
+        });
+        created.EnsureSuccessStatusCode();
+        using var rejected = await Complete(before);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Contains("knowledge_snapshot_changed", await rejected.Content.ReadAsStringAsync());
+        var workspaces = await client.GetFromJsonAsync<WorkspaceList>("/api/workspaces");
+        Assert.Null(Assert.Single(workspaces!.Items).LastSynchronizedAt);
+        var after = await Reconcile();
+        Assert.Single(after.Events);
+        Assert.Empty(after.SourcePaths);
+        using var completed = await Complete(after);
+        Assert.Equal(HttpStatusCode.NoContent, completed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Synchronization_rebuilds_repository_source_search_without_a_checkout()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        Directory.Delete(factory.WorkspaceRoot, recursive: true);
+        var attribution = new { kind = "agent" };
+        using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Sources", attribution });
+        var project = (await projectResponse.Content.ReadFromJsonAsync<Identity>())!.Id;
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+        using var workspaceResponse = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution });
+        var workspace = (await workspaceResponse.Content.ReadFromJsonAsync<Workspace>())!;
+        client.DefaultRequestHeaders.Remove("X-Cylon-Workspace");
+        client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
+        const string path = "src/Example.cs";
+        using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new
+        {
+            reference = "concept:test/source", markdown = "# Source", title = "Source", description = "",
+            type = "guidance", sources = new[] { new { resource = path } }, attribution
+        });
+        created.EnsureSuccessStatusCode();
+        using var sync = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution });
+        sync.EnsureSuccessStatusCode();
+        var snapshot = (await sync.Content.ReadFromJsonAsync<SyncResult>())!;
+        Assert.Equal([path], snapshot.SourcePaths);
+        using var invalid = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new
+        {
+            snapshot.Snapshot, sources = new[] { new { path = "unreferenced.txt", state = "current", content = "ignored" } }, attribution
+        });
+        Assert.Equal(HttpStatusCode.Conflict, invalid.StatusCode);
+        using var complete = await client.PostAsJsonAsync("/api/knowledge/sync/complete", new
+        {
+            snapshot.Snapshot, sources = new[] { new { path, state = "current", content = "quartzneedle" } }, attribution
+        });
+        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
+        using var source = await client.GetAsync("/api/knowledge/documents/by-reference?reference=source%3Asrc%2FExample.cs");
+        source.EnsureSuccessStatusCode();
+        Assert.Contains("quartzneedle", await source.Content.ReadAsStringAsync());
+        using var search = await client.PostAsJsonAsync("/api/knowledge/search", new { text = "quartzneedle", mode = "keyword" });
+        search.EnsureSuccessStatusCode();
+        Assert.Contains("source:src/Example.cs", await search.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Synchronization_preserves_divergent_events_and_rejects_edits()
     {
         using var factory = new ApiFactory(hostMode: true);
@@ -111,6 +228,13 @@ public sealed class CentralKnowledgeWorkspaceTests
         client.DefaultRequestHeaders.Add("X-Cylon-Workspace", workspace.Id.ToString());
         using var created = await client.PostAsJsonAsync("/api/knowledge/concepts", new { reference = "concept:test/fork", markdown = "# Fork", title = "Fork", description = "", type = "guidance", attribution = new { kind = "agent" } });
         var identity = (await created.Content.ReadFromJsonAsync<Identity>())!;
+        using var review = new HttpRequestMessage(HttpMethod.Post, $"/api/knowledge/concepts/{identity.Id:D}/reviews")
+        {
+            Content = JsonContent.Create(new { outcome = "accurate", summary = "Root reviewed.", findings = Array.Empty<object>(), attribution = new { kind = "agent" } })
+        };
+        review.Headers.TryAddWithoutValidation("If-Match", created.Headers.ETag!.Tag);
+        using var recorded = await client.SendAsync(review);
+        recorded.EnsureSuccessStatusCode();
         using var initial = await client.PostAsJsonAsync("/api/knowledge/sync", new { events = Array.Empty<object>(), attribution = new { kind = "agent" } });
         var root = Assert.Single((await initial.Content.ReadFromJsonAsync<SyncResult>())!.Events);
         var state = KnowledgeEventCodec.Decode(root).Document;
@@ -164,10 +288,14 @@ public sealed class CentralKnowledgeWorkspaceTests
         var resolution = KnowledgeEventCodec.Decode(joined.Events.Single(e => { var value = KnowledgeEventCodec.Decode(e); return value.Document.Id == identity.Id && value.Parents.Count == 2; }));
         Assert.Equal("Left", resolution.Document.Title);
         Assert.Equal(new[] { left.Id, right.Id }.Order(), resolution.Parents.Order());
+        using var queue = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/api/knowledge/reviews/queue?pageSize=50"));
+        var reviewed = Assert.Single(queue.RootElement.GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("reference").GetString() == "concept:test/fork");
+        Assert.Equal(System.Text.Json.JsonValueKind.String, reviewed.GetProperty("lastReviewedAt").ValueKind);
     }
 
-    private sealed record SyncResult(KnowledgeEventFile[] Events, Guid[] Conflicts);
+    private sealed record SyncResult(KnowledgeEventFile[] Events, Guid[] Conflicts, string[] SourcePaths, string Snapshot);
     private sealed record Identity(Guid Id);
-    private sealed record Workspace(Guid Id, string Branch);
+    private sealed record Workspace(Guid Id, string Branch, DateTimeOffset? LastSynchronizedAt);
     private sealed record WorkspaceList(Workspace[] Items);
 }

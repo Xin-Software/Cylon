@@ -10,17 +10,20 @@ Query-only POST requests require `Origin` but do not require attribution.
 
 ## Select a workspace
 
-Run `cylon workspace` in the initialized worktree.
-Send its UUID in one `X-Cylon-Workspace` header on every `/api/knowledge` request.
-The read-only web browser gets its main workspace ID from `GET /api/workspaces/main`.
-The API checks the registered branch before opening the workspace database.
+Run `cylon workspace` in a worktree on an initialized branch.
+Send the returned UUID in one `X-Cylon-Workspace` header on every `/api/knowledge` request.
+For the central host, also send one `X-Cylon-Project` header with the project's UUID.
+Use `cylon project current` to find this UUID.
+Use `GET /api/workspaces` with the project header to list its initialized branches.
+The central host serves workspace requests independently of the current Git checkout.
 
 | HTTP status | Code | Action |
 |---|---|---|
 | 400 | `invalid_workspace` | Send one valid workspace ID. |
-| 404 | `unknown_workspace` | Check the registered worktree and ID. |
-| 409 | `workspace_branch_mismatch` | Restore the registered branch or initialize a separate worktree. |
-| 409 | `knowledge_cutover_required` | Verify the legacy corpus and complete the approved cutover. |
+| 404 | `unknown_workspace` | Check the project and workspace IDs. |
+
+Legacy repository-local installations use `GET /api/workspaces/main` for the browser and check the checkout branch during requests.
+Follow the running OpenAPI contract for legacy cutover and branch errors.
 
 See the [repository guide](repository-local-use.md#knowledge-workspaces) for hooks, migration, fork resolution, and recovery.
 
@@ -191,18 +194,26 @@ Non-semantic retrieval remains available when the model is unavailable.
 
 The local client reads committed event files from Git.
 It sends those files to `POST /api/knowledge/sync` with project and workspace headers.
-The response includes all retained events and conflicted document IDs.
+The response includes retained events, conflicted document IDs, repository source paths, and an event snapshot token.
 The client writes missing events into `knowledge-events/` without creating a Git commit.
 The host retains divergent histories and rejects edits to conflicted documents.
 Use `POST /api/knowledge/sync/resolve` with `chosenLeaf` to select a conflicting version.
 The resolution joins all current leaves of that document.
-Both operations require caller attribution.
+The client reads the requested source paths from the same committed Git tree.
+After export, it sends the snapshot token, source states, and contents to `POST /api/knowledge/sync/complete`.
+The host rebuilds the source search documents from this snapshot.
+If concurrent edits change the events, the host rejects completion and preserves the previous freshness time.
+Run `cylon workspace` again to export the new events.
+All synchronization operations require caller attribution.
+
+`GET /api/workspaces` returns `lastSynchronizedAt` for each initialized branch workspace.
+It returns null until the host records a successful completion.
 
 ## Current limits
 
 Workspace search includes concepts and local projections of referenced, committed UTF-8 files.
 Missing, binary, or unavailable sources have diagnostic states.
-The workspace reads Git blobs without following symbolic links.
+The local client reads Git blobs without following symbolic links.
 Semantic retrieval uses document-level vectors and does not split oversized content into chunks.
 The embedding request disables truncation, so oversized input fails instead of producing a partial-content vector.
 Source-impact traversal uses explicit graph edges and does not infer dependencies from similarity.
