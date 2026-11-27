@@ -9,7 +9,7 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
-        if (args is ["--host-process"]) return HostLifecycle.Run();
+        if (args is ["--host-process"]) return HostLifecycle.RunAsync().GetAwaiter().GetResult();
         if (args is ["knowledge", "migrate" or "verify" or "cutover"] or ["knowledge", "backup", _])
             return KnowledgeMigrationCommand.Run(workingDirectory, args, output, error);
         if (args is ["knowledge", "hook", "pre-commit" or "post-commit" or "post-merge"]

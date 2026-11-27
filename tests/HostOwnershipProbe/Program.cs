@@ -18,6 +18,15 @@ if (args.Length == 2 && args[1] == "legacy-client")
 using var ownership = HostOwnership.TryAcquire(args[0]);
 if (ownership is null)
     return 1;
+if (args.Length == 2 && args[1] == "unpublished-identity")
+{
+    File.Delete(Path.Combine(args[0], "host-identity"));
+    Console.WriteLine("ready");
+    Console.Out.Flush();
+    await Task.Delay(Timeout.InfiniteTimeSpan);
+    return 0;
+}
+
 if (args.Length == 2 && args[1] is "legacy-host" or "incomplete-status")
 {
     using var listener = new TcpListener(IPAddress.Loopback, 0);

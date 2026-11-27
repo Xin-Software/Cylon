@@ -38,7 +38,7 @@ internal static class HostLifecycle
     {
         using var deadline = new CancellationTokenSource(Deadline);
         if (Request("status", deadline.Token) is not null) return "Cylon host is running.";
-        if (HostOwnership.Discover(DirectoryPath) is not null)
+        if (HostOwnership.DiscoverState(DirectoryPath).IsHeld)
             throw new ApiStartException("Cylon host is unavailable or starting.");
         return "Cylon host is not running.";
     }
@@ -49,13 +49,14 @@ internal static class HostLifecycle
         var identity = Request("stop", deadline.Token);
         if (identity is null)
         {
-            if (HostOwnership.Discover(DirectoryPath) is not null)
+            if (HostOwnership.DiscoverState(DirectoryPath).IsHeld)
                 throw new ApiStartException("Cylon host did not respond to the shutdown request.");
             return "Cylon host is not running.";
         }
         while (!deadline.IsCancellationRequested)
         {
-            if (HostOwnership.Discover(DirectoryPath) != identity)
+            var (isHeld, currentIdentity) = HostOwnership.DiscoverState(DirectoryPath);
+            if (!isHeld || currentIdentity.HasValue && currentIdentity != identity)
                 return "Cylon host stopped.";
             deadline.Token.WaitHandle.WaitOne(50);
         }
@@ -107,7 +108,7 @@ internal static class HostLifecycle
         return await reader.ReadLineAsync(cancellationToken) == identity.ToString("D");
     }
 
-    public static int Run()
+    public static async Task<int> RunAsync()
     {
         using var ownership = HostOwnership.TryAcquire(DirectoryPath);
         if (ownership is null) return 0;
@@ -117,22 +118,21 @@ internal static class HostLifecycle
         File.WriteAllText(EndpointPath, ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
         while (true)
         {
-            using var client = listener.AcceptTcpClient();
-            client.ReceiveTimeout = 1000;
-            client.SendTimeout = 1000;
+            using var client = await listener.AcceptTcpClientAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
             try
             {
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream);
-                using var writer = new StreamWriter(stream) { AutoFlush = true };
-                var request = reader.ReadLine();
+                var request = await reader.ReadLineAsync(timeout.Token);
                 if (request == $"{ownership.Identity:D} status" || request == $"{ownership.Identity:D} stop")
                 {
-                    writer.WriteLine(ownership.Identity.ToString("D"));
+                    var response = Encoding.UTF8.GetBytes($"{ownership.Identity:D}\n");
+                    await stream.WriteAsync(response, timeout.Token);
                     if (request.EndsWith(" stop", StringComparison.Ordinal)) break;
                 }
             }
-            catch (IOException) { }
+            catch (Exception exception) when (exception is IOException or OperationCanceledException) { }
         }
         return 0;
     }

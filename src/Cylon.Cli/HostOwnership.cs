@@ -26,7 +26,7 @@ public sealed class HostOwnership : IDisposable
         try
         {
             var identity = Guid.NewGuid();
-            File.WriteAllText(Path.Combine(directory, "host-identity"), identity.ToString("D"));
+            PublishIdentity(directory, identity);
             return new HostOwnership(ownershipLock, identity);
         }
         catch
@@ -37,24 +37,46 @@ public sealed class HostOwnership : IDisposable
     }
 
     // The returned identity is a discovery hint. The client must verify the host before use.
-    public static Guid? Discover(string directory)
+    public static Guid? Discover(string directory) => DiscoverState(directory).Identity;
+
+    internal static (bool IsHeld, Guid? Identity) DiscoverState(string directory)
     {
         if (!Directory.Exists(directory))
-            return null;
+            return (false, null);
 
         using var availableLock = TryOpenLock(directory);
         if (availableLock is not null)
-            return null;
+            return (false, null);
 
         try
         {
-            return Guid.TryParse(File.ReadAllText(Path.Combine(directory, "host-identity")), out var identity)
-                ? identity : null;
+            var hasIdentity = Guid.TryParse(File.ReadAllText(Path.Combine(directory, "host-identity")), out var identity);
+            return (true, hasIdentity ? identity : null);
         }
         catch (FileNotFoundException)
         {
-            return null;
+            return (true, null);
         }
+    }
+
+    private static void PublishIdentity(string directory, Guid identity)
+    {
+        var path = Path.Combine(directory, "host-identity");
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(path, identity.ToString("D"));
+            return;
+        }
+
+        // A previous host may have left a file with broader permissions.
+        File.Delete(path);
+        using var writer = new StreamWriter(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
+        writer.Write(identity.ToString("D"));
     }
 
     public void Dispose() => _lock.Dispose();

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 
 namespace Cylon.Tests.Cli;
 
@@ -24,6 +26,31 @@ public class HostLifecycleTests
             await host.WaitForExitAsync();
             Assert.Contains("not running", await Run(directory, "status"));
             Assert.Contains("ready", await Run(directory, "start"));
+            Assert.Contains("stopped", await Run(directory, "stop"));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Start_publishes_a_private_credential_after_an_upgrade()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(directory, "data");
+        Directory.CreateDirectory(data);
+        var credential = Path.Combine(data, "host-identity");
+        await File.WriteAllTextAsync(credential, Guid.Empty.ToString("D"));
+        File.SetUnixFileMode(credential, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+        try
+        {
+            Assert.Contains("ready", await Run(directory, "start"));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(credential));
             Assert.Contains("stopped", await Run(directory, "stop"));
         }
         finally
@@ -156,6 +183,28 @@ public class HostLifecycleTests
         }
     }
 
+    [Theory]
+    [InlineData("status", "unavailable or starting")]
+    [InlineData("stop", "did not respond to the shutdown request")]
+    public async Task A_locked_host_without_a_published_identity_is_unavailable(string command, string message)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(directory, "data");
+        Directory.CreateDirectory(data);
+        using var host = StartProbe(data, "unpublished-identity");
+        try
+        {
+            Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Contains(message, await Run(directory, command, expectedExitCode: 1));
+        }
+        finally
+        {
+            if (!host.HasExited) host.Kill();
+            await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Start_reaches_its_deadline_when_the_host_sends_an_incomplete_response()
     {
@@ -174,6 +223,36 @@ public class HostLifecycleTests
         {
             if (!host.HasExited) host.Kill();
             await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_succeeds_while_another_client_leaves_a_request_incomplete()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            Assert.Contains("ready", await Run(directory, "start"));
+            var endpoint = Path.Combine(directory, "data", "host-endpoint");
+            var port = int.Parse(await File.ReadAllTextAsync(endpoint));
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            using var stream = client.GetStream();
+            var partialRequest = " "u8.ToArray();
+            await stream.WriteAsync(partialRequest);
+            var status = Run(directory, "status");
+            while (await Task.WhenAny(status, Task.Delay(200)) != status)
+            {
+                try { await stream.WriteAsync(partialRequest); }
+                catch (IOException) { break; }
+            }
+            Assert.Contains("host is running", await status);
+        }
+        finally
+        {
+            await Run(directory, "stop");
             Directory.Delete(directory, true);
         }
     }
