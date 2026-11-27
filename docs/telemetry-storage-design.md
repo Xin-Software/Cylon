@@ -192,7 +192,22 @@ The operation completes after the cleanup transaction finishes.
 It applies the retention policy using first receipt time.
 Cleanup can run alongside queries.
 The host counts cleanup as an active storage operation until it finishes.
-Storage size accounting and SQLite reclamation require measurements before implementation.
+Set `CYLON_TELEMETRY_SOFT_LIMIT_BYTES` and `CYLON_TELEMETRY_HARD_LIMIT_BYTES` before host startup.
+The defaults are 10,000,000,000 and 15,000,000,000 bytes.
+The soft limit must be positive and lower than the hard limit.
+The writer measures allocated database pages, including free pages.
+The measure excludes transient SQLite WAL and shared-memory files.
+A batch can increase allocation beyond the hard limit.
+The writer rejects later batches until cleanup reduces allocation below the soft limit.
+The writer reports rejected span counts and degraded status.
+Cleanup removes the oldest spans in batches when allocation reaches the soft limit.
+Each batch removes at most 1,000 spans and at most one tenth of retained spans.
+Cleanup checks allocation after each batch.
+It vacuums the database and truncates its WAL to reclaim space.
+A reader can delay the WAL checkpoint and cause cleanup to fail.
+The host reports that failure and retries cleanup.
+A limit below the empty database size prevents cleanup from reaching the target.
+Budget behavior and temporary disk use still require representative workload measurements.
 
 ## Verification
 

@@ -17,6 +17,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly HttpClient client = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     private readonly string? configuredPort = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_STORAGE_PORT");
+    private readonly string? configuredSoftLimit = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_SOFT_LIMIT_BYTES");
+    private readonly string? configuredHardLimit = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_HARD_LIMIT_BYTES");
     private readonly string? configuredRetention = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_RETENTION_DAYS");
     private readonly string? configuredCleanup = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_CLEANUP_SECONDS");
     private string? configuredCollection = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
@@ -29,6 +31,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private long exportLoss;
     private long writerRejected;
     private long lastWriterRejected;
+    private long storageBytes;
+    private bool storageDegraded;
     private int operations;
     private string? failure;
     private bool administrativelyStopped;
@@ -62,7 +66,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             var collectorStatus = collector is { HasExited: false }
                 ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
                 : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
-            var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.\nWriter rejected: {writerRejected} spans.";
+            var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.\nWriter rejected: {writerRejected} spans.\nStorage allocated: {storageBytes} bytes.\nTelemetry storage degraded: {storageDegraded}.";
             return failure is null ? $"{status}\n{collectorStatus}\n{counts}" : $"{status}\n{collectorStatus}\n{counts}\nTelemetry most recent failure: {failure}";
         }
         finally { gate.Release(); }
@@ -451,6 +455,8 @@ service:
             using var response = await client.GetAsync(new Uri(Endpoint, "/health"), timeout.Token);
             response.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+            if (json.RootElement.TryGetProperty("storageBytes", out var size) && size.TryGetInt64(out var bytes)) storageBytes = bytes;
+            if (json.RootElement.TryGetProperty("degraded", out var degraded)) storageDegraded = degraded.ValueKind == JsonValueKind.True;
             if (json.RootElement.TryGetProperty("rejectedSpans", out var value) && value.TryGetInt64(out var total) && total >= lastWriterRejected)
             {
                 writerRejected += total - lastWriterRejected;
@@ -565,6 +571,8 @@ service:
             start.Environment["urls"] = endpoint.AbsoluteUri;
             start.Environment["Telemetry__DatabasePath"] = Path.Combine(dataDirectory, "telemetry", "traces.sqlite");
             if (configuredRetention is not null) start.Environment["Telemetry__RetentionDays"] = configuredRetention;
+            if (configuredSoftLimit is not null) start.Environment["Telemetry__SoftLimitBytes"] = configuredSoftLimit;
+            if (configuredHardLimit is not null) start.Environment["Telemetry__HardLimitBytes"] = configuredHardLimit;
             start.Environment["Telemetry__InspectionOnly"] = CollectionEnabled ? "false" : "true";
             start.Environment["Telemetry__HostReadyProof"] = readyProof;
             process = Process.Start(start) ?? throw new InvalidOperationException("Could not start telemetry storage.");

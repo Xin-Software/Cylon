@@ -300,6 +300,92 @@ public class TelemetryWriterTests
         }
     }
 
+    [Fact]
+    public async Task HardLimitRejectsUntilCleanupFallsBelowSoftLimit()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "45056", hardLimit: "57344");
+            using var client = factory.CreateClient();
+            await Send(client, (1, new string('a', 40000), 1));
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(health.RootElement.GetProperty("degraded").GetBoolean());
+            await Send(client, (3, "rejected", 3));
+            using var rejectedHealth = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.Equal(1, rejectedHealth.RootElement.GetProperty("rejectedSpans").GetInt64());
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var after = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.False(after.RootElement.GetProperty("degraded").GetBoolean());
+            Assert.True(after.RootElement.GetProperty("storageBytes").GetInt64() < 45056);
+            await Send(client, (2, "resumed", 2));
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Contains("resumed", detail.RootElement.GetRawText());
+            Assert.DoesNotContain("rejected", detail.RootElement.GetRawText());
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task SizeCleanupRemovesOldestSpansAndReclaimsDatabaseSpace()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "53248", hardLimit: "131072");
+            using var client = factory.CreateClient();
+            await Send(client, (1, new string('a', 22000), 1));
+            await Task.Delay(10);
+            await Send(client, (2, new string('b', 22000), 2));
+            var before = new FileInfo(path).Length;
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            var spans = detail.RootElement.GetProperty("items");
+            Assert.Single(spans.EnumerateArray());
+            Assert.Equal("0200000000000000", spans[0].GetProperty("spanId").GetString());
+            Assert.True(new FileInfo(path).Length < before);
+            Assert.True(new FileInfo(path).Length < 53248);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task SizeCleanupRemovesAnOldestPrefixAcrossMultipleBatches()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "65536", hardLimit: "1048576");
+            using var client = factory.CreateClient();
+            for (byte id = 1; id <= 20; id++)
+            {
+                await Send(client, (id, new string('x', 4000), id));
+                await Task.Delay(2);
+            }
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            var ids = detail.RootElement.GetProperty("items").EnumerateArray()
+                .Select(item => Convert.ToByte(item.GetProperty("spanId").GetString()![..2], 16)).ToArray();
+            Assert.InRange(ids.Length, 1, 19);
+            Assert.Equal(Enumerable.Range(21 - ids.Length, ids.Length).Select(id => (byte)id), ids);
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(health.RootElement.GetProperty("storageBytes").GetInt64() < 65536);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
     private sealed class SlowStream : Stream
     {
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -533,11 +619,13 @@ public class TelemetryWriterTests
         (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
     }
 
-    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null) =>
+    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null, string? softLimit = null, string? hardLimit = null) =>
         new WebApplicationFactory<TelemetryProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Telemetry:DatabasePath", path);
             builder.UseSetting("Telemetry:InspectionOnly", inspectionOnly.ToString());
             if (retentionDays is not null) builder.UseSetting("Telemetry:RetentionDays", retentionDays);
+            if (softLimit is not null) builder.UseSetting("Telemetry:SoftLimitBytes", softLimit);
+            if (hardLimit is not null) builder.UseSetting("Telemetry:HardLimitBytes", hardLimit);
         });
 }
