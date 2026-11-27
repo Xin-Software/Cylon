@@ -44,6 +44,44 @@ public class TelemetryWriterTests
     }
 
     [Fact]
+    public async Task PurgeReportsBusyWriterAndPreservesTracesUntilRetry()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await Send(client, (1, "retained", 20));
+            using var slow = new SlowStream();
+            var ingestion = factory.Server.SendAsync(context =>
+            {
+                context.Request.Method = "POST";
+                context.Request.Path = "/v1/traces";
+                context.Request.ContentType = "application/x-protobuf";
+                context.Request.Body = slow;
+            });
+            await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            try
+            {
+                using var failed = await client.DeleteAsync("/traces");
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+                Assert.Contains("retained", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            }
+            finally { slow.Release.TrySetResult(); }
+            Assert.Equal(200, (await ingestion).Response.StatusCode);
+            (await client.DeleteAsync("/traces")).EnsureSuccessStatusCode();
+            await Send(client, (2, "buffered", 30));
+            var detail = await client.GetStringAsync("/traces/01000000000000000000000000000000/spans");
+            Assert.DoesNotContain("retained", detail);
+            Assert.Contains("buffered", detail);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task PurgeRemovesAllTracesAndAllowsLaterIngestion()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
