@@ -3,6 +3,8 @@ namespace Cylon.Cli;
 /// <summary>Controls ownership of a host within one user data directory.</summary>
 public sealed class HostOwnership : IDisposable
 {
+    internal const string EndpointFileName = "host-endpoint";
+
     private readonly FileStream _lock;
 
     private HostOwnership(FileStream ownershipLock, Guid identity)
@@ -25,6 +27,8 @@ public sealed class HostOwnership : IDisposable
 
         try
         {
+            // A new credential must never be paired with a previous owner's endpoint.
+            File.Delete(Path.Combine(directory, EndpointFileName));
             var identity = Guid.NewGuid();
             PublishIdentity(directory, identity);
             return new HostOwnership(ownershipLock, identity);

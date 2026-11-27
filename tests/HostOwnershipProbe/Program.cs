@@ -27,8 +27,15 @@ if (args.Length == 2 && args[1] == "unpublished-identity")
     return 0;
 }
 
-if (args.Length == 2 && args[1] is "legacy-host" or "incomplete-status")
+if (args.Length == 2 && args[1] is "legacy-host" or "incomplete-status" or "delayed-endpoint")
 {
+    if (args[1] == "delayed-endpoint")
+    {
+        Console.WriteLine("locked");
+        Console.Out.Flush();
+        Console.ReadLine();
+    }
+
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
     File.WriteAllText(Path.Combine(args[0], "host-endpoint"), ((IPEndPoint)listener.LocalEndpoint).Port.ToString());

@@ -141,7 +141,12 @@ public class HostLifecycleTests
         var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
         var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
         start.ArgumentList.Add(probe);
         start.ArgumentList.Add(directory);
         start.ArgumentList.Add(mode);
@@ -196,6 +201,58 @@ public class HostLifecycleTests
         {
             Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
             Assert.Contains(message, await Run(directory, command, expectedExitCode: 1));
+        }
+        finally
+        {
+            if (!host.HasExited) host.Kill();
+            await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Status_ignores_a_stale_endpoint_during_startup()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(directory, "data");
+        Directory.CreateDirectory(data);
+        using var staleEndpoint = new TcpListener(IPAddress.Loopback, 0);
+        staleEndpoint.Start();
+        var port = ((IPEndPoint)staleEndpoint.LocalEndpoint).Port;
+        await File.WriteAllTextAsync(Path.Combine(data, "host-endpoint"), port.ToString());
+        using var host = StartProbe(data, "delayed-endpoint");
+        try
+        {
+            Assert.Equal("locked", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Contains("unavailable or starting", await Run(directory, "status", expectedExitCode: 1));
+            Assert.False(staleEndpoint.Pending(), "Status must only connect to the current owner's endpoint.");
+        }
+        finally
+        {
+            if (!host.HasExited) host.Kill();
+            await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_waits_for_a_starting_host_to_publish_its_endpoint()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(directory, "data");
+        Directory.CreateDirectory(data);
+        using var host = StartProbe(data, "delayed-endpoint");
+        try
+        {
+            Assert.Equal("locked", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            var stop = Run(directory, "stop");
+            var startupWindow = Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.Same(startupWindow, await Task.WhenAny(stop, startupWindow));
+            await host.StandardInput.WriteLineAsync();
+            await host.StandardInput.FlushAsync();
+            Assert.Contains("stopped", await stop);
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(0, host.ExitCode);
         }
         finally
         {

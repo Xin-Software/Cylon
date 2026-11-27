@@ -10,7 +10,7 @@ internal static class HostLifecycle
 {
     private static string DirectoryPath => Environment.GetEnvironmentVariable("CYLON_HOME") is { Length: > 0 } path
         ? Path.GetFullPath(path) : HostOwnership.DefaultDirectory;
-    private static string EndpointPath => Path.Combine(DirectoryPath, "host-endpoint");
+    private static string EndpointPath => Path.Combine(DirectoryPath, HostOwnership.EndpointFileName);
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
 
     public static string Start()
@@ -46,13 +46,20 @@ internal static class HostLifecycle
     public static string Stop()
     {
         using var deadline = new CancellationTokenSource(Deadline);
-        var identity = Request("stop", deadline.Token);
-        if (identity is null)
+        Guid? identity = null;
+        while (!deadline.IsCancellationRequested)
         {
-            if (HostOwnership.DiscoverState(DirectoryPath).IsHeld)
-                throw new ApiStartException("Cylon host did not respond to the shutdown request.");
-            return "Cylon host is not running.";
+            identity = Request("stop", deadline.Token);
+            if (identity.HasValue)
+                break;
+            if (!HostOwnership.DiscoverState(DirectoryPath).IsHeld)
+                return "Cylon host is not running.";
+            deadline.Token.WaitHandle.WaitOne(50);
         }
+
+        if (identity is null)
+            throw new ApiStartException("Cylon host did not respond to the shutdown request.");
+
         while (!deadline.IsCancellationRequested)
         {
             var (isHeld, currentIdentity) = HostOwnership.DiscoverState(DirectoryPath);
