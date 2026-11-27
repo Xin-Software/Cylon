@@ -64,6 +64,64 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Current_client_starts_and_stops_legacy_host()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        using var host = StartProbe(Path.Combine(directory, "data"), "legacy-host");
+        try
+        {
+            Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Contains("ready", await Run(directory, "start"));
+            Assert.Contains("running", await Run(directory, "status"));
+            Assert.Contains("stopped", await Run(directory, "stop"));
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(0, host.ExitCode);
+        }
+        finally
+        {
+            if (!host.HasExited) host.Kill();
+            await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Legacy_client_stops_current_host()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            Assert.Contains("ready", await Run(directory, "start"));
+            var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            using var host = Process.GetProcessById(pid);
+            using var client = StartProbe(Path.Combine(directory, "data"), "legacy-client");
+            await client.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(0, client.ExitCode);
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Contains("not running", await Run(directory, "status"));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    private static Process StartProbe(string directory, string mode)
+    {
+        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../HostOwnershipProbe/bin", configuration, "net10.0/HostOwnershipProbe.dll"));
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(probe);
+        start.ArgumentList.Add(directory);
+        start.ArgumentList.Add(mode);
+        return Process.Start(start)!;
+    }
+
+    [Fact]
     public async Task Start_times_out_when_owner_is_unresponsive_and_recovers_after_owner_exits()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
