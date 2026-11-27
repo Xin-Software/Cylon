@@ -51,6 +51,21 @@ internal static class ProjectEndpoints
             .Produces<ApiProblemDetails>(500, "application/problem+json")
             .Accepts<CheckoutRequest>("application/json")
             .DescribeCallerAttribution();
+        group.MapPost("/register-checkout", RegisterCheckout)
+            .WithSummary("Register a checkout")
+            .WithDescription("Reuses its project or creates a project and checkout link together.")
+            .Accepts<RegisterCheckoutRequest>("application/json")
+            .Produces<Project>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(409, "application/problem+json")
+            .DescribeCallerAttribution();
+        group.MapDelete("/{id:guid}", Unregister)
+            .WithSummary("Unregister a project")
+            .WithDescription("Removes the registration and checkout links while retaining project data.")
+            .Accepts<UnregisterRequest>("application/json")
+            .Produces(204)
+            .Produces<ApiProblemDetails>(404, "application/problem+json")
+            .DescribeCallerAttribution();
         group.MapPost("", Create)
             .WithSummary("Register a project")
             .WithDescription("Creates a project with a unique slug derived from its name.")
@@ -103,6 +118,24 @@ internal static class ProjectEndpoints
             : ApiProblems.Create(context, 409, "checkout_conflict", "The checkout is already linked to another project.");
     }
 
+    private static async Task<IResult> RegisterCheckout(HttpContext context, ProjectRegistry registry)
+    {
+        var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<RegisterCheckoutRequest>(context);
+        if (request.Error is not null) return request.Error;
+        var path = request.Body?.CommonDirectory;
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            return ApiProblems.Create(context, 400, "invalid_request", "An absolute Git common directory is required.");
+        return Respond(context, registry.RegisterCheckout(request.Body?.Name, path));
+    }
+
+    private static async Task<IResult> Unregister(Guid id, HttpContext context, ProjectRegistry registry)
+    {
+        var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<UnregisterRequest>(context);
+        if (request.Error is not null) return request.Error;
+        return registry.Unregister(id) ? TypedResults.NoContent()
+            : ApiProblems.Create(context, 404, "project_not_found", "Project not found.");
+    }
+
     private static async Task<IResult> Create(HttpContext context, ProjectRegistry registry)
     {
         var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<NameRequest>(context);
@@ -126,6 +159,8 @@ internal static class ProjectEndpoints
         };
     }
 
+    private sealed record RegisterCheckoutRequest([property: Required] string? Name, [property: Required] string? CommonDirectory, [property: Required] CallerAttributionRequest? Attribution);
+    private sealed record UnregisterRequest([property: Required] CallerAttributionRequest? Attribution);
     private sealed record CheckoutList(IReadOnlyList<CheckoutLink> Items);
     private sealed record MoveCheckoutRequest([property: Required] string? OldCommonDirectory, [property: Required] string? CommonDirectory, [property: Required] CallerAttributionRequest? Attribution);
     private sealed record CheckoutRequest([property: Required] string? CommonDirectory, [property: Required] CallerAttributionRequest? Attribution);

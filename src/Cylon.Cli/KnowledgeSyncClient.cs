@@ -63,7 +63,7 @@ internal static class KnowledgeSyncClient
         return workspace.Id;
     }
 
-    private static string CurrentBranch(string root)
+    internal static string CurrentBranch(string root)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("symbolic-ref"); start.ArgumentList.Add("--quiet"); start.ArgumentList.Add("--short"); start.ArgumentList.Add("HEAD");

@@ -9,6 +9,69 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Project_commands_register_list_and_unregister_without_touching_local_data()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-register-").FullName;
+        var repo = Path.Combine(directory, "repo");
+        var control = Path.Combine(directory, "control");
+        var storage = Path.Combine(directory, "storage");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        try
+        {
+            Directory.CreateDirectory(repo);
+            using var git = Process.Start(new ProcessStartInfo("git") { WorkingDirectory = repo, ArgumentList = { "init", "--quiet" } })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            var local = Path.Combine(repo, ".cylon");
+            Directory.CreateDirectory(local);
+            await File.WriteAllTextAsync(Path.Combine(local, "keep"), "existing data");
+            await Run(directory, "init", 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var first = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var second = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Equal(first.Split('\n')[0], second.Split('\n')[0]);
+            var workspace = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(workspace.Trim(), second);
+            using (var branch = Process.Start(new ProcessStartInfo("git") { WorkingDirectory = repo, ArgumentList = { "switch", "--orphan", "other" }, RedirectStandardError = true })!)
+            {
+                var branchError = await branch.StandardError.ReadToEndAsync();
+                await branch.WaitForExitAsync();
+                Assert.True(branch.ExitCode == 0, branchError);
+            }
+            await Run(repo, "workspace", expectedExitCode: 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var other = await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var otherWorkspace = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains(otherWorkspace.Trim(), other);
+            Assert.NotEqual(workspace.Trim(), otherWorkspace.Trim());
+            var list = await Run(directory, "project list", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.Contains("repo", list);
+            Assert.Contains(Path.Combine(repo, ".git"), list);
+            var current = await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var id = current.Split('\t')[0];
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", id);
+            var created = await client.PostAsJsonAsync("/api/work-items", new { title = "Retained work", description = "Keep this record", kind = "general", difficulty = "low", attribution = new { kind = "agent" } });
+            created.EnsureSuccessStatusCode();
+            var retained = Assert.Single(Directory.GetFiles(storage, id + ".sqlite", SearchOption.AllDirectories));
+            await Run(repo, "project unregister", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.DoesNotContain(id, await Run(directory, "project list", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            Assert.Equal("existing data", await File.ReadAllTextAsync(Path.Combine(local, "keep")));
+            Assert.True(File.Exists(retained));
+            await Run(repo, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Assert.DoesNotContain(id, await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port));
+        }
+        finally
+        {
+            await Run(directory, "stop", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            Directory.Delete(directory, true);
+        }
+    }
+
+
+    [Fact]
     public async Task Storage_restart_preserves_ingested_traces_and_the_host()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-telemetry-restart-").FullName;
@@ -133,10 +196,8 @@ public class HostLifecycleTests
             await Run(directory, "start", controlDirectory: control, dataDirectory: storage, centralPort: port);
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
-            var created = await client.PostAsJsonAsync("/api/projects", new { name = "Sync", attribution = new { kind = "agent" } });
-            using var projectJson = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
-            var project = projectJson.RootElement.GetProperty("id").GetGuid();
-            await Run(repo, $"project link {project}", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var current = await Run(repo, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            var project = Guid.Parse(current.Split('\t')[0]);
             client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
             var registered = await client.PostAsJsonAsync("/api/workspaces", new { branch = "main", attribution = new { kind = "agent" } });
             using var workspaceJson = System.Text.Json.JsonDocument.Parse(await registered.Content.ReadAsStringAsync());
@@ -236,7 +297,7 @@ public class HostLifecycleTests
             await CloneGit("config", "user.email", "test@example.invalid");
             await CloneGit("add", "knowledge-events");
             await CloneGit("commit", "--quiet", "-m", "clone event");
-            await Run(clone, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(clone, "init", controlDirectory: control, dataDirectory: storage, centralPort: port);
             await Git("hook", "run", "post-merge");
             Assert.Equal(learned.Bytes, await File.ReadAllBytesAsync(Path.Combine(repo, "knowledge-events", learned.Id)));
             var eventPath = Directory.GetFiles(Path.Combine(repo, "knowledge-events")).First(path => Path.GetFileName(path) != learned.Id);

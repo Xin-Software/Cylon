@@ -18,6 +18,7 @@ internal static class Program
             || args is ["knowledge", "resolve", _, _, ..])
             return KnowledgeHooks.Run(args, workingDirectory, output, error);
 
+        var isProjectCommand = args is ["project", "list" or "unregister"];
         var isCheckoutCommand = args is ["project", "current"]
             || args.Length == 3 && args[0] == "project" && args[1] is "link" or "checkouts" && Guid.TryParse(args[2], out _)
             || args.Length == 4 && args[0] == "project" && args[1] == "relink" && Guid.TryParse(args[2], out _);
@@ -31,14 +32,14 @@ internal static class Program
         var isInit = args is ["init"] || withExtraSkills;
         var isWorkList = args.Length is 2 or 4 && args[0] == "work" && args[1] == "list"
             && (args.Length == 2 || args[2] == "--status" && WorkItemLister.IsValidStatus(args[3]));
-        if (!isInit && !isWorkList && !isCheckout && !isCheckoutCommand && !isService && !hostOnly && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
+        if (!isInit && !isWorkList && !isCheckout && !isCheckoutCommand && !isProjectCommand && !isService && !hostOnly && (args.Length != 1 || args[0] is not ("start" or "status" or "stop" or "workspace")))
         {
             error.WriteLine("Usage: cylon init [--with-extra-skills]");
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon start|status --host");
             error.WriteLine("       cylon service stop|restart api [--host]");
             error.WriteLine("       cylon service stop|restart telemetry-storage");
-            error.WriteLine("       cylon project checkout|current|link <project-id>|checkouts <project-id>|relink <project-id> <old-common-directory>");
+            error.WriteLine("       cylon project list|unregister|checkout|current|link <project-id>|checkouts <project-id>|relink <project-id> <old-common-directory>");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
             error.WriteLine("       cylon knowledge backup <new-file>");
@@ -49,6 +50,12 @@ internal static class Program
 
         try
         {
+            if (isProjectCommand)
+            {
+                ProjectCommands.Run(args[1], workingDirectory, output);
+                return 0;
+            }
+
             if (isCheckoutCommand)
             {
                 CheckoutCommands.Run(args, workingDirectory, output);
@@ -103,9 +110,9 @@ internal static class Program
             {
                 var root = RepositoryInitializer.ResolveCurrentRoot(workingDirectory);
                 using var setupLock = SkillInstaller.LockWorktree(root);
-                var databasePath = RepositoryInitializer.Initialize(workingDirectory);
+                ProjectCommands.Run("init", workingDirectory, output);
                 KnowledgeHooks.Install(workingDirectory);
-                output.WriteLine($"Cylon database is ready at '{databasePath}'.");
+                output.WriteLine($"Knowledge workspace is ready: {KnowledgeSyncClient.Synchronize(workingDirectory, error)}.");
                 SkillInstaller.Install(root, workingDirectory, withExtraSkills, output);
                 return 0;
             }

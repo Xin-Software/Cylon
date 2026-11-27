@@ -58,6 +58,53 @@ public sealed class ProjectRegistry
         }
     }
 
+    public Result<Project> RegisterCheckout(string? name, string commonDirectory)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var lookup = connection.CreateCommand();
+        lookup.Transaction = transaction;
+        lookup.CommandText = "SELECT p.id, p.name, p.slug FROM projects p JOIN checkout_links c ON c.project_id = p.id WHERE c.common_directory = $path";
+        lookup.Parameters.AddWithValue("$path", commonDirectory);
+        using (var reader = lookup.ExecuteReader())
+        {
+            if (reader.Read()) return Project.Restore(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2));
+        }
+        var candidate = Project.Create(Guid.NewGuid(), name);
+        if (candidate.IsFailure) return candidate;
+        var project = candidate.Value!;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO projects (id, name, slug) VALUES ($id, $name, $slug); INSERT INTO checkout_links (common_directory, project_id) VALUES ($path, $id)";
+        command.Parameters.AddWithValue("$id", project.Id.ToString("D"));
+        command.Parameters.AddWithValue("$name", project.Name);
+        command.Parameters.AddWithValue("$slug", project.Slug);
+        command.Parameters.AddWithValue("$path", commonDirectory);
+        try
+        {
+            command.ExecuteNonQuery();
+            transaction.Commit();
+            return candidate;
+        }
+        catch (SqliteException exception) when (exception.SqliteExtendedErrorCode == 2067)
+        {
+            return Result<Project>.Failure(new ProjectSlugConflictError());
+        }
+    }
+
+    public bool Unregister(Guid id)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM checkout_links WHERE project_id = $id; DELETE FROM projects WHERE id = $id";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        var deleted = command.ExecuteNonQuery() > 0;
+        transaction.Commit();
+        return deleted;
+    }
+
     public IReadOnlyList<Project> List()
     {
         using var connection = Open();
