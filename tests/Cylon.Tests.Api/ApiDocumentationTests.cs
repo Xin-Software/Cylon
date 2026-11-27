@@ -140,6 +140,8 @@ public sealed class ApiDocumentationTests
             ("/api/plans/{id}/withdrawal", "post", "200"),
             ("/api/plans/{id}/close", "post", "200"),
             ("/api/plans/{id}/abandon", "post", "200"),
+            ("/api/knowledge/sync", "post", "200"),
+            ("/api/knowledge/sync/resolve", "post", "200"),
             ("/api/knowledge/reviews/queue", "get", "200"),
             ("/api/knowledge/concepts/{id}/reviews", "post", "200"),
             ("/api/knowledge/documents", "get", "200"),
@@ -206,6 +208,8 @@ public sealed class ApiDocumentationTests
         var bodyProperties = new (string Path, string Method, (string Name, string Type, bool Required)[] Properties)[]
         {
             ("/api/workspaces", "post", [("branch", "string", true), ("attribution", "object", true)]),
+            ("/api/knowledge/sync", "post", [("events", "array", true), ("attribution", "object", true)]),
+            ("/api/knowledge/sync/resolve", "post", [("chosenLeaf", "string", true), ("attribution", "object", true)]),
             ("/api/work-items", "post", [("title", "string", true), ("description", "string", true), ("kind", "string", true), ("attribution", "object", true), ("planId", "string", false), ("difficulty", "string", false)]),
             ("/api/work-items/{id}/ready", "post", [("attribution", "object", true)]),
             ("/api/work-items/{id}/retrospective/start", "post", [("attribution", "object", true)]),
@@ -418,6 +422,8 @@ public sealed class ApiDocumentationTests
                 "agreedBy", "agreementAttribution", "agreedAt", "createdAt", "updatedAt"];
         if (path.StartsWith("/api/plans/", StringComparison.Ordinal))
             return ["id"];
+        if (path is "/api/knowledge/sync" or "/api/knowledge/sync/resolve")
+            return ["events", "conflicts"];
         if (path == "/api/knowledge/reviews/queue")
             return ["items", "snapshot", "continuationToken"];
         if (path == "/api/knowledge/concepts/{id}/reviews")

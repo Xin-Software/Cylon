@@ -83,7 +83,9 @@ internal static class KnowledgeWorkspaceEndpoints
             }
         }).WithSummary("Reconcile knowledge events")
             .WithDescription("Imports committed event files and returns all retained event files and conflicted document IDs.")
-            .Accepts<SyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>().DescribeCallerAttribution();
+            .Accepts<SyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>()
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json").DescribeCallerAttribution();
         sync.MapPost("/sync/resolve", async (HttpContext context, KnowledgeWorkspaceSelection selection) =>
         {
             var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<ResolveSyncRequest>(context);
@@ -95,7 +97,10 @@ internal static class KnowledgeWorkspaceEndpoints
             { return KnowledgeApiProblems.Create(context, 409, "knowledge_conflict", exception.Message); }
         }).WithSummary("Resolve a knowledge event conflict")
             .WithDescription("Selects one conflicted leaf and joins all current leaves for its document.")
-            .Accepts<ResolveSyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>().DescribeCallerAttribution();
+            .Accepts<ResolveSyncRequest>("application/json").Produces<CentralKnowledgeSyncResult>()
+            .Produces<ApiProblemDetails>(409, "application/problem+json")
+            .Produces<ApiProblemDetails>(400, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json").DescribeCallerAttribution();
         endpoints.MapGet("/api/workspaces", (ProjectSelection project, CentralKnowledgeWorkspaces registry) =>
             TypedResults.Ok(new WorkspaceList(registry.List(project.ProjectId).Select(item => new WorkspaceResponse(item.Id, item.Branch)).ToArray())))
             .WithSummary("List initialized branch workspaces")

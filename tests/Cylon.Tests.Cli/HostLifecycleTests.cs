@@ -48,13 +48,14 @@ public class HostLifecycleTests
             concept.EnsureSuccessStatusCode();
             var output = await Run(repo, "workspace", controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains(workspace.ToString(), output);
+            Assert.False(File.Exists(Path.Combine(repo, ".git", "refs", "heads", "main")));
+            await Git("config", "user.name", "Test");
+            await Git("config", "user.email", "test@example.invalid");
+            await Git("add", "knowledge-events");
+            await Git("commit", "--quiet", "-m", "first");
+            await Git("commit", "--quiet", "--allow-empty", "-m", "second");
             if (!OperatingSystem.IsWindows())
             {
-                await Git("config", "user.name", "Test");
-                await Git("config", "user.email", "test@example.invalid");
-                await Git("add", "knowledge-events");
-                await Git("commit", "--quiet", "-m", "first");
-                await Git("commit", "--quiet", "--allow-empty", "-m", "second");
                 var shim = Path.Combine(directory, "shim");
                 Directory.CreateDirectory(shim);
                 var marker = Path.Combine(directory, "branch-check");
