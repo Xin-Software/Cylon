@@ -300,6 +300,254 @@ public class TelemetryWriterTests
         }
     }
 
+    [Fact]
+    public async Task HardLimitRejectsUntilCleanupFallsBelowSoftLimit()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "81920", hardLimit: "100000");
+            using var client = factory.CreateClient();
+            await Send(client, (1, new string('a', 40000), 1));
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(health.RootElement.GetProperty("degraded").GetBoolean());
+            await Send(client, (3, "rejected", 3));
+            using var rejectedHealth = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.Equal(1, rejectedHealth.RootElement.GetProperty("rejectedSpans").GetInt64());
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var after = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.False(after.RootElement.GetProperty("degraded").GetBoolean());
+            Assert.True(after.RootElement.GetProperty("storageBytes").GetInt64() < 81920);
+            await Send(client, (2, "resumed", 2));
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Contains("resumed", detail.RootElement.GetRawText());
+            Assert.DoesNotContain("rejected", detail.RootElement.GetRawText());
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task SizeCleanupRemovesOldestSpansAndReclaimsDatabaseSpace()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "86016", hardLimit: "200000");
+            using var client = factory.CreateClient();
+            await Send(client, (1, new string('a', 22000), 1));
+            await Task.Delay(10);
+            await Send(client, (2, new string('b', 22000), 2));
+            var before = new FileInfo(path).Length;
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            var spans = detail.RootElement.GetProperty("items");
+            Assert.Single(spans.EnumerateArray());
+            Assert.Equal("0200000000000000", spans[0].GetProperty("spanId").GetString());
+            Assert.True(new FileInfo(path).Length < before);
+            Assert.True(new FileInfo(path).Length < 86016);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task SizeCleanupRemovesAnOldestPrefixAcrossMultipleBatches()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "98304", hardLimit: "1048576");
+            using var client = factory.CreateClient();
+            for (byte id = 1; id <= 20; id++)
+            {
+                await Send(client, (id, new string('x', 4000), id));
+                await Task.Delay(2);
+            }
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            var ids = detail.RootElement.GetProperty("items").EnumerateArray()
+                .Select(item => Convert.ToByte(item.GetProperty("spanId").GetString()![..2], 16)).ToArray();
+            Assert.InRange(ids.Length, 1, 19);
+            Assert.Equal(Enumerable.Range(21 - ids.Length, ids.Length).Select(id => (byte)id), ids);
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(health.RootElement.GetProperty("storageBytes").GetInt64() < 98304);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task HardLimitRejectionRemainsDegradedAcrossRestartUntilCleanup()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using (var factory = CreateFactory(path, softLimit: "81920", hardLimit: "200000"))
+            using (var client = factory.CreateClient())
+                await Send(client, (1, new string('a', 60000), 1));
+            using (var factory = CreateFactory(path, softLimit: "81920", hardLimit: "100000"))
+            using (var client = factory.CreateClient())
+            {
+                await Send(client, (2, "rejected", 2));
+                using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                Assert.True(health.RootElement.GetProperty("degraded").GetBoolean());
+                Assert.InRange(health.RootElement.GetProperty("storageBytes").GetInt64(), 81920, 199999);
+            }
+            using (var factory = CreateFactory(path, softLimit: "81920", hardLimit: "200000"))
+            using (var client = factory.CreateClient())
+            {
+                await Send(client, (3, "still rejected", 3));
+                using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                Assert.True(health.RootElement.GetProperty("degraded").GetBoolean());
+                Assert.Equal(1, health.RootElement.GetProperty("rejectedSpans").GetInt64());
+                using var cleanup = await client.PostAsync("/retention/cleanup", null);
+                cleanup.EnsureSuccessStatusCode();
+                await Send(client, (4, "resumed", 4));
+                using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+                Assert.Contains("resumed", detail.RootElement.GetRawText());
+                Assert.DoesNotContain("still rejected", detail.RootElement.GetRawText());
+            }
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task HealthCountsLiveWalPinnedByReader()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "1048576", hardLimit: "2097152");
+            using var client = factory.CreateClient();
+            await Send(client, (1, "initial", 1));
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var transaction = db.BeginTransaction(deferred: true);
+            using var command = db.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT count(*) FROM spans";
+            command.ExecuteScalar();
+            for (byte i = 2; i <= 12; i++) await Send(client, (i, new string('a', 8000), i));
+            var physical = new FileInfo(path).Length + new FileInfo(path + "-wal").Length;
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(health.RootElement.GetProperty("storageBytes").GetInt64() >= physical);
+            transaction.Rollback();
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task PinnedWalBlocksRecoveryUntilReaderReleasesIt()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, softLimit: "100000", hardLimit: "160000");
+            using var client = factory.CreateClient();
+            await Send(client, (1, "initial", 1));
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var transaction = db.BeginTransaction(deferred: true);
+            using var command = db.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT count(*) FROM spans";
+            command.ExecuteScalar();
+            for (byte id = 2; id <= 30; id++)
+            {
+                await Send(client, (id, new string('x', 6000), id));
+                using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                if (health.RootElement.GetProperty("degraded").GetBoolean()) break;
+            }
+            using var blocked = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.True(blocked.RootElement.GetProperty("degraded").GetBoolean());
+            Assert.True(blocked.RootElement.GetProperty("rejectedSpans").GetInt64() > 0);
+            using var failed = await client.PostAsync("/retention/cleanup", null);
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+            transaction.Rollback();
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var recovered = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.False(recovered.RootElement.GetProperty("degraded").GetBoolean());
+            Assert.True(recovered.RootElement.GetProperty("storageBytes").GetInt64() < 100000);
+            await Send(client, (31, "resumed", 31));
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Contains("resumed", detail.RootElement.GetRawText());
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task RestartKeepsHardLimitRejectionAfterPinnedWalShrinks()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-budget-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using (var factory = CreateFactory(path, softLimit: "81920", hardLimit: "200000"))
+            using (var client = factory.CreateClient())
+            {
+                await Send(client, (1, new string('a', 60000), 1));
+                using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+                {
+                    db.Open();
+                    using var transaction = db.BeginTransaction(deferred: true);
+                    using var command = db.CreateCommand();
+                    command.Transaction = transaction;
+                    command.CommandText = "SELECT count(*) FROM spans";
+                    command.ExecuteScalar();
+                    for (byte id = 2; id <= 30; id++)
+                    {
+                        await Send(client, (id, new string('x', 6000), id));
+                        using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                        if (health.RootElement.GetProperty("degraded").GetBoolean()) break;
+                    }
+                    using var rejected = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                    Assert.True(rejected.RootElement.GetProperty("degraded").GetBoolean());
+                    Assert.True(rejected.RootElement.GetProperty("rejectedSpans").GetInt64() > 0);
+                    transaction.Rollback();
+                }
+                using var shrunk = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                Assert.InRange(shrunk.RootElement.GetProperty("storageBytes").GetInt64(), 81920, 199999);
+            }
+            using (var factory = CreateFactory(path, softLimit: "81920", hardLimit: "200000"))
+            using (var client = factory.CreateClient())
+            {
+                await Send(client, (31, "rejected after restart", 31));
+                using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+                Assert.True(health.RootElement.GetProperty("degraded").GetBoolean());
+                Assert.Equal(1, health.RootElement.GetProperty("rejectedSpans").GetInt64());
+                using var cleanup = await client.PostAsync("/retention/cleanup", null);
+                cleanup.EnsureSuccessStatusCode();
+                await Send(client, (32, "resumed", 32));
+                using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+                Assert.Contains("resumed", detail.RootElement.GetRawText());
+                Assert.DoesNotContain("rejected after restart", detail.RootElement.GetRawText());
+            }
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
     private sealed class SlowStream : Stream
     {
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -533,11 +781,13 @@ public class TelemetryWriterTests
         (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
     }
 
-    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null) =>
+    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null, string? softLimit = null, string? hardLimit = null) =>
         new WebApplicationFactory<TelemetryProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Telemetry:DatabasePath", path);
             builder.UseSetting("Telemetry:InspectionOnly", inspectionOnly.ToString());
             if (retentionDays is not null) builder.UseSetting("Telemetry:RetentionDays", retentionDays);
+            if (softLimit is not null) builder.UseSetting("Telemetry:SoftLimitBytes", softLimit);
+            if (hardLimit is not null) builder.UseSetting("Telemetry:HardLimitBytes", hardLimit);
         });
 }
