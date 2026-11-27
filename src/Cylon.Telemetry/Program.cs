@@ -308,15 +308,20 @@ internal sealed class SpanStore
         }
     }
 
-    private static void Checkpoint(SqliteConnection db)
+    private void Checkpoint(SqliteConnection db)
     {
-        using var command = db.CreateCommand();
-        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
-        using var checkpoint = command.ExecuteReader();
-        if (!checkpoint.Read() || checkpoint.GetInt32(0) != 0) throw new WriterBusyException();
+        if (!queryGate.Wait(TimeSpan.FromSeconds(5))) throw new WriterBusyException();
+        try
+        {
+            using var command = db.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            using var checkpoint = command.ExecuteReader();
+            if (!checkpoint.Read() || checkpoint.GetInt32(0) != 0) throw new WriterBusyException();
+        }
+        finally { queryGate.Release(); }
     }
 
-    private static void Reclaim(SqliteConnection db)
+    private void Reclaim(SqliteConnection db)
     {
         using var command = db.CreateCommand();
         command.CommandText = "VACUUM";
@@ -354,7 +359,7 @@ internal sealed class SpanStore
 
     public byte[] Query(QueryOptions options)
     {
-        if (!queryGate.Wait(0)) throw new WriterBusyException();
+        if (!queryGate.Wait(TimeSpan.FromSeconds(5))) throw new WriterBusyException();
         try
         {
             using var db = Open();
