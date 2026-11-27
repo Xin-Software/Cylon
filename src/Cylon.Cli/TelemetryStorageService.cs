@@ -32,6 +32,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private int operations;
     private string? failure;
     private bool administrativelyStopped;
+    private bool collectorStopped;
+    private bool writerStopped;
     private bool unavailable;
     private long retryAfter;
 
@@ -54,12 +56,12 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             return "Telemetry storage is starting or stopping.";
         try
         {
-            var status = administrativelyStopped ? "Telemetry storage is stopped."
+            var status = administrativelyStopped || writerStopped ? "Telemetry storage is stopped."
                 : process is { HasExited: false } ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
                 : unavailable || CollectionEnabled ? "Telemetry storage is unavailable." : "Telemetry storage is idle.";
             await ReadCollectorMetrics(cancellationToken);
             await ReadWriterHealth(cancellationToken);
-            var collectorStatus = collector is { HasExited: false }
+            var collectorStatus = collectorStopped ? "Collector is stopped." : collector is { HasExited: false }
                 ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
                 : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
             var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.\nWriter rejected: {writerRejected} spans.";
@@ -137,7 +139,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 {
                     if (!administrativelyStopped && CollectionEnabled && await EnsureStorage(stopping))
                     {
-                        await EnsureCollector(stopping);
+                        if (!collectorStopped) await EnsureCollector(stopping);
                         await ReadCollectorMetrics(stopping);
                         await ReadWriterHealth(stopping);
                     }
@@ -536,6 +538,7 @@ service:
 
     private async Task<bool> EnsureStorage(CancellationToken stopping)
     {
+        if (writerStopped) return false;
         if (process is { HasExited: false }) return true;
         if (process is not null)
         {
@@ -609,6 +612,46 @@ service:
         retryAfter = Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds;
     }
 
+    public async Task<string> ControlWriter(bool restart, CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            writerStopped = true;
+            if (await StopStorage() is { } error) throw new ApiStartException(error);
+            if (!restart) return "Telemetry writer stopped.";
+            if (administrativelyStopped) throw new ApiStartException("Telemetry storage is stopped.");
+            writerStopped = false;
+            retryAfter = 0;
+            if (!CollectionEnabled) return "Telemetry writer is ready to start on demand.";
+            if (!await EnsureStorage(cancellationToken))
+                throw new ApiStartException(failure ?? "Telemetry writer is unavailable.");
+            return "Telemetry writer is ready.";
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<string> ControlCollector(bool restart, CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            collectorStopped = true;
+            await StopCollector();
+            if (!restart) return "Collector stopped.";
+            if (administrativelyStopped || !CollectionEnabled)
+                throw new ApiStartException("Telemetry collection is disabled or stopped.");
+            if (!await EnsureStorage(cancellationToken))
+                throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
+            collectorStopped = false;
+            await EnsureCollector(cancellationToken);
+            if (collector is not { HasExited: false })
+                throw new ApiStartException(failure ?? "Collector is unavailable.");
+            return "Collector is ready.";
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task<string> Control(bool restart, CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
@@ -626,6 +669,8 @@ service:
                 throw new ApiStartException(failure!);
             }
             administrativelyStopped = false;
+            collectorStopped = false;
+            writerStopped = false;
             retryAfter = 0;
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))

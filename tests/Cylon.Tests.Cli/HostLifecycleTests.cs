@@ -516,6 +516,64 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Collector_can_stop_and_restart_without_stopping_storage_or_the_host()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-collector-control-").FullName;
+        using var apiPortReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerPortReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var receiverPortReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiPortReservation.Start();
+        writerPortReservation.Start();
+        receiverPortReservation.Start();
+        var apiPort = ((IPEndPoint)apiPortReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerPortReservation.LocalEndpoint).Port;
+        var receiverPort = ((IPEndPoint)receiverPortReservation.LocalEndpoint).Port;
+        apiPortReservation.Stop();
+        writerPortReservation.Stop();
+        receiverPortReservation.Stop();
+        var telemetry = Path.Combine(directory, "data", "telemetry");
+        Directory.CreateDirectory(telemetry);
+        await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), $"{{\"enabled\":true,\"receiverPort\":{receiverPort}}}");
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!(await Run(directory, "status")).Contains("Collector is running"))
+                await Task.Delay(100, timeout.Token);
+            var host = (await Run(directory, "start")).Split('\n')[0];
+            Assert.Contains("stopped", await Run(directory, "service stop collector"));
+            var status = await Run(directory, "status");
+            Assert.Contains("Collector is stopped", status);
+            Assert.Contains("Telemetry storage is running", status);
+            await Task.Delay(1500, timeout.Token);
+            Assert.Contains("Collector is stopped", await Run(directory, "status"));
+            Assert.Contains("ready", await Run(directory, "service restart collector"));
+            Assert.Contains("Collector is running", await Run(directory, "status"));
+            Assert.Contains("stopped", await Run(directory, "service stop telemetry-writer"));
+            status = await Run(directory, "status");
+            Assert.Contains("Telemetry storage is stopped", status);
+            Assert.Contains("Collector is running", status);
+            await Task.Delay(1500, timeout.Token);
+            Assert.Contains("Telemetry storage is stopped", await Run(directory, "status"));
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-writer"));
+            Assert.Contains("Collector is running", await Run(directory, "status"));
+            await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), "{\"enabled\":false}");
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            status = await Run(directory, "status");
+            Assert.Contains("Collector is disabled", status);
+            Assert.Contains("Telemetry storage is idle", status);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/projects", timeout.Token)).StatusCode);
+            Assert.Equal(host, (await Run(directory, "start")).Split('\n')[0]);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Storage_restart_preserves_ingested_traces_and_the_host()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-telemetry-restart-").FullName;

@@ -9,6 +9,11 @@ Create `telemetry/config.json` under the Cylon data directory to enable it.
 
 Run `cylon service restart telemetry-storage` after you change this file.
 This restarts the telemetry services without restarting the host.
+Run `cylon service stop collector` to stop only the Collector.
+Run `cylon service restart collector` to start it again.
+Run `cylon service stop telemetry-writer` to stop only the writer.
+Run `cylon service restart telemetry-writer` to start it again.
+The Collector can buffer traces while the writer is stopped.
 The receiver accepts OTLP HTTP JSON and protobuf at `https://127.0.0.1:4318/v1/traces`.
 Change `receiverPort` to select another loopback port.
 Configure each sender separately to export traces.
