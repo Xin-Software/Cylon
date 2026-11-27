@@ -89,6 +89,12 @@ public class HostLifecycleTests
             }
             if (protobuf)
             {
+                using var writerClient = new HttpClient();
+                using var invalid = new ByteArrayContent(Convert.FromHexString("0A26122412220A1000000000000000000000000000000000120801000000000000002A0474657374"));
+                invalid.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+                using var invalidResponse = await writerClient.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", invalid, timeout.Token);
+                invalidResponse.EnsureSuccessStatusCode();
+                Assert.Contains("Writer rejected: 1 spans", await Run(directory, "status"));
                 var hugeName = new string('x', 5 * 1024 * 1024);
                 var oversized = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"02000000000000000000000000000000\",\"spanId\":\"0200000000000000\",\"name\":\"" + hugeName + "\"}]}]}]}";
                 using var largeResponse = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
