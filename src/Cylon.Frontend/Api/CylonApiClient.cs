@@ -31,6 +31,10 @@ public sealed class CylonApiClient(HttpClient httpClient)
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
+    // The storage service allows 256 levels per span response row.
+    // The page adds the response object and items array.
+    private static readonly JsonSerializerOptions TraceSpanJsonOptions = new(JsonOptions) { MaxDepth = 258 };
+
     public async Task PurgeTracesAsync(CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, "api/telemetry/traces")
@@ -66,7 +70,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
             $"api/telemetry/traces/{Uri.EscapeDataString(traceId)}/spans?{string.Join("&", query)}");
         using var response = await SendAsync(request, cancellationToken, null);
         await EnsureSuccessAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<TraceSpanPage>(JsonOptions, cancellationToken)
+        return await response.Content.ReadFromJsonAsync<TraceSpanPage>(TraceSpanJsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The API returned an empty span response.");
     }
 
