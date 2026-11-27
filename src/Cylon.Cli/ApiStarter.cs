@@ -14,7 +14,7 @@ internal static class ApiStarter
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
-        Action<TrackedApi>? capture = null, ApiState? expected = null)
+        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null)
     {
         var databasePath = RepositoryInitializer.ResolveDatabasePath(workingDirectory);
         var stateDirectory = Path.GetDirectoryName(databasePath)!;
@@ -35,11 +35,12 @@ internal static class ApiStarter
         try
         {
             var existingState = ReadStateIfPresent(statePath);
-            if (expected is not null)
+            var expectedState = expected?.Invoke();
+            if (expectedState is not null)
             {
-                if (existingState is not null && !SameProcessIdentity(existingState, expected))
+                if (existingState is not null && !SameProcessIdentity(existingState, expectedState))
                     throw new ApiStartException("The tracked API state changed before recovery.");
-                if (existingState is null && IsSameLiveProcess(expected))
+                if (existingState is null && IsSameLiveProcess(expectedState))
                     throw new ApiStartException("The tracked API state is unavailable while its process is running.");
             }
             captureAllowed = true;

@@ -257,10 +257,11 @@ internal static class HostLifecycle
         listener.Start();
         File.WriteAllText(Path.Combine(DirectoryPath, "host-pid"), Environment.ProcessId.ToString());
         File.WriteAllText(EndpointPath, ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
-        var repositories = new Dictionary<string, ApiStarter.TrackedApi?>(StringComparer.Ordinal);
-        var workers = new Dictionary<string, Task>(StringComparer.Ordinal);
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var repositories = new Dictionary<string, ApiStarter.TrackedApi?>(pathComparer);
+        var workers = new Dictionary<string, Task>(pathComparer);
         using var supervisionStop = new CancellationTokenSource();
-        void StartWorker(string repository)
+        void StartWorker(string repository, string databasePath)
         {
             lock (repositories)
             {
@@ -276,11 +277,9 @@ internal static class HostLifecycle
                             catch (ApiStartException) { address = null; }
                             if (address is null)
                             {
-                                ApiStarter.TrackedApi? expected;
-                                lock (repositories) expected = repositories[repository];
                                 ApiStarter.Start(repository, supervisionStop.Token,
-                                    tracked => { lock (repositories) repositories[repository] = tracked; },
-                                    expected?.State);
+                                    tracked => { lock (repositories) repositories[databasePath] = tracked; },
+                                    () => { lock (repositories) return repositories[databasePath]?.State; });
                             }
                         }
                         catch (Exception exception) when (exception is ApiStartException or InitializationException or OperationCanceledException) { }
@@ -306,25 +305,28 @@ internal static class HostLifecycle
                     string result;
                     string outcome;
                     string? repository = null;
+                    string? databasePath = null;
                     try
                     {
                         repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
-                        lock (repositories) repositories.TryAdd(repository, null);
+                        databasePath = RepositoryInitializer.ResolveDatabasePath(repository);
+                        lock (repositories) repositories.TryAdd(databasePath, null);
                         result = ApiStarter.Start(repository, supervisionStop.Token,
-                            tracked => { lock (repositories) repositories[repository] = tracked; });
+                            tracked => { lock (repositories) repositories[databasePath] = tracked; },
+                            () => { lock (repositories) return repositories[databasePath]?.State; });
                         TestAfterApiStart?.Invoke();
                         bool tracked;
-                        lock (repositories) tracked = repositories[repository] is not null;
-                        if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository);
+                        lock (repositories) tracked = repositories[databasePath] is not null;
+                        if (tracked && !supervisionStop.IsCancellationRequested) StartWorker(repository, databasePath);
                         outcome = "ok";
                     }
                     catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException or OperationCanceledException)
                     {
-                        if (repository is not null && !supervisionStop.IsCancellationRequested)
+                        if (repository is not null && databasePath is not null && !supervisionStop.IsCancellationRequested)
                         {
                             bool tracked;
-                            lock (repositories) tracked = repositories[repository] is not null;
-                            if (tracked) StartWorker(repository);
+                            lock (repositories) tracked = repositories.TryGetValue(databasePath, out var state) && state is not null;
+                            if (tracked) StartWorker(repository, databasePath);
                         }
                         result = exception.Message;
                         outcome = "error";

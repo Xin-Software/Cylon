@@ -209,7 +209,7 @@ public sealed partial class StartCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_ReusesHealthyApiWhenProcessIdIsUnavailable()
+    public async Task Fresh_host_reuses_healthy_api_when_process_id_is_unavailable()
     {
         var testDirectory = CreateTestDirectory();
         var repository = Path.Combine(testDirectory, "repository");
@@ -231,6 +231,12 @@ public sealed partial class StartCommandTests : IDisposable
             using (var process = Process.GetProcessById(firstState.ProcessId))
                 Assert.Equal(firstState.ProcessStartTime, GetProcessStartTime(process));
             WriteState(repository, firstState with { ProcessId = int.MaxValue }, firstState.Address);
+            var hostPid = int.Parse(File.ReadAllText(Path.Combine(_hostControlDirectory, "host-pid")));
+            using (var host = Process.GetProcessById(hostPid))
+            {
+                host.Kill();
+                await host.WaitForExitAsync();
+            }
             var secondResult = RunCli(repository);
             var secondState = ReadState(repository);
 

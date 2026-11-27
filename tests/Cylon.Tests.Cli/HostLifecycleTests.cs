@@ -884,6 +884,55 @@ public class HostLifecycleTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repeat_start_does_not_adopt_a_replacement_api(bool useSubdirectory)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-repeat-replacement-").FullName;
+        var originalRepository = Path.Combine(directory, "original");
+        var replacementRepository = Path.Combine(directory, "replacement");
+        var originalControl = Path.Combine(directory, "original-control");
+        var replacementControl = Path.Combine(directory, "replacement-control");
+        var originalStatePath = Path.Combine(originalRepository, ".cylon", "api-state.json");
+        string? originalState = null;
+        try
+        {
+            foreach (var repository in new[] { originalRepository, replacementRepository })
+            {
+                Directory.CreateDirectory(repository);
+                using var git = Process.Start(new ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repository,
+                    ArgumentList = { "init", "--quiet" },
+                    RedirectStandardError = true
+                })!;
+                await git.WaitForExitAsync();
+                Assert.Equal(0, git.ExitCode);
+            }
+            Assert.Contains("API is ready", await Run(originalRepository, "start", controlDirectory: originalControl));
+            Assert.Contains("API is ready", await Run(replacementRepository, "start", controlDirectory: replacementControl));
+            originalState = await File.ReadAllTextAsync(originalStatePath);
+            var replacementState = await File.ReadAllTextAsync(Path.Combine(replacementRepository, ".cylon", "api-state.json"));
+            using var replacementDocument = System.Text.Json.JsonDocument.Parse(replacementState);
+            using var replacement = Process.GetProcessById(replacementDocument.RootElement.GetProperty("processId").GetInt32());
+            await File.WriteAllTextAsync(originalStatePath, replacementState);
+            var startDirectory = useSubdirectory ? Directory.CreateDirectory(Path.Combine(originalRepository, "subdirectory")).FullName : originalRepository;
+            Assert.Contains("changed", await Run(startDirectory, "start", expectedExitCode: 1, controlDirectory: originalControl));
+            Assert.Contains("still running", await Run(Path.GetTempPath(), "stop", expectedExitCode: 1, controlDirectory: originalControl));
+            Assert.False(replacement.HasExited);
+            Assert.Contains("API is running", await Run(replacementRepository, "status", controlDirectory: replacementControl));
+        }
+        finally
+        {
+            if (originalState is not null && File.Exists(originalStatePath)) await File.WriteAllTextAsync(originalStatePath, originalState);
+            try { await Run(originalRepository, "stop", controlDirectory: originalControl); }
+            catch (Xunit.Sdk.XunitException) { await Run(originalRepository, "stop", controlDirectory: originalControl); }
+            await Run(replacementRepository, "stop", controlDirectory: replacementControl);
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Host_recovers_an_exited_api_without_restarting()
     {
