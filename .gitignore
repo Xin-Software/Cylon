@@ -434,3 +434,6 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Official Collector artifacts are prepared for release packaging.
+src/Cylon.Cli/collector/

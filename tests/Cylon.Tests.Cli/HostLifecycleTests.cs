@@ -8,6 +8,212 @@ namespace Cylon.Tests.Cli;
 
 public class HostLifecycleTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Collector_accepts_traces_over_https(bool protobuf)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-collector-https-").FullName;
+        using var ports = new TcpListener(IPAddress.Loopback, 0);
+        ports.Start();
+        var receiverPort = ((IPEndPoint)ports.LocalEndpoint).Port;
+        ports.Stop();
+        using var writer = new TcpListener(IPAddress.Loopback, 0);
+        writer.Start();
+        var writerPort = ((IPEndPoint)writer.LocalEndpoint).Port;
+        writer.Stop();
+        using var api = new TcpListener(IPAddress.Loopback, 0);
+        api.Start();
+        var apiPort = ((IPEndPoint)api.LocalEndpoint).Port;
+        api.Stop();
+        var telemetry = Path.Combine(directory, "data", "telemetry");
+        Directory.CreateDirectory(telemetry);
+        await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), $"{{\"enabled\":true,\"receiverPort\":{receiverPort}}}");
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var handler = new HttpClientHandler();
+            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                certificate is not null && certificate.GetCertHashString() ==
+                    System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(Path.Combine(telemetry, "collector.crt")).GetCertHashString();
+            using var client = new HttpClient(handler);
+            var payload = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"01000000000000000000000000000000\",\"spanId\":\"0100000000000000\",\"name\":\"https-json\"}]}]}]}";
+            while (true)
+            {
+                try
+                {
+                    using HttpContent content = protobuf
+                        ? new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"))
+                        : new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                    if (protobuf) content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+                    using var response = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces", content, timeout.Token);
+                    response.EnsureSuccessStatusCode();
+                    break;
+                }
+                catch (HttpRequestException) { await Task.Delay(100, timeout.Token); }
+            }
+            if (!protobuf)
+            {
+                var certificatePath = Path.Combine(telemetry, "collector.crt");
+                var previousCertificate = await File.ReadAllTextAsync(certificatePath);
+                await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), "interrupted write");
+                Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                Assert.NotEqual(previousCertificate, await File.ReadAllTextAsync(certificatePath));
+                using var afterRestart = new HttpClient(new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, certificate, _, _) => certificate is not null &&
+                        certificate.GetCertHashString() == System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(certificatePath).GetCertHashString()
+                });
+                using var retry = await afterRestart.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(payload, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                retry.EnsureSuccessStatusCode();
+                using (var mismatchedKey = System.Security.Cryptography.RSA.Create(2048))
+                {
+                    var oldCertificate = await File.ReadAllTextAsync(certificatePath);
+                    await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), mismatchedKey.ExportPkcs8PrivateKeyPem());
+                    Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                    Assert.NotEqual(oldCertificate, await File.ReadAllTextAsync(certificatePath));
+                }
+
+                using var expiringKey = System.Security.Cryptography.RSA.Create(2048);
+                var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost", expiringKey,
+                    System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+                using var expiringCertificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+                await File.WriteAllTextAsync(Path.Combine(telemetry, "collector.key"), expiringKey.ExportPkcs8PrivateKeyPem());
+                var expiringPem = expiringCertificate.ExportCertificatePem();
+                await File.WriteAllTextAsync(certificatePath, expiringPem);
+                Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+                Assert.NotEqual(expiringPem, await File.ReadAllTextAsync(certificatePath));
+
+            }
+            if (protobuf)
+            {
+                var hugeName = new string('x', 5 * 1024 * 1024);
+                var oversized = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"02000000000000000000000000000000\",\"spanId\":\"0200000000000000\",\"name\":\"" + hugeName + "\"}]}]}]}";
+                using var largeResponse = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(oversized, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                largeResponse.EnsureSuccessStatusCode();
+                string status;
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("Collector export loss: 1")) await Task.Delay(250, timeout.Token);
+                } while (!status.Contains("Collector export loss: 1"));
+                var overQueue = oversized.Replace(hugeName, new string('y', 17 * 1024 * 1024));
+                using var queueResponse = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                    new StringContent(overQueue, System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, queueResponse.StatusCode);
+                do
+                {
+                    status = await Run(directory, "status");
+                    if (!status.Contains("Collector queue rejected: 1")) await Task.Delay(250, timeout.Token);
+                } while (!status.Contains("Collector queue rejected: 1"));
+            }
+            using var apiClient = new HttpClient();
+            while (!(await apiClient.GetStringAsync($"http://127.0.0.1:{apiPort}/api/telemetry/traces/01000000000000000000000000000000/spans", timeout.Token)).Contains(protobuf ? "test" : "https-json"))
+                await Task.Delay(100, timeout.Token);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Collector_recovers_after_certificate_read_access_returns()
+    {
+#if !DEBUG
+        return;
+#else
+        if (!OperatingSystem.IsLinux()) return;
+        var directory = Directory.CreateTempSubdirectory("cylon-collector-access-").FullName;
+        using var api = new TcpListener(IPAddress.Loopback, 0);
+        using var writer = new TcpListener(IPAddress.Loopback, 0);
+        using var receiver = new TcpListener(IPAddress.Loopback, 0);
+        api.Start(); writer.Start(); receiver.Start();
+        var apiPort = ((IPEndPoint)api.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writer.LocalEndpoint).Port;
+        var receiverPort = ((IPEndPoint)receiver.LocalEndpoint).Port;
+        api.Stop(); writer.Stop(); receiver.Stop();
+        var telemetry = Path.Combine(directory, "data", "telemetry");
+        Directory.CreateDirectory(telemetry);
+        await File.WriteAllTextAsync(Path.Combine(telemetry, "config.json"), $"{{\"enabled\":true,\"receiverPort\":{receiverPort}}}");
+        var certificate = Path.Combine(telemetry, "collector.crt");
+        var accessGate = Path.Combine(directory, "deny-certificate-access");
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, certificateAccessGate: accessGate);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            string status;
+            do
+            {
+                status = await Run(directory, "status");
+                if (!status.Contains("Collector is running")) await Task.Delay(100, timeout.Token);
+            } while (!status.Contains("Collector is running"));
+            Assert.DoesNotContain("Collector could not start", status);
+            await File.WriteAllTextAsync(accessGate, "deny");
+            do
+            {
+                status = await Run(directory, "status");
+                if (!status.Contains("Collector could not start")) await Task.Delay(100, timeout.Token);
+            } while (!status.Contains("Collector could not start"));
+            Assert.Contains("Collector is unavailable", status);
+            File.Delete(accessGate);
+            do
+            {
+                status = await Run(directory, "status");
+                if (!status.Contains("Collector is running")) await Task.Delay(100, timeout.Token);
+            } while (!status.Contains("Collector is running"));
+            using var client = new HttpClient(new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null &&
+                    cert.GetCertHashString() == System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(certificate).GetCertHashString()
+            });
+            using var response = await client.PostAsync($"https://127.0.0.1:{receiverPort}/v1/traces",
+                new StringContent("{\"resourceSpans\":[]}", System.Text.Encoding.UTF8, "application/json"), timeout.Token);
+            response.EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            if (File.Exists(accessGate)) File.Delete(accessGate);
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+#endif
+    }
+
+    [Fact]
+    public async Task Storage_restart_applies_manual_collection_settings_without_restarting_the_host()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-telemetry-config-").FullName;
+        using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiReservation.Start();
+        writerReservation.Start();
+        var apiPort = ((IPEndPoint)apiReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerReservation.LocalEndpoint).Port;
+        apiReservation.Stop();
+        writerReservation.Stop();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            var host = (await Run(directory, "start")).Split('\n')[0];
+            var configDirectory = Path.Combine(directory, "data", "telemetry");
+            Directory.CreateDirectory(configDirectory);
+            await File.WriteAllTextAsync(Path.Combine(configDirectory, "config.json"), "{\"enabled\":true}");
+            Assert.Contains("ready", await Run(directory, "service restart telemetry-storage"));
+            Assert.Contains("(collection)", await Run(directory, "status"));
+            Assert.Equal(host, (await Run(directory, "start")).Split('\n')[0]);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Project_commands_register_list_and_unregister_without_touching_local_data()
     {
@@ -1866,12 +2072,13 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null, string? certificateAccessGate = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         foreach (var argument in command.Split(' ')) start.ArgumentList.Add(argument);
         start.Environment["CYLON_TEST_USER_CONTROL"] = controlDirectory ?? Path.Combine(directory, "data");
+        if (certificateAccessGate is not null) start.Environment["CYLON_TEST_CERTIFICATE_ACCESS_DENIED_FILE"] = certificateAccessGate;
         if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
         if (collectTelemetry is not null) start.Environment["CYLON_TELEMETRY_ENABLED"] = collectTelemetry.Value.ToString();
         if (writerPort is not null) start.Environment["CYLON_TELEMETRY_STORAGE_PORT"] = writerPort.Value.ToString();

@@ -1,0 +1,35 @@
+# Local trace collection
+
+Cylon disables trace collection by default.
+Create `telemetry/config.json` under the Cylon data directory to enable it.
+
+```json
+{"enabled": true, "receiverPort": 4318}
+```
+
+Run `cylon service restart telemetry-storage` after you change this file.
+This restarts the telemetry services without restarting the host.
+The receiver accepts OTLP HTTP JSON and protobuf at `https://127.0.0.1:4318/v1/traces`.
+Change `receiverPort` to select another loopback port.
+Configure each sender separately to export traces.
+
+Cylon creates `telemetry/collector.crt` and `telemetry/collector.key` when collection starts.
+Configure senders to trust `collector.crt`.
+Keep the private key private.
+Cylon renews the certificate before expiry and restarts the Collector.
+Update sender trust after renewal.
+Check `cylon status` for telemetry failures.
+
+# Release preparation
+
+Run `scripts/prepare-collector.sh` before `dotnet pack`.
+The script downloads official Collector v0.166.0 Linux and Windows x64 archives.
+It verifies the upstream SHA-256 digests before it extracts the executables.
+The build requires sufficient disk space for both executables and package copies.
+Set `CYLON_COLLECTOR_ARCHIVES` to a directory containing the verified archives for an offline build.
+The package requires both executables.
+The release artifacts and checksums are published in the [official release](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.166.0).
+
+The status command reports known queue rejections and terminal export losses separately.
+These counts cover the current host session.
+A process crash can prevent the host from observing a final count.
