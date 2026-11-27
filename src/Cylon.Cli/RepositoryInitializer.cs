@@ -63,6 +63,13 @@ internal static class RepositoryInitializer
             Path.GetFullPath(Path.Combine(worktrees[0], DatabaseRelativePath)));
     }
 
+    internal static string ResolveCommonDirectory(string workingDirectory)
+    {
+        var root = ResolveCurrentRoot(workingDirectory);
+        var result = RunGit(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        return Path.GetFullPath(result.Output.TrimEnd('\r', '\n'));
+    }
+
     internal static string ResolveCurrentRoot(string workingDirectory)
     {
         var result = RunGit(workingDirectory, ["rev-parse", "--show-toplevel"], allowFailure: true);

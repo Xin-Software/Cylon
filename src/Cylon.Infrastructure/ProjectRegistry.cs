@@ -20,6 +20,10 @@ public sealed class ProjectRegistry
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 slug TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS checkout_links (
+                common_directory TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id)
             )
             """;
         command.ExecuteNonQuery();
@@ -71,6 +75,30 @@ public sealed class ProjectRegistry
         return projects;
     }
 
+    public CheckoutLink? FindCheckout(string commonDirectory)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT project_id FROM checkout_links WHERE common_directory = $path";
+        command.Parameters.AddWithValue("$path", commonDirectory);
+        return command.ExecuteScalar() is string id ? new CheckoutLink(Guid.Parse(id), commonDirectory) : null;
+    }
+
+    public bool LinkCheckout(Guid projectId, string commonDirectory)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO checkout_links (common_directory, project_id)
+            SELECT $path, id FROM projects WHERE id = $id
+            ON CONFLICT(common_directory) DO NOTHING
+            """;
+        command.Parameters.AddWithValue("$path", commonDirectory);
+        command.Parameters.AddWithValue("$id", projectId.ToString("D"));
+        command.ExecuteNonQuery();
+        return FindCheckout(commonDirectory)?.ProjectId == projectId;
+    }
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
@@ -78,3 +106,5 @@ public sealed class ProjectRegistry
         return connection;
     }
 }
+
+public sealed record CheckoutLink(Guid ProjectId, string CommonDirectory);

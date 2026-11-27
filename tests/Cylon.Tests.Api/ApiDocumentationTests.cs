@@ -86,6 +86,8 @@ public sealed class ApiDocumentationTests
             ("/api/workspaces/main", "get", "200"),
             ("/api/projects", "get", "200"),
             ("/api/projects", "post", "200"),
+            ("/api/projects/checkouts", "get", "200"),
+            ("/api/projects/{id}/checkouts", "post", "200"),
             ("/api/projects/{id}/name", "put", "200"),
             ("/api/work-items", "get", "200"),
             ("/api/work-items", "post", "201"),
@@ -365,6 +367,8 @@ public sealed class ApiDocumentationTests
     {
         if (path == "/api/projects")
             return method == "get" ? ["items"] : ["id", "name", "slug"];
+        if (path is "/api/projects/checkouts" or "/api/projects/{id}/checkouts")
+            return ["projectId", "commonDirectory"];
         if (path == "/api/projects/{id}/name")
             return ["id", "name", "slug"];
         if (path == "/api/workspaces/main")

@@ -90,6 +90,26 @@ public sealed class ProjectRegistryTests
         Assert.False(File.Exists(factory.DatabasePath + ".projects.sqlite"));
     }
 
+    [Fact]
+    public async Task CheckoutLinks_RequireExplicitAssociationAndRejectConflicts()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var first = await Create(client, "First");
+        var second = await Create(client, "Second");
+        var body = new { commonDirectory = "/repo/.git", attribution = new { kind = "agent" } };
+        var link = await client.PostAsJsonAsync($"/api/projects/{first.Id}/checkouts", body);
+        link.EnsureSuccessStatusCode();
+        var resolve = await client.GetFromJsonAsync<CheckoutLink>("/api/projects/checkouts?commonDirectory=%2Frepo%2F.git");
+        Assert.Equal(first.Id, resolve!.ProjectId);
+        var conflict = await client.PostAsJsonAsync($"/api/projects/{second.Id}/checkouts", body);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        var missing = await client.GetAsync("/api/projects/checkouts?commonDirectory=%2Fclone%2F.git");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    private sealed record CheckoutLink(Guid ProjectId, string CommonDirectory);
+
     private static async Task<Project> Create(HttpClient client, string name)
     {
         var response = await client.PostAsJsonAsync("/api/projects", new { name, attribution = new { kind = "agent" } });

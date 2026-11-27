@@ -15,6 +15,26 @@ namespace Cylon.Tests.Cli;
 public sealed partial class InitCommandTests
 {
     [Fact]
+    public void ProjectCheckout_ReportsSameGitCommonDirectoryForLinkedWorktrees()
+    {
+        var testDirectory = CreateTestDirectory();
+        var repository = Path.Combine(testDirectory, "repository");
+        var worktree = Path.Combine(testDirectory, "worktree");
+        CreateRepository(repository);
+        try
+        {
+            RunGit(repository, "worktree", "add", "-b", "other", worktree);
+            using var first = new StringWriter();
+            using var second = new StringWriter();
+            Assert.Equal(0, Program.Execute(["project", "checkout"], repository, first, TextWriter.Null));
+            Assert.Equal(0, Program.Execute(["project", "checkout"], worktree, second, TextWriter.Null));
+            Assert.Equal(first.ToString(), second.ToString());
+            Assert.Equal(Path.Combine(repository, ".git"), first.ToString().Trim());
+        }
+        finally { Directory.Delete(testDirectory, recursive: true); }
+    }
+
+    [Fact]
     public async Task Init_WithRepeatedCalls_DoesNotProvisionActorsOrAuditEntries()
     {
         var testDirectory = CreateTestDirectory();
