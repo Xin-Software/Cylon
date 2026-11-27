@@ -115,10 +115,4 @@ public sealed partial class InitCommandTests
         finally { Directory.Delete(root, true); }
     }
 
-    private static KnowledgeEventFile Pending(KnowledgeWorkspace workspace, WorkspaceDocumentState document, params string[] parents)
-    {
-        var file = KnowledgeEventCodec.Encode(new(document, parents));
-        Scalar(workspace, $"INSERT INTO knowledge_outbox VALUES ('{file.Id}',X'{Convert.ToHexString(file.Bytes)}')");
-        return file;
-    }
 }
