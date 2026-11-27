@@ -253,7 +253,7 @@ public class TelemetryWriterTests
             using var client = factory.CreateClient();
             var trace = new byte[16]; trace[0] = 1;
             var scope = new ScopeSpans();
-            for (byte i = 1; i <= 2; i++)
+            for (byte i = 1; i <= 6; i++)
             {
                 var id = new byte[8]; id[0] = i;
                 scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(trace), SpanId = ByteString.CopyFrom(id) });
@@ -261,7 +261,7 @@ public class TelemetryWriterTests
             var resource = new ResourceSpans { Resource = new() };
             resource.Resource.Attributes.Add(new OpenTelemetry.Proto.Common.V1.KeyValue
             {
-                Key = "large", Value = new() { StringValue = new string('a', 550_000) }
+                Key = "large", Value = new() { StringValue = new string('a', 750_000) }
             });
             resource.ScopeSpans.Add(scope);
             var batch = new ExportTraceServiceRequest();
@@ -271,6 +271,60 @@ public class TelemetryWriterTests
             (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
             using var response = await client.GetAsync("/traces/01000000000000000000000000000000/spans");
             Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task LargestAcceptedSpanCanBeInspectedAfterRestart()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            var largeName = new string('\u0001', 3_900_000);
+            using (var factory = CreateFactory(path))
+                await Send(factory.CreateClient(), (1, largeName, 1));
+            using var restarted = CreateFactory(path);
+            using var response = await restarted.CreateClient().GetAsync("/traces/01000000000000000000000000000000/spans");
+            response.EnsureSuccessStatusCode();
+            using var result = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+            var payload = ResourceSpans.Parser.ParseFrom(result.RootElement[0].GetProperty("rawPayload").GetBytesFromBase64());
+            Assert.Equal(largeName, payload.ScopeSpans[0].Spans[0].Name);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task WriterReturnsPromptlyWhenSqliteWriteLockIsHeld()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            await client.GetStringAsync("/traces/01000000000000000000000000000000/spans");
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var transaction = db.BeginTransaction();
+            using var content = new ByteArrayContent(Array.Empty<byte>());
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            var pending = client.PostAsync("/v1/traces", content);
+            try
+            {
+                using var response = await pending.WaitAsync(TimeSpan.FromSeconds(6));
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            }
+            finally
+            {
+                transaction.Rollback();
+                try { using var ignored = await pending.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+            }
         }
         finally
         {

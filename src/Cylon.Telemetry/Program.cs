@@ -71,7 +71,7 @@ internal sealed class SpanStore
     public SpanStore(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 1 }.ToString();
         using var db = Open();
         using var command = db.CreateCommand();
         command.CommandText = """
@@ -183,13 +183,13 @@ internal sealed class SpanStore
         if (!queryGate.Wait(0)) throw new WriterBusyException();
         try
         {
-            const int maxPayloadBytes = 1024 * 1024;
-            const int maxResponseBytes = 8 * 1024 * 1024;
+            const int maxPayloadBytes = 4 * 1024 * 1024;
+            const int maxResponseBytes = 32 * 1024 * 1024;
             using var db = Open();
             using var command = db.CreateCommand();
             command.CommandText = """
                 SELECT span_id, first_receipt, length(payload),
-                    CASE WHEN length(payload) <= 1048576 THEN payload END
+                    CASE WHEN length(payload) <= 4194304 THEN payload END
                 FROM spans WHERE trace_id=$trace ORDER BY start_time, span_id LIMIT 51
                 """;
             command.Parameters.AddWithValue("$trace", traceId);
