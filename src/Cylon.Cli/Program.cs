@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net.Http.Json;
 
 namespace Cylon.Cli;
 
@@ -72,14 +73,23 @@ internal static class Program
 
             if (isWorkList)
             {
-                var workAddress = ApiStarter.Status(workingDirectory);
-                if (workAddress is null)
+                var commonDirectory = RepositoryInitializer.ResolveCommonDirectory(workingDirectory);
+                HostLifecycle.Start();
+                var workAddress = HostLifecycle.StartHostApi()
+                    ?? throw new ApiStartException("The host API is unavailable.");
+                using var client = new HttpClient { BaseAddress = new Uri(workAddress), Timeout = TimeSpan.FromSeconds(10) };
+                using var lookup = client.GetAsync($"/api/projects/checkouts?commonDirectory={Uri.EscapeDataString(commonDirectory)}").GetAwaiter().GetResult();
+                if (lookup.IsSuccessStatusCode)
                 {
-                    error.WriteLine("Cylon API is not running. Run 'cylon start' first.");
-                    return 1;
+                    var link = lookup.Content.ReadFromJsonAsync<CheckoutProject>().GetAwaiter().GetResult()
+                        ?? throw new JsonException("Invalid checkout link.");
+                    if (link.ProjectId == Guid.Empty) throw new JsonException("Invalid project ID.");
+                    client.DefaultRequestHeaders.Add("X-Cylon-Project", link.ProjectId.ToString("D"));
                 }
-
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                else
+                {
+                    throw new ApiStartException($"Checkout API returned HTTP {(int)lookup.StatusCode}: {lookup.Content.ReadAsStringAsync().GetAwaiter().GetResult()}");
+                }
                 var status = args.Length == 4 ? args[3] : null;
                 output.Write(WorkItemLister.ListAsync(client, workAddress, status).GetAwaiter().GetResult());
                 return 0;
@@ -153,6 +163,8 @@ internal static class Program
             return 1;
         }
     }
+
+    private sealed record CheckoutProject(Guid ProjectId);
 
     private static bool InRepository(string workingDirectory)
     {

@@ -38,6 +38,24 @@ public sealed class ProjectSelectionTests
     }
 
     [Fact]
+    public async Task FrontendClients_UseTheirSelectedProjectsForReadsAndWrites()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var transport = factory.CreateClient();
+        var first = await Create(transport, "First");
+        var second = await Create(transport, "Second");
+        var firstClient = new Cylon.Frontend.Api.CylonApiClient(transport) { ProjectId = first };
+        var secondClient = new Cylon.Frontend.Api.CylonApiClient(transport) { ProjectId = second };
+
+        await firstClient.CreateWorkItemAsync("First item", "First", Cylon.Application.Contracts.WorkItems.WorkItemKind.General);
+        await secondClient.CreateWorkItemAsync("Second item", "Second", Cylon.Application.Contracts.WorkItems.WorkItemKind.General);
+        var firstItems = await firstClient.ListAllWorkItemsAsync(null, null);
+        var secondItems = await secondClient.ListAllWorkItemsAsync(null, null);
+        Assert.Equal("First item", Assert.Single(firstItems.Items).Title);
+        Assert.Equal("Second item", Assert.Single(secondItems.Items).Title);
+    }
+
+    [Fact]
     public async Task Projects_IsolatePlansWorkItemsAndAudit()
     {
         using var factory = new ApiFactory(hostMode: true);

@@ -48,7 +48,15 @@ public class HostLifecycleTests
             var id = json.RootElement.GetProperty("id").GetGuid();
             await Run(repo, $"project link {id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
             Assert.Contains(id.ToString(), await Run(tree, "project current", controlDirectory: control, dataDirectory: storage, centralPort: port));
+            using (var createItem = new HttpRequestMessage(HttpMethod.Post, "/api/work-items"))
+            {
+                createItem.Headers.Add("X-Cylon-Project", id.ToString());
+                createItem.Content = JsonContent.Create(new { title = "Selected project item", description = "test", kind = "general", difficulty = "low", attribution = new { kind = "agent" } });
+                (await client.SendAsync(createItem)).EnsureSuccessStatusCode();
+            }
+            Assert.Contains("Selected project item", await Run(tree, "work list", controlDirectory: control, dataDirectory: storage, centralPort: port));
             await Run(clone, "project current", 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
+            await Run(clone, "work list", 1, controlDirectory: control, dataDirectory: storage, centralPort: port);
             await Run(clone, $"project link {id}", controlDirectory: control, dataDirectory: storage, centralPort: port);
             var oldPath = Path.Combine(clone, ".git");
             Directory.Move(clone, moved);

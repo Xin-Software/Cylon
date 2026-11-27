@@ -14,6 +14,19 @@ namespace Cylon.Frontend.Api;
 public sealed class CylonApiClient(HttpClient httpClient)
 {
     private KnowledgeWorkspaceIdentity? _mainWorkspace;
+    private Guid? _projectId;
+
+    public Guid? ProjectId
+    {
+        get => _projectId;
+        set
+        {
+            if (value == Guid.Empty) throw new ArgumentException("Project ID cannot be empty.", nameof(value));
+            if (_projectId != value) _mainWorkspace = null;
+            _projectId = value;
+        }
+    }
+
     private const int PageSize = 100;
     private static readonly object HumanAttribution = new { Kind = "human" };
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
@@ -40,7 +53,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
             }, options: JsonOptions)
         };
         request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         return await ReadVersionedAsync<ModelRoutingSettings>(response, cancellationToken);
     }
 
@@ -93,7 +106,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
                 new { title, description, kind, attribution = HumanAttribution },
                 options: JsonOptions)
         };
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         var result = await response.Content.ReadFromJsonAsync<WorkItemIdResponse>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The API returned an empty create-work-item response.");
@@ -129,7 +142,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
             }, options: JsonOptions)
         };
         request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         try
         {
@@ -334,12 +347,13 @@ public sealed class CylonApiClient(HttpClient httpClient)
     {
         _mainWorkspace ??= await GetAsync<KnowledgeWorkspaceIdentity>("api/workspaces/main", cancellationToken);
         request.Headers.Add(KnowledgeWorkspaceIdentity.Header, _mainWorkspace.Id.ToString("D"));
-        return await httpClient.SendAsync(request, cancellationToken);
+        return await SendAsync(request, cancellationToken);
     }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
-        using var response = await httpClient.GetAsync(path, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The API returned an empty response.");
@@ -349,8 +363,16 @@ public sealed class CylonApiClient(HttpClient httpClient)
         string path,
         CancellationToken cancellationToken)
     {
-        using var response = await httpClient.GetAsync(path, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendAsync(request, cancellationToken);
         return await ReadVersionedAsync<T>(response, cancellationToken);
+    }
+
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (_projectId is { } projectId)
+            request.Headers.Add("X-Cylon-Project", projectId.ToString("D"));
+        return httpClient.SendAsync(request, cancellationToken);
     }
 
     private static async Task<Versioned<T>> ReadVersionedAsync<T>(
@@ -376,7 +398,7 @@ public sealed class CylonApiClient(HttpClient httpClient)
             Content = JsonContent.Create(payload, options: JsonOptions)
         };
         request.Headers.IfMatch.Add(System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag));
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
