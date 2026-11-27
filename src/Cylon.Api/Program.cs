@@ -175,6 +175,7 @@ try
     app.MapFallbackToFile("/", "index.html");
     app.MapFallbackToFile("/work-items", "index.html");
     app.MapFallbackToFile("/knowledge", "index.html");
+    app.MapFallbackToFile("/telemetry", "index.html");
     app.MapFallbackToFile("/settings/model-routing", "index.html");
 
     if (addressFile is null)
