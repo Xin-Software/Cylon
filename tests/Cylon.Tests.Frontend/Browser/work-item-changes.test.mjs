@@ -4,94 +4,48 @@ import { test } from "node:test";
 
 const source = await readFile(new URL(
     "../../../src/Cylon.Frontend/wwwroot/js/workItemChanges.js", import.meta.url), "utf8");
-
-class EventSourceStub extends EventTarget {
-    static instances = [];
-
-    constructor(url) {
-        super();
-        this.url = url;
-        this.closed = false;
-        EventSourceStub.instances.push(this);
-    }
-
-    close() {
-        this.closed = true;
-    }
-
-    message(data) {
-        this.dispatchEvent(new MessageEvent("work-item-change", { data: JSON.stringify(data) }));
-    }
-
-    open() {
-        this.dispatchEvent(new Event("open"));
-    }
-
-    fail() {
-        this.dispatchEvent(new Event("error"));
-    }
-
-    reset() {
-        this.dispatchEvent(new MessageEvent("work-item-reset", { data: JSON.stringify({ id: null, version: null }) }));
-    }
-}
-
-globalThis.EventSource = EventSourceStub;
+const streams = [];
+globalThis.fetch = async (url, options) => {
+    let controller, closed = false;
+    const body = new ReadableStream({ start(value) { controller = value; } });
+    options.signal.addEventListener("abort", () => { if (!closed) { closed = true; controller.close(); } }, { once: true });
+    streams.push({ url, options, send: text => controller.enqueue(new TextEncoder().encode(text)), close: () => { closed = true; controller.close(); } });
+    return { ok: true, body };
+};
 const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test("named work-item-change events debounce into one authoritative refresh", async () => {
-    EventSourceStub.instances = [];
-    const calls = [];
-    const subscription = module.subscribe({
-        invokeMethodAsync: async (...args) => calls.push(args)
-    }, 20);
-    const source = EventSourceStub.instances[0];
-    source.message({ id: "11111111-1111-4111-8111-111111111111", version: 2 });
-    source.message({ id: "22222222-2222-4222-8222-222222222222", version: 3 });
-
-    await new Promise(resolve => setTimeout(resolve, 40));
-
-    assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0], [
-        "OnWorkItemChangesAsync",
-        ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
-        false
-    ]);
-    module.unsubscribe(subscription);
+test("project subscriptions send their IDs and debounce their own events", async () => {
+    streams.length = 0;
+    const first = [], second = [];
+    const a = module.subscribe({ invokeMethodAsync: async (...args) => first.push(args) }, 10, "project-a");
+    const b = module.subscribe({ invokeMethodAsync: async (...args) => second.push(args) }, 10, "project-b");
+    await delay(5);
+    assert.equal(streams[0].options.headers["X-Cylon-Project"], "project-a");
+    assert.equal(streams[1].options.headers["X-Cylon-Project"], "project-b");
+    streams[0].send('event: work-item-change\ndata: {"id":"first"}\n');
+    streams[0].send('\nevent: work-item-change\ndata: {"id":"another"}\n\n');
+    streams[1].send('event: work-item-change\ndata: {"id":"second"}\n\n');
+    await delay(30);
+    assert.deepEqual(first, [["OnWorkItemChangesAsync", ["first", "another"], false]]);
+    assert.deepEqual(second, [["OnWorkItemChangesAsync", ["second"], false]]);
+    module.unsubscribe(a);
+    module.unsubscribe(b);
 });
 
-test("reconnect schedules one refresh and does not refresh on initial open", async () => {
-    EventSourceStub.instances = [];
+test("reset and reconnect refresh authoritative data", async () => {
+    streams.length = 0;
     const calls = [];
-    const subscription = module.subscribe({
-        invokeMethodAsync: async (...args) => calls.push(args)
-    }, 20);
-    const source = EventSourceStub.instances[0];
-    source.open();
-    await new Promise(resolve => setTimeout(resolve, 30));
-    assert.equal(calls.length, 0);
-
-    source.fail();
-    source.open();
-    await new Promise(resolve => setTimeout(resolve, 40));
-
-    assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0], ["OnWorkItemChangesAsync", [], true]);
-    module.unsubscribe(subscription);
-    assert.equal(source.closed, true);
-});
-
-test("overflow reset forces a refresh of the selected item", async () => {
-    EventSourceStub.instances = [];
-    const calls = [];
-    const subscription = module.subscribe({
-        invokeMethodAsync: async (...args) => calls.push(args)
-    }, 20);
-    const source = EventSourceStub.instances[0];
-    source.reset();
-
-    await new Promise(resolve => setTimeout(resolve, 40));
-
+    const id = module.subscribe({ invokeMethodAsync: async (...args) => calls.push(args) }, 10);
+    await delay(5);
+    streams[0].send('event: work-item-reset\ndata: {}\n\n');
+    await delay(30);
     assert.deepEqual(calls, [["OnWorkItemChangesAsync", [], true]]);
-    module.unsubscribe(subscription);
+    streams[0].close();
+    await delay(1050);
+    assert.equal(streams.length, 2);
+    await delay(30);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], ["OnWorkItemChangesAsync", [], true]);
+    module.unsubscribe(id);
 });

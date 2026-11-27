@@ -8,7 +8,7 @@ internal sealed class WorkItemChangesBroadcaster
     internal const int SubscriberCapacity = 64;
     private readonly ConcurrentDictionary<Guid, Subscription> _subscribers = new();
 
-    public Subscription Subscribe()
+    public Subscription Subscribe(Guid projectId = default)
     {
         var id = Guid.NewGuid();
         var channel = Channel.CreateBounded<WorkItemChangeNotification>(
@@ -27,15 +27,15 @@ internal sealed class WorkItemChangesBroadcaster
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });
-        var subscription = new Subscription(this, id, channel, overflow);
+        var subscription = new Subscription(this, id, projectId, channel, overflow);
         _subscribers[id] = subscription;
         return subscription;
     }
 
-    public void Publish(WorkItemChangeNotification notification)
+    public void Publish(WorkItemChangeNotification notification, Guid projectId = default)
     {
         foreach (var subscription in _subscribers.Values)
-            subscription.Publish(notification);
+            if (subscription.ProjectId == projectId) subscription.Publish(notification);
     }
 
     private void Remove(Guid id)
@@ -47,11 +47,13 @@ internal sealed class WorkItemChangesBroadcaster
     internal sealed class Subscription(
         WorkItemChangesBroadcaster owner,
         Guid id,
+        Guid projectId,
         Channel<WorkItemChangeNotification> channel,
         Channel<bool> overflow) : IAsyncDisposable
     {
         private WorkItemChangesBroadcaster? _owner = owner;
 
+        public Guid ProjectId => projectId;
         public ChannelReader<WorkItemChangeNotification> Reader => channel.Reader;
         public ChannelReader<bool> OverflowReader => overflow.Reader;
 

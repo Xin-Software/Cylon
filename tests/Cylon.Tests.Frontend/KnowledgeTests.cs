@@ -11,6 +11,37 @@ namespace Cylon.Tests.Frontend;
 public sealed class KnowledgeTests
 {
     [Fact]
+    public async Task ProjectSwitch_DoesNotCacheThePreviousProjectWorkspace()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var firstWorkspace = Guid.NewGuid();
+        var secondWorkspace = Guid.NewGuid();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new DirectHandler(async request =>
+        {
+            var project = Guid.Parse(request.Headers.GetValues("X-Cylon-Project").Single());
+            if (request.RequestUri!.AbsolutePath == "/api/workspaces/main")
+            {
+                if (project == first) { started.SetResult(); await release.Task; }
+                return Json($$"""{"id":"{{(project == first ? firstWorkspace : secondWorkspace)}}"}""");
+            }
+            Assert.Equal(second, project);
+            Assert.Equal(secondWorkspace.ToString(), request.Headers.GetValues("X-Cylon-Workspace").Single());
+            return Json("""{"items":[],"snapshot":1,"continuationToken":null}""");
+        })) { BaseAddress = new("http://localhost/") };
+        var api = new CylonApiClient(http) { ProjectId = first };
+        var pending = api.ListKnowledgeAsync();
+        await started.Task;
+        api.ProjectId = second;
+        await api.ListKnowledgeAsync();
+        release.SetResult();
+        await pending;
+        await api.ListKnowledgeAsync();
+    }
+
+    [Fact]
     public async Task List_EncodesContinuationToken()
     {
         using var http = Client(request =>
@@ -222,6 +253,11 @@ public sealed class KnowledgeTests
     private static T Field<T>(object page, string field) => (T)page.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     private static HttpClient Client(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) => new(new Handler(send)) { BaseAddress = new("http://localhost/") };
+    private sealed class DirectHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

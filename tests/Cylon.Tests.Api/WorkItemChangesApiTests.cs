@@ -62,6 +62,60 @@ public sealed class WorkItemChangesApiTests
     }
 
     [Fact]
+    public async Task Changes_StreamsOnlyTheSelectedProject()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        async Task<Guid> Project(string name)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/projects")
+            { Content = JsonContent.Create(new { name, attribution = new { kind = "agent" } }) };
+            request.Headers.Add("Origin", client.BaseAddress!.ToString().TrimEnd('/'));
+            using var response = await client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return json.RootElement.GetProperty("id").GetGuid();
+        }
+        var first = await Project("First");
+        var second = await Project("Second");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        async Task<(HttpResponseMessage Response, StreamReader Reader)> Open(Guid project)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+            request.Headers.Add("X-Cylon-Project", project.ToString());
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+            Assert.Equal("heartbeat", (await ReadEventAsync(reader, timeout.Token)).Name);
+            return (response, reader);
+        }
+        var a = await Open(first);
+        var b = await Open(second);
+        using var aResponse = a.Response;
+        using var bResponse = b.Response;
+        using var aReader = a.Reader;
+        using var bReader = b.Reader;
+        async Task<Guid> Create(Guid project)
+        {
+            using var request = CreateWorkItemRequest("Project item");
+            request.Headers.Add("X-Cylon-Project", project.ToString());
+            using var response = await client.SendAsync(request, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+            return json.RootElement.GetProperty("id").GetGuid();
+        }
+        var firstId = await Create(first);
+        var secondId = await Create(second);
+        using var firstEvent = JsonDocument.Parse((await ReadEventAsync(aReader, timeout.Token)).Data);
+        using var secondEvent = JsonDocument.Parse((await ReadEventAsync(bReader, timeout.Token)).Data);
+        Assert.Equal(firstId, firstEvent.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(secondId, secondEvent.RootElement.GetProperty("id").GetGuid());
+        var nextFirstId = await Create(first);
+        using var nextFirstEvent = JsonDocument.Parse((await ReadEventAsync(aReader, timeout.Token)).Data);
+        Assert.Equal(nextFirstId, nextFirstEvent.RootElement.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task Changes_SendsResetWhenSubscriberBufferOverflows()
     {
         var broadcaster = new WorkItemChangesBroadcaster();

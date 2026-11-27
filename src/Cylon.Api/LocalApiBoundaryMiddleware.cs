@@ -121,7 +121,7 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
 
     private static bool IsWorkItemChangesStream(HttpRequest request) =>
         HttpMethods.IsGet(request.Method)
-        && request.Path.Equals("/api/work-items/changes", StringComparison.OrdinalIgnoreCase);
+        && string.Equals(request.Path.Value?.TrimEnd('/'), "/api/work-items/changes", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsStaticAssetRequest(HttpRequest request) =>
         (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))

@@ -1,4 +1,5 @@
 using System.Net.ServerSentEvents;
+using Cylon.Api.Projects;
 using System.Runtime.CompilerServices;
 
 namespace Cylon.Api.WorkItems;
@@ -9,8 +10,8 @@ internal static class WorkItemChangesEndpoint
 
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapGet("/changes", (WorkItemChangesBroadcaster broadcaster, CancellationToken cancellationToken) =>
-                TypedResults.ServerSentEvents(StreamAsync(broadcaster, cancellationToken)))
+        group.MapGet("/changes", (WorkItemChangesBroadcaster broadcaster, ProjectSelection project, CancellationToken cancellationToken) =>
+                TypedResults.ServerSentEvents(StreamAsync(broadcaster, cancellationToken, project.ProjectId)))
             .WithName("StreamWorkItemChanges")
             .WithSummary("Stream committed work-item changes")
             .WithDescription(
@@ -24,9 +25,9 @@ internal static class WorkItemChangesEndpoint
 
     internal static async IAsyncEnumerable<SseItem<WorkItemChangeMessage>> StreamAsync(
         WorkItemChangesBroadcaster broadcaster,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, Guid projectId = default)
     {
-        await using var subscription = broadcaster.Subscribe();
+        await using var subscription = broadcaster.Subscribe(projectId);
         yield return new SseItem<WorkItemChangeMessage>(new(null, null), "heartbeat");
 
         using var timer = new PeriodicTimer(HeartbeatInterval);

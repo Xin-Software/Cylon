@@ -36,7 +36,6 @@ internal sealed class ProjectSelectionMiddleware(RequestDelegate next)
         var path = context.Request.Path.Value!.TrimEnd('/');
         if ((context.Request.Path.StartsWithSegments("/api/plans") ||
              context.Request.Path.StartsWithSegments("/api/work-items")) &&
-            !path.Equals("/api/work-items/changes", StringComparison.OrdinalIgnoreCase) &&
             !path.EndsWith("/handoff", StringComparison.OrdinalIgnoreCase) &&
             !path.EndsWith("/block-routing", StringComparison.OrdinalIgnoreCase))
         {

@@ -490,7 +490,7 @@
                     "import", "./js/workItemChanges.js");
                 _changesReference = DotNetObjectReference.Create(this);
                 _changesSubscriptionId = await _changesModule.InvokeAsync<int>(
-                    "subscribe", _changesReference);
+                    "subscribe", _changesReference, 150, Api.ProjectId);
             }
             catch (JSException)
             {

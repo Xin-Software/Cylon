@@ -1,13 +1,13 @@
 const subscriptions = new Map();
 let nextSubscriptionId = 0;
 
-export function subscribe(dotNetReference, debounceMilliseconds = 150) {
+export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId = null) {
     const id = ++nextSubscriptionId;
-    const source = new EventSource("/api/work-items/changes");
+    const controller = new AbortController();
     const changedIds = new Set();
     let timer;
+    let reconnectTimer;
     let hasOpened = false;
-    let reconnectPending = false;
     let pendingSelectedItemRefresh = false;
 
     const scheduleRefresh = (refreshSelectedItem = false) => {
@@ -22,37 +22,60 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150) {
         }, debounceMilliseconds);
     };
 
-    source.addEventListener("work-item-change", event => {
-        try {
-            const message = JSON.parse(event.data);
-            if (typeof message.id === "string")
-                changedIds.add(message.id);
-            scheduleRefresh();
-        } catch {
-            return;
-        }
-    });
-    source.addEventListener("work-item-reset", () => scheduleRefresh(true));
-    source.addEventListener("open", () => {
-        if (hasOpened && reconnectPending)
+    const dispatch = (name, data) => {
+        if (name === "work-item-reset") {
             scheduleRefresh(true);
-        hasOpened = true;
-        reconnectPending = false;
-    });
-    source.addEventListener("error", () => {
-        if (hasOpened)
-            reconnectPending = true;
-    });
+        } else if (name === "work-item-change") {
+            try {
+                const message = JSON.parse(data);
+                if (typeof message.id === "string") changedIds.add(message.id);
+                scheduleRefresh();
+            } catch { /* Ignore malformed events. */ }
+        }
+    };
 
-    subscriptions.set(id, { source, timer: () => timer });
+    const connect = async () => {
+        try {
+            const headers = { Accept: "text/event-stream" };
+            if (projectId) headers["X-Cylon-Project"] = projectId;
+            const response = await fetch("/api/work-items/changes", { headers, signal: controller.signal });
+            if (!response.ok || !response.body) throw new Error("Stream unavailable");
+            if (hasOpened) scheduleRefresh(true);
+            hasOpened = true;
+            const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+            let buffer = "";
+            while (!controller.signal.aborted) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += value;
+                let match;
+                while ((match = /\r?\n\r?\n/.exec(buffer))) {
+                    const event = buffer.slice(0, match.index);
+                    buffer = buffer.slice(match.index + match[0].length);
+                    let name = "message";
+                    const data = [];
+                    for (const line of event.split(/\r?\n/)) {
+                        if (line.startsWith("event:")) name = line.slice(6).trimStart();
+                        if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+                    }
+                    dispatch(name, data.join("\n"));
+                }
+            }
+        } catch (error) {
+            if (controller.signal.aborted) return;
+        }
+        if (!controller.signal.aborted) reconnectTimer = setTimeout(connect, 1000);
+    };
+
+    subscriptions.set(id, { controller, clear: () => { clearTimeout(timer); clearTimeout(reconnectTimer); } });
+    void connect();
     return id;
 }
 
 export function unsubscribe(id) {
     const subscription = subscriptions.get(id);
-    if (!subscription)
-        return;
-    clearTimeout(subscription.timer());
-    subscription.source.close();
+    if (!subscription) return;
+    subscription.controller.abort();
+    subscription.clear();
     subscriptions.delete(id);
 }

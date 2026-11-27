@@ -345,9 +345,23 @@ public sealed class CylonApiClient(HttpClient httpClient)
 
     private async Task<HttpResponseMessage> SendKnowledgeAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        _mainWorkspace ??= await GetAsync<KnowledgeWorkspaceIdentity>("api/workspaces/main", cancellationToken);
-        request.Headers.Add(KnowledgeWorkspaceIdentity.Header, _mainWorkspace.Id.ToString("D"));
-        return await SendAsync(request, cancellationToken);
+        while (true)
+        {
+            var projectId = _projectId;
+            var workspace = _mainWorkspace;
+            if (workspace is null)
+            {
+                using var workspaceRequest = new HttpRequestMessage(HttpMethod.Get, "api/workspaces/main");
+                using var workspaceResponse = await SendAsync(workspaceRequest, cancellationToken, projectId);
+                await EnsureSuccessAsync(workspaceResponse, cancellationToken);
+                workspace = await workspaceResponse.Content.ReadFromJsonAsync<KnowledgeWorkspaceIdentity>(JsonOptions, cancellationToken)
+                    ?? throw new InvalidOperationException("The API returned an empty response.");
+                if (_projectId != projectId) continue;
+                _mainWorkspace = workspace;
+            }
+            request.Headers.Add(KnowledgeWorkspaceIdentity.Header, workspace.Id.ToString("D"));
+            return await SendAsync(request, cancellationToken, projectId);
+        }
     }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
@@ -368,10 +382,13 @@ public sealed class CylonApiClient(HttpClient httpClient)
         return await ReadVersionedAsync<T>(response, cancellationToken);
     }
 
-    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        SendAsync(request, cancellationToken, _projectId);
+
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken, Guid? projectId)
     {
-        if (_projectId is { } projectId)
-            request.Headers.Add("X-Cylon-Project", projectId.ToString("D"));
+        if (projectId is { } id)
+            request.Headers.Add("X-Cylon-Project", id.ToString("D"));
         return httpClient.SendAsync(request, cancellationToken);
     }
 

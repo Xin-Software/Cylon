@@ -1,3 +1,4 @@
+using Cylon.Api.Projects;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
 using Xin.Libs.Framework;
@@ -7,7 +8,8 @@ namespace Cylon.Api.WorkItems;
 
 internal sealed class WorkItemChangesEventHandler(
     IAfterCommitActions afterCommitActions,
-    WorkItemChangesBroadcaster broadcaster) : IEventHandler<WorkDomainEvent>
+    WorkItemChangesBroadcaster broadcaster,
+    ProjectSelection project) : IEventHandler<WorkDomainEvent>
 {
     public Task<Result<Unit>> HandleAsync(
         WorkDomainEvent workEvent,
@@ -18,7 +20,7 @@ internal sealed class WorkItemChangesEventHandler(
             var notification = new WorkItemChangeNotification(workEvent.AggregateId, workEvent.Version);
             afterCommitActions.Enqueue(_ =>
             {
-                broadcaster.Publish(notification);
+                broadcaster.Publish(notification, project.ProjectId);
                 return Task.FromResult(Result<Unit>.Success(Unit.Value));
             });
         }

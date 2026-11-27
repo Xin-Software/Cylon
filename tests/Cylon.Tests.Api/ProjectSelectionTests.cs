@@ -107,6 +107,7 @@ public sealed class ProjectSelectionTests
     [Theory]
     [InlineData("/api/plans")]
     [InlineData("/api/work-items")]
+    [InlineData("/api/work-items/changes")]
     [InlineData("/api/work-actors")]
     [InlineData("/api/knowledge/documents")]
     [InlineData("/api/workspaces/main")]
@@ -141,7 +142,6 @@ public sealed class ProjectSelectionTests
     }
 
     [Theory]
-    [InlineData("/api/work-items/changes/")]
     [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/handoff/")]
     [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/block-routing/")]
     public async Task SharedWorkServices_RemainBlocked(string path)
