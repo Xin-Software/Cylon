@@ -34,6 +34,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private bool administrativelyStopped;
     private bool collectorStopped;
     private bool writerStopped;
+    private bool writerStarted;
     private bool unavailable;
     private long retryAfter;
 
@@ -137,9 +138,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 await gate.WaitAsync(stopping);
                 try
                 {
-                    if (!administrativelyStopped && CollectionEnabled && await EnsureStorage(stopping))
+                    if (!administrativelyStopped && CollectionEnabled)
                     {
-                        if (!collectorStopped) await EnsureCollector(stopping);
+                        await EnsureStorage(stopping);
+                        if (writerStarted && !collectorStopped) await EnsureCollector(stopping);
                         await ReadCollectorMetrics(stopping);
                         await ReadWriterHealth(stopping);
                     }
@@ -504,9 +506,9 @@ service:
         return child.ExitCode;
     }
 
-    private async Task StopCollector()
+    private async Task<string?> StopCollector()
     {
-        if (collector is null) return;
+        if (collector is null) return null;
         try
         {
             await ReadCollectorMetrics(CancellationToken.None);
@@ -525,12 +527,19 @@ service:
                 await collector.WaitForExitAsync(timeout.Token);
                 collector.WaitForExit();
                 if (OperatingSystem.IsWindows() && collector.ExitCode != 0)
-                    RecordFailure("The Collector did not stop cleanly.");
+                {
+                    const string message = "The Collector did not stop cleanly.";
+                    RecordFailure(message);
+                    return message;
+                }
+                return null;
             }
             catch (OperationCanceledException)
             {
                 if (!collector.HasExited) collector.Kill(entireProcessTree: true);
-                RecordFailure("Collector did not drain within five seconds.");
+                const string message = "Collector did not drain within five seconds.";
+                RecordFailure(message);
+                return message;
             }
         }
         finally { collector.Dispose(); collector = null; }
@@ -588,6 +597,7 @@ service:
                         && values.SequenceEqual([readyProof]))
                     {
                         unavailable = false;
+                        writerStarted = true;
                         return true;
                     }
                 }
@@ -641,7 +651,7 @@ service:
             if (!restart) return "Collector stopped.";
             if (administrativelyStopped || !CollectionEnabled)
                 throw new ApiStartException("Telemetry collection is disabled or stopped.");
-            if (!await EnsureStorage(cancellationToken))
+            if (!writerStarted && !await EnsureStorage(cancellationToken))
                 throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
             collectorStopped = false;
             await EnsureCollector(cancellationToken);
@@ -686,7 +696,13 @@ service:
     public async Task<string?> Stop(CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
-        try { await StopCollector(); return await StopStorage(); }
+        try
+        {
+            var collectorFailure = await StopCollector();
+            var storageFailure = await StopStorage();
+            return string.Join(" ", new[] { collectorFailure, storageFailure }.Where(value => value is not null)) is { Length: > 0 } failures
+                ? failures : null;
+        }
         finally { gate.Release(); }
     }
 
