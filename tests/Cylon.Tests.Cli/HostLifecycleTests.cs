@@ -22,7 +22,14 @@ public class HostLifecycleTests
         {
             await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true, retentionDays: "0.00012", cleanupSeconds: "1");
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            client.DefaultRequestHeaders.Add("Origin", client.BaseAddress.ToString().TrimEnd('/'));
+            using var projectResponse = await client.PostAsJsonAsync("/api/projects", new { name = "Retention", attribution = new { kind = "agent" } }, timeout.Token);
+            projectResponse.EnsureSuccessStatusCode();
+            using var project = System.Text.Json.JsonDocument.Parse(await projectResponse.Content.ReadAsStringAsync(timeout.Token));
+            client.DefaultRequestHeaders.Add("X-Cylon-Project", project.RootElement.GetProperty("id").GetGuid().ToString());
+            using var itemResponse = await client.PostAsJsonAsync("/api/work-items", new { title = "Preserved work", description = "test", kind = "general", difficulty = "low", attribution = new { kind = "agent" } }, timeout.Token);
+            itemResponse.EnsureSuccessStatusCode();
             var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
             (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
             using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
@@ -40,7 +47,7 @@ public class HostLifecycleTests
             while (result.Contains("test"));
             Assert.Contains("later", result);
             while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("later")) await Task.Delay(100, timeout.Token);
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/projects", timeout.Token)).StatusCode);
+            Assert.Contains("Preserved work", await client.GetStringAsync("/api/work-items", timeout.Token));
         }
         finally
         {
