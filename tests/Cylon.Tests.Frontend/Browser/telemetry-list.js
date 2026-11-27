@@ -1,0 +1,42 @@
+async (page) => {
+    const requests = [];
+    let revision = 0;
+    let fail = false;
+    const id = "0123456789abcdef0123456789abcdef";
+    await page.route("**/api/telemetry/traces?**", async route => {
+        const query = new URL(route.request().url()).searchParams;
+        requests.push(Object.fromEntries(query));
+        if (fail) {
+            await route.fulfill({ status: 503, json: { title: "Telemetry storage is unavailable." } });
+            return;
+        }
+        const cursor = query.get("cursor");
+        const traceId = cursor ? "older" : revision ? "refreshed" : "newer";
+        await route.fulfill({ json: { items: [{ traceId, latestStartTime: "1700000000000000000", matchingSpanCount: 2 }], nextCursor: cursor ? null : "next+/=" } });
+    });
+    await page.goto(new URL("/telemetry", page.url()).href);
+    await page.getByText("newer", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByText("older", { exact: true }).waitFor();
+    if (requests.at(-1).cursor !== "next+/=") throw new Error("Next page cursor was not preserved.");
+    await page.getByRole("button", { name: "Previous", exact: true }).click();
+    await page.getByText("newer", { exact: true }).waitFor();
+    await page.getByLabel("Trace ID").fill(id);
+    await page.getByLabel("Start from (UTC)").fill("2024-01-01T00:00");
+    await page.getByLabel("Start before (UTC)").fill("2024-01-02T00:00");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.waitForFunction(() => !document.querySelector('button[type="submit"]').disabled);
+    const filtered = requests.at(-1);
+    if (filtered.traceId !== id || filtered.startFrom !== "1704067200000000000" || filtered.startBefore !== "1704153600000000000" || filtered.cursor)
+        throw new Error("Filters did not reach the first page.");
+    revision++;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.getByText("refreshed", { exact: true }).waitFor();
+    if (requests.at(-1).traceId !== id || requests.at(-1).cursor) throw new Error("Refresh lost filters or retained a cursor.");
+    fail = true;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.getByRole("alert").getByText("Telemetry storage is unavailable. Use Refresh to retry.").waitFor();
+    fail = false;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.getByText("refreshed", { exact: true }).waitFor();
+};
