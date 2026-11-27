@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Cylon.Api.Projects;
 using Cylon.Application.Auditing;
 using Microsoft.Extensions.DependencyInjection;
@@ -56,12 +57,18 @@ public sealed class ProjectSelectionTests
     }
 
     [Fact]
-    public async Task Projects_IsolatePlansWorkItemsAndAudit()
+    public async Task Projects_IsolatePlansWorkItemsAndAuditWhenACheckoutDisappears()
     {
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var first = await Create(client, "First");
         var second = await Create(client, "Second");
+        var commonDirectory = Path.Combine(factory.WorkspaceRoot, ".git");
+        using var linked = await client.PostAsJsonAsync($"/api/projects/{first}/checkouts", new
+        {
+            commonDirectory, attribution = new { kind = "agent" }
+        });
+        linked.EnsureSuccessStatusCode();
 
         async Task<(Guid Plan, Guid Item)> CreateRecords(Guid project, string title)
         {
@@ -79,6 +86,7 @@ public sealed class ProjectSelectionTests
         }
 
         var records = await Task.WhenAll(CreateRecords(first, "First records"), CreateRecords(second, "Second records"));
+        Directory.Move(commonDirectory, Path.Combine(factory.WorkspaceRoot, "moved-git"));
         async Task<HttpStatusCode> Get(Guid project, string path)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
@@ -123,36 +131,103 @@ public sealed class ProjectSelectionTests
     }
 
     [Fact]
-    public async Task ModelRouting_RejectsUnknownProjectsAndBlocksSharedStorage()
+    public async Task ModelRouting_RejectsUnknownProjectsAndKeepsSettingsSeparate()
     {
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var project = await Create(client, "First");
+        var otherProject = await Create(client, "Second");
         foreach (var method in new[] { HttpMethod.Get, HttpMethod.Put })
         {
             using var unknown = new HttpRequestMessage(method, "/api/settings/model-routing");
             if (method == HttpMethod.Put) unknown.Content = JsonContent.Create(new { });
             unknown.Headers.Add("X-Cylon-Project", Guid.NewGuid().ToString());
             Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(unknown)).StatusCode);
-            using var known = new HttpRequestMessage(method, "/api/settings/model-routing");
-            if (method == HttpMethod.Put) known.Content = JsonContent.Create(new { });
-            known.Headers.Add("X-Cylon-Project", project.ToString());
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(known)).StatusCode);
         }
+
+        var first = new Cylon.Frontend.Api.CylonApiClient(client) { ProjectId = project };
+        var second = new Cylon.Frontend.Api.CylonApiClient(client) { ProjectId = otherProject };
+        var firstSettings = await first.GetModelRoutingSettingsAsync();
+        var secondSettings = await second.GetModelRoutingSettingsAsync();
+
+        await first.SaveModelRoutingSettingsAsync(firstSettings.Value with { Low = "first-model" }, firstSettings.ETag);
+        await second.SaveModelRoutingSettingsAsync(secondSettings.Value with { Low = "second-model" }, secondSettings.ETag);
+
+        Assert.Equal("first-model", (await first.GetModelRoutingSettingsAsync()).Value.Low);
+        Assert.Equal("second-model", (await second.GetModelRoutingSettingsAsync()).Value.Low);
     }
 
-    [Theory]
-    [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/handoff/")]
-    [InlineData("/api/work-items/00000000-0000-0000-0000-000000000001/block-routing/")]
-    public async Task SharedWorkServices_RemainBlocked(string path)
+    [Fact]
+    public async Task RoutingHandoffAndBlock_UseTheSelectedProjectSettingsAndWorkItem()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var firstTransport = factory.CreateClient();
+        using var secondTransport = factory.CreateClient();
+        var firstId = await Create(firstTransport, "First");
+        var secondId = await Create(secondTransport, "Second");
+        var first = new Cylon.Frontend.Api.CylonApiClient(firstTransport) { ProjectId = firstId };
+        var initial = await first.GetModelRoutingSettingsAsync();
+        await first.SaveModelRoutingSettingsAsync(initial.Value with { Low = "first-model" }, initial.ETag);
+        firstTransport.DefaultRequestHeaders.Add("X-Cylon-Project", firstId.ToString());
+        secondTransport.DefaultRequestHeaders.Add("X-Cylon-Project", secondId.ToString());
+
+        using var created = await firstTransport.PostAsJsonAsync("/api/work-items", new
+        {
+            title = "First item", description = "Test", kind = "general", difficulty = "low",
+            attribution = new { kind = "agent" }
+        });
+        created.EnsureSuccessStatusCode();
+        var itemId = (await created.Content.ReadFromJsonAsync<Project>())!.Id;
+        var itemPath = $"/api/work-items/{itemId}";
+        using var ready = new HttpRequestMessage(HttpMethod.Post, $"{itemPath}/ready")
+        {
+            Content = JsonContent.Create(new { attribution = new { kind = "agent" } })
+        };
+        ready.Headers.Add("If-Match", "\"1\"");
+        using var markedReady = await firstTransport.SendAsync(ready);
+        markedReady.EnsureSuccessStatusCode();
+
+        using var handoff = await firstTransport.GetAsync($"{itemPath}/handoff/");
+        var route = await handoff.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(HttpStatusCode.OK, handoff.StatusCode);
+        Assert.Equal("first-model", route.GetProperty("model").GetString());
+        Assert.Equal(2, route.GetProperty("routingVersion").GetInt32());
+        using var otherHandoff = await secondTransport.GetAsync($"{itemPath}/handoff/");
+        Assert.Equal(HttpStatusCode.NotFound, otherHandoff.StatusCode);
+
+        async Task<HttpStatusCode> Block(HttpClient transport, int version)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{itemPath}/block-routing/")
+            {
+                Content = JsonContent.Create(new
+                {
+                    requestedModel = "first-model", harness = "codex", reason = "Unsupported model",
+                    routingVersion = version, attribution = new { kind = "agent" }
+                })
+            };
+            request.Headers.IfMatch.Add(handoff.Headers.ETag!);
+            using var response = await transport.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, await Block(secondTransport, 1));
+        Assert.Equal(HttpStatusCode.OK, await Block(firstTransport, 2));
+        var item = await firstTransport.GetFromJsonAsync<JsonElement>(itemPath);
+        Assert.Equal("blocked", item.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task WorkActorRoutes_UseTheProjectStoreAndPreserveRetirement()
     {
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var project = await Create(client, "First");
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Add("X-Cylon-Project", project.ToString());
-        using var response = await client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        client.DefaultRequestHeaders.Add("X-Cylon-Project", project.ToString());
+
+        using var actor = await client.GetAsync($"/api/work-actors/{Guid.NewGuid()}");
+        using var retired = await client.GetAsync("/api/work-actors/browser");
+        Assert.Equal(HttpStatusCode.NotFound, actor.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
     }
 
     [Fact]

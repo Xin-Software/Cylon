@@ -13,14 +13,14 @@ internal static class ModelRoutingEndpoints
         var group = endpoints.MapGroup("/api/settings/model-routing").WithTags("Model routing");
         group.MapGet("", Read)
             .WithName("GetModelRoutingSettings")
-            .WithSummary("Read workspace model routes and enforcement settings")
+            .WithSummary("Read model routes and enforcement settings")
             .WithDescription("Returns the current routes, strict enforcement setting, and ETag. An unset route uses the harness default.")
             .Produces<ModelRoutingSettings>()
             .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(500, "application/problem+json");
         group.MapPut("", Update)
             .WithName("SetModelRoutingSettings")
-            .WithSummary("Replace workspace model routes and enforcement settings")
+            .WithSummary("Replace model routes and enforcement settings")
             .WithDescription("Provide the current ETag in If-Match. A null or blank model clears its route.")
             .Accepts<SettingsRequest>("application/json")
             .Produces<ModelRoutingSettings>()

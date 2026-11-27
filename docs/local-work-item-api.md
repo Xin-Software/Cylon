@@ -41,7 +41,14 @@ The OpenAPI document describes work-item, plan, knowledge, and legacy actor oper
 It excludes optional `/_cylon/health` and `/_cylon/shutdown` routes and the unmatched `/api/{**path}` fallback.
 These routes retain their runtime behavior.
 
-## Workspace model routing settings
+## Project selection
+
+On the central host, send one stable project ID in `X-Cylon-Project` on every work item and plan request.
+Use the same header for work item change streams, model routing settings, and legacy actor routes.
+Read registered project IDs from `GET /api/projects`.
+Project records remain available when linked Git checkouts are unavailable.
+
+## Model routing settings
 
 Use `GET /api/settings/model-routing` to read the four model routes and the current `ETag`.
 Use `PUT /api/settings/model-routing` to replace the settings.
