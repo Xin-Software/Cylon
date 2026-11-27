@@ -56,8 +56,9 @@ internal static class ProjectEndpoints
             .WithDescription("Reuses its project or creates a project and checkout link together.")
             .Accepts<RegisterCheckoutRequest>("application/json")
             .Produces<Project>()
-            .Produces<ApiProblemDetails>(400, "application/problem+json")
             .Produces<ApiProblemDetails>(409, "application/problem+json")
+            .Produces<ApiProblemDetails>(415, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
             .DescribeCallerAttribution();
         group.MapDelete("/{id:guid}", Unregister)
             .WithSummary("Unregister a project")
@@ -65,6 +66,8 @@ internal static class ProjectEndpoints
             .Accepts<UnregisterRequest>("application/json")
             .Produces(204)
             .Produces<ApiProblemDetails>(404, "application/problem+json")
+            .Produces<ApiProblemDetails>(415, "application/problem+json")
+            .Produces<ApiProblemDetails>(500, "application/problem+json")
             .DescribeCallerAttribution();
         group.MapPost("", Create)
             .WithSummary("Register a project")
