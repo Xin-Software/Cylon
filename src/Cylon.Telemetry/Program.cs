@@ -111,15 +111,16 @@ internal sealed class SpanStore
     private readonly string connectionString;
     private readonly long softLimit;
     private readonly long hardLimit;
-    private long storageBytes;
+    private readonly string databasePath;
     private int degraded;
-    public long StorageBytes => Interlocked.Read(ref storageBytes);
+    public long StorageBytes => FileSize(databasePath) + FileSize(databasePath + "-wal") + FileSize(databasePath + "-shm");
     public bool Degraded => Volatile.Read(ref degraded) != 0;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly SemaphoreSlim queryGate = new(1, 1);
 
     public SpanStore(string path, long softLimit, long hardLimit)
     {
+        databasePath = Path.GetFullPath(path);
         this.softLimit = softLimit;
         this.hardLimit = hardLimit;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -137,8 +138,10 @@ internal sealed class SpanStore
             CREATE INDEX IF NOT EXISTS spans_trace_start ON spans(trace_id, start_time, span_id);
             """;
         command.ExecuteNonQuery();
-        UpdateSize(db);
-        if (StorageBytes >= hardLimit) Volatile.Write(ref degraded, 1);
+        using var state = db.CreateCommand();
+        state.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt64(state.ExecuteScalar(), CultureInfo.InvariantCulture) == 1 || StorageBytes >= hardLimit)
+            SetDegraded(db, true);
     }
 
     public void Purge()
@@ -151,7 +154,7 @@ internal sealed class SpanStore
             command.CommandText = "DELETE FROM spans";
             command.ExecuteNonQuery();
             Reclaim(db);
-            if (StorageBytes < softLimit) Volatile.Write(ref degraded, 0);
+            ResumeIfBelowSoft(db);
         }
         finally { gate.Release(); }
     }
@@ -176,8 +179,7 @@ internal sealed class SpanStore
             timeout.Token.ThrowIfCancellationRequested();
             CheckExpandedSize(batch, timeout.Token);
             using var db = Open();
-            UpdateSize(db);
-            if (StorageBytes >= hardLimit) Volatile.Write(ref degraded, 1);
+            if (StorageBytes >= hardLimit) SetDegraded(db, true);
             if (Degraded)
             {
                 var countRejected = batch.ResourceSpans.Sum(r => r.ScopeSpans.Sum(s => (long)s.Spans.Count));
@@ -221,9 +223,21 @@ internal sealed class SpanStore
                 }
             }
             timeout.Token.ThrowIfCancellationRequested();
+            using var projected = db.CreateCommand();
+            projected.Transaction = transaction;
+            projected.CommandText = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
+            var allocated = Convert.ToInt64(projected.ExecuteScalar(), CultureInfo.InvariantCulture);
+            var projectedBytes = Math.Max(allocated, FileSize(databasePath)) + FileSize(databasePath + "-wal") + FileSize(databasePath + "-shm");
+            if (projectedBytes >= hardLimit)
+            {
+                transaction.Rollback();
+                SetDegraded(db, true);
+                var rejectedBatch = batch.ResourceSpans.Sum(r => r.ScopeSpans.Sum(s => (long)s.Spans.Count));
+                Interlocked.Add(ref rejectedSpans, rejectedBatch);
+                return rejectedBatch;
+            }
             transaction.Commit();
-            UpdateSize(db);
-            if (StorageBytes >= hardLimit) Volatile.Write(ref degraded, 1);
+            if (StorageBytes >= hardLimit) SetDegraded(db, true);
             Interlocked.Add(ref rejectedSpans, rejected);
             return rejected;
         }
@@ -258,29 +272,56 @@ internal sealed class SpanStore
                 if (oldest.ExecuteNonQuery() == 0) break;
                 Reclaim(db);
             }
-            if (StorageBytes < softLimit) Volatile.Write(ref degraded, 0);
+            ResumeIfBelowSoft(db);
         }
         finally { gate.Release(); }
         await Task.CompletedTask;
     }
 
-    private void UpdateSize(SqliteConnection db)
+    private static long FileSize(string path)
     {
-        using var command = db.CreateCommand();
-        command.CommandText = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
-        Interlocked.Exchange(ref storageBytes, (long)command.ExecuteScalar()!);
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
     }
 
-    private void Reclaim(SqliteConnection db)
+    private void SetDegraded(SqliteConnection db, bool value)
+    {
+        using var command = db.CreateCommand();
+        command.CommandText = value ? "PRAGMA user_version=1" : "PRAGMA user_version=0";
+        command.ExecuteNonQuery();
+        Volatile.Write(ref degraded, value ? 1 : 0);
+    }
+
+    private void ResumeIfBelowSoft(SqliteConnection db)
+    {
+        if (StorageBytes >= softLimit || !Degraded) return;
+        SetDegraded(db, false);
+        try
+        {
+            Checkpoint(db);
+            if (StorageBytes >= softLimit) SetDegraded(db, true);
+        }
+        catch
+        {
+            SetDegraded(db, true);
+            throw;
+        }
+    }
+
+    private static void Checkpoint(SqliteConnection db)
+    {
+        using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+        using var checkpoint = command.ExecuteReader();
+        if (!checkpoint.Read() || checkpoint.GetInt32(0) != 0) throw new WriterBusyException();
+    }
+
+    private static void Reclaim(SqliteConnection db)
     {
         using var command = db.CreateCommand();
         command.CommandText = "VACUUM";
         command.ExecuteNonQuery();
-        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
-        using var checkpoint = command.ExecuteReader();
-        if (!checkpoint.Read() || checkpoint.GetInt32(0) != 0) throw new WriterBusyException();
-        checkpoint.Close();
-        UpdateSize(db);
+        Checkpoint(db);
     }
 
     private static void CheckExpandedSize(ExportTraceServiceRequest batch, CancellationToken cancellationToken)
