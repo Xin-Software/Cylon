@@ -33,20 +33,7 @@ internal sealed class ProjectSelectionMiddleware(RequestDelegate next)
         }
 
         selection.ProjectId = id;
-        var path = context.Request.Path.Value!.TrimEnd('/');
-        if ((context.Request.Path.StartsWithSegments("/api/knowledge") ||
-             context.Request.Path.StartsWithSegments("/api/workspaces") ||
-             context.Request.Path.StartsWithSegments("/api/plans") ||
-             context.Request.Path.StartsWithSegments("/api/work-items")) &&
-            !path.EndsWith("/handoff", StringComparison.OrdinalIgnoreCase) &&
-            !path.EndsWith("/block-routing", StringComparison.OrdinalIgnoreCase))
-        {
-            await next(context);
-            return;
-        }
-        // Other routes still use shared persistence or shared notifications.
-        await ApiProblems.Create(context, 503, "project_storage_unavailable", "Project storage is not available.",
-            $"Project {selection.ProjectId:D} cannot use shared storage.").ExecuteAsync(context);
+        await next(context);
     }
 
     internal static bool IsProjectScoped(PathString path) =>
