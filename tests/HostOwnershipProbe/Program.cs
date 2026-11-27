@@ -18,7 +18,7 @@ if (args.Length == 2 && args[1] == "legacy-client")
 using var ownership = HostOwnership.TryAcquire(args[0]);
 if (ownership is null)
     return 1;
-if (args.Length == 2 && args[1] == "legacy-host")
+if (args.Length == 2 && args[1] is "legacy-host" or "incomplete-status")
 {
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
@@ -33,6 +33,20 @@ if (args.Length == 2 && args[1] == "legacy-host")
         using var reader = new StreamReader(stream);
         using var writer = new StreamWriter(stream) { AutoFlush = true };
         var request = await reader.ReadLineAsync();
+        if (args[1] == "incomplete-status")
+        {
+            try
+            {
+                foreach (var character in ownership.Identity.ToString("D"))
+                {
+                    await writer.WriteAsync(character);
+                    await Task.Delay(TimeSpan.FromMilliseconds(350));
+                }
+            }
+            catch (IOException) { }
+            continue;
+        }
+
         if (request == $"{ownership.Identity:D} status" || request == $"{ownership.Identity:D} stop")
         {
             await writer.WriteLineAsync(ownership.Identity.ToString("D"));

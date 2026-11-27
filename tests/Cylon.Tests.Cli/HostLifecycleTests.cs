@@ -157,6 +157,28 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Start_reaches_its_deadline_when_the_host_sends_an_incomplete_response()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        using var host = StartProbe(Path.Combine(directory, "data"), "incomplete-status");
+        try
+        {
+            Assert.Equal("ready", await host.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            var timer = Stopwatch.StartNew();
+            var failure = await Run(directory, "start", expectedExitCode: 1);
+            Assert.Contains("did not become ready within 10 seconds", failure);
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(12), $"Startup took {timer.Elapsed}.");
+        }
+        finally
+        {
+            if (!host.HasExited) host.Kill();
+            await host.WaitForExitAsync();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Git_checkout_reports_host_state_before_and_after_repository_initialization()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));
@@ -195,10 +217,21 @@ public class HostLifecycleTests
         start.ArgumentList.Add(command);
         start.Environment["CYLON_HOME"] = Path.Combine(directory, "data");
         using var process = Process.Start(start)!;
-        var output = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(20));
-        var error = await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == expectedExitCode, error);
-        return output + error;
+        try
+        {
+            var output = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            var error = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == expectedExitCode, error);
+            return output + error;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
     }
 }

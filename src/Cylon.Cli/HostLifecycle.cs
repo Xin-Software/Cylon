@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 
 namespace Cylon.Cli;
 
@@ -14,8 +15,9 @@ internal static class HostLifecycle
 
     public static string Start()
     {
-        if (Request("status") is { } existingIdentity)
-            return Ready(existingIdentity);
+        using var deadline = new CancellationTokenSource(Deadline);
+        if (Request("status", deadline.Token) is { } existingIdentity)
+            return Ready(existingIdentity, deadline.Token);
         var executable = Environment.ProcessPath ?? throw new ApiStartException("Cannot locate the CLI executable.");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -23,19 +25,19 @@ internal static class HostLifecycle
             start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         start.ArgumentList.Add("--host-process");
         using var process = Process.Start(start) ?? throw new ApiStartException("Could not start the Cylon host.");
-        var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < Deadline)
+        while (!deadline.IsCancellationRequested)
         {
-            if (Request("status") is { } identity)
-                return Ready(identity);
-            Thread.Sleep(50);
+            if (Request("status", deadline.Token) is { } identity)
+                return Ready(identity, deadline.Token);
+            deadline.Token.WaitHandle.WaitOne(50);
         }
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
     }
 
     public static string Status()
     {
-        if (Request("status") is not null) return "Cylon host is running.";
+        using var deadline = new CancellationTokenSource(Deadline);
+        if (Request("status", deadline.Token) is not null) return "Cylon host is running.";
         if (HostOwnership.Discover(DirectoryPath) is not null)
             throw new ApiStartException("Cylon host is unavailable or starting.");
         return "Cylon host is not running.";
@@ -43,39 +45,39 @@ internal static class HostLifecycle
 
     public static string Stop()
     {
-        var identity = Request("stop");
+        using var deadline = new CancellationTokenSource(Deadline);
+        var identity = Request("stop", deadline.Token);
         if (identity is null)
         {
             if (HostOwnership.Discover(DirectoryPath) is not null)
                 throw new ApiStartException("Cylon host did not respond to the shutdown request.");
             return "Cylon host is not running.";
         }
-        var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < Deadline)
+        while (!deadline.IsCancellationRequested)
         {
             if (HostOwnership.Discover(DirectoryPath) != identity)
                 return "Cylon host stopped.";
-            Thread.Sleep(50);
+            deadline.Token.WaitHandle.WaitOne(50);
         }
         throw new ApiStartException("The Cylon host did not stop within 10 seconds.");
     }
 
-    private static string Ready(Guid identity)
+    private static string Ready(Guid identity, CancellationToken deadline)
     {
         try
         {
             if (int.TryParse(File.ReadAllText(Path.Combine(DirectoryPath, "host-pid")), out var pid)
-                && pid > 0 && Request("status") == identity)
+                && pid > 0 && Request("status", deadline) == identity)
                 return $"Cylon host is ready (process {pid}).";
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         return "Cylon host is ready.";
     }
 
-    private static Guid? Request(string command)
+    private static Guid? Request(string command, CancellationToken deadline)
     {
         // A discovery result is only a hint until the owner echoes its identity.
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 3 && !deadline.IsCancellationRequested; attempt++)
         {
             var identity = HostOwnership.Discover(DirectoryPath);
             if (identity is null) return null;
@@ -83,20 +85,26 @@ internal static class HostLifecycle
             {
                 if (!int.TryParse(File.ReadAllText(EndpointPath), out var port) || port is < 1 or > 65535)
                     continue;
-                using var client = new TcpClient();
-                client.ConnectAsync(IPAddress.Loopback, port).WaitAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult();
-                client.ReceiveTimeout = 500;
-                client.SendTimeout = 500;
-                using var stream = client.GetStream();
-                using var writer = new StreamWriter(stream) { AutoFlush = true };
-                using var reader = new StreamReader(stream);
-                writer.WriteLine($"{identity:D} {command}");
-                if (reader.ReadLine() == identity.Value.ToString("D")) return identity;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(deadline);
+                timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+                if (VerifyResponseAsync(port, identity.Value, command, timeout.Token).GetAwaiter().GetResult())
+                    return identity;
             }
-            catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or UnauthorizedAccessException) { }
-            Thread.Sleep(50);
+            catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or UnauthorizedAccessException) { }
+            deadline.WaitHandle.WaitOne(50);
         }
         return null;
+    }
+
+    private static async Task<bool> VerifyResponseAsync(int port, Guid identity, string command, CancellationToken cancellationToken)
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+        using var stream = client.GetStream();
+        using var reader = new StreamReader(stream);
+        var request = Encoding.UTF8.GetBytes($"{identity:D} {command}\n");
+        await stream.WriteAsync(request, cancellationToken);
+        return await reader.ReadLineAsync(cancellationToken) == identity.ToString("D");
     }
 
     public static int Run()
