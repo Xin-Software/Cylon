@@ -43,5 +43,6 @@ internal sealed class ProjectSelectionMiddleware(RequestDelegate next)
         path.StartsWithSegments("/api/work-items") ||
         path.StartsWithSegments("/api/work-actors") ||
         path.StartsWithSegments("/api/knowledge") ||
-        path.StartsWithSegments("/api/workspaces");
+        path.StartsWithSegments("/api/workspaces") ||
+        path.StartsWithSegments("/api/settings/model-routing");
 }

@@ -41,6 +41,7 @@ public sealed class ProjectSelectionTests
     [InlineData("/api/work-actors")]
     [InlineData("/api/knowledge/documents")]
     [InlineData("/api/workspaces/main")]
+    [InlineData("/api/settings/model-routing")]
     public async Task ScopedRoutes_RejectMissingAndMalformedIds(string path)
     {
         using var factory = new ApiFactory(hostMode: true);
@@ -52,14 +53,36 @@ public sealed class ProjectSelectionTests
     }
 
     [Fact]
+    public async Task ModelRouting_RejectsUnknownProjectsAndBlocksSharedStorage()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var client = factory.CreateClient();
+        var project = await Create(client, "First");
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Put })
+        {
+            using var unknown = new HttpRequestMessage(method, "/api/settings/model-routing");
+            if (method == HttpMethod.Put) unknown.Content = JsonContent.Create(new { });
+            unknown.Headers.Add("X-Cylon-Project", Guid.NewGuid().ToString());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(unknown)).StatusCode);
+            using var known = new HttpRequestMessage(method, "/api/settings/model-routing");
+            if (method == HttpMethod.Put) known.Content = JsonContent.Create(new { });
+            known.Headers.Add("X-Cylon-Project", project.ToString());
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(known)).StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task HostContract_DescribesProjectHeader()
     {
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var document = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/openapi/v1.json");
-        var parameters = document.GetProperty("paths").GetProperty("/api/plans").GetProperty("get").GetProperty("parameters");
-        Assert.Contains(parameters.EnumerateArray(), parameter =>
-            parameter.GetProperty("name").GetString() == "X-Cylon-Project" && parameter.GetProperty("required").GetBoolean());
+        foreach (var path in new[] { "/api/plans", "/api/settings/model-routing" })
+        {
+            var parameters = document.GetProperty("paths").GetProperty(path).GetProperty("get").GetProperty("parameters");
+            Assert.Contains(parameters.EnumerateArray(), parameter =>
+                parameter.GetProperty("name").GetString() == "X-Cylon-Project" && parameter.GetProperty("required").GetBoolean());
+        }
     }
 
     private static async Task<Guid> Create(HttpClient client, string name)
