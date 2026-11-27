@@ -15,22 +15,29 @@ The Collector exports binary protobuf to the writer at `POST /v1/traces`.
 The storage process limits request body size.
 The exporter uses uncompressed protobuf on that connection. [Collector OTLP HTTP exporter](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/otlphttpexporter/README.md)
 
-Use the exporter's in-memory sending queue and its batching option.
-Use a byte budget for queued data and a separate batch limit.
+Enable the exporter's in-memory sending queue.
+Enable batching on that queue.
+Set a byte budget for queued data.
+Set a separate batch limit.
 Reserve memory for one in-flight batch, decoding, serialization, and SQLite writes.
 A queue byte budget measures serialized data and only accounts for part of the process memory.
-Reject queue overflow promptly and use finite export timeouts and retry windows.
+Reject queue overflow promptly.
+Set finite export timeouts.
+Set finite retry windows.
 Start with one export consumer to bound concurrent writer calls.
 Size the request limit to fit the configured batch and the largest allowed span with its context.
 Tune the queue, batch, body, and timeout limits together during the workload benchmark.
-Check the actual bundled Collector configuration and queue sizing on both release platforms. [Collector exporter helper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md)
+Check the bundled Collector configuration on both release platforms.
+Check the queue sizing on both release platforms. [Collector exporter helper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md)
 
 The writer returns a successful OTLP response after its SQLite transaction commits.
 Collector acceptance only confirms acceptance into the pipeline.
 A writer outage can consume queue capacity while the host restarts the writer.
-Use HTTP 503 for temporary storage failure and HTTP 429 while the hard storage limit rejects ingestion.
+Use HTTP 503 for temporary storage failure.
+Use HTTP 429 while the hard storage limit rejects ingestion.
 Reject an invalid request with HTTP 400.
-For mixed valid and invalid spans, commit valid rows and return an OTLP partial success with the rejected count.
+For a request with valid and invalid spans, commit the valid rows.
+After commit, return OTLP partial success with the rejected span count.
 Collector retries can repeat a batch after a lost response.
 A retry can replace a row because latest receipt determines the stored value.
 A Collector crash or forced stop can discard queued or in-flight spans.
@@ -46,7 +53,8 @@ That mode serves reads, purge, and due retention work.
 It rejects ingestion with HTTP 503.
 The host stops the Collector first on shutdown or disable.
 Allow the Collector a bounded interval to flush.
-Then refuse new writer ingestion and allow a bounded interval for the active transaction to finish.
+Then refuse new writer ingestion.
+Allow a bounded interval for the active transaction to finish.
 Report drain timeouts.
 Start storage on demand for queries and cleanup when collection is disabled.
 Keep it running until concurrent operations finish.
@@ -63,7 +71,8 @@ Each row has one 16-byte trace ID and one 8-byte span ID as its composite primar
 Require each ID to be nonzero.
 Store start time, first receipt time, and a protobuf BLOB with the complete span and its context.
 Encode unsigned nanosecond start times as fixed-width big-endian BLOBs for exact ordering.
-Store UTC first receipt time as an integer and index it for retention.
+Store UTC first receipt time as an integer.
+Index first receipt time for retention.
 Index the start time and IDs for trace listing.
 Use the composite primary key to find spans for a selected trace.
 
@@ -71,7 +80,9 @@ Construct the payload as an OTLP `ResourceSpans` containing one `ScopeSpans` wit
 Copy the resource, instrumentation scope, their schema URLs, and the entire span.
 Keep resource and scope presence, attributes, events, links, status, dropped counts, and value types.
 Copy protobuf unknown fields that reach the writer.
-The Collector decodes and re-encodes OTLP, so original packet bytes and unknown fields lost upstream are outside this guarantee.
+The Collector decodes incoming OTLP.
+It re-encodes OTLP for export.
+The writer receives the re-encoded packet and preserves the fields it contains.
 The writer stores known fields as received, independent of harness-specific conventions.
 The full protobuf payload is authoritative.
 The scalar columns are lookup and retention metadata. [OTLP trace schema](https://github.com/open-telemetry/opentelemetry-proto/blob/main/opentelemetry/proto/trace/v1/trace.proto)
@@ -89,9 +100,11 @@ After expiry or purge removes a row, subsequent receipt creates a new row.
 ## Query interface
 
 The API uses these private storage operations.
-Use JSON for query results and forward telemetry through explicit API routes.
+Use JSON for query results.
+Forward telemetry through explicit API routes.
 Require no project context.
-Use lower-case hex for IDs and decimal strings for nanosecond timestamps.
+Use lower-case hex for IDs.
+Use decimal strings for nanosecond timestamps.
 Use OTLP JSON value encoding for stored span details to preserve types and integer precision in the browser.
 
 | Operation | Request and result |
@@ -99,7 +112,7 @@ Use OTLP JSON value encoding for stored span details to preserve types and integ
 | `GET /traces` | Accept optional `traceId`, inclusive `startFrom`, exclusive `startBefore`, `pageSize`, and `cursor`. Return trace ID, latest matching span start time, matching span count, and optional next cursor. |
 | `GET /traces/{traceId}/spans` | Accept the same time and pagination fields. Return each matched span with its IDs and full OTLP payload. Return an empty list when no spans match. |
 | `GET /health` | Return readiness, ingest state, known writer rejections, storage consumption, and the latest storage error. The host also tracks Collector failures. |
-| `DELETE /traces` | Remove all retained spans in a transaction. Report success after commit or return an error. Collector buffers may repopulate the store. |
+| `DELETE /traces` | Remove all retained spans in a transaction. Report success after commit. Return an error if the purge fails. Collector buffers may repopulate the store. |
 
 Trace listing filters spans before it groups them by trace ID.
 It sorts groups by latest matching span start time descending, then trace ID ascending.
@@ -108,13 +121,17 @@ Parent IDs let the UI assemble the available hierarchy from retrieved pages.
 Show a span with a missing parent at the top level.
 Apply the list time window to detail requests from that list.
 
-Use keyset pagination with a default of 50 and a maximum of 200 rows per page.
+Use keyset pagination.
+Set the default page size to 50 rows.
+Set the maximum page size to 200 rows.
 Fetch one additional row to decide whether to return a next cursor.
 Bind each cursor to the operation, normalized filters, and last sort tuple.
 Apply the cursor after grouping for trace lists.
 For these lists, continue at an earlier latest start time or above the last trace ID at equal time.
-Reject malformed IDs, times, limits, and mismatched cursors with HTTP 400.
-Bound each detail page by payload bytes as well as row count.
+Return HTTP 400 for malformed IDs, times, or limits.
+Return HTTP 400 for mismatched cursors.
+Apply the row limit to each detail page.
+Apply a payload byte limit to each detail page.
 Return at least one accepted span per nonempty page.
 Build the cursor from the last returned row when the byte limit shortens the page.
 Set the detail response budget to accommodate the largest accepted span and its OTLP JSON representation.
@@ -122,7 +139,8 @@ Set the detail response budget to accommodate the largest accepted span and its 
 Each page sees a consistent SQLite read snapshot.
 New or replaced spans can move traces between pages while a user reads.
 Refresh starts a new listing from the first page.
-Require no cross-page snapshot or exact global count.
+Each page can use its own snapshot.
+The interface can omit an exact global count.
 
 The retention module uses first receipt time and owns its cleanup schedule and size policy.
 Storage size accounting and SQLite reclamation require measurements before implementation.
@@ -136,7 +154,14 @@ It also checked replacement, first receipt preservation, late arrival, time filt
 
 Implementation checks must exercise the live Collector and writer on the chosen release builds.
 Use a mock sender to verify HTTPS with JSON and protobuf.
-Check queue overflow, temporary writer failure, duplicate delivery, and bounded shutdown.
-Check storage inspection and purge with collection disabled.
-Measure query and write behavior, size accounting, and disk reclamation with representative data.
+Check queue overflow.
+Check temporary writer failure.
+Check duplicate delivery.
+Check bounded shutdown.
+Check storage inspection with collection disabled.
+Check purge with collection disabled.
+Measure query behavior with representative data.
+Measure write behavior with representative data.
+Measure size accounting with representative data.
+Measure disk reclamation with representative data.
 Collector execution, TLS, Windows, and benchmark checks remain open.
