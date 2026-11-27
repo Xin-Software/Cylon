@@ -41,6 +41,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private bool writerStarted;
     private bool unavailable;
     private long retryAfter;
+    private long collectorRetryAfter;
 
     private bool CollectionEnabled => bool.TryParse(configuredCollection, out var enabled) && enabled;
 
@@ -252,7 +253,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             catch (UnauthorizedAccessException exception)
             {
                 await StopCollector();
-                RecordFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
+                RecordCollectorFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
                 return;
             }
             catch (Exception exception) when (exception is IOException or CryptographicException)
@@ -261,9 +262,15 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             }
         }
         else if (collector is not null)
-            RecordFailure($"The Collector exited unexpectedly with code {collector.ExitCode}.");
+        {
+            RecordCollectorFailure($"The Collector exited unexpectedly with code {collector.ExitCode}.");
+            collector.Dispose();
+            collector = null;
+            return;
+        }
         collector?.Dispose();
         collector = null;
+        if (Environment.TickCount64 < collectorRetryAfter) return;
         try
         {
             var platform = OperatingSystem.IsWindows() ? "windows-amd64" : OperatingSystem.IsLinux() ? "linux-amd64" : "unsupported";
@@ -395,7 +402,7 @@ service:
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or CryptographicException or Win32Exception)
         {
-            RecordFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
+            RecordCollectorFailure($"Collector could not start at 'https://127.0.0.1:{receiverPort}': {exception.Message}");
             collector?.Dispose();
             collector = null;
         }
@@ -623,6 +630,13 @@ service:
         }
     }
 
+    private void RecordCollectorFailure(string message)
+    {
+        failure = message;
+        unavailable = true;
+        collectorRetryAfter = Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds;
+    }
+
     private void RecordFailure(string message)
     {
         failure = message;
@@ -662,6 +676,7 @@ service:
             if (!writerStarted && !await EnsureStorage(cancellationToken))
                 throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");
             collectorStopped = false;
+            collectorRetryAfter = 0;
             await EnsureCollector(cancellationToken);
             if (collector is not { HasExited: false })
                 throw new ApiStartException(failure ?? "Collector is unavailable.");
@@ -692,6 +707,7 @@ service:
             collectorStopped = false;
             writerStopped = false;
             retryAfter = 0;
+            collectorRetryAfter = 0;
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
             if (!await EnsureStorage(cancellationToken))
                 throw new ApiStartException(failure ?? "Telemetry storage is unavailable.");

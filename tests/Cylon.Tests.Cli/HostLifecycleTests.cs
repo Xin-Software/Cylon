@@ -569,9 +569,16 @@ public class HostLifecycleTests
                 do
                 {
                     status = await Run(directory, "status");
-                    if (!status.Contains("Collector is running") || !status.Contains("Collector exited unexpectedly"))
-                        await Task.Delay(100, timeout.Token);
-                } while (!status.Contains("Collector is running") || !status.Contains("Collector exited unexpectedly"));
+                    if (!status.Contains("Collector exited unexpectedly")) await Task.Delay(50, timeout.Token);
+                } while (!status.Contains("Collector exited unexpectedly"));
+                Assert.Contains("Collector is unavailable", status);
+                var retryWait = Stopwatch.StartNew();
+                do
+                {
+                    await Task.Delay(50, timeout.Token);
+                    status = await Run(directory, "status");
+                } while (!status.Contains("Collector is running"));
+                Assert.True(retryWait.Elapsed >= TimeSpan.FromMilliseconds(400), $"Collector restarted after {retryWait.Elapsed}.");
             }
             Assert.Contains("ready", await Run(directory, "service restart collector"));
             using var sender = new HttpClient(new HttpClientHandler
