@@ -655,7 +655,7 @@ service:
         try
         {
             collectorStopped = true;
-            await StopCollector();
+            if (await StopCollector() is { } error) throw new ApiStartException(error);
             if (!restart) return "Collector stopped.";
             if (administrativelyStopped || !CollectionEnabled)
                 throw new ApiStartException("Telemetry collection is disabled or stopped.");
@@ -676,8 +676,10 @@ service:
         try
         {
             administrativelyStopped = true;
-            await StopCollector();
-            if (await StopStorage() is { } error) throw new ApiStartException(error);
+            var collectorFailure = await StopCollector();
+            var storageFailure = await StopStorage();
+            var failures = string.Join(" ", new[] { collectorFailure, storageFailure }.Where(value => value is not null));
+            if (failures.Length > 0) throw new ApiStartException(failures);
             if (!restart) return "Telemetry storage stopped.";
 
             try { LoadConfiguration(); }

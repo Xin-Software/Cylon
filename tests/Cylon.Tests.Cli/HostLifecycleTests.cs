@@ -602,8 +602,13 @@ public class HostLifecycleTests
         }
     }
 
-    [Fact]
-    public async Task Host_stop_reports_collector_drain_timeout()
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("service stop collector")]
+    [InlineData("service restart collector")]
+    [InlineData("service stop telemetry-storage")]
+    [InlineData("service restart telemetry-storage")]
+    public async Task Stop_controls_report_collector_drain_timeout(string command)
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("cylon-collector-timeout-").FullName;
@@ -634,7 +639,11 @@ public class HostLifecycleTests
                 await stop.WaitForExitAsync(timeout.Token);
                 Assert.Equal(0, stop.ExitCode);
             }
-            Assert.Contains("Collector did not drain within five seconds", await Run(directory, "stop", expectedExitCode: 1));
+            Assert.Contains("Collector did not drain within five seconds", await Run(directory, command, expectedExitCode: 1));
+            if (command.Contains("telemetry-storage"))
+                Assert.Contains("Telemetry storage is stopped", await Run(directory, "status"));
+            if (command.Contains("collector"))
+                Assert.Contains("Collector is stopped", await Run(directory, "status"));
         }
         finally
         {
