@@ -67,8 +67,7 @@ internal static class Program
                 return 0;
             }
 
-            // Keep the repository API available until the host supervises it.
-            // Host commands still work when Git is unavailable or no checkout exists.
+            // Host commands also work when Git is unavailable or no checkout exists.
             var inRepository = false;
             try { RepositoryInitializer.ResolveCurrentRoot(workingDirectory); inRepository = true; }
             catch (InitializationException) { }
@@ -76,7 +75,7 @@ internal static class Program
             if (args[0] == "start")
             {
                 var hostStatus = HostLifecycle.Start();
-                output.WriteLine(inRepository ? $"Cylon API is ready at '{ApiStarter.Start(workingDirectory)}'." : hostStatus);
+                output.WriteLine(inRepository ? $"Cylon API is ready at '{HostLifecycle.StartApi(workingDirectory)}'." : hostStatus);
             }
             else if (args[0] == "status")
             {

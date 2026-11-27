@@ -391,6 +391,50 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Host_recovers_an_exited_api_without_restarting()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-supervision-").FullName;
+        try
+        {
+            using var git = Process.Start(new ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory,
+                ArgumentList = { "init", "--quiet" },
+                RedirectStandardError = true
+            })!;
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+            Assert.Contains("API is ready", await Run(directory, "start"));
+            var hostPid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid")));
+            var statePath = Path.Combine(directory, ".cylon", "api-state.json");
+            using var firstState = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath));
+            var apiPid = firstState.RootElement.GetProperty("processId").GetInt32();
+            using var api = Process.GetProcessById(apiPid);
+            api.Kill();
+            await api.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (true)
+            {
+                await Task.Delay(100, timeout.Token);
+                try
+                {
+                    using var state = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(statePath, timeout.Token));
+                    if (state.RootElement.GetProperty("processId").GetInt32() != apiPid
+                        && (await Run(directory, "status")).Contains("API is running"))
+                        break;
+                }
+                catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException or Xunit.Sdk.XunitException) { }
+            }
+            Assert.Equal(hostPid, int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "data", "host-pid"))));
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Git_checkout_reports_host_state_before_and_after_repository_initialization()
     {
         var directory = Path.Combine(Path.GetTempPath(), "cylon-host-tests", Guid.NewGuid().ToString("N"));

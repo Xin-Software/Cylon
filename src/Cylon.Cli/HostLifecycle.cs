@@ -33,6 +33,39 @@ internal static class HostLifecycle
         throw new ApiStartException("The Cylon host did not become ready within 10 seconds.");
     }
 
+    public static string StartApi(string workingDirectory)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var identity = Request("status", deadline.Token)
+            ?? throw new ApiStartException("The Cylon host is unavailable.");
+        try
+        {
+            var port = int.Parse(File.ReadAllText(EndpointPath));
+            using var client = new TcpClient();
+            client.ConnectAsync(IPAddress.Loopback, port, deadline.Token).AsTask().GetAwaiter().GetResult();
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            var directory = Convert.ToBase64String(Encoding.UTF8.GetBytes(workingDirectory));
+            var request = Encoding.UTF8.GetBytes($"{identity:D} start-api {directory}\n");
+            stream.WriteAsync(request, deadline.Token).AsTask().GetAwaiter().GetResult();
+            var response = reader.ReadLineAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
+            var prefix = $"{identity:D} ";
+            if (response is null || !response.StartsWith(prefix, StringComparison.Ordinal))
+                throw new ApiStartException("The Cylon host did not respond to the API start request.");
+            var fields = response[prefix.Length..].Split(' ', 2);
+            if (fields.Length != 2)
+                throw new ApiStartException("The Cylon host returned an invalid API start response.");
+            var message = Encoding.UTF8.GetString(Convert.FromBase64String(fields[1]));
+            if (fields[0] != "ok") throw new ApiStartException(message);
+            return message;
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException
+            or FormatException or UnauthorizedAccessException)
+        {
+            throw new ApiStartException($"Could not request API start from the Cylon host: {exception.Message}");
+        }
+    }
+
     private static Process? Launch(CancellationToken deadline)
     {
         using var gate = LockLaunch(deadline);
@@ -189,6 +222,24 @@ internal static class HostLifecycle
         listener.Start();
         File.WriteAllText(Path.Combine(DirectoryPath, "host-pid"), Environment.ProcessId.ToString());
         File.WriteAllText(EndpointPath, ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
+        var repositories = new HashSet<string>(StringComparer.Ordinal);
+        using var supervisionStop = new CancellationTokenSource();
+        var supervisor = Task.Run(async () =>
+        {
+            while (!supervisionStop.IsCancellationRequested)
+            {
+                string[] snapshot;
+                lock (repositories) snapshot = repositories.ToArray();
+                foreach (var repository in snapshot)
+                {
+                    if (supervisionStop.IsCancellationRequested) break;
+                    try { ApiStarter.Start(repository); }
+                    catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
+                }
+                try { await Task.Delay(TimeSpan.FromSeconds(1), supervisionStop.Token); }
+                catch (OperationCanceledException) { break; }
+            }
+        });
         while (true)
         {
             using var client = await listener.AcceptTcpClientAsync();
@@ -198,7 +249,27 @@ internal static class HostLifecycle
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream);
                 var request = await reader.ReadLineAsync(timeout.Token);
-                if (request == $"{ownership.Identity:D} status" || request == $"{ownership.Identity:D} stop")
+                var apiPrefix = $"{ownership.Identity:D} start-api ";
+                if (request is not null && request.StartsWith(apiPrefix, StringComparison.Ordinal))
+                {
+                    string result;
+                    string outcome;
+                    try
+                    {
+                        var repository = Encoding.UTF8.GetString(Convert.FromBase64String(request[apiPrefix.Length..]));
+                        result = ApiStarter.Start(repository);
+                        lock (repositories) repositories.Add(repository);
+                        outcome = "ok";
+                    }
+                    catch (Exception exception) when (exception is ApiStartException or InitializationException or FormatException)
+                    {
+                        result = exception.Message;
+                        outcome = "error";
+                    }
+                    var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(result));
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes($"{ownership.Identity:D} {outcome} {encoded}\n"));
+                }
+                else if (request == $"{ownership.Identity:D} status" || request == $"{ownership.Identity:D} stop")
                 {
                     var response = Encoding.UTF8.GetBytes($"{ownership.Identity:D}\n");
                     await stream.WriteAsync(response, timeout.Token);
@@ -206,6 +277,13 @@ internal static class HostLifecycle
                 }
             }
             catch (Exception exception) when (exception is IOException or OperationCanceledException) { }
+        }
+        supervisionStop.Cancel();
+        await supervisor;
+        foreach (var repository in repositories)
+        {
+            try { ApiStarter.Stop(repository); }
+            catch (Exception exception) when (exception is ApiStartException or InitializationException) { }
         }
         return 0;
     }
