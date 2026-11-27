@@ -21,6 +21,35 @@ public class TelemetryQueryApiTests
         Assert.Equal("/traces?startFrom=42&pageSize=3", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task ApiForwardsGlobalPurgeAndReportsStorageFailure()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var app = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Cylon:Telemetry:StorageEndpoint", "http://127.0.0.1:12345");
+            builder.ConfigureServices(services => services.AddHttpClient("TelemetryStorage")
+                .ConfigurePrimaryHttpMessageHandler(() => new PurgeHandler()));
+        });
+        using var client = app.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/telemetry/traces");
+        request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        request.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("telemetry_storage_unavailable", await response.Content.ReadAsStringAsync());
+    }
+
+    private sealed class PurgeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Delete, request.Method);
+            Assert.Equal("/traces", request.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

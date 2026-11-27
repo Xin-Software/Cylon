@@ -14,6 +14,13 @@ async (page) => {
         const traceId = cursor ? "older" : revision ? "refreshed" : "newer";
         await route.fulfill({ json: { items: [{ traceId, latestStartTime: "1700000000000000000", matchingSpanCount: 2 }], nextCursor: cursor ? null : "next+/=" } });
     });
+    let purgeFails = false;
+    let purges = 0;
+    await page.route("**/api/telemetry/traces", async route => {
+        if (route.request().method() !== "DELETE") throw new Error("Unexpected request method.");
+        purges++;
+        await route.fulfill({ status: purgeFails ? 503 : 204 });
+    });
     const spanRequests = [];
     await page.route("**/api/telemetry/traces/*/spans?**", async route => {
         const query = new URL(route.request().url()).searchParams;
@@ -55,6 +62,12 @@ async (page) => {
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.getByText("refreshed", { exact: true }).waitFor();
     if (requests.at(-1).traceId !== id || requests.at(-1).cursor) throw new Error("Refresh lost filters or retained a cursor.");
+    await page.getByRole("button", { name: "Purge all traces" }).click();
+    await page.getByText("Purge completed. Buffered traces may appear afterward.").waitFor();
+    if (purges !== 1) throw new Error("Purge was not sent.");
+    purgeFails = true;
+    await page.getByRole("button", { name: "Purge all traces" }).click();
+    await page.getByRole("alert").getByText("Purge failed. Check the telemetry storage service and retry.").waitFor();
     fail = true;
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.getByRole("alert").getByText("Telemetry storage is unavailable. Use Refresh to retry.").waitFor();

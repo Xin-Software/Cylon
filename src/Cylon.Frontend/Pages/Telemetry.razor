@@ -6,6 +6,12 @@
 <PageTitle>Telemetry</PageTitle>
 <section>
     <h1>Telemetry</h1>
+    <p>Purge removes retained traces from all projects and senders. Buffered traces may appear afterward.</p>
+    <button type="button" @onclick="PurgeAsync" disabled="@_busy">Purge all traces</button>
+    @if (_purgeMessage is not null)
+    {
+        <p role="status">@_purgeMessage</p>
+    }
     <form @onsubmit="ApplyAsync" @onsubmit:preventDefault>
         <label>Trace ID <input type="text" @bind="_traceId" /></label>
         <label>Start from (UTC) <input type="datetime-local" value="@_from" @onchange="e => _from = e.Value?.ToString()" /></label>
@@ -49,7 +55,7 @@
 </section>
 
 @code {
-    private string? _traceId, _from, _before, _error, _cursor;
+    private string? _traceId, _from, _before, _error, _cursor, _purgeMessage;
     private string? _appliedTraceId, _appliedFrom, _appliedBefore;
     private readonly Stack<string?> _cursors = new();
     private TracePage? _page;
@@ -59,6 +65,28 @@
     private void ToggleTrace(string id) { _selectedTrace = _selectedTrace == id ? null : id; _detailVersion++; }
 
     protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task PurgeAsync()
+    {
+        _busy = true;
+        _error = null;
+        _purgeMessage = null;
+        try
+        {
+            await Api.PurgeTracesAsync();
+            _selectedTrace = null;
+            _cursor = null;
+            _cursors.Clear();
+            await LoadAsync();
+            _purgeMessage = "Purge completed. Buffered traces may appear afterward.";
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException
+            or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _error = "Purge failed. Check the telemetry storage service and retry.";
+        }
+        finally { _busy = false; }
+    }
 
     private async Task ApplyAsync()
     {

@@ -256,6 +256,13 @@ public class HostLifecycleTests
             await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false);
             Assert.Contains("Telemetry storage is idle", await Run(directory, "status"));
             Assert.Contains("\"name\":\"test\"", await client.GetStringAsync(tracePath, timeout.Token));
+            using var purge = new HttpRequestMessage(HttpMethod.Delete, "/api/telemetry/traces")
+            {
+                Content = JsonContent.Create(new { })
+            };
+            purge.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            (await client.SendAsync(purge, timeout.Token)).EnsureSuccessStatusCode();
+            Assert.DoesNotContain("\"name\":\"test\"", await client.GetStringAsync(tracePath, timeout.Token));
         }
         finally
         {
@@ -282,6 +289,12 @@ public class HostLifecycleTests
             await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
             Assert.Contains("Telemetry storage is idle", await Run(directory, "status"));
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var purge = new HttpRequestMessage(HttpMethod.Delete, "/api/telemetry/traces")
+            {
+                Content = JsonContent.Create(new { })
+            };
+            purge.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(purge)).StatusCode);
             var response = await client.GetAsync("/api/telemetry/traces");
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("{\"items\":[],\"nextCursor\":null}", await response.Content.ReadAsStringAsync());
