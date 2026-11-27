@@ -83,6 +83,8 @@ public sealed class ApiDocumentationTests
         var paths = root.GetProperty("paths");
         var expectedOperations = new (string Path, string Method, string Success)[]
         {
+            ("/api/telemetry/traces", "get", "200"),
+            ("/api/telemetry/traces/{traceId}/spans", "get", "200"),
             ("/api/workspaces/main", "get", "200"),
             ("/api/workspaces", "get", "200"),
             ("/api/workspaces", "post", "200"),
@@ -375,6 +377,8 @@ public sealed class ApiDocumentationTests
 
     private static string[] SuccessFields(string path, string method)
     {
+        if (path.StartsWith("/api/telemetry/traces", StringComparison.Ordinal))
+            return ["items", "nextCursor"];
         if (path == "/api/projects")
             return method == "get" ? ["items"] : ["id", "name", "slug"];
         if (path == "/api/projects/{id}/checkouts" && method == "get") return ["items"];

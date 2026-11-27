@@ -17,14 +17,14 @@ internal static class ApiStarter
     internal static string? TestHostApiRuntime { private get; set; }
 
     public static string Start(string workingDirectory, CancellationToken cancellationToken = default,
-        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null) =>
+        Action<TrackedApi>? capture = null, Func<ApiState?>? expected = null, string? hostControlDirectory = null) =>
         StartDatabase(RepositoryInitializer.ResolveDatabasePath(workingDirectory),
-            () => RepositoryInitializer.Initialize(workingDirectory), null, null, cancellationToken, capture, expected);
+            () => RepositoryInitializer.Initialize(workingDirectory), null, null, cancellationToken, capture, expected, hostControlDirectory);
 
     internal static string StartHostApi(string databasePath, string stateDirectory, int port, CancellationToken cancellationToken,
-        Action<TrackedApi> capture, Func<ApiState?> expected) =>
+        Action<TrackedApi> capture, Func<ApiState?> expected, string hostControlDirectory) =>
         StartDatabase(databasePath, () => InitializeHostDatabase(databasePath),
-            stateDirectory, port, cancellationToken, capture, expected);
+            stateDirectory, port, cancellationToken, capture, expected, hostControlDirectory);
 
     private static void InitializeHostDatabase(string databasePath)
     {
@@ -40,7 +40,8 @@ internal static class ApiStarter
     }
 
     private static string StartDatabase(string databasePath, Action initialize, string? stateDirectory, int? port,
-        CancellationToken cancellationToken, Action<TrackedApi>? capture, Func<ApiState?>? expected)
+        CancellationToken cancellationToken, Action<TrackedApi>? capture, Func<ApiState?>? expected,
+        string? hostControlDirectory = null)
     {
         stateDirectory ??= Path.GetDirectoryName(databasePath)!;
         try
@@ -93,7 +94,7 @@ internal static class ApiStarter
                 DeleteState(statePath);
             }
 
-            return LaunchApi(databasePath, stateDirectory, statePath, port, cancellationToken, capture);
+            return LaunchApi(databasePath, stateDirectory, statePath, port, cancellationToken, capture, hostControlDirectory);
         }
         finally
         {
@@ -454,7 +455,7 @@ internal static class ApiStarter
     }
 
     private static string LaunchApi(string databasePath, string stateDirectory, string statePath,
-        int? port, CancellationToken cancellationToken, Action<TrackedApi>? capture)
+        int? port, CancellationToken cancellationToken, Action<TrackedApi>? capture, string? hostControlDirectory)
     {
         var apiAssembly = Path.Combine(AppContext.BaseDirectory, "api", "Cylon.Api.dll");
         if (!File.Exists(apiAssembly))
@@ -478,6 +479,8 @@ internal static class ApiStarter
         startInfo.Environment["Cylon__Api__HostMode"] = port.HasValue ? "true" : "false";
         if (!port.HasValue)
             startInfo.Environment["Cylon__Api__WorkspaceRoot"] = Directory.GetParent(stateDirectory)!.FullName;
+        if (hostControlDirectory is not null)
+            startInfo.Environment["Cylon__Telemetry__HostControlDirectory"] = hostControlDirectory;
         startInfo.Environment["Cylon__Api__DatabasePath"] = databasePath;
         startInfo.Environment["Cylon__Api__ControlToken"] = controlToken;
         startInfo.Environment["Cylon__Api__AddressFile"] = addressFile;

@@ -43,6 +43,14 @@ internal static class HostLifecycle
     public static string? HostApiStatus() =>
         ApiRequest(null, "status-api", TimeSpan.FromSeconds(5), allowLegacy: true);
 
+    public static string? TelemetryStatus()
+    {
+        try { return ApiRequest(null, "status-telemetry", TimeSpan.FromSeconds(2), allowLegacy: true); }
+        catch (ApiStartException) { return "Telemetry storage status is unavailable."; }
+    }
+
+    public static string ControlTelemetryStorage(string action) => ApiRequest(null, $"{action}-telemetry")!;
+
     public static string ControlApi(string? workingDirectory, string action) => ApiRequest(workingDirectory, $"{action}-api")!;
 
     public static string? ApiFailureStatus(string workingDirectory)
@@ -277,9 +285,9 @@ internal static class HostLifecycle
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var hostApiStateDirectory = Path.Combine(DirectoryPath, "api");
         var hostDataDirectory = Environment.GetEnvironmentVariable("CYLON_HOME");
-        var hostDatabase = Path.Combine(
-            string.IsNullOrWhiteSpace(hostDataDirectory) ? DirectoryPath : Path.GetFullPath(hostDataDirectory),
-            "api", "work-items.sqlite");
+        var dataDirectory = string.IsNullOrWhiteSpace(hostDataDirectory) ? DirectoryPath : Path.GetFullPath(hostDataDirectory);
+        var hostDatabase = Path.Combine(dataDirectory, "api", "work-items.sqlite");
+        using var telemetry = new TelemetryStorageService(dataDirectory);
         var services = new Dictionary<string, ApiStarter.TrackedApi?>(pathComparer)
         {
             [hostDatabase] = null
@@ -299,6 +307,7 @@ internal static class HostLifecycle
             }
         }
         using var supervisionStop = new CancellationTokenSource();
+        var telemetryWorker = telemetry.Supervise(supervisionStop.Token);
         string StartApiService(string? repository, string databasePath)
         {
             void Capture(ApiStarter.TrackedApi tracked)
@@ -311,13 +320,13 @@ internal static class HostLifecycle
             }
 
             if (repository is not null)
-                return ApiStarter.Start(repository, supervisionStop.Token, Capture, Expected);
+                return ApiStarter.Start(repository, supervisionStop.Token, Capture, Expected, DirectoryPath);
 
             var configuredPort = Environment.GetEnvironmentVariable("CYLON_API_PORT");
             var port = TestHostApiPort ?? 5280;
             if (configuredPort is not null && (!int.TryParse(configuredPort, out port) || port is < 1 or > 65535))
                 throw new ApiStartException("CYLON_API_PORT must be a port from 1 through 65535.");
-            return ApiStarter.StartHostApi(databasePath, hostApiStateDirectory, port, supervisionStop.Token, Capture, Expected);
+            return ApiStarter.StartHostApi(databasePath, hostApiStateDirectory, port, supervisionStop.Token, Capture, Expected, DirectoryPath);
         }
 
         void StartWorker(string? repository, string databasePath)
@@ -399,6 +408,35 @@ internal static class HostLifecycle
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream);
                 var request = await reader.ReadLineAsync(timeout.Token);
+                if (request == $"{ownership.Identity:D} telemetry-lease")
+                {
+                    await telemetry.ServeLease(stream, ownership.Identity, supervisionStop.Token);
+                    return;
+                }
+                var controlPrefix = $"{ownership.Identity:D} ";
+                if (request is not null && request.StartsWith(controlPrefix, StringComparison.Ordinal))
+                {
+                    var command = request[controlPrefix.Length..];
+                    if (command is "status-telemetry " or "stop-telemetry " or "restart-telemetry ")
+                    {
+                        string result;
+                        var outcome = "ok";
+                        try
+                        {
+                            result = command == "status-telemetry "
+                                ? await telemetry.Status(supervisionStop.Token)
+                                : await telemetry.Control(command == "restart-telemetry ", supervisionStop.Token);
+                        }
+                        catch (ApiStartException exception)
+                        {
+                            result = exception.Message;
+                            outcome = "error";
+                        }
+                        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(result));
+                        await stream.WriteAsync(Encoding.UTF8.GetBytes($"{ownership.Identity:D} {outcome} {encoded}\n"), supervisionStop.Token);
+                        return;
+                    }
+                }
                 var apiPrefix = $"{ownership.Identity:D} start-api ";
                 var stopPrefix = $"{ownership.Identity:D} stop-api ";
                 var statusPrefix = $"{ownership.Identity:D} status-api ";
@@ -516,6 +554,8 @@ internal static class HostLifecycle
         }
         catch (OperationCanceledException) { }
         supervisionStop.Cancel();
+        using var telemetryStopDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        var telemetryStop = telemetry.Stop(telemetryStopDeadline.Token);
         Task[] workerSnapshot;
         lock (services) workerSnapshot = workers.Values.ToArray();
         var failures = new List<string>();
@@ -539,6 +579,13 @@ internal static class HostLifecycle
         catch (TimeoutException) { failures.Add("Could not stop all APIs within five seconds."); }
         foreach (var stop in stops.Where(task => task.IsCompletedSuccessfully))
             if (stop.Result is { } failure) failures.Add(failure);
+        try
+        {
+            await telemetryWorker.WaitAsync(telemetryStopDeadline.Token);
+            if (await telemetryStop.WaitAsync(telemetryStopDeadline.Token) is { } telemetryFailure)
+                failures.Add(telemetryFailure);
+        }
+        catch (OperationCanceledException) { failures.Add("Could not stop telemetry storage within nine seconds."); }
         File.WriteAllText(resultPath, failures.Count == 0 ? "ok" : "error\n" + string.Join(" ", failures));
         return 0;
     }

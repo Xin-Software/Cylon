@@ -22,7 +22,8 @@ internal static class Program
             || args.Length == 3 && args[0] == "project" && args[1] is "link" or "checkouts" && Guid.TryParse(args[2], out _)
             || args.Length == 4 && args[0] == "project" && args[1] == "relink" && Guid.TryParse(args[2], out _);
         var isCheckout = args is ["project", "checkout"];
-        var isService = args is ["service", "stop" or "restart", "api"]
+        var isStorageService = args is ["service", "stop" or "restart", "telemetry-storage"];
+        var isService = isStorageService || args is ["service", "stop" or "restart", "api"]
             or ["service", "stop" or "restart", "api", "--host"];
         var hostOnly = args is ["start" or "status", "--host"]
             or ["service", "stop" or "restart", "api", "--host"];
@@ -36,6 +37,7 @@ internal static class Program
             error.WriteLine("       cylon start|status|stop|workspace");
             error.WriteLine("       cylon start|status --host");
             error.WriteLine("       cylon service stop|restart api [--host]");
+            error.WriteLine("       cylon service stop|restart telemetry-storage");
             error.WriteLine("       cylon project checkout|current|link <project-id>|checkouts <project-id>|relink <project-id> <old-common-directory>");
             error.WriteLine("       cylon work list [--status <status>]");
             error.WriteLine("       cylon knowledge migrate|verify|cutover");
@@ -61,7 +63,9 @@ internal static class Program
 
             if (isService)
             {
-                output.WriteLine(HostLifecycle.ControlApi(!hostOnly && InRepository(workingDirectory) ? workingDirectory : null, args[1]));
+                output.WriteLine(isStorageService
+                    ? HostLifecycle.ControlTelemetryStorage(args[1])
+                    : HostLifecycle.ControlApi(!hostOnly && InRepository(workingDirectory) ? workingDirectory : null, args[1]));
                 return 0;
             }
 
@@ -141,6 +145,8 @@ internal static class Program
                                 : "Cylon repository is initialized; no API instance is registered."
                         : $"Cylon repository is initialized; API is running at '{address}'.");
                 }
+                if (hostStatus == "Cylon host is running." && HostLifecycle.TelemetryStatus() is { } telemetryStatus)
+                    output.WriteLine(telemetryStatus);
             }
             else
             {

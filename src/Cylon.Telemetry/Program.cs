@@ -12,11 +12,21 @@ public class TelemetryProgram
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(5));
         var app = builder.Build();
         var path = builder.Configuration["Telemetry:DatabasePath"] ?? throw new InvalidOperationException("Telemetry:DatabasePath is required.");
         var store = new SpanStore(path);
+        var inspectionOnly = builder.Configuration.GetValue<bool>("Telemetry:InspectionOnly");
+        var readyProof = builder.Configuration["Telemetry:HostReadyProof"];
+        app.MapGet("/health", (HttpContext context) =>
+        {
+            if (readyProof is not null)
+                context.Response.Headers["X-Cylon-Telemetry-Ready"] = readyProof;
+            return Results.Ok(new { ready = true, ingestionEnabled = !inspectionOnly });
+        });
         app.MapPost("/v1/traces", async (HttpRequest request) =>
         {
+            if (inspectionOnly || app.Lifetime.ApplicationStopping.IsCancellationRequested) return Results.StatusCode(503);
             if (request.ContentType != "application/x-protobuf") return Results.StatusCode(415);
             try
             {
@@ -56,6 +66,13 @@ public class TelemetryProgram
         }
         app.MapGet("/traces", (HttpContext context) => Query(context, null, false));
         app.MapGet("/traces/{traceId}/spans", (string traceId, HttpContext context) => Query(context, traceId, true));
+        if (readyProof is not null)
+            _ = Task.Run(() =>
+            {
+                // The host holds this pipe open. EOF also covers unexpected host exit.
+                Console.In.Read();
+                app.Lifetime.StopApplication();
+            });
         app.Run();
     }
 }
@@ -222,7 +239,15 @@ internal sealed class SpanStore
                 {
                     var raw = (byte[])reader[3];
                     var payload = ResourceSpans.Parser.ParseFrom(raw);
-                    row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = options.TraceId, spanId = id, startTime = time.ToString(CultureInfo.InvariantCulture), firstReceipt = reader.GetInt64(2), payload = JsonSerializer.Deserialize<JsonElement>(JsonFormatter.Default.Format(payload)), rawPayload = raw });
+                    row = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        traceId = options.TraceId,
+                        spanId = id,
+                        startTime = time.ToString(CultureInfo.InvariantCulture),
+                        firstReceipt = reader.GetInt64(2),
+                        payload = OtlpTraceJson.Format(payload),
+                        rawPayload = raw
+                    }, OtlpTraceJson.SerializationOptions);
                     if (rows.Count > 0 && bytes + row.Length > 32 * 1024 * 1024) { more = true; break; }
                 }
                 else row = JsonSerializer.SerializeToUtf8Bytes(new { traceId = id, latestStartTime = time.ToString(CultureInfo.InvariantCulture), matchingSpanCount = reader.GetInt64(2) });

@@ -5,6 +5,23 @@ The storage process owns the global trace store, including ingestion, queries, p
 The Collector and API communicate with this process through loopback HTTP.
 The host manages the processes using its existing [ownership model](host-ownership.md).
 
+## Run the storage service
+
+The CLI bundles the storage process.
+The host stores traces at `telemetry/traces.sqlite` under its data directory.
+The storage process listens on IPv4 loopback port 5281.
+Set `CYLON_TELEMETRY_STORAGE_PORT` before host startup to select a different port.
+
+The host defaults to inspection mode.
+An API query starts storage and holds it open until the query finishes.
+Set `CYLON_TELEMETRY_ENABLED=true` before host startup to keep storage running and accept writer requests.
+A storage failure leaves the core API available.
+
+Run `cylon status` to see the storage state and most recent failure.
+Run `cylon service stop telemetry-storage` to stop storage and suspend automatic startup.
+Run `cylon service restart telemetry-storage` to restore automatic startup.
+With collection disabled, the next trace query starts storage.
+
 ## Collector handoff
 
 Use the official Collector with the OTLP HTTP receiver, memory limiter, and OTLP HTTP exporter.
@@ -115,7 +132,8 @@ The public routes are `GET /api/telemetry/traces` and `GET /api/telemetry/traces
 Both return an `items` array and a `nextCursor` value.
 Detail rows include the OTLP JSON payload and its original protobuf as base64 `rawPayload`.
 The raw payload preserves protobuf fields that OTLP JSON cannot represent.
-Until host lifecycle integration, set `Cylon:Telemetry:StorageEndpoint` to the writer's loopback HTTP origin.
+The managed API asks the host to keep storage available while each query runs.
+For a standalone API, set `Cylon:Telemetry:StorageEndpoint` to the writer's loopback HTTP origin.
 The API returns HTTP 503 when the configured storage service is unavailable.
 
 | Operation | Request and result |
