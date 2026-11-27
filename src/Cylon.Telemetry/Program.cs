@@ -22,7 +22,7 @@ public class TelemetryProgram
         {
             if (readyProof is not null)
                 context.Response.Headers["X-Cylon-Telemetry-Ready"] = readyProof;
-            return Results.Ok(new { ready = true, ingestionEnabled = !inspectionOnly });
+            return Results.Ok(new { ready = true, ingestionEnabled = !inspectionOnly, rejectedSpans = store.RejectedSpans });
         });
         app.MapPost("/v1/traces", async (HttpRequest request) =>
         {
@@ -85,6 +85,8 @@ public class TelemetryProgram
 
 internal sealed class SpanStore
 {
+    private long rejectedSpans;
+    public long RejectedSpans => Interlocked.Read(ref rejectedSpans);
     private readonly string connectionString;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly SemaphoreSlim queryGate = new(1, 1);
@@ -179,6 +181,7 @@ internal sealed class SpanStore
             }
             timeout.Token.ThrowIfCancellationRequested();
             transaction.Commit();
+            Interlocked.Add(ref rejectedSpans, rejected);
             return rejected;
         }
         finally { gate.Release(); }

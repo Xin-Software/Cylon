@@ -31,6 +31,36 @@ public class TelemetryWriterTests
     }
 
     [Fact]
+    public async Task HealthReportsInvalidSpansRejectedAfterCommit()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            using var client = factory.CreateClient();
+            var batch = new ExportTraceServiceRequest();
+            var resource = new ResourceSpans();
+            var scope = new ScopeSpans();
+            scope.Spans.Add(new Span { Name = "invalid" });
+            scope.Spans.Add(new Span { TraceId = ByteString.CopyFrom(new byte[] { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }), SpanId = ByteString.CopyFrom(new byte[] { 1, 0, 0, 0, 0, 0, 0, 0 }), Name = "valid" });
+            resource.ScopeSpans.Add(scope);
+            batch.ResourceSpans.Add(resource);
+            using var content = new ByteArrayContent(batch.ToByteArray());
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
+            using var response = await client.PostAsync("/v1/traces", content);
+            response.EnsureSuccessStatusCode();
+            Assert.Equal(1, ExportTraceServiceResponse.Parser.ParseFrom(await response.Content.ReadAsByteArrayAsync()).PartialSuccess.RejectedSpans);
+            using var health = JsonDocument.Parse(await client.GetStringAsync("/health"));
+            Assert.Equal(1, health.RootElement.GetProperty("rejectedSpans").GetInt64());
+            Assert.Contains("valid", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task AcceptedSpanRemainsAvailableAfterRestart()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");

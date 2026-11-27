@@ -25,6 +25,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private long queueRejected;
     private long lastQueueRejected;
     private long exportLoss;
+    private long writerRejected;
+    private long lastWriterRejected;
     private int operations;
     private string? failure;
     private bool administrativelyStopped;
@@ -54,10 +56,11 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 : process is { HasExited: false } ? $"Telemetry storage is running at '{Endpoint}' ({(CollectionEnabled ? "collection" : "inspection")})."
                 : unavailable || CollectionEnabled ? "Telemetry storage is unavailable." : "Telemetry storage is idle.";
             await ReadCollectorMetrics(cancellationToken);
+            await ReadWriterHealth(cancellationToken);
             var collectorStatus = collector is { HasExited: false }
                 ? $"Collector is running at 'https://127.0.0.1:{receiverPort}'."
                 : CollectionEnabled ? "Collector is unavailable." : "Collector is disabled.";
-            var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.";
+            var counts = $"Collector queue rejected: {queueRejected} spans.\nCollector export loss: {Interlocked.Read(ref exportLoss)} spans.\nWriter rejected: {writerRejected} spans.";
             return failure is null ? $"{status}\n{collectorStatus}\n{counts}" : $"{status}\n{collectorStatus}\n{counts}\nTelemetry most recent failure: {failure}";
         }
         finally { gate.Release(); }
@@ -127,6 +130,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                     {
                         await EnsureCollector(stopping);
                         await ReadCollectorMetrics(stopping);
+                        await ReadWriterHealth(stopping);
                     }
                 }
                 finally { gate.Release(); }
@@ -381,6 +385,25 @@ service:
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) { }
     }
 
+    private async Task ReadWriterHealth(CancellationToken cancellationToken)
+    {
+        if (process is not { HasExited: false }) return;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+            using var response = await client.GetAsync(new Uri(Endpoint, "/health"), timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+            if (json.RootElement.TryGetProperty("rejectedSpans", out var value) && value.TryGetInt64(out var total) && total >= lastWriterRejected)
+            {
+                writerRejected += total - lastWriterRejected;
+                lastWriterRejected = total;
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException) { }
+    }
+
     [DllImport("libc", SetLastError = true)]
     private static extern int kill(int pid, int signal);
 
@@ -488,6 +511,7 @@ service:
             start.Environment["Telemetry__InspectionOnly"] = CollectionEnabled ? "false" : "true";
             start.Environment["Telemetry__HostReadyProof"] = readyProof;
             process = Process.Start(start) ?? throw new InvalidOperationException("Could not start telemetry storage.");
+            lastWriterRejected = 0;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -569,6 +593,7 @@ service:
         if (process is null) return null;
         try
         {
+            await ReadWriterHealth(CancellationToken.None);
             process.StandardInput.Close();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             await process.WaitForExitAsync(timeout.Token);
