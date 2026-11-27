@@ -9,6 +9,7 @@ internal static class Program
 
     internal static int Execute(string[] args, string workingDirectory, TextWriter output, TextWriter error)
     {
+        if (args is ["--host-process"]) return HostLifecycle.Run();
         if (args is ["knowledge", "migrate" or "verify" or "cutover"] or ["knowledge", "backup", _])
             return KnowledgeMigrationCommand.Run(workingDirectory, args, output, error);
         if (args is ["knowledge", "hook", "pre-commit" or "post-commit" or "post-merge"]
@@ -65,26 +66,37 @@ internal static class Program
                 return 0;
             }
 
-            if (args[0] == "status")
-            {
-                var statusAddress = ApiStarter.Status(workingDirectory);
-                output.WriteLine(statusAddress is null
-                    ? "Cylon repository is initialized; no API instance is registered."
-                    : $"Cylon repository is initialized; API is running at '{statusAddress}'.");
-                return 0;
-            }
+            // Keep the repository API available until the host supervises it.
+            // Host commands still work when Git is unavailable or no checkout exists.
+            var inRepository = false;
+            try { RepositoryInitializer.ResolveCurrentRoot(workingDirectory); inRepository = true; }
+            catch (InitializationException) { }
 
-            if (args[0] == "stop")
+            if (args[0] == "start")
             {
-                var wasRunning = ApiStarter.Stop(workingDirectory);
-                output.WriteLine(wasRunning
-                    ? "Cylon API stopped."
-                    : "Cylon repository is initialized; API is not running.");
-                return 0;
+                var hostStatus = HostLifecycle.Start();
+                output.WriteLine(inRepository ? $"Cylon API is ready at '{ApiStarter.Start(workingDirectory)}'." : hostStatus);
             }
-
-            var address = ApiStarter.Start(workingDirectory);
-            output.WriteLine($"Cylon API is ready at '{address}'.");
+            else if (args[0] == "status")
+            {
+                var hostStatus = HostLifecycle.Status();
+                if (inRepository)
+                {
+                    var address = ApiStarter.Status(workingDirectory);
+                    output.WriteLine(address is null
+                        ? "Cylon repository is initialized; no API instance is registered."
+                        : $"Cylon repository is initialized; API is running at '{address}'.");
+                }
+                else output.WriteLine(hostStatus);
+            }
+            else
+            {
+                var hostStatus = HostLifecycle.Stop();
+                if (inRepository)
+                    output.WriteLine(ApiStarter.Stop(workingDirectory) ? "Cylon API stopped."
+                        : "Cylon repository is initialized; API is not running.");
+                else output.WriteLine(hostStatus);
+            }
             return 0;
         }
         catch (Exception exception) when (exception is InitializationException or ApiStartException or Cylon.Infrastructure.Knowledge.WorkspaceBranchException)

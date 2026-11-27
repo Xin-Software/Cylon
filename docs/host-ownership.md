@@ -11,3 +11,12 @@ The lifecycle must verify the identity through a host handshake before it uses a
 It must retry discovery when the handshake fails.
 The lifecycle must never delete the lock file while another process can use it.
 An unlocked identity record is stale and does not establish ownership.
+
+The CLI uses `CYLON_HOME` to select the host data directory when it is set.
+Otherwise, it uses the default directory.
+The host listens on loopback and publishes its port in `host-endpoint`.
+Clients send the discovered identity with each request and verify the returned identity.
+The endpoint and process ID files are hints and can remain after a process exits.
+The ownership lock determines whether those hints can identify a running host.
+Start and stop wait at most ten seconds for the host to become ready or release ownership.
+Service startup and supervision are separate work.
