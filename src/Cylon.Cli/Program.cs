@@ -125,6 +125,8 @@ internal static class Program
             {
                 var hostStatus = HostLifecycle.Status();
                 output.WriteLine(hostStatus);
+                if (hostStatus == "Cylon host is running." && HostLifecycle.TelemetryStatus() is { } telemetryStatus)
+                    output.WriteLine(telemetryStatus);
                 if (!inRepository && hostStatus == "Cylon host is running." && HostLifecycle.HostApiStatus() is { } apiStatus)
                     output.WriteLine(apiStatus);
                 if (inRepository && File.Exists(RepositoryInitializer.ResolveDatabasePath(workingDirectory)))

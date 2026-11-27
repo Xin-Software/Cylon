@@ -18,6 +18,7 @@
     <EmbeddedResource Include="LegacySkillHashes.json" LogicalName="Cylon.LegacySkillHashes" />
     <EmbeddedResource Include="Hooks/knowledge-hook.sh" LogicalName="Cylon.KnowledgeHook" />
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
+    <ProjectReference Include="../Cylon.Telemetry/Cylon.Telemetry.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" Private="false" />
     <Content Include="../../.agents/skills/cylon/**/*"
       Link="skills/cylon/%(RecursiveDir)%(Filename)%(Extension)"
@@ -35,9 +36,13 @@
 
   <Target Name="CopyApiCompanion" AfterTargets="Build">
     <ItemGroup>
+      <TelemetryCompanionFiles Include="../Cylon.Telemetry/bin/$(Configuration)/net10.0/**/*" />
       <ApiCompanionFiles Include="../Cylon.Api/bin/$(Configuration)/net10.0/**/*" />
     </ItemGroup>
-    <MakeDir Directories="$(OutDir)api" />
+    <Copy
+      SourceFiles="@(TelemetryCompanionFiles)"
+      DestinationFiles="@(TelemetryCompanionFiles->'$(OutDir)telemetry/%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
     <Copy
       SourceFiles="@(ApiCompanionFiles)"
       DestinationFiles="@(ApiCompanionFiles->'$(OutDir)api/%(RecursiveDir)%(Filename)%(Extension)')"
@@ -50,6 +55,10 @@
       Projects="../Cylon.Api/Cylon.Api.csproj"
       Targets="Publish"
       Properties="Configuration=$(Configuration);UseAppHost=false;PublishDir=$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(PublishDir), 'api'))" />
+    <MSBuild
+      Projects="../Cylon.Telemetry/Cylon.Telemetry.csproj"
+      Targets="Publish"
+      Properties="Configuration=$(Configuration);UseAppHost=false;PublishDir=$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(PublishDir), 'telemetry'))" />
   </Target>
 
 </Project>
