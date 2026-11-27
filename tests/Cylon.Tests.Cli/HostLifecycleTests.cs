@@ -9,6 +9,47 @@ namespace Cylon.Tests.Cli;
 public class HostLifecycleTests
 {
     [Fact]
+    public async Task Retention_runs_after_downtime_and_periodically_with_collection_disabled()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-retention-").FullName;
+        using var apiReservation = new TcpListener(IPAddress.Loopback, 0);
+        using var writerReservation = new TcpListener(IPAddress.Loopback, 0);
+        apiReservation.Start(); writerReservation.Start();
+        var apiPort = ((IPEndPoint)apiReservation.LocalEndpoint).Port;
+        var writerPort = ((IPEndPoint)writerReservation.LocalEndpoint).Port;
+        apiReservation.Stop(); writerReservation.Stop();
+        try
+        {
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: true, retentionDays: "0.00012", cleanupSeconds: "1");
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{apiPort}") };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var tracePath = "/api/telemetry/traces/01000000000000000000000000000000/spans";
+            (await client.GetAsync(tracePath, timeout.Token)).EnsureSuccessStatusCode();
+            using var packet = new ByteArrayContent(Convert.FromHexString("0A26122412220A1001000000000000000000000000000000120801000000000000002A0474657374"));
+            packet.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", packet, timeout.Token)).EnsureSuccessStatusCode();
+            await Task.Delay(6000, timeout.Token);
+            using var later = new ByteArrayContent(Convert.FromHexString("0A27122512230A1001000000000000000000000000000000120802000000000000002A056C61746572"));
+            later.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-protobuf");
+            (await client.PostAsync($"http://127.0.0.1:{writerPort}/v1/traces", later, timeout.Token)).EnsureSuccessStatusCode();
+            await Run(directory, "stop");
+            await Task.Delay(5000, timeout.Token);
+            await Run(directory, "start", centralPort: apiPort, writerPort: writerPort, collectTelemetry: false, retentionDays: "0.00012", cleanupSeconds: "1");
+            string result;
+            do { result = await client.GetStringAsync(tracePath, timeout.Token); if (result.Contains("test")) await Task.Delay(100, timeout.Token); }
+            while (result.Contains("test"));
+            Assert.Contains("later", result);
+            while ((await client.GetStringAsync(tracePath, timeout.Token)).Contains("later")) await Task.Delay(100, timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/projects", timeout.Token)).StatusCode);
+        }
+        finally
+        {
+            await Run(directory, "stop");
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Storage_restart_preserves_ingested_traces_and_the_host()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-telemetry-restart-").FullName;
@@ -1678,7 +1719,7 @@ public class HostLifecycleTests
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
-        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null)
+        string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null, string? retentionDays = null, string? cleanupSeconds = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
@@ -1687,6 +1728,8 @@ public class HostLifecycleTests
         if (centralPort is not null) start.Environment["CYLON_API_PORT"] = centralPort.Value.ToString();
         if (collectTelemetry is not null) start.Environment["CYLON_TELEMETRY_ENABLED"] = collectTelemetry.Value.ToString();
         if (writerPort is not null) start.Environment["CYLON_TELEMETRY_STORAGE_PORT"] = writerPort.Value.ToString();
+        if (retentionDays is not null) start.Environment["CYLON_TELEMETRY_RETENTION_DAYS"] = retentionDays;
+        if (cleanupSeconds is not null) start.Environment["CYLON_TELEMETRY_CLEANUP_SECONDS"] = cleanupSeconds;
         if (gitDirectory is not null) start.Environment["PATH"] = gitDirectory + Path.PathSeparator + start.Environment["PATH"];
         if (apiHost is not null) start.Environment["DOTNET_HOST_PATH"] = apiHost;
         if (apiStartGate is not null) start.Environment["CYLON_TEST_API_START_GATE"] = apiStartGate;

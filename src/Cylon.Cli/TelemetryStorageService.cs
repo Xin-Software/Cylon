@@ -12,6 +12,8 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly HttpClient client = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     private readonly string? configuredPort = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_STORAGE_PORT");
+    private readonly string? configuredRetention = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_RETENTION_DAYS");
+    private readonly string? configuredCleanup = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_CLEANUP_SECONDS");
     private readonly string? configuredCollection = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
     private Process? process;
     private int operations;
@@ -97,7 +99,13 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         }
         catch (InvalidOperationException exception) { RecordFailure(exception.Message); }
 
-        if (!CollectionEnabled) return;
+        var interval = TimeSpan.FromHours(1);
+        if (configuredCleanup is not null && (!double.TryParse(configuredCleanup, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) || !double.IsFinite(seconds) || seconds < 1 || seconds > 86400))
+            RecordFailure("CYLON_TELEMETRY_CLEANUP_SECONDS must be between 1 and 86400.");
+        else if (configuredCleanup is not null)
+            interval = TimeSpan.FromSeconds(double.Parse(configuredCleanup, System.Globalization.CultureInfo.InvariantCulture));
+        long nextCleanup = 0;
         try
         {
             while (!stopping.IsCancellationRequested)
@@ -105,13 +113,60 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
                 await gate.WaitAsync(stopping);
                 try
                 {
-                    if (!administrativelyStopped) await EnsureStorage(stopping);
+                    if (CollectionEnabled && !administrativelyStopped) await EnsureStorage(stopping);
                 }
                 finally { gate.Release(); }
+                if (Environment.TickCount64 >= nextCleanup)
+                {
+                    var success = await Cleanup(stopping);
+                    nextCleanup = Environment.TickCount64 + (long)(success ? interval : RetryDelay).TotalMilliseconds;
+                }
                 await Task.Delay(RetryDelay, stopping);
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+    }
+
+    private async Task<bool> Cleanup(CancellationToken stopping)
+    {
+        var leased = false;
+        await gate.WaitAsync(stopping);
+        try
+        {
+            if (administrativelyStopped || !await EnsureStorage(stopping)) return false;
+            operations++;
+            leased = true;
+        }
+        finally { gate.Release(); }
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var response = await client.PostAsync(new Uri(Endpoint, "/retention/cleanup"), null, timeout.Token);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"Cleanup returned HTTP {(int)response.StatusCode}.");
+            return true;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            if (stopping.IsCancellationRequested) throw;
+            RecordFailure($"Telemetry cleanup failed: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            if (leased)
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    operations--;
+                    if (operations == 0 && !CollectionEnabled && !stopping.IsCancellationRequested)
+                        await StopStorage();
+                }
+                finally { gate.Release(); }
+            }
+        }
     }
 
     private async Task<bool> EnsureStorage(CancellationToken stopping)
@@ -144,6 +199,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
             start.Environment["ASPNETCORE_URLS"] = endpoint.AbsoluteUri;
             start.Environment["urls"] = endpoint.AbsoluteUri;
             start.Environment["Telemetry__DatabasePath"] = Path.Combine(dataDirectory, "telemetry", "traces.sqlite");
+            if (configuredRetention is not null) start.Environment["Telemetry__RetentionDays"] = configuredRetention;
             start.Environment["Telemetry__InspectionOnly"] = CollectionEnabled ? "false" : "true";
             start.Environment["Telemetry__HostReadyProof"] = readyProof;
             process = Process.Start(start) ?? throw new InvalidOperationException("Could not start telemetry storage.");

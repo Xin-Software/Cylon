@@ -190,6 +190,31 @@ public class TelemetryWriterTests
         }
     }
 
+    [Fact]
+    public async Task CleanupExpiresOriginalReceiptButKeepsLaterSpan()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path, retentionDays: "0.00001");
+            using var client = factory.CreateClient();
+            await Send(client, (1, "original", 1));
+            await Task.Delay(1000);
+            await Send(client, (1, "retry", 1), (2, "late", 2));
+            using var cleanup = await client.PostAsync("/retention/cleanup", null);
+            cleanup.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
+            Assert.Single(detail.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Contains("late", detail.RootElement.GetRawText());
+            using var list = JsonDocument.Parse(await client.GetStringAsync("/traces"));
+            Assert.Single(list.RootElement.GetProperty("items").EnumerateArray());
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
     private sealed class SlowStream : Stream
     {
         public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -423,10 +448,11 @@ public class TelemetryWriterTests
         (await client.PostAsync("/v1/traces", content)).EnsureSuccessStatusCode();
     }
 
-    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false) =>
+    private static WebApplicationFactory<TelemetryProgram> CreateFactory(string path, bool inspectionOnly = false, string? retentionDays = null) =>
         new WebApplicationFactory<TelemetryProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Telemetry:DatabasePath", path);
             builder.UseSetting("Telemetry:InspectionOnly", inspectionOnly.ToString());
+            if (retentionDays is not null) builder.UseSetting("Telemetry:RetentionDays", retentionDays);
         });
 }

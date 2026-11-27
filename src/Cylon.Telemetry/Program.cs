@@ -15,7 +15,12 @@ public class TelemetryProgram
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(5));
         var app = builder.Build();
         var path = builder.Configuration["Telemetry:DatabasePath"] ?? throw new InvalidOperationException("Telemetry:DatabasePath is required.");
+        var retentionDaysText = builder.Configuration["Telemetry:RetentionDays"] ?? "30";
+        if (!double.TryParse(retentionDaysText, NumberStyles.Float, CultureInfo.InvariantCulture, out var retentionDays)
+            || !double.IsFinite(retentionDays) || retentionDays <= 0 || retentionDays > 365000)
+            throw new InvalidOperationException("Telemetry:RetentionDays must be a positive number no greater than 365000.");
         var store = new SpanStore(path);
+        var retention = TimeSpan.FromDays(retentionDays);
         var inspectionOnly = builder.Configuration.GetValue<bool>("Telemetry:InspectionOnly");
         var readyProof = builder.Configuration["Telemetry:HostReadyProof"];
         app.MapGet("/health", (HttpContext context) =>
@@ -39,6 +44,16 @@ public class TelemetryProgram
             catch (RequestTooLargeException) { return Results.StatusCode(413); }
             catch (WriterBusyException) { return Results.StatusCode(503); }
             catch (OperationCanceledException) when (!request.HttpContext.RequestAborted.IsCancellationRequested) { return Results.StatusCode(503); }
+            catch (SqliteException) { return Results.StatusCode(503); }
+        });
+        app.MapPost("/retention/cleanup", async (HttpContext context) =>
+        {
+            try
+            {
+                await store.Cleanup(DateTimeOffset.UtcNow.Subtract(retention).ToUnixTimeMilliseconds(), context.RequestAborted);
+                return Results.Ok();
+            }
+            catch (WriterBusyException) { return Results.StatusCode(503); }
             catch (SqliteException) { return Results.StatusCode(503); }
         });
         var responseGate = new SemaphoreSlim(1, 1);
@@ -163,6 +178,26 @@ internal sealed class SpanStore
             return rejected;
         }
         finally { gate.Release(); }
+    }
+
+    public async Task Cleanup(long cutoff, CancellationToken cancellationToken)
+    {
+        if (!gate.Wait(0)) throw new WriterBusyException();
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var db = Open();
+            using var transaction = db.BeginTransaction();
+            using var command = db.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM spans WHERE first_receipt <= $cutoff";
+            command.Parameters.AddWithValue("$cutoff", cutoff);
+            command.ExecuteNonQuery();
+            cancellationToken.ThrowIfCancellationRequested();
+            transaction.Commit();
+        }
+        finally { gate.Release(); }
+        await Task.CompletedTask;
     }
 
     private static void CheckExpandedSize(ExportTraceServiceRequest batch, CancellationToken cancellationToken)
