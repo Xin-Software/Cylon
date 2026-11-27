@@ -15,8 +15,19 @@ public sealed class HostOwnership : IDisposable
 
     public Guid Identity { get; }
 
-    public static string DefaultDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cylon");
+    private static readonly Lazy<string> AccountDirectory = new(ResolveAccountDirectory);
+
+    public static string DefaultDirectory => AccountDirectory.Value;
+
+    private static string ResolveAccountDirectory()
+    {
+        var profile = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()
+            ? UnixAccountHome.Resolve()
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!Path.IsPathFullyQualified(profile))
+            throw new ApiStartException("Cannot resolve the current account's home directory.");
+        return Path.Combine(profile, ".cylon");
+    }
 
     public static HostOwnership? TryAcquire(string directory)
     {

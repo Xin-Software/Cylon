@@ -12,6 +12,12 @@ if (Environment.GetEnvironmentVariable("CYLON_TEST_USER_CONTROL") is { } testPro
             await Task.Delay(25, timeout.Token);
     }
 
+    if (Environment.GetEnvironmentVariable("CYLON_TEST_ACCOUNT_CONTROL") == "1")
+    {
+        var controlDirectory = HostOwnership.DefaultDirectory;
+        testProfile = Path.Combine(testProfile, Path.GetRelativePath(Path.GetPathRoot(controlDirectory)!, controlDirectory));
+    }
+
     HostLifecycle.UserControlDirectory = testProfile;
     return Cylon.Cli.Program.Main(args);
 }

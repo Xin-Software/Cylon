@@ -2,7 +2,9 @@
 
 The host must hold `HostOwnership` for its lifetime.
 All host candidates for a user use the same control directory.
-The control directory is `.cylon` in the user's home directory.
+The control directory is `.cylon` in the account's home directory.
+On Linux, macOS, and FreeBSD, Cylon reads the home directory from the effective user's system account record.
+The `HOME` environment variable has no effect on this lookup.
 The `CYLON_HOME` setting has no effect on host ownership or discovery.
 
 Discovery returns an identity hint, not proof that a host is ready.

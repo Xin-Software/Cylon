@@ -114,6 +114,32 @@ public class HostLifecycleTests
     }
 
     [Fact]
+    public async Task Changing_unix_home_reuses_the_accounts_host()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD())
+            return;
+
+        var directory = Directory.CreateTempSubdirectory("cylon-host-test-").FullName;
+        var firstHome = Directory.CreateDirectory(Path.Combine(directory, "first")).FullName;
+        var secondHome = Directory.CreateDirectory(Path.Combine(directory, "second")).FullName;
+        try
+        {
+            var first = await Run(directory, "start", accountHome: firstHome);
+            var second = await Run(directory, "start", accountHome: secondHome);
+            Assert.Contains("process", first);
+            Assert.Equal(first, second);
+            Assert.Contains("stopped", await Run(directory, "stop", accountHome: secondHome));
+            Assert.Contains("not running", await Run(directory, "status", accountHome: firstHome));
+        }
+        finally
+        {
+            await Run(directory, "stop", accountHome: firstHome);
+            await Run(directory, "stop", accountHome: secondHome);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task Stop_cancels_a_child_paused_before_ownership()
     {
         var directory = Directory.CreateTempSubdirectory("cylon-host-test-").FullName;
@@ -405,7 +431,7 @@ public class HostLifecycleTests
     }
 
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
-        string? dataDirectory = null, string? launchGate = null)
+        string? dataDirectory = null, string? launchGate = null, string? accountHome = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
@@ -414,6 +440,11 @@ public class HostLifecycleTests
         start.Environment["CYLON_HOME"] = dataDirectory ?? Path.Combine(directory, "data");
         if (launchGate is not null)
             start.Environment["CYLON_TEST_LAUNCH_GATE"] = launchGate;
+        if (accountHome is not null)
+        {
+            start.Environment["HOME"] = accountHome;
+            start.Environment["CYLON_TEST_ACCOUNT_CONTROL"] = "1";
+        }
         using var process = Process.Start(start)!;
         try
         {
