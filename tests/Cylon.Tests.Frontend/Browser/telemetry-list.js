@@ -29,7 +29,10 @@ async (page) => {
     await page.goto(new URL("/telemetry", page.url()).href);
     await page.getByRole("button", { name: "newer", exact: true }).click();
     await page.getByText("Missing parent: parent").waitFor();
+    await page.getByRole("button", { name: "child span (child)" }).click();
     await page.getByText("unknown.custom", { exact: false }).waitFor();
+    await page.getByText("resource.custom", { exact: false }).waitFor();
+    await page.getByText("scope.custom", { exact: false }).waitFor();
     await page.getByRole("button", { name: "Load more spans" }).click();
     await page.getByText("parent span", { exact: false }).waitFor();
     if (spanRequests.at(-1).cursor !== "next-span+/=") throw new Error("Span cursor was not preserved.");

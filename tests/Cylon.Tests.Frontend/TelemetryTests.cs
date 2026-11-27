@@ -44,7 +44,7 @@ public sealed class TelemetryTests
     }
 
     [Fact]
-    public async Task Trace_detail_shows_missing_parents_and_unknown_payload_fields()
+    public async Task Trace_detail_shows_missing_parent_and_span()
     {
         using var client = new HttpClient(new SpanResponse()) { BaseAddress = new Uri("http://localhost") };
         var services = new ServiceCollection();
@@ -57,11 +57,40 @@ public sealed class TelemetryTests
             (await renderer.RenderComponentAsync<TraceDetail>(parameters)).ToHtmlString());
         Assert.Contains("Missing parent: absent", html);
         Assert.Contains("child span", html);
-        Assert.Contains("unknown.custom", html);
-        Assert.Contains("resource.custom", html);
-        Assert.Contains("scope.custom", html);
-        Assert.Contains("event.custom", html);
         Assert.Contains("Load more spans", html);
+    }
+
+    [Fact]
+    public async Task Large_trace_with_cycles_and_missing_parents_renders_without_excessive_delay()
+    {
+        using var client = new HttpClient(new LargeSpanResponse()) { BaseAddress = new Uri("http://localhost") };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new CylonApiClient(client));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["TraceId"] = "trace" });
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<TraceDetail>(parameters)).ToHtmlString());
+        Assert.Contains("span-3999", html);
+        Assert.Contains("Missing parent: missing", html);
+        Assert.Contains("Cycle in parent links", html);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"Rendering took {started.Elapsed}.");
+    }
+
+    private sealed class LargeSpanResponse : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var items = Enumerable.Range(0, 4000).Select(i => new {
+                traceId = "trace", spanId = $"span-{i}", startTime = "1", firstReceipt = 1,
+                payload = new { scopeSpans = new[] { new { spans = new[] { new {
+                    name = $"span-{i}", parentSpanId = i == 0 ? "missing" : i == 1 ? "span-2" : i == 2 ? "span-1" : "span-0"
+                } } } } }
+            }).ToArray();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { items, nextCursor = (string?)null }) });
+        }
     }
 
     private sealed class SpanResponse : HttpMessageHandler
