@@ -1,12 +1,13 @@
-# Repository-local use and CLI
+# Local host and CLI
 
-## Status
+## Overview
 
-Use `cylon init`, `cylon start`, `cylon status`, and `cylon stop` to manage the repository-local API.
-Use `cylon work list` while the API runs to list work items.
-Add `--status ready` to list only ready items.
-The `Cylon.Cli` .NET tool package contains the CLI and the published API with its frontend.
-The API exposes optional token-verified readiness and shutdown routes when configured.
+Cylon runs one local host for an OS user.
+The host manages a central API that serves registered projects.
+Run `cylon init` in a Git worktree to register its checkout and branch workspace.
+Run `cylon work list` to list its project work items.
+Add `--status ready` to list ready items.
+The `Cylon.Cli` package contains the CLI and the API with its frontend.
 
 ## Requirements and platforms
 
@@ -55,40 +56,64 @@ The tool runs outside the Cylon source checkout.
 The package contains the API in the `api/` folder beside the CLI.
 The API serves the frontend from its published `wwwroot` folder.
 
-## Storage and backup
-
-Plans and work items use `.cylon/work-items.sqlite` in the main checkout.
-Each registered worktree stores its knowledge projection in `.cylon/knowledge.sqlite`.
-Linked worktrees use the database of their main checkout.
-The `.cylon/` folder can contain legacy `config.json`, API state, and the start lock.
-The CLI preserves `config.json`, including legacy actor-selection keys and unrelated user properties.
-The CLI does not read or pass this file to the API.
-Linked worktrees share the legacy file.
-The file is not a secret and remains local to the repository.
-
-Create an online backup of the shared database at a new path.
+## Host lifecycle
 
 ```sh
-cylon knowledge backup /path/to/new-backup.sqlite
+cylon start
+cylon status
+cylon stop
 ```
 
-The command uses SQLite online backup and checks the resulting file.
-Commit pending knowledge events before removing a worktree.
-Keep a separate backup of workspace databases when local review history matters.
+These commands work outside a Git checkout.
+Start launches the host and its API, or uses the running host.
+Status reports host, API, and telemetry state.
+Stop requests host shutdown and stops its managed services.
+The host supervises its API and attempts recovery after an unexpected exit.
 
-Removing the main checkout also removes the database.
-Make a backup before you remove or reclone the main checkout.
+The API listens on `http://127.0.0.1:5280` by default.
+Set `CYLON_API_PORT` before host startup to change the port.
+Use `cylon service stop api` or `cylon service restart api` to control the API.
+See [Host ownership](host-ownership.md) for host discovery and recovery details.
+
+## Projects and checkouts
+
+Run `cylon init` inside a named branch of a Git worktree.
+It registers the checkout, creates its branch workspace, installs hooks, and synchronizes knowledge.
+It also installs the agent files described below.
+Repeated initialization uses the existing project and workspace.
+
+Run `cylon project list` to see projects and their checkout links.
+Run `cylon project current` inside a checkout to see its project ID and Git common directory.
+Run `cylon project checkout` to print that common directory.
+Linked Git worktrees share the same common directory and project link.
+
+To link another clone to an existing project, run `cylon project link <project-id>` inside that clone.
+Run `cylon project checkouts <project-id>` to list its linked checkouts.
+After moving a checkout, run `cylon project relink <project-id> <old-common-directory>` from the new location.
+Run `cylon project unregister` inside a checkout to unregister its project.
+
+Work item and plan HTTP requests select a project with `X-Cylon-Project`.
+See [Local work item HTTP API](local-work-item-api.md) for request details.
+
+## Storage
+
+The host stores API data under `~/.cylon/api` by default.
+Set `CYLON_HOME` before host startup to change the data root.
+The host control directory remains `~/.cylon` even when `CYLON_HOME` changes.
+The project registry, project databases, and branch workspace databases reside under the API data directory.
+Removing a checkout does not remove those central records.
+Keep backups of the host data directory when its records matter.
+
+The legacy `cylon knowledge backup`, `migrate`, `verify`, and `cutover` commands target repository-local databases.
+They do not back up or migrate the central host data.
 
 ## Knowledge workspaces
 
-Run `cylon init` to register the current project and named branch.
-Run `cylon workspace` to synchronize the branch and obtain its workspace ID.
-After you switch branches, repeat this command to select the matching workspace.
+Run `cylon workspace` after switching branches to synchronize the matching workspace.
 Initialize a renamed branch to create its workspace.
 The previous workspace remains available under its original branch name.
 Separate clones share a named workspace after you link them to the same project.
 The host retains reviews and knowledge when you remove a checkout.
-Detached worktrees can still access shared plans and work items.
 
 Git stores each immutable CBOR event under `knowledge-events/<sha256>`.
 The filename is the SHA-256 hash of the stored bytes.
@@ -124,101 +149,6 @@ Other worktrees can merge the resolution and resume editing.
 Initialization refreshes the installed Cylon hooks.
 Git needs configured hook support when Cylon hooks must run alongside custom hooks.
 Rerun `cylon init` after moving or upgrading the packaged CLI.
-
-## Migrate an existing corpus
-
-Use the updated packaged CLI in the registered main worktree.
-Run an isolated rehearsal before switching a shared installation.
-Create an online backup with `cylon knowledge backup`.
-Copy this backup to `.cylon/work-items.sqlite` in a separate clone.
-Use the following commands there.
-
-```sh
-cylon init
-cylon knowledge migrate
-git commit --allow-empty -m "Record verified knowledge baseline"
-cylon knowledge verify
-```
-
-Migration reports document, relationship, and local review counts.
-Compare the printed fingerprint and retain the reported recovery backup.
-Seed events preserve current revisions, relationships, evidence, and aliases.
-Earlier revisions and audit history stay in the recovery backup.
-Migration restores local knowledge reviews in the main workspace.
-The workspace rebuilds source projections, search indexes, and embedding jobs.
-
-Run the following command after independent review and verification.
-
-```sh
-cylon knowledge cutover
-```
-
-Cutover checks committed events, the projection, local reviews, and the recovery backup before removing legacy knowledge tables.
-Plans and work items continue using the shared database.
-For production cutover, coordinate downtime for the legacy API and start the updated package after verification.
-If verification fails, retain the original database and investigate the reported difference.
-To check recovery, restore the retained backup into another isolated clone and repeat migration.
-Restoring the whole shared backup also restores plans and work items to their backup state.
-
-## Security limits
-
-The API listens only on the IPv4 loopback address.
-The API has no caller authentication.
-All processes on the local machine can send requests to the API.
-The random control token protects only the health and shutdown routes.
-It does not authenticate work-item callers.
-Each API serves one repository for one OS user.
-Multi-user access and OS service management are out of scope.
-
-## Repository scope
-
-Cylon manages work for a Git repository.
-One repository has one shared work database and one running local API.
-Each knowledge request selects one registered worktree through that API.
-The API is local to the machine and uses loopback HTTP.
-
-Linked worktrees share repository identity even when their working directories and branches differ.
-Separate clones are separate local repositories, even when they have the same remote.
-Git shares durable knowledge events across clones.
-Plans, reviews, and local indexes stay on their machine.
-
-The database contains project work and audit history.
-It lives in `.cylon/` in the main checkout.
-The `init` command adds `/.cylon/` to the repository's local Git exclude file.
-Git must not track the database or its SQLite sidecar files.
-The `init` command checks that Git ignores the database and sidecars.
-Agents in linked worktrees access the database through the API.
-Removing the main checkout also removes the database.
-See [Storage and backup](#storage-and-backup) for the backup procedure.
-
-The API has no caller authentication.
-Other processes on the local machine can access it.
-The control token manages lifecycle only and does not authenticate work-item callers.
-See [Local work item HTTP API](local-work-item-api.md) for the current security boundary.
-
-## Command status
-
-The installed tool starts the API from the `api/` folder in the tool package.
-A CLI build from source copies the API build output to the `api/` folder beside the CLI.
-The API control routes are implemented when `Cylon:Api:ControlToken` is non-empty.
-
-```sh
-# From any worktree of the repository:
-cylon init
-cylon start
-cylon status
-cylon stop
-```
-
-`cylon init` resolves the main checkout from the current directory or linked worktree.
-It creates or validates the shared work database.
-It binds the current knowledge workspace to its named branch.
-It replays committed knowledge events and installs the Git hooks.
-Repeated initialization preserves existing work and audit history.
-The command reports an incompatible or invalid database rather than replacing it.
-Initialization does not create, select, or report an actor.
-It preserves existing actors and audit history.
-Starting the API does not create or select an actor.
 
 ### Set up agents
 
@@ -272,27 +202,16 @@ The installer checks destinations before writing agent files and publishes the m
 After an interruption, rerun the same command. Matching files and their timestamps stay intact.
 The database can already be ready when agent setup reports a failure.
 
-### Start the API
+## Security limits
 
-`cylon start` launches one detached API for the repository and current OS user.
-It resolves the shared database from the main checkout.
-Linked worktrees reuse the shared work database and API address.
-The API binds an OS-assigned IPv4 loopback port.
-The CLI discovers the address through a startup file.
-It reports success only after token-protected health succeeds.
-The Linux API process creates a new session before it binds.
-The Windows API process starts without a console window.
-The `.cylon/api-state.json` file records the PID, process start time, process namespace, address, and random control token.
-Pending state records the startup filename so a later start can recover a live API's published address.
-An exclusive file lock serializes concurrent start commands.
-The CLI reuses an API when its token-protected health check succeeds.
-`cylon status` does not inspect process IDs or remove state.
-It preserves state when health cannot be checked.
-`cylon start` removes state only when process identity is verifiable in the recorded process namespace and the process has exited.
-It preserves unverifiable state and refuses to start another API.
-The control token manages lifecycle only. It does not authenticate work-item callers.
+The API accepts HTTP connections on loopback only.
+The API has no caller authentication.
+Other local processes can access it.
+The control token protects lifecycle routes and does not authenticate business requests.
+Unsafe business requests require a matching Origin and JSON content.
+See [Local work item HTTP API](local-work-item-api.md) for the security boundary.
 
-## Legacy actor compatibility
+## Caller attribution
 
 Human and agent requests need neither actor provisioning nor actor selection.
 Audited business writes require root `attribution` with lowercase `human` or `agent` and an optional nonblank label.
@@ -315,36 +234,3 @@ The API ignores `Cylon:Api:BrowserActorId`, `Cylon:Api:AgentActorId`, and reposi
 The CLI leaves existing actor selections in `config.json` unchanged.
 `cylon init` does not provision or select actors.
 No CLI command bootstraps an actor.
-
-`cylon status` reports whether the repository is initialized and whether its recorded API passes token-protected health.
-It does not inspect process IDs or remove API state.
-If the repository is not initialized, the command reports an error without creating a database.
-If no API state exists, the command reports that no API instance is registered.
-If the health check fails, the command reports an error and preserves state because the API may be unreachable.
-It shares the start lock while it reads API state.
-
-`cylon stop` reports an error if the repository is not initialized.
-If the API is already stopped, the command succeeds and preserves the database.
-Before shutdown, the command verifies process identity and token-protected health.
-It requests graceful shutdown through the token-protected API control route.
-The request includes the control token and JSON content type.
-The command waits up to five seconds and never force-kills a process.
-It reports an error and preserves state if shutdown times out or ownership is uncertain.
-It removes stale state only after confirming process exit or a changed process start time.
-The command shares the start lock with `start` and `status`.
-
-All implemented commands identify the repository through Git.
-They reject calls outside a Git working tree.
-Control routes require the matching control token and do not require `X-Cylon-Client`.
-Multi-user access and OS service management are out of scope.
-
-## Current behavior
-
-Today, the API can run directly with `dotnet run`.
-Its configured database path is relative to the process working directory.
-The API does not discover a repository by itself.
-The CLI coordinates API startup and linked worktrees.
-
-The CLI `init` command uses SQLite persistence to create new databases and upgrade supported schemas.
-The CLI `start` command launches the bundled API companion against that database.
-See [Local work item HTTP API](local-work-item-api.md) for the current run command and configuration.
