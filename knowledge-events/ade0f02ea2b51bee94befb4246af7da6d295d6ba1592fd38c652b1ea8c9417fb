@@ -1,0 +1,17 @@
+ƒ€x$9a54b9d2-e12f-44ad-948e-83d81460c0fax&concept:architecture/central-telemetrygConcepty¡The central host manages a global trace store across projects.
+Trace collection is disabled by default.
+Enable it in `telemetry/config.json` under the host data directory and restart telemetry storage.
+The Collector accepts OTLP HTTP JSON and protobuf over loopback HTTPS.
+Senders must trust the generated collector certificate.
+
+The host starts storage on demand for inspection when collection is disabled.
+It starts the writer before the Collector when collection is enabled.
+The API can query and purge traces through the storage service.
+A storage failure does not stop the core API.
+The purge affects all projects and senders; buffered spans can arrive afterward.
+
+The writer commits valid spans before it returns success.
+Invalid spans can produce an OTLP partial-success response.
+The host reports Collector and writer failures and separate loss counters.
+A process crash can prevent the host from observing final counts.
+wCentral trace telemetryxLLocal trace collection, storage, and inspection managed by the central host.fStablex!2026-11-28T08:43:09.8292144+00:00öx@7aa9fc4cdbda37f15e0823bd718248a8e298549f7841744d4c83422617430241tArchitecture Pattern€…ƒxdocs/telemetry-collector.mdööƒx docs/telemetry-storage-design.mdööƒx(src/Cylon.Cli/TelemetryStorageService.csööƒxsrc/Cylon.Telemetry/Program.csööƒx(src/Cylon.Api/TelemetryQueryEndpoints.csöö€€
