@@ -1,0 +1,97 @@
+ƒx@92b4487b0ad7b0765c13a9965a0c1421738862d0600b65c83e64216b2c373364x$db87b980-a55f-4e49-8e1b-35c3baab7e16x)concept:architecture/repository-local-cligConcepty§# Implemented commands
+
+`Cylon.Cli` manages shared work records, API lifecycle, Git knowledge events, and workspace migration.
+Project initialization, `project checkout`, `project current`, `project link`, and `project relink` require a Git working tree.
+Workspace synchronization and work listing also require a Git working tree.
+`project checkouts` can run outside a checkout.
+Host start, status, stop, and service controls can run outside a checkout.
+
+The CLI registers projects and checkouts with a central host for the current user.
+Plans and work items use project-scoped storage in the host data directory.
+Named branches select knowledge workspaces; linked checkouts can share a project.
+`cylon workspace` synchronizes committed events and selects the current branch workspace.
+Initialization installs Git hooks that export pending events and synchronize committed events.
+Use `cylon knowledge resolve <chosen-leaf> [other-leaf...]` to resolve a reported fork.
+Commit the resolution event before sharing it.
+
+Repeated initialization preserves existing actors, audit history, and repository configuration.
+One offline `init` configures agent files at the current Git worktree root.
+Setup creates a starter `CODING_STANDARDS.md` when the root file is absent.
+Later runs preserve the repositoryâ€™s version.
+Setup creates a starter `GLOSSARY.md` when both the root glossary and glossary map are absent.
+The starter shows example terms in a comment.
+The default installation includes four Cylon skills and three knowledge workflow skills.
+The extra flag also installs the engineering and productivity groups.
+The installer remembers groups and SHA-256 baselines in `.agents/cylon-install.json`.
+It recognizes historical package content when adopting earlier installations.
+It restores missing files, refreshes unchanged assets, and preserves local-only edits.
+Concurrent local and release changes cause a conflict. Edited retired assets require manual resolution.
+The CLI maintains bounded API guidance in root instruction files.
+Extra installations also link to the engineering entry points.
+It creates `AGENTS.md` when both instruction files are absent.
+Standalone includes select the included file. Independent instruction files each receive a managed section.
+Conflicting tracker rules, invalid markers, links, and unsupported manifests stop agent setup.
+Setup locks the worktree, checks destinations before writes, and replaces each changed file atomically.
+It writes the manifest last. Rerun the same command after an interruption.
+The repository guide describes conflict resolution and recognized tracker patterns.
+
+`start` starts the central host and its API.
+`status` reports host, API, and telemetry status.
+`stop` stops the host and its managed services.
+Host ownership uses an operating-system lock in the account's `.cylon` directory.
+The host verifies its identity before clients use its endpoint.
+The API defaults to IPv4 loopback port 5280; `CYLON_API_PORT` changes the port.
+`CYLON_HOME` changes the API data directory but not host ownership discovery.
+`service stop|restart api` controls the host API.
+The CLI also controls telemetry storage, writer, and collector services.
+The API does not provision actors; business writes use caller-supplied attribution.
+
+`work list` starts the host and resolves the current checkout project.[^work-list]
+It reads every page from the work item list endpoint.
+Use `--status` to filter by a camel-case work item status.
+The command prints an ID, title, and status for each item.
+
+# Tool distribution
+
+`Cylon.Cli` packs as the `Cylon.Cli` .NET tool with the `cylon` command.[^cli-project]
+The package is framework-dependent and RID-agnostic under `tools/net10.0/any/`.
+It requires the .NET 10 runtime with ASP.NET Core.
+The CLI project copies the Cylon, knowledge, engineering, and productivity skill bundles to `skills/` in build and publish outputs.
+The `PublishApiCompanion` target runs after the CLI `Publish` target.
+It publishes `Cylon.Api` into `api/` in the CLI publish folder without an apphost.
+Tool packing globs the publish folder, so the package contains `tools/net10.0/any/api/`.
+The published API contains `wwwroot` with `_framework`, so it does not need the source tree.
+`ApiStarter` launches `api/Cylon.Api.dll` from `AppContext.BaseDirectory` with the API folder as the working directory.
+
+API build output is not packed.
+Its static web assets manifest points into the source tree.
+`dotnet build` still copies the API build output to `$(OutDir)api` through `CopyApiCompanion`.
+The CLI project reference to the API uses `Private="false"`.
+This keeps API content files out of the CLI output root.
+
+Hosted publish of `Cylon.Frontend` loads its build manifest in a separate project instance.[^frontend-project]
+That instance does not have the source HTML list for placeholder replacement.
+The frontend project captures source HTML assets after `ResolveProjectStaticWebAssets`.
+It supplies them to the publish placeholder step when the SDK list is empty.
+Without this, published `index.html` keeps `#[.{fingerprint}]` placeholders and the WebAssembly app does not start.
+
+Linux installation and the multi-worktree workflow were verified on 2026-11-09.
+Windows was not tested.
+
+## Optional API control routes
+
+When `Cylon:Api:ControlToken` is non-empty, the API exposes `GET /_cylon/health` and `POST /_cylon/shutdown`.
+Both routes require one matching `X-Cylon-Control-Token` header.
+Missing or incorrect tokens return 401.
+The shutdown route also uses the existing mutation middleware.
+It requires a JSON content type and the matching control token.
+It returns 202 and requests graceful host shutdown after the response completes.
+Without a configured token, neither route is exposed.
+The control token manages lifecycle only. It does not authenticate work-item callers.
+
+The host is scoped to one operating-system user.
+
+[^cli-project]: CLI tool package and API companion targets
+[^frontend-project]: Frontend hosted-publish placeholder fix
+[^work-list]: Read-only work item listing
+tRepository-local CLI`eDraftx!2026-11-20T14:10:36.7042824+00:00x!2026-11-28T08:46:42.6449374+00:00x@5f22b065506a61129fcc6c0d4fac616e2d22cc926380ae1439c872ee1281ec8dtArchitecture Pattern€˜ƒxsrc/Cylon.Cli/Program.csööƒx&src/Cylon.Cli/RepositoryInitializer.csööƒxsrc/Cylon.Cli/SkillInstaller.csööƒxsrc/Cylon.Cli/WorkItemLister.csööƒxsrc/Cylon.Cli/ApiStarter.csööƒx#src/Cylon.Api/ApiProcessLifetime.csööƒxAsrc/Cylon.Infrastructure/Persistence/SqliteDatabaseInitializer.csööƒx6src/Cylon.Infrastructure/Persistence/SqliteDatabase.csööƒx&src/Cylon.Api/LocalApiConfiguration.csööƒx)src/Cylon.Api/LocalApiControlEndpoints.csööƒxsrc/Cylon.Api/Program.csööƒxsrc/Cylon.Cli/Cylon.Cli.csprojööƒx(src/Cylon.Frontend/Cylon.Frontend.csprojööƒxdocs/repository-local-use.mdööƒxsrc/Cylon.Cli/KnowledgeHooks.csööƒx*src/Cylon.Cli/KnowledgeMigrationCommand.csööƒx@src/Cylon.Infrastructure/Knowledge/KnowledgeWorkspaceRegistry.csööƒx"src/Cylon.Cli/SkillInstallFiles.csööƒx"src/Cylon.Cli/SkillInstructions.csööƒx$src/Cylon.Cli/LegacySkillHashes.jsonööƒx,tests/Cylon.Tests.Cli/SkillInstallerTests.csööƒxsrc/Cylon.Cli/HostLifecycle.csööƒxsrc/Cylon.Cli/HostOwnership.csööƒx src/Cylon.Cli/ProjectCommands.csööƒvdocs/host-ownership.mdööƒx!src/Cylon.Cli/CheckoutCommands.csöö€€
