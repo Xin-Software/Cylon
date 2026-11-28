@@ -17,6 +17,19 @@
         }
     </header>
 
+    @if (_documentStale)
+    {
+        <p role="alert">This document changed after it loaded. Reload it before editing or saving.</p>
+        @if (_editing)
+        {
+            <p>Copy your draft before you cancel editing and reload.</p>
+        }
+        else
+        {
+            <button @onclick="ReloadStaleAsync">Reload document</button>
+        }
+    }
+
     @if (_reference is null)
     {
         <section class="catalog-index" aria-label="Documents">
@@ -110,13 +123,13 @@
                 {
                     <label for="knowledge-content">Edit document content</label>
                     <textarea id="knowledge-content" @bind="_editMarkdown"></textarea>
-                    <button disabled="@_saving" @onclick="SaveAsync">Save</button>
+                    <button disabled="@(_saving || _documentStale)" @onclick="SaveAsync">Save</button>
                     <button disabled="@_saving" @onclick="CancelEdit">Cancel</button>
                     @if (_editError is not null) { <p role="alert">@_editError</p> }
                 }
                 else
                 {
-                    <button @onclick="BeginEdit">Edit content</button>
+                    <button disabled="@_documentStale" @onclick="BeginEdit">Edit content</button>
                 }
             }
 
@@ -232,6 +245,7 @@
     private CylonApiClient KnowledgeApi => _knowledgeApi ??= Api.CaptureKnowledgeContext();
 
     private int _selectionVersion;
+    private bool _documentStale;
     private bool _editing;
     private bool _saving;
     private string _editMarkdown = "";
@@ -241,7 +255,7 @@
     private void CancelEdit() { _editing = false; _editError = null; }
     private async Task SaveAsync()
     {
-        if (_detail is not { } document) return;
+        if (_documentStale || _detail is not { } document) return;
         var selectionVersion = _selectionVersion;
         _saving = true;
         _editError = null;
@@ -252,6 +266,10 @@
             {
                 _editing = false;
                 await SelectAsync(document.Reference);
+            }
+            else if (_reference == document.Reference)
+            {
+                _documentStale = true;
             }
         }
         catch (Exception)
@@ -413,9 +431,12 @@
             await LoadCatalogIndexAsync();
     }
 
+    private Task ReloadStaleAsync() => _reference is { } reference ? SelectAsync(reference) : Task.CompletedTask;
+
     private Task SelectAsync(string reference)
     {
         _selectionVersion++;
+        _documentStale = false;
         _reference = reference;
         _editing = false;
         _detail = null;
@@ -432,6 +453,7 @@
     private Task BackAsync()
     {
         _selectionVersion++;
+        _documentStale = false;
         _editing = false;
         _reference = null;
         _detail = null;

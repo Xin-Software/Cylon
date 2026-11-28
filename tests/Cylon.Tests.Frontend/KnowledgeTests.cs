@@ -13,6 +13,49 @@ public sealed class KnowledgeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Completed_save_marks_reselected_document_stale_without_losing_draft(bool editing)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = Client(async request =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                started.SetResult();
+                await release.Task;
+                return Json("{}");
+            }
+            if (request.Method == HttpMethod.Post)
+                return Json("""{"items":[],"snapshot":1,"isComplete":true,"continuationToken":null}""");
+            var reference = request.RequestUri!.Query.Contains("second") ? "second" : "first";
+            return Json($$"""{"id":"44444444-4444-4444-4444-444444444444","reference":"{{reference}}","kind":"concept","markdown":"old","title":"Title","description":"Description","tags":[],"sources":[],"type":"Type","lifecycle":"stable","revision":1,"contentHash":"hash","createdAt":"2026-11-27T12:00:00Z","isComplete":true,"firstLine":1,"lastLine":1,"indexingState":"indexed"}""");
+        });
+        var page = Page(http);
+        await Invoke(page, "SelectAsync", "first");
+        SetField(page, "_editMarkdown", "saved content");
+        var pending = Invoke(page, "SaveAsync");
+        await started.Task;
+        await Invoke(page, "SelectAsync", "second");
+        await Invoke(page, "SelectAsync", "first");
+        if (editing)
+        {
+            SetField(page, "_editing", true);
+            SetField(page, "_editMarkdown", "new draft");
+        }
+        release.SetResult();
+        await pending;
+        Assert.Equal("first", Field<string>(page, "_reference"));
+        Assert.True(Field<bool>(page, "_documentStale"));
+        if (editing)
+        {
+            Assert.True(Field<bool>(page, "_editing"));
+            Assert.Equal("new draft", Field<string>(page, "_editMarkdown"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Delayed_load_cannot_replace_newer_document(bool delayRelationships)
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
