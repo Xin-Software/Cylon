@@ -5,7 +5,9 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId
     const id = ++nextSubscriptionId;
     const controller = new AbortController();
     const changedIds = new Set();
+    const changedPlanIds = new Set();
     let timer;
+    let planTimer;
     let reconnectTimer;
     let hasOpened = false;
     let pendingSelectedItemRefresh = false;
@@ -25,6 +27,18 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId
     const dispatch = (name, data) => {
         if (name === "work-item-reset") {
             scheduleRefresh(true);
+        } else if (name === "plan-change") {
+            try {
+                const message = JSON.parse(data);
+                if (typeof message.id !== "string") return;
+                changedPlanIds.add(message.id);
+                clearTimeout(planTimer);
+                planTimer = setTimeout(() => {
+                    const ids = [...changedPlanIds];
+                    changedPlanIds.clear();
+                    void dotNetReference.invokeMethodAsync("OnPlanChangesAsync", ids);
+                }, debounceMilliseconds);
+            } catch { /* Ignore malformed events. */ }
         } else if (name === "work-item-change") {
             try {
                 const message = JSON.parse(data);
@@ -67,7 +81,7 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId
         if (!controller.signal.aborted) reconnectTimer = setTimeout(connect, 1000);
     };
 
-    subscriptions.set(id, { controller, clear: () => { clearTimeout(timer); clearTimeout(reconnectTimer); } });
+    subscriptions.set(id, { controller, clear: () => { clearTimeout(timer); clearTimeout(planTimer); clearTimeout(reconnectTimer); } });
     void connect();
     return id;
 }

@@ -28,6 +28,26 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
+    public async Task PlanNotification_UpdatesExplorerWithoutReplacingOpenEditor()
+    {
+        var planId = Guid.NewGuid();
+        var plan = Plan(planId, "Original plan");
+        await using var board = new Board(
+            _ => Task.FromResult(Response([])),
+            request => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/plans"
+                ? PlansResponse([plan]) : PlanDetailResponse(plan)));
+        await board.RenderAsync();
+        await board.InvokeAsync("ChangeExplorer", "plans");
+        await board.SelectPlanAsync(planId);
+        plan = plan with { Title = "Updated plan", Version = 2, Revision = 2 };
+
+        var html = await board.InvokeAsync("OnPlanChangesAsync", new[] { planId });
+
+        Assert.Contains("Updated plan", html);
+        Assert.Contains("Original plan", Inspector(html));
+    }
+
+    [Fact]
     public async Task Snapshot_EditingAnUnlistedPlanUpdatesItsTitleWithoutAddingItToTheList()
     {
         var edited = Plan(Guid.NewGuid(), "Edited plan");

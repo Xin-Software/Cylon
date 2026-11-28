@@ -16,6 +16,29 @@ public sealed class WorkItemChangesApiTests
     private const string WorkItemsPath = "/api/work-items";
 
     [Fact]
+    public async Task Changes_PublishesCommittedPlanChanges()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ChangesPath);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        Assert.Equal("heartbeat", (await ReadEventAsync(reader, timeout.Token)).Name);
+
+        using var create = new HttpRequestMessage(HttpMethod.Post, "/api/plans")
+        { Content = JsonContent.Create(new { title = "Live plan", body = "", attribution = new { kind = "agent" } }) };
+        create.Headers.Add("Origin", client.BaseAddress!.ToString().TrimEnd('/'));
+        using var created = await client.SendAsync(create, timeout.Token);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var json = JsonDocument.Parse(await created.Content.ReadAsStringAsync(timeout.Token));
+        var change = await ReadEventAsync(reader, timeout.Token);
+        Assert.Equal("plan-change", change.Name);
+        using var data = JsonDocument.Parse(change.Data);
+        Assert.Equal(json.RootElement.GetProperty("id").GetGuid(), data.RootElement.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task Changes_FlushesHeartbeatBeforeClientDisconnects()
     {
         using var factory = new ApiFactory();
@@ -113,6 +136,28 @@ public sealed class WorkItemChangesApiTests
         var nextFirstId = await Create(first);
         using var nextFirstEvent = JsonDocument.Parse((await ReadEventAsync(aReader, timeout.Token)).Data);
         Assert.Equal(nextFirstId, nextFirstEvent.RootElement.GetProperty("id").GetGuid());
+
+        async Task<Guid> CreatePlan(Guid project)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/plans")
+            { Content = JsonContent.Create(new { title = "Project plan", body = "", attribution = new { kind = "agent" } }) };
+            request.Headers.Add("Origin", client.BaseAddress!.ToString().TrimEnd('/'));
+            request.Headers.Add("X-Cylon-Project", project.ToString());
+            using var response = await client.SendAsync(request, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+            return json.RootElement.GetProperty("id").GetGuid();
+        }
+        var firstPlanId = await CreatePlan(first);
+        var secondPlanId = await CreatePlan(second);
+        var firstPlanEvent = await ReadEventAsync(aReader, timeout.Token);
+        var secondPlanEvent = await ReadEventAsync(bReader, timeout.Token);
+        Assert.Equal("plan-change", firstPlanEvent.Name);
+        Assert.Equal("plan-change", secondPlanEvent.Name);
+        using var firstPlan = JsonDocument.Parse(firstPlanEvent.Data);
+        using var secondPlan = JsonDocument.Parse(secondPlanEvent.Data);
+        Assert.Equal(firstPlanId, firstPlan.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(secondPlanId, secondPlan.RootElement.GetProperty("id").GetGuid());
     }
 
     [Fact]

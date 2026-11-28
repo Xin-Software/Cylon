@@ -534,6 +534,18 @@
     private Task LoadAsync() => LoadAsyncCore(false);
 
     [JSInvokable]
+    public Task OnPlanChangesAsync(Guid[] changedPlanIds) =>
+        InvokeAsync(async () =>
+        {
+            if (await Snapshot.RefreshPlansAsync(changedPlanIds) is not null)
+            {
+                _refreshFailed = true;
+                _notice = "Plan updates could not be loaded. Reload work items to recover.";
+            }
+            StateHasChanged();
+        });
+
+    [JSInvokable]
     public Task OnWorkItemChangesAsync(Guid[] changedItemIds, bool refreshSelectedItem) =>
         InvokeAsync(async () =>
         {

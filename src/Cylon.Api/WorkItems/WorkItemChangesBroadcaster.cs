@@ -77,4 +77,4 @@ internal sealed class WorkItemChangesBroadcaster
     }
 }
 
-internal sealed record WorkItemChangeNotification(Guid Id, int Version);
+internal sealed record WorkItemChangeNotification(Guid Id, int Version, string EventType = "work-item-change");

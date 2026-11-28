@@ -15,7 +15,7 @@ internal static class WorkItemChangesEndpoint
             .WithName("StreamWorkItemChanges")
             .WithSummary("Stream committed work-item changes")
             .WithDescription(
-                "Stream work-item changes after their transactions commit. Each work-item-change event contains " +
+                "Stream work-item and plan changes after their transactions commit. Each change event contains " +
                 "an ID and version. If a subscriber buffer overflows, a work-item-reset event tells clients to " +
                 "refresh authoritative data. A heartbeat event is sent immediately and every 15 seconds.")
             .Produces<WorkItemChangeMessage>(StatusCodes.Status200OK, "text/event-stream")
@@ -70,7 +70,7 @@ internal static class WorkItemChangesEndpoint
             {
                 yield return new SseItem<WorkItemChangeMessage>(
                     new(notification.Id, notification.Version),
-                    "work-item-change");
+                    notification.EventType);
             }
         }
     }

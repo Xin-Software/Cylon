@@ -24,8 +24,9 @@ The page removes retired plan-filter URL values without filtering results.
 The view switch uses one single-selection MudToggleGroup for Hierarchy and Flat List.
 Exactly one view remains selected, and the URL retains the selected view.
 The page loads every required API page and shows matching and unfiltered totals.
-The page subscribes to work-item change notifications and debounces bursts into one authoritative refresh.
-The server sends `work-item-change` events with `{ id, version }` payloads.
+The page subscribes to work-item and plan change notifications and debounces bursts.
+The server sends `work-item-change` and `plan-change` events with `{ id, version }` payloads.
+Plan notifications refresh the explorer while preserving an open plan editor and its drafts.
 The server sends a `heartbeat` event immediately and every 15 seconds.
 The browser reconnects automatically, and the page refreshes once after it reconnects.
 The server queues up to 64 changes per subscriber and coalesces overflow into one bounded `work-item-reset` event.

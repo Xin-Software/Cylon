@@ -15,6 +15,20 @@ globalThis.fetch = async (url, options) => {
 const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+test("plan changes notify only the matching project subscription", async () => {
+    streams.length = 0;
+    const first = [], second = [];
+    const a = module.subscribe({ invokeMethodAsync: async (...args) => first.push(args) }, 10, "project-a");
+    const b = module.subscribe({ invokeMethodAsync: async (...args) => second.push(args) }, 10, "project-b");
+    await delay(5);
+    streams[0].send('event: plan-change\ndata: {"id":"plan-a","version":2}\n\n');
+    await delay(30);
+    assert.deepEqual(first, [["OnPlanChangesAsync", ["plan-a"]]]);
+    assert.deepEqual(second, []);
+    module.unsubscribe(a);
+    module.unsubscribe(b);
+});
+
 test("project subscriptions send their IDs and debounce their own events", async () => {
     streams.length = 0;
     const first = [], second = [];

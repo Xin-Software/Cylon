@@ -39,8 +39,10 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
                     .GroupBy(item => item.Id).Select(group => group.OrderByDescending(item => item.Version).First()).ToArray();
                 RelatedItems = Items;
                 RelatedItemsLoaded = true;
-                Plans = Plans.Concat(plans).GroupBy(plan => plan.Id).Select(group => group.Last()).ToArray();
-                PlanTitles = PlanTitles.Concat(titles).GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
+                Plans = Plans.Concat(plans).GroupBy(plan => plan.Id)
+                    .Select(group => group.OrderByDescending(plan => plan.Version).First()).ToArray();
+                PlanTitles = PlanTitles.Concat(Plans.Select(plan => new KeyValuePair<Guid, string>(plan.Id, plan.Title)))
+                    .GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => group.Last().Value);
             });
             return new(applied, selected, missing, null);
         }
@@ -112,8 +114,21 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
         PlanTitles = new Dictionary<Guid, string>(PlanTitles) { [plan.Id] = plan.Title };
     }
 
+    public async Task<Exception?> RefreshPlansAsync(IEnumerable<Guid> ids)
+    {
+        Exception? failure = null;
+        foreach (var id in ids.Distinct())
+        {
+            try { UpdatePlan((await api.GetPlanAsync(id)).Value); }
+            catch (Exception exception) when (IsLoadFailure(exception)) { failure ??= exception; }
+        }
+        return failure;
+    }
+
     private void UpdatePlan(PlanReadModel plan)
     {
+        if (Plans.FirstOrDefault(candidate => candidate.Id == plan.Id) is { } existing && existing.Version > plan.Version)
+            return;
         Plans = Plans.Any(candidate => candidate.Id == plan.Id)
             ? Plans.Select(candidate => candidate.Id == plan.Id ? plan : candidate).ToArray()
             : Plans.Append(plan).ToArray();

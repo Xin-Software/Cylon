@@ -1,6 +1,7 @@
 using Cylon.Api.Projects;
 using Cylon.Domain;
 using Cylon.Domain.WorkItems;
+using Cylon.Domain.Plans;
 using Xin.Libs.Framework;
 using Xin.Libs.Results;
 
@@ -15,9 +16,10 @@ internal sealed class WorkItemChangesEventHandler(
         WorkDomainEvent workEvent,
         CancellationToken cancellationToken = default)
     {
-        if (workEvent.AggregateType == nameof(WorkItem))
+        if (workEvent.AggregateType is nameof(WorkItem) or nameof(Plan))
         {
-            var notification = new WorkItemChangeNotification(workEvent.AggregateId, workEvent.Version);
+            var notification = new WorkItemChangeNotification(workEvent.AggregateId, workEvent.Version,
+                workEvent.AggregateType == nameof(Plan) ? "plan-change" : "work-item-change");
             afterCommitActions.Enqueue(_ =>
             {
                 broadcaster.Publish(notification, project.ProjectId);
