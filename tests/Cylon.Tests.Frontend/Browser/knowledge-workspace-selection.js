@@ -39,7 +39,6 @@ async (page) => {
     await page.getByLabel("Knowledge workspace").selectOption(second);
     await page.getByRole("heading", { name: "Test concept" }).waitFor();
     await page.getByLabel("Knowledge workspace").selectOption(first);
-    await page.getByRole("button", { name: "Edit content" }).click();
     await page.getByLabel("Edit document content").fill("New draft");
     releaseSave();
     await page.getByRole("alert").getByText("This document changed after it loaded. Reload it before editing or saving.").waitFor();

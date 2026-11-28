@@ -123,7 +123,7 @@
                 @if (_editing)
                 {
                     <label for="knowledge-content">Edit document content</label>
-                    <textarea id="knowledge-content" disabled="@_saving" @bind="_editMarkdown"></textarea>
+                    <textarea id="knowledge-content" disabled="@_saving" @bind="DraftText" @bind:event="oninput"></textarea>
                     <button disabled="@(_saving || _documentStale)" @onclick="SaveAsync">Save</button>
                     <button disabled="@_saving" @onclick="CancelEdit">Cancel</button>
                     @if (_editError is not null) { <p role="alert">@_editError</p> }
@@ -252,17 +252,44 @@
     private string _editMarkdown = "";
     private string? _editError;
 
-    private void BeginEdit() { _editMarkdown = _markdown; _editError = null; _editing = true; }
-    private void CancelEdit() { _editing = false; _editError = null; }
+    private string DraftText
+    {
+        get => _editMarkdown;
+        set
+        {
+            _editMarkdown = value;
+            if (_editing && _detail is { } document)
+                Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, value);
+        }
+    }
+
+    private void BeginEdit()
+    {
+        _editMarkdown = _markdown;
+        _editError = null;
+        _editing = true;
+        if (_detail is { } document)
+            Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, _editMarkdown);
+    }
+
+    private void CancelEdit()
+    {
+        if (_detail is { } document && Api.GetKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference) is { } draft)
+            Api.RemoveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, draft.Version);
+        _editing = false;
+        _editError = null;
+    }
     private async Task SaveAsync()
     {
         if (_documentStale || _detail is not { } document) return;
         var selectionVersion = _selectionVersion;
+        var draft = Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, _editMarkdown);
         _saving = true;
         _editError = null;
         try
         {
             await KnowledgeApi.UpdateKnowledgeAsync(document, _editMarkdown);
+            Api.RemoveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, draft.Version);
             Api.NotifyKnowledgeSaved(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, this);
             if (selectionVersion == _selectionVersion)
             {
@@ -276,7 +303,8 @@
         }
         catch (Exception)
         {
-            if (selectionVersion == _selectionVersion)
+            Api.NotifyKnowledgeSaveFailed(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, this);
+            if (_reference == document.Reference)
                 _editError = "Could not save this document. Reload it and try again.";
         }
         finally { _saving = false; }
@@ -311,9 +339,29 @@
         }
     }
 
-    protected override void OnInitialized() => Api.KnowledgeSaved += KnowledgeSaved;
+    protected override void OnInitialized()
+    {
+        Api.KnowledgeSaved += KnowledgeSaved;
+        Api.KnowledgeSaveFailed += KnowledgeSaveFailed;
+    }
 
-    public void Dispose() => Api.KnowledgeSaved -= KnowledgeSaved;
+    public void Dispose()
+    {
+        Api.KnowledgeSaved -= KnowledgeSaved;
+        Api.KnowledgeSaveFailed -= KnowledgeSaveFailed;
+    }
+
+    private void KnowledgeSaveFailed(Guid? projectId, Guid? workspaceId, string reference, object source)
+    {
+        if (ReferenceEquals(source, this)) return;
+        _ = InvokeAsync(() =>
+        {
+            if (KnowledgeApi.ProjectId != projectId || KnowledgeApi.WorkspaceId != workspaceId || _reference != reference)
+                return;
+            _editError = "A save failed. Your draft is available.";
+            StateHasChanged();
+        });
+    }
 
     private void KnowledgeSaved(Guid? projectId, Guid? workspaceId, string reference, object source)
     {
@@ -423,6 +471,12 @@
                 {
                     _markdown = _detailToken is null ? detail.Markdown : _markdown + "\n" + detail.Markdown;
                     _detail = detail;
+                    if (_detailToken is null && Api.GetKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, detail.Reference) is { } draft)
+                    {
+                        _editMarkdown = draft.Markdown;
+                        _editError = draft.SaveFailed ? "A save failed. Your draft is available." : null;
+                        _editing = true;
+                    }
                 });
                 if (applied && _detailToken is null)
                     await LoadRelationshipsAsync(_reference);

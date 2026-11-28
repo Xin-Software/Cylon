@@ -1,6 +1,11 @@
 @inherits LayoutComponentBase
 @using Cylon.Frontend.Theme
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+@implements IDisposable
 @inject NavigationManager Navigation
+
+<NavigationLock ConfirmExternalNavigation="@Api.HasKnowledgeDrafts" />
 
 <MudThemeProvider Theme="@CylonTheme.Dark" IsDarkMode="true" />
 <MudPopoverProvider />
@@ -54,6 +59,12 @@
 </MudLayout>
 
 @code {
+    protected override void OnInitialized() => Api.KnowledgeDraftPresenceChanged += DraftPresenceChanged;
+
+    public void Dispose() => Api.KnowledgeDraftPresenceChanged -= DraftPresenceChanged;
+
+    private void DraftPresenceChanged() => _ = InvokeAsync(StateHasChanged);
+
     private string? ProjectPath
     {
         get

@@ -27,6 +27,47 @@ public sealed class CylonApiClient(HttpClient httpClient)
         }
     }
 
+    private readonly Dictionary<(Guid?, Guid?, string), KnowledgeDraft> _knowledgeDrafts = new();
+    private long _draftVersion;
+    public bool HasKnowledgeDrafts => _knowledgeDrafts.Count > 0;
+    public event Action? KnowledgeDraftPresenceChanged;
+
+    public sealed record KnowledgeDraft(string Markdown, long Version, bool SaveFailed);
+
+    public KnowledgeDraft SaveKnowledgeDraft(Guid? projectId, Guid? workspaceId, string reference, string markdown)
+    {
+        var wasEmpty = _knowledgeDrafts.Count == 0;
+        var key = (projectId, workspaceId, reference);
+        var failed = _knowledgeDrafts.TryGetValue(key, out var existing) && existing.SaveFailed;
+        var draft = new KnowledgeDraft(markdown, ++_draftVersion, failed);
+        _knowledgeDrafts[key] = draft;
+        if (wasEmpty) KnowledgeDraftPresenceChanged?.Invoke();
+        return draft;
+    }
+
+    public KnowledgeDraft? GetKnowledgeDraft(Guid? projectId, Guid? workspaceId, string reference) =>
+        _knowledgeDrafts.GetValueOrDefault((projectId, workspaceId, reference));
+
+    public void RemoveKnowledgeDraft(Guid? projectId, Guid? workspaceId, string reference, long version)
+    {
+        var key = (projectId, workspaceId, reference);
+        if (_knowledgeDrafts.TryGetValue(key, out var draft) && draft.Version == version)
+        {
+            _knowledgeDrafts.Remove(key);
+            if (_knowledgeDrafts.Count == 0) KnowledgeDraftPresenceChanged?.Invoke();
+        }
+    }
+
+    public event Action<Guid?, Guid?, string, object>? KnowledgeSaveFailed;
+
+    public void NotifyKnowledgeSaveFailed(Guid? projectId, Guid? workspaceId, string reference, object source)
+    {
+        var key = (projectId, workspaceId, reference);
+        if (_knowledgeDrafts.TryGetValue(key, out var draft))
+            _knowledgeDrafts[key] = draft with { SaveFailed = true };
+        KnowledgeSaveFailed?.Invoke(projectId, workspaceId, reference, source);
+    }
+
     public event Action<Guid?, Guid?, string, object>? KnowledgeSaved;
 
     public void NotifyKnowledgeSaved(Guid? projectId, Guid? workspaceId, string reference, object source) =>
