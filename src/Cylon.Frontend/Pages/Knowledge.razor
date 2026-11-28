@@ -231,6 +231,7 @@
     private CylonApiClient? _knowledgeApi;
     private CylonApiClient KnowledgeApi => _knowledgeApi ??= Api.CaptureKnowledgeContext();
 
+    private int _selectionVersion;
     private bool _editing;
     private bool _saving;
     private string _editMarkdown = "";
@@ -241,15 +242,23 @@
     private async Task SaveAsync()
     {
         if (_detail is not { } document) return;
+        var selectionVersion = _selectionVersion;
         _saving = true;
         _editError = null;
         try
         {
             await KnowledgeApi.UpdateKnowledgeAsync(document, _editMarkdown);
-            _editing = false;
-            await SelectAsync(document.Reference);
+            if (selectionVersion == _selectionVersion)
+            {
+                _editing = false;
+                await SelectAsync(document.Reference);
+            }
         }
-        catch (Exception) { _editError = "Could not save this document. Reload it and try again."; }
+        catch (Exception)
+        {
+            if (selectionVersion == _selectionVersion)
+                _editError = "Could not save this document. Reload it and try again.";
+        }
         finally { _saving = false; }
     }
 
@@ -406,6 +415,7 @@
 
     private Task SelectAsync(string reference)
     {
+        _selectionVersion++;
         _reference = reference;
         _editing = false;
         _detail = null;
@@ -421,6 +431,8 @@
 
     private Task BackAsync()
     {
+        _selectionVersion++;
+        _editing = false;
         _reference = null;
         _detail = null;
         _relationshipLoads.Invalidate();

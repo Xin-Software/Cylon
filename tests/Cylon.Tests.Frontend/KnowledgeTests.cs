@@ -11,6 +11,80 @@ namespace Cylon.Tests.Frontend;
 public sealed class KnowledgeTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delayed_load_cannot_replace_newer_document(bool delayRelationships)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayed = false;
+        using var http = Client(async request =>
+        {
+            if (!delayed && (delayRelationships ? request.Method == HttpMethod.Post : request.RequestUri!.Query.Contains("first")))
+            {
+                delayed = true;
+                started.SetResult();
+                await release.Task;
+                if (delayRelationships) throw new HttpRequestException();
+                return Json("""{"reference":"first","markdown":"Stale","title":"First","tags":[],"sources":[],"revision":1,"isComplete":true}""");
+            }
+            if (request.Method == HttpMethod.Post)
+                return Json("""{"items":[],"snapshot":1,"isComplete":true,"continuationToken":null}""");
+            return Json("""{"reference":"second","markdown":"Current","title":"Second","tags":[],"sources":[],"revision":1,"isComplete":true}""");
+        });
+        var page = Page(http);
+        var first = Invoke(page, "SelectAsync", "first");
+        await started.Task;
+        await Invoke(page, "SelectAsync", "second");
+        release.SetResult();
+        await first;
+        Assert.Equal("second", Field<string>(page, "_reference"));
+        Assert.Equal("Current", Field<string>(page, "_markdown"));
+        Assert.Null(Field<string?>(page, "_relationshipError"));
+    }
+
+    [Theory]
+    [InlineData("different")]
+    [InlineData("same")]
+    [InlineData("catalog")]
+    public async Task Delayed_save_does_not_replace_a_newer_selection(string destination)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new List<string>();
+        using var http = Client(async request =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                started.SetResult();
+                await release.Task;
+                return Json("{}");
+            }
+            if (request.Method == HttpMethod.Post)
+                return Json("""{"items":[],"snapshot":1,"isComplete":true,"continuationToken":null}""");
+            if (request.RequestUri!.AbsolutePath.EndsWith("by-reference"))
+            {
+                var reference = request.RequestUri.Query.Contains("second") ? "second" : "first";
+                requested.Add(reference);
+                return Json($$"""{"id":"44444444-4444-4444-4444-444444444444","reference":"{{reference}}","kind":"concept","markdown":"content","title":"Title","description":"Description","tags":[],"sources":[],"type":"Type","lifecycle":"stable","revision":1,"contentHash":"hash","createdAt":"2026-11-27T12:00:00Z","isComplete":true,"firstLine":1,"lastLine":1,"indexingState":"indexed"}""");
+            }
+            return Json("""{"items":[],"snapshot":1,"continuationToken":null}""");
+        });
+        var page = Page(http);
+        await Invoke(page, "SelectAsync", "first");
+        SetField(page, "_editMarkdown", "updated");
+        var pending = Invoke(page, "SaveAsync");
+        await started.Task;
+        if (destination == "catalog") await Invoke(page, "BackAsync");
+        else await Invoke(page, "SelectAsync", destination == "same" ? "first" : "second");
+        var count = requested.Count;
+        release.SetResult();
+        await pending;
+        Assert.Equal(destination == "catalog" ? null : destination == "same" ? "first" : "second", Field<string?>(page, "_reference"));
+        Assert.Equal(count, requested.Count);
+    }
+
+    [Theory]
     [InlineData("pagination", false)]
     [InlineData("pagination", true)]
     [InlineData("relationships", false)]
