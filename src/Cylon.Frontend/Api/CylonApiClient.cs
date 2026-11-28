@@ -27,6 +27,11 @@ public sealed class CylonApiClient(HttpClient httpClient)
         }
     }
 
+    public event Action<Guid?, Guid?, string, object>? KnowledgeSaved;
+
+    public void NotifyKnowledgeSaved(Guid? projectId, Guid? workspaceId, string reference, object source) =>
+        KnowledgeSaved?.Invoke(projectId, workspaceId, reference, source);
+
     public CylonApiClient CaptureKnowledgeContext() => new(httpClient)
     {
         ProjectId = ProjectId,

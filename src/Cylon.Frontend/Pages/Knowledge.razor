@@ -5,6 +5,7 @@
 @using Cylon.Frontend.Components.Knowledge
 @inject CylonApiClient Api
 @inject NavigationManager Navigation
+@implements IDisposable
 
 <PageTitle>Knowledge | Cylon</PageTitle>
 
@@ -122,7 +123,7 @@
                 @if (_editing)
                 {
                     <label for="knowledge-content">Edit document content</label>
-                    <textarea id="knowledge-content" @bind="_editMarkdown"></textarea>
+                    <textarea id="knowledge-content" disabled="@_saving" @bind="_editMarkdown"></textarea>
                     <button disabled="@(_saving || _documentStale)" @onclick="SaveAsync">Save</button>
                     <button disabled="@_saving" @onclick="CancelEdit">Cancel</button>
                     @if (_editError is not null) { <p role="alert">@_editError</p> }
@@ -262,6 +263,7 @@
         try
         {
             await KnowledgeApi.UpdateKnowledgeAsync(document, _editMarkdown);
+            Api.NotifyKnowledgeSaved(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, this);
             if (selectionVersion == _selectionVersion)
             {
                 _editing = false;
@@ -307,6 +309,22 @@
                 .Where(item => item.Reference.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 .ToArray() ?? [];
         }
+    }
+
+    protected override void OnInitialized() => Api.KnowledgeSaved += KnowledgeSaved;
+
+    public void Dispose() => Api.KnowledgeSaved -= KnowledgeSaved;
+
+    private void KnowledgeSaved(Guid? projectId, Guid? workspaceId, string reference, object source)
+    {
+        if (ReferenceEquals(source, this)) return;
+        _ = InvokeAsync(() =>
+        {
+            if (KnowledgeApi.ProjectId != projectId || KnowledgeApi.WorkspaceId != workspaceId || _reference != reference)
+                return;
+            _documentStale = true;
+            StateHasChanged();
+        });
     }
 
     protected override Task OnParametersSetAsync()
