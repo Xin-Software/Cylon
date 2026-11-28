@@ -62,6 +62,7 @@ else
 
     private void ProjectRenamed(CylonApiClient.ProjectSummary renamed)
     {
+        if (_project?.Id != renamed.Id) return;
         _project = renamed;
         _loadedSlug = renamed.Slug;
         var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
@@ -70,9 +71,17 @@ else
         Navigation.NavigateTo($"/projects/{renamed.Slug}{suffix}", replace: true);
     }
 
+    protected override void OnInitialized() => Navigation.LocationChanged += HandleLocationChanged;
+
+    // Project subroutes can change without changing the Slug parameter.
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs args) =>
+        _ = InvokeAsync(StateHasChanged);
+
     public void Dispose()
     {
+        Navigation.LocationChanged -= HandleLocationChanged;
         _request++;
+        _project = null;
         Api.ProjectId = null;
     }
 

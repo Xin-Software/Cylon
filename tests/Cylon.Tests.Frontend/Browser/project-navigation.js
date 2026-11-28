@@ -13,6 +13,7 @@ async (page) => {
     await page.route("**/api/plans?**", route => route.fulfill({ json: { items: [], page: 1,
         pageSize: 100, totalCount: 0, totalPages: 0 } }));
     await page.route("**/api/work-items/changes", route => route.fulfill({ status: 503 }));
+    await page.route("**/api/workspaces", route => route.fulfill({ json: { items: [] } }));
     for (const action of ["goto", "reload"]) {
         if (action === "goto") await page.goto(`${origin}/projects/knowledge`);
         else await page.reload();
@@ -20,4 +21,9 @@ async (page) => {
     }
     if (requests.length < 2 || requests.some(id => id !== projectId))
         throw new Error("The project work requests did not use the selected project ID.");
+
+    await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+    await page.getByLabel("Knowledge workspace").waitFor();
+    await page.getByRole("link", { name: "Plans & Work Items", exact: true }).click();
+    await page.getByRole("heading", { name: "PLANS & WORK ITEMS" }).waitFor();
 };

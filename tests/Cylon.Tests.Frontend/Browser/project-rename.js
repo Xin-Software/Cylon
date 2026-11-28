@@ -5,6 +5,10 @@ async (page) => {
     const projects = [{ id: alpha, name: "Alpha", slug: "alpha" },
         { id: beta, name: "Beta", slug: "beta" }];
     const headers = [];
+    let releaseRename;
+    let signalRenameStarted;
+    const renameRelease = new Promise(resolve => { releaseRename = resolve; });
+    const renameStarted = new Promise(resolve => { signalRenameStarted = resolve; });
     await page.route("**/api/projects", route => route.fulfill({ json: { items: projects } }));
     await page.route("**/api/projects/*/name", async route => {
         const request = route.request();
@@ -14,6 +18,10 @@ async (page) => {
         const slug = name.toLowerCase().replaceAll(" ", "-");
         if (projects.some(project => project.id !== id && project.slug === slug))
             return route.fulfill({ status: 409, json: { code: "slug_conflict" } });
+        if (name === "Delayed Name") {
+            signalRenameStarted();
+            await renameRelease;
+        }
         const project = projects.find(project => project.id === id);
         Object.assign(project, { name, slug });
         return route.fulfill({ json: project });
@@ -46,4 +54,20 @@ async (page) => {
     await page.getByRole("button", { name: "Save" }).click();
     await page.getByRole("link", { name: "Alpha", exact: true }).waitFor();
     if (projects.find(project => project.id === beta).slug !== "alpha") throw new Error("Old slug was not reused.");
+
+    await page.getByRole("link", { name: "Alpha", exact: true }).click();
+    await page.getByRole("button", { name: "Rename Alpha" }).click();
+    await page.getByLabel("Project name").fill("Delayed Name");
+    await page.getByRole("button", { name: "Save" }).click();
+    await renameStarted;
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
+    await page.getByRole("link", { name: "New Name", exact: true }).click();
+    await page.getByRole("heading", { name: "New Name" }).waitFor();
+    const response = page.waitForResponse(result => result.request().method() === "PUT"
+        && result.url().endsWith("/api/projects/" + beta + "/name"));
+    releaseRename();
+    await response;
+    await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+    await page.waitForURL(origin + "/projects/new-name/knowledge");
+    await page.getByRole("heading", { name: "New Name" }).waitFor();
 };
