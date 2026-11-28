@@ -110,6 +110,8 @@ public sealed class WorkItemSnapshot(CylonApiClient api)
 
     public void UpdateEditedPlan(PlanReadModel plan)
     {
+        if (Plans.FirstOrDefault(candidate => candidate.Id == plan.Id) is { } existing && existing.Version > plan.Version)
+            return;
         Plans = Plans.Select(candidate => candidate.Id == plan.Id ? plan : candidate).ToArray();
         PlanTitles = new Dictionary<Guid, string>(PlanTitles) { [plan.Id] = plan.Title };
     }
