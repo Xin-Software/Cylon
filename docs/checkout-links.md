@@ -22,4 +22,6 @@ The host API stores links between common directories and projects.
 `GET /api/projects/checkouts?commonDirectory=...` resolves a link.
 Write requests include caller attribution.
 
-Project-scoped work storage and initialization require further integration.
+The shared host stores each project's plans and work items in a separate database.
+Run `cylon init` on a named branch to register an unlinked checkout or reuse its existing project.
+The command initializes the branch's Knowledge workspace and synchronizes committed Knowledge events.
