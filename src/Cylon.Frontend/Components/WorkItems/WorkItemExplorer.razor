@@ -26,11 +26,19 @@
     </header>
     @if (Explorer == "plans")
     {
-        <div class="work-items-hierarchy work-items-pane-body" aria-label="Plans">
+        <div class="work-items-hierarchy work-items-pane-body plan-explorer-list" aria-label="Plans">
             @foreach (var plan in Plans.OrderBy(plan => plan.Title, StringComparer.OrdinalIgnoreCase))
             {
-                <button type="button" class="plan-explorer-item" @onclick="@(() => OnSelectPlan.InvokeAsync(plan.Id))">
-                    <span>@plan.Title</span><span>@plan.Status</span>
+                <button type="button"
+                        class="@($"plan-explorer-item{(SelectedPlanId == plan.Id ? " work-item-tree-row-selected" : "")}")"
+                        aria-current="@(SelectedPlanId == plan.Id ? "true" : null)"
+                        @onclick="@(() => OnSelectPlan.InvokeAsync(plan.Id))">
+                    <MudIcon Icon="@Icons.Material.Outlined.Description"
+                             Size="Size.Small"
+                             Class="work-item-explorer-icon"
+                             aria-hidden="true" />
+                    <span class="work-item-tree-title" title="@plan.Title">@plan.Title</span>
+                    <span class="work-item-kind-chip">@plan.Status</span>
                 </button>
             }
         </div>
@@ -162,6 +170,7 @@
     [Parameter] public string Explorer { get; set; } = "work-items";
     [Parameter] public EventCallback<string> OnExplorerChanged { get; set; }
     [Parameter] public IReadOnlyList<PlanReadModel> Plans { get; set; } = [];
+    [Parameter] public Guid? SelectedPlanId { get; set; }
 
     [Parameter, EditorRequired]
     public IReadOnlyList<WorkItemExplorerGroup> Groups { get; set; } = [];

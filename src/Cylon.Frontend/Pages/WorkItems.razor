@@ -270,7 +270,7 @@
             @if (!_loading && _error is null)
             {
                 var workspaceTree = WorkItemTree.Build(_items);
-                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="_plans" Groups="HierarchyGroups(workspaceTree)"
+                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="_plans" SelectedPlanId="@_selectedPlan?.Value.Id" Groups="HierarchyGroups(workspaceTree)"
                                   SelectedBranchId="@ViewState.Context.BranchId"
                                   FocusedItemId="@_focusedTreeItemId"
                                   OnSelect="SelectExplorerItem"
