@@ -8,7 +8,7 @@
 // Stop the destination API and keep it stopped until the tool exits.
 // Close other connections to the destination. The tool requires an exclusive SQLite lock.
 // The source API can stay online. The tool takes a consistent snapshot with SQLite's backup API.
-// Both databases must have schema version 16 and matching task tables, indexes, and triggers.
+// Both databases must match the task tables, indexes, and triggers in Cylon schema version 16.
 // The destination must have empty task and audit tables. Back it up before running the tool.
 // The tool copies task records and the full audit trail in one transaction.
 // It leaves knowledge tables, telemetry, and model routing settings in place.
@@ -17,13 +17,25 @@
 #:property PublishAot=false
 #:package Microsoft.Data.Sqlite@10.0.14
 
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 const long supportedVersion = 16;
-string[] taskTables =
+// These SHA-256 fingerprints identify the task schema created by the Cylon API.
+// Each fingerprint uses the sorted definitions from sqlite_schema for one task table.
+// Keep the order here so referenced records are copied first.
+(string Table, string Fingerprint)[] taskSchema =
 [
-    "plans", "agent_profiles", "work_actors", "work_items", "work_item_dependencies",
-    "work_executions", "work_reviews", "work_item_retrospectives", "audit_entries"
+    ("plans", "4D4803C1BA23EEE888D411D9344C676E5EA23EF43C7D9C65DB6D34B4F6CDBB7E"),
+    ("agent_profiles", "9A9A66B5541186DDDCB847999BDEC89F243E745596458FC0241357FF19FCC6B8"),
+    ("work_actors", "5B03588BC7526F3512D0395E21F039FDB8A5DDC3B3889CC461FAE5983A4FCF27"),
+    ("work_items", "BD746585A5C781CB0FC0016C9443825A137C7C5ECA4ABD81EA56F70D9A4994B6"),
+    ("work_item_dependencies", "D86B0D444653A59EA6372C732A08B05793B7E428C6605BD81FB6E0F9D02672EA"),
+    ("work_executions", "F85E8824B5D596CCD9761F74F7911A95E0002DF73E13EACC56E168C3C8F906CD"),
+    ("work_reviews", "8278723764F94D18BC1E6F7709222A0D565DCA5BC37BAAA88B0D66A2140565AF"),
+    ("work_item_retrospectives", "F2A283F2E803C0194FED135580EE3FEB827345B81C7C25B2DA6427AE1272E581"),
+    ("audit_entries", "88319C847DDCAA32F1390DCFA9F1FDD3A06A885D4D2DCFAB49C478432543976D")
 ];
 
 if (args is ["--help"] or ["-h"])
@@ -71,16 +83,18 @@ try
         || Count(command, "PRAGMA snapshot.user_version") != supportedVersion)
         throw new InvalidOperationException($"Both databases must use Cylon schema version {supportedVersion}.");
 
-    foreach (var table in taskTables)
+    foreach (var (table, expectedFingerprint) in taskSchema)
     {
-        if (!ReadTableSchema(command, "main", table).SequenceEqual(ReadTableSchema(command, "snapshot", table)))
-            throw new InvalidOperationException($"Source and destination schemas differ for {table}.");
+        if (ReadSchemaFingerprint(command, "snapshot", table) != expectedFingerprint)
+            throw new InvalidOperationException($"The source database has an unsupported schema for {table}.");
+        if (ReadSchemaFingerprint(command, "main", table) != expectedFingerprint)
+            throw new InvalidOperationException($"The destination database has an unsupported schema for {table}.");
         if (Count(command, $"SELECT COUNT(*) FROM main.{table}") != 0)
             throw new InvalidOperationException($"The destination already contains rows in {table}.");
     }
 
     var migratedCounts = new Dictionary<string, long>();
-    foreach (var table in taskTables)
+    foreach (var (table, _) in taskSchema)
     {
         var expected = Count(command, $"SELECT COUNT(*) FROM snapshot.{table}");
         command.CommandText = $"INSERT INTO main.{table} SELECT * FROM snapshot.{table}";
@@ -152,8 +166,7 @@ static long Count(SqliteCommand command, string sql)
     return (long)command.ExecuteScalar()!;
 }
 
-static List<(string Type, string Name, string Definition)> ReadTableSchema(
-    SqliteCommand command, string database, string table)
+static string ReadSchemaFingerprint(SqliteCommand command, string database, string table)
 {
     command.CommandText = $"""
         SELECT type, name, coalesce(sql, '') FROM {database}.sqlite_schema
@@ -164,13 +177,17 @@ static List<(string Type, string Name, string Definition)> ReadTableSchema(
     try
     {
         using var reader = command.ExecuteReader();
-        var definitions = new List<(string Type, string Name, string Definition)>();
+        var definitions = new List<string>();
         while (reader.Read())
-            definitions.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        {
+            var sql = reader.GetString(2);
+            // Match the SQL normalization used by SqliteDatabase.
+            var normalized = string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                .TrimEnd(';').ToUpperInvariant();
+            definitions.Add($"{reader.GetString(0)}|{reader.GetString(1)}|{normalized}");
+        }
 
-        if (!definitions.Any(definition => definition.Type == "table" && definition.Name == table))
-            throw new InvalidOperationException($"The {database} database is missing table {table}.");
-        return definitions;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', definitions))));
     }
     finally
     {
