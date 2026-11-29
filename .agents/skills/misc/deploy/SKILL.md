@@ -12,7 +12,7 @@ Deploy the current implementation of Cylon to the local environment.
 - Identify the current HEAD commit.
 - Verify that the working tree is clean.
 - Verify that HEAD has a valid Semantic Versioning tag in the format `vMAJOR.MINOR.PATCH`.
-- Verify that `./scripts/repack.sh` exists.
+- Verify that `./scripts/local-deploy.sh` exists.
 
 If the working tree contains uncommitted changes, abort the deployment and report the reason.
 
@@ -25,7 +25,7 @@ Do not independently create or increment a version as part of deployment.
 Execute the packaging script from the repository root:
 
 ```bash
-./scripts/repack.sh
+./scripts/local-deploy.sh
 ```
 
 Verify that:
