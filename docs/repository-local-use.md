@@ -123,6 +123,9 @@ Use `git log --diff-filter=A -- knowledge-events/<hash>` to find its introducing
 Concept writes commit the document and pending event together.
 The pre-commit hook validates the event graph and stages pending events for the current workspace.
 The post-commit and post-merge hooks synchronize committed events with the host.
+Git must find the `cylon` command on its `PATH` when these hooks run.
+After upgrading to a version that uses this command, run `cylon init` once in each existing checkout.
+Later tool updates do not require initialization to refresh the command path.
 Each synchronization preserves pending events and events from other linked clones.
 The local client exports events and reads referenced source files from the committed Git tree.
 The central host indexes those source files for later searches.

@@ -7,6 +7,49 @@ namespace Cylon.Tests.Cli;
 public sealed partial class InitCommandTests
 {
     [Fact]
+    public void InstalledHookUsesCurrentCommandAfterVersionChanges()
+    {
+        var root = CreateTestDirectory();
+        try
+        {
+            CreateRepository(root);
+            Assert.Equal(0, RunCli(root).ExitCode);
+            KnowledgeHooks.Install(root);
+            Assert.Equal("cylon", RunGit(root, "config", "--local", "cylon.knowledgeHookCli").Trim());
+            if (OperatingSystem.IsWindows()) return;
+
+            var commands = Directory.CreateDirectory(Path.Combine(root, "commands"));
+            var command = Path.Combine(commands.FullName, "cylon");
+            var marker = Path.Combine(root, "hook-called");
+            File.WriteAllText(command, "#!/bin/sh\nprintf 'first %s\\n' \"$*\" > hook-called\n");
+            File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            RunHook();
+            Assert.Equal("first knowledge hook pre-commit", File.ReadAllText(marker).Trim());
+            File.Delete(command);
+            File.WriteAllText(command, "#!/bin/sh\nprintf 'updated %s\\n' \"$*\" > hook-called\n");
+            File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            RunHook();
+            Assert.Equal("updated knowledge hook pre-commit", File.ReadAllText(marker).Trim());
+
+            void RunHook()
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("git")
+                {
+                    WorkingDirectory = root,
+                    RedirectStandardError = true,
+                    ArgumentList = { "hook", "run", "pre-commit" }
+                };
+                start.Environment["PATH"] = commands.FullName + Path.PathSeparator + start.Environment["PATH"];
+                using var process = System.Diagnostics.Process.Start(start)!;
+                var error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                Assert.True(process.ExitCode == 0, error);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task HooksStageCentralEventsAndPreserveUnrelatedFiles()
     {
         var root = CreateTestDirectory();

@@ -25,7 +25,7 @@ internal static class KnowledgeHooks
             var script = reader.ReadToEnd().ReplaceLineEndings("\n");
             var previousScriptPath = Path.Combine(privateDirectory, "installed-template");
             var previous = File.Exists(previousScriptPath) ? File.ReadAllText(previousScriptPath) : null;
-            Configure(root, "cylon.knowledgeHookCli", typeof(KnowledgeHooks).Assembly.Location);
+            Configure(root, "cylon.knowledgeHookCli", "cylon");
             var customPath = RunGit(root, ["config", "--get", "core.hooksPath"], allowFailure: true).ExitCode == 0;
             foreach (var name in Events)
             {
