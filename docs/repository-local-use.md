@@ -22,14 +22,16 @@ The Windows workflow is not tested yet.
 
 ## Installation
 
-The package is not published to a public feed.
-Build the package from the repository root:
+Each push to `main` builds the `Cylon.Cli` NuGet package in GitHub Actions.
+Open the **Package Cylon CLI** run and download the **Cylon.Cli** artifact.
+Extract the `.nupkg` file to `~/.nupkg` for local installation.
+
+To build locally on Linux, run these commands from the repository root.
 
 ```sh
-dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o ~/.nupkg
+scripts/prepare-collector.sh
+scripts/local-deploy.sh
 ```
-
-The `scripts/repack.sh` script runs the same pack command and copies the package to `~/.nupkg`.
 
 Register the package folder as a NuGet source one time if it is not registered:
 
@@ -37,10 +39,11 @@ Register the package folder as a NuGet source one time if it is not registered:
 dotnet nuget add source ~/.nupkg --name local-nupkg
 ```
 
-Install the tool for the current user:
+Install the tool for the current user.
+Replace `VERSION` with the version in the package filename.
 
 ```sh
-dotnet tool install --global Cylon.Cli --version 0.1.0 --add-source ~/.nupkg
+dotnet tool install --global Cylon.Cli --version VERSION --add-source ~/.nupkg
 ```
 
 The tool command is `cylon`.

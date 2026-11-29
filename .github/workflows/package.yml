@@ -1,0 +1,36 @@
+name: Package Cylon CLI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Prepare Collector binaries
+        run: scripts/prepare-collector.sh
+
+      - name: Pack Cylon CLI
+        run: dotnet pack src/Cylon.Cli/Cylon.Cli.csproj -c Release -o "$RUNNER_TEMP/cylon-packages"
+
+      - name: Upload NuGet package
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cylon.Cli
+          path: ${{ runner.temp }}/cylon-packages/*.nupkg
+          if-no-files-found: error
+          compression-level: 0
