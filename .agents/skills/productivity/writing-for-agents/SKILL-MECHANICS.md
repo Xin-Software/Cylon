@@ -34,6 +34,8 @@ Keep application state rules in the Cylon workflow that owns the operation.
 ## Verify Cylon packaging
 
 Check changes in clean installations of the built CLI package.
+Create disposable repositories for packaging checks.
+Initialize them as part of the authorized check.
 Run `cylon init` in one repository and `cylon init --with-extra-skills` in another.
 Follow each relative pointer from the installed document, including heading anchors.
 Check named templates and scripts in the same installation.

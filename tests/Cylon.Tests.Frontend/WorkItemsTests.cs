@@ -28,6 +28,55 @@ namespace Cylon.Tests.Frontend;
 public sealed class WorkItemsTests
 {
     [Fact]
+    public async Task ExplorerFilters_AreIndependentAndRetainedWhenSwitching()
+    {
+        var matchingItem = Item(WorkItemStatus.Ready, title: "Needle work");
+        var otherItem = Item(WorkItemStatus.Backlog, title: "Other work");
+        var plans = new[]
+        {
+            Plan(Guid.NewGuid(), "Alpha draft"),
+            Plan(Guid.NewGuid(), "Alpha agreed") with { Status = PlanStatus.Agreed },
+            Plan(Guid.NewGuid(), "Beta agreed") with { Status = PlanStatus.Agreed }
+        };
+        await using var board = new Board(
+            _ => Task.FromResult(Response([matchingItem, otherItem])),
+            _ => Task.FromResult(PlansResponse(plans)));
+        await board.RenderAsync();
+        await board.InvokeAsync("ChangeSearchAsync", "needle");
+        await board.InvokeAsync("ChangeStatusFiltersAsync", new[] { WorkItemStatus.Ready });
+        await board.InvokeAsync("ChangeKindFiltersAsync", new[] { WorkItemKind.Implementation });
+
+        var html = await board.InvokeAsync("ChangeExplorer", "plans");
+        Assert.Contains("Search plans", html);
+        Assert.Contains("Plan status filter", html);
+        Assert.DoesNotContain("Kind filter", html);
+        Assert.Contains("Alpha draft", html);
+        Assert.Contains("Beta agreed", html);
+
+        await board.InvokeAsync("ChangePlanSearch", "ALPHA");
+        html = await board.InvokeAsync("ChangePlanStatusFilters", new[] { PlanStatus.Agreed });
+        Assert.Contains("Alpha agreed", html);
+        Assert.DoesNotContain("Alpha draft", html);
+        Assert.DoesNotContain("Beta agreed", html);
+
+        html = await board.InvokeAsync("ChangeExplorer", "work-items");
+        Assert.Contains("Search work items", html);
+        Assert.Contains("Kind filter", html);
+        Assert.Contains("Needle work", html);
+        Assert.DoesNotContain("Other work", html);
+        Assert.Equal("needle", board.State.Context.SearchText);
+        Assert.True(board.State.Context.StatusFilters.SetEquals([WorkItemStatus.Ready]));
+        Assert.True(board.State.Context.KindFilters.SetEquals([WorkItemKind.Implementation]));
+
+        html = await board.InvokeAsync("ChangeExplorer", "plans");
+        Assert.Contains("Alpha agreed", html);
+        Assert.DoesNotContain("Alpha draft", html);
+        Assert.DoesNotContain("Beta agreed", html);
+        html = await board.InvokeAsync("ChangePlanStatusFilters", Array.Empty<PlanStatus>());
+        Assert.DoesNotContain("Alpha agreed", html);
+    }
+
+    [Fact]
     public async Task PlanNotification_UpdatesExplorerWithoutReplacingOpenEditor()
     {
         var planId = Guid.NewGuid();
@@ -1502,14 +1551,18 @@ public sealed class WorkItemsTests
     [Theory]
     [InlineData(0)]
     [InlineData(12)]
-    public async Task Board_ZeroMatchesShowsOnePageMessageAndKeepsFiltersAndTotals(int total)
+    public async Task Board_ZeroMatchesKeepsFiltersAndTotals(int total)
     {
         var items = Enumerable.Range(0, total).Select(_ => Item(WorkItemStatus.Ready)).ToArray();
         await using var board = new Board(_ => Task.FromResult(Response(items)),
             initialUri: "http://localhost/work-items?search=no-such-item");
         var html = await board.RenderAsync();
 
-        Assert.Contains(total == 0 ? "No work items yet." : "No work items match the selected filters.", html);
+        if (total == 0)
+            Assert.Contains("No work items yet.", html);
+        Assert.DoesNotContain("No work items match the selected filters.", html);
+        Assert.Contains("work-item-inspector-empty-icon", html);
+        Assert.Contains("Select a plan or work item to inspect it.", html);
         Assert.DoesNotContain("status-accent", html);
         Assert.DoesNotContain("No work items in this status.", html);
         Assert.Contains("Status filter", html);
@@ -1564,7 +1617,7 @@ public sealed class WorkItemsTests
         Assert.Contains("Needle design elsewhere", html);
 
         html = await board.InvokeAsync("ChangeStatusFiltersAsync", Array.Empty<WorkItemStatus>());
-        Assert.Contains("No work items match the selected filters.", html);
+        Assert.DoesNotContain("No work items match the selected filters.", html);
         Assert.Contains("0 MATCHING", html);
         Assert.Contains("7 TOTAL", html);
         Assert.Contains("status=", board.Navigation.Uri);
@@ -2106,7 +2159,8 @@ public sealed class WorkItemsTests
 
         var html = await board.InvokeAsync("ChangeSearchAsync", "missing");
 
-        Assert.Contains("No work items match the selected filters.", html);
+        Assert.DoesNotContain("No work items match the selected filters.", html);
+        Assert.Contains("work-item-inspector-empty-icon", html);
         Assert.Contains("0 MATCHING", html);
         Assert.Contains("2 TOTAL", html);
     }

@@ -52,6 +52,38 @@
     }
 
     <div class="work-items-toolbar">
+        @if (ViewState.Context.View == "tree" && _explorer == "plans")
+        {
+        <div class="work-items-toolbar-search">
+            <MudTextField T="string"
+                          Label="Search plans"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Clearable="true"
+                          Immediate="true"
+                          Value="@_planSearch"
+                          ValueChanged="ChangePlanSearch" />
+        </div>
+        <div class="work-items-toolbar-filter">
+            <MudSelect T="PlanStatus"
+                       Label="Plan status filter"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Dense="true"
+                       MultiSelection="true"
+                       SelectedValues="@_planStatusFilters"
+                       SelectedValuesChanged="ChangePlanStatusFilters">
+                @foreach (var status in Enum.GetValues<PlanStatus>())
+                {
+                    <MudSelectItem T="PlanStatus" Value="@status">@status</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        }
+        else
+        {
         <div class="work-items-toolbar-search">
             <MudTextField T="string"
                           Label="Search work items"
@@ -94,6 +126,7 @@
                 }
             </MudSelect>
         </div>
+        }
         <div class="work-items-toolbar-actions">
             <MudToggleGroup T="string"
                             SelectionMode="SelectionMode.SingleSelection"
@@ -139,12 +172,6 @@
     {
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
             No work items yet.
-        </MudAlert>
-    }
-    else if (MatchingItemCount == 0)
-    {
-        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
-            No work items match the selected filters.
         </MudAlert>
     }
 
@@ -270,7 +297,7 @@
             @if (!_loading && _error is null)
             {
                 var workspaceTree = WorkItemTree.Build(_items);
-                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="_plans" SelectedPlanId="@_selectedPlan?.Value.Id" Groups="HierarchyGroups(workspaceTree)"
+                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="FilteredPlans" SelectedPlanId="@_selectedPlan?.Value.Id" Groups="HierarchyGroups(workspaceTree)"
                                   SelectedBranchId="@ViewState.Context.BranchId"
                                   FocusedItemId="@_focusedTreeItemId"
                                   OnSelect="SelectExplorerItem"
@@ -407,7 +434,13 @@
     private WorkItemSnapshot Snapshot => _snapshot ??= new WorkItemSnapshot(Api);
     private readonly LatestRequest _planLoads = new();
     private string _explorer = "work-items";
+    private string _planSearch = "";
+    private IReadOnlySet<PlanStatus> _planStatusFilters = Enum.GetValues<PlanStatus>().ToHashSet();
     private IReadOnlyList<PlanReadModel> _plans => Snapshot.Plans;
+    private IReadOnlyList<PlanReadModel> FilteredPlans => _plans
+        .Where(plan => _planStatusFilters.Contains(plan.Status) &&
+            plan.Title.Contains(_planSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        .ToArray();
     private IReadOnlyList<WorkItemReadModel> _items => Snapshot.Items;
     private IReadOnlyList<WorkItemReadModel> _relatedItems => Snapshot.RelatedItems;
     private bool _relatedItemsLoaded => Snapshot.RelatedItemsLoaded;
@@ -816,6 +849,11 @@
     }
 
     private void ChangeExplorer(string explorer) => _explorer = explorer;
+
+    private void ChangePlanSearch(string search) => _planSearch = search ?? "";
+
+    private void ChangePlanStatusFilters(IEnumerable<PlanStatus> statuses) =>
+        _planStatusFilters = statuses.ToHashSet();
 
     private async Task SelectPlanAsync(Guid planId)
     {

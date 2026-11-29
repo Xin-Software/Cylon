@@ -13,7 +13,7 @@ Use these skills to read and update Cylon records.
 2. Read the [HTTP protocol](./references/http.md) before any request.
 3. Run `cylon status` from the target repository or linked worktree.
 4. Report missing tooling or initialization before proceeding.
-5. Run `cylon init` only with permission to initialize that repository.
+5. Run `cylon init` when the authorized task needs initialization.
 6. Run `cylon start` only when that repository needs its stopped API.
 7. Copy the exact address from successful `cylon start` or running `cylon status`.
 8. Set `CYLON_URL` to that address without a trailing slash.
@@ -56,7 +56,10 @@ An agent must not submit a human claim when the agent makes the API request.
 ## Repository and data boundaries
 
 Linked worktrees share the API and the database for plans and work items.
+An authorized task includes registering its linked worktree or branch workspace.
+Ask before initializing an unrelated repository or performing setup outside the task scope.
 Knowledge uses a branch-bound workspace database.
+Initialize the branch workspace when a knowledge operation requires it.
 Use the workspace selection steps in the HTTP protocol for knowledge requests.
 Never read the secret-bearing API state file for discovery.
 Never write that file or access SQLite directly.

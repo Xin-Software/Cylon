@@ -100,7 +100,8 @@ Use a separate clone for mutation tests. Linked worktrees share plan and work re
 Use a disposable repository or isolated test host with its own database.
 Use the code under test and verify its generated OpenAPI before sending requests.
 Never read API state files or write SQLite directly.
-Do not run `cylon init` without permission for the disposable repository.
+Create and initialize disposable repositories as part of the authorized check.
+Use an isolated test host when the check writes Cylon records.
 Do not stop an API that another task shares.
 
 If examples need runtime checks, use a test API backed by that disposable database.
