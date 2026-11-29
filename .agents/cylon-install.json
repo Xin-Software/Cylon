@@ -11,7 +11,7 @@
     ".agents/skills/cylon/cylon-planning/SKILL.md": "5f5ddbe23d4d05479eef49c3111c1514af0ca69e09c37c4b1bd579e39098761b",
     ".agents/skills/cylon/cylon-work-management/SKILL.md": "0824f3559d5914b85353e45d19aa2889bd20fa271771f1baf08a22f94235b441",
     ".agents/skills/cylon/cylon-work-management/references/work-item-retrospective.md": "c77341f1a5810b2a42f7667ea316cb57739ec2e381ffd5535b31d221d1b3c674",
-    ".agents/skills/cylon/using-cylon/SKILL.md": "0b63b864942b51a69a6784fa1aae1c4e1de8e06b91ed49fc99e8c9cb0dbf6f23",
+    ".agents/skills/cylon/using-cylon/SKILL.md": "a2a55e8b005c506084e80cbd02205df171a6d07cfa430201c1b4db798a76491a",
     ".agents/skills/cylon/using-cylon/references/http.md": "ee6cfb044c5d5c7958fc278760da2e8b768d4b54f92bc80d42b3f5c56527edf7",
     ".agents/skills/engineering/README.md": "ab98a1c56166e9de0c3aeb49a2a552aac45bf3d5698942680bf5eaf64a7bb127",
     ".agents/skills/engineering/code-review/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
@@ -112,7 +112,7 @@
     ".agents/skills/productivity/to-questionnaire/agents/openai.yaml": "9e8a06c38c8842eea8d4922cb9d1ead8e3ace647bab259b943c994a1b4742bc2",
     ".agents/skills/productivity/wait-what/SKILL.md": "d961bb37defd975c539427edb8f450cdbccdcdd552e213c1ece46676a7970905",
     ".agents/skills/productivity/wait-what/agents/openai.yaml": "b41faadf741d51e4ea184148b2d1854d93f947aaf754c7844f70a00f04194999",
-    ".agents/skills/productivity/writing-for-agents/SKILL-MECHANICS.md": "c439ad2939f1139c67654689ed548c810b5695229103af9b610d08eedac78982",
+    ".agents/skills/productivity/writing-for-agents/SKILL-MECHANICS.md": "061d039cb70de6842d7d5147805ce5fed8d794518133a2a60658769199f296e2",
     ".agents/skills/productivity/writing-for-agents/SKILL.md": "3196845fc4ca62f66bf0534e936ed8b9ddd1b6130538713771ca991205faf775",
     ".agents/skills/productivity/writing-for-agents/agents/openai.yaml": "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b",
     "AGENTS.md": "4e2546b587488f5c4ab259c48a9f0e4421cf0d2a121a3cf3bdeb43a5aa934a0b"
