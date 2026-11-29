@@ -14,7 +14,7 @@ Establish a new version of the current implementation using Git tags and Semanti
 - Identify the most recent valid Semantic Versioning tag reachable from HEAD.
 - Check whether HEAD already has a version tag.
 - Do not proceed if the working tree contains uncommitted changes or HEAD already has a version tag.
-- Do not modify, stage, or commit files as part of this skill.
+- Keep unrelated changes out of the version commit.
 
 Version tags must follow the format `vMAJOR.MINOR.PATCH`.
 
@@ -98,12 +98,16 @@ During this period:
 
 ## 4. Create the version tag
 
+Update the `Version` property in `src/Cylon.Cli/Cylon.Cli.csproj` to the selected version.
+Commit that change before creating the tag.
+Verify that the commit contains the selected package version.
+
 Before creating the tag:
 
 - Verify that the proposed version is greater than the previous version.
 - Verify that the proposed tag does not already exist locally.
 - Check for conflicting tags on the configured remote where accessible.
-- Verify that HEAD has not changed during the assessment.
+- Verify that HEAD contains the assessed changes and the version update.
 - Verify that the working tree remains clean.
 
 Create an annotated Git tag against the assessed HEAD commit.
@@ -119,7 +123,6 @@ Do not:
 - Create a lightweight tag.
 - Move, overwrite, or delete existing tags.
 - Rewrite Git history.
-- Modify application version files.
 - Create a GitHub release.
 - Push the tag to a remote unless explicitly requested.
 

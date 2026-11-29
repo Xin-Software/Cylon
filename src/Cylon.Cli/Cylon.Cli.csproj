@@ -8,7 +8,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>cylon</ToolCommandName>
     <PackageId>Cylon.Cli</PackageId>
-    <Version>0.40.0</Version>
+    <Version>0.40.1</Version>
     <Authors>Xin Software</Authors>
     <Description>Cylon CLI for Git projects. One local host serves registered projects and keeps their plans and work items in separate databases. Requires the .NET 10 runtime with ASP.NET Core.</Description>
     <PackageTags>cylon;cli;git;work-items</PackageTags>
