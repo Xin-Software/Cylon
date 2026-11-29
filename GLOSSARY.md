@@ -86,6 +86,9 @@ A workspace setting that requires confirmation of the selected model before a su
 
 ### Knowledge and attribution
 
+**Cylon project**:
+A stable identity for one logical software repository managed by Cylon.
+
 **Knowledge workspace**:
 The collection of searchable project knowledge for a registered Git worktree and branch.
 

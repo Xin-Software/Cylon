@@ -18,7 +18,10 @@
         <MudSpacer />
         <nav aria-label="Main navigation" class="header-navigation">
             <MudTooltip Text="Projects">
-                <NavLink href="/projects" class="header-link" title="Projects">Projects</NavLink>
+                <NavLink href="/projects" class="header-link" title="Projects">
+                    <MudIcon Icon="@Icons.Material.Outlined.Folder" aria-hidden="true" />
+                    <span class="sr-only">Projects</span>
+                </NavLink>
             </MudTooltip>
             @if (ProjectPath is not null)
             {

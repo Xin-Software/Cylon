@@ -1,7 +1,22 @@
 @page "/"
 
 <PageTitle>Cylon</PageTitle>
-<h1>Cylon</h1>
-<p>Manage project work and inspect telemetry.</p>
-<p><a href="/projects">Projects</a></p>
-<p><a href="/telemetry">Telemetry</a></p>
+<main class="home-page">
+    <header class="home-heading">
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading">CYLON</MudText>
+        <p>Manage project work and inspect telemetry.</p>
+    </header>
+
+    <nav class="home-links" aria-label="Get started">
+        <a class="home-link" href="/projects">
+            <MudIcon Icon="@Icons.Material.Outlined.Folder" aria-hidden="true" />
+            <span><strong>Projects</strong><small>Manage plans and work items.</small></span>
+            <MudIcon Icon="@Icons.Material.Outlined.ArrowForward" aria-hidden="true" />
+        </a>
+        <a class="home-link" href="/telemetry">
+            <MudIcon Icon="@Icons.Material.Outlined.Timeline" aria-hidden="true" />
+            <span><strong>Telemetry</strong><small>Inspect traces and activity.</small></span>
+            <MudIcon Icon="@Icons.Material.Outlined.ArrowForward" aria-hidden="true" />
+        </a>
+    </nav>
+</main>

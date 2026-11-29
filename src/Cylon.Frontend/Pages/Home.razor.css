@@ -1,0 +1,56 @@
+.home-page {
+    max-width: 56rem;
+}
+
+.home-heading {
+    margin-bottom: 1.5rem;
+}
+
+.home-heading p {
+    margin-top: 0.5rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.home-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 1rem;
+}
+
+.home-link {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    min-width: 0;
+    padding: 1.25rem;
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-surface);
+    color: var(--mud-palette-text-primary);
+    text-decoration: none;
+}
+
+.home-link:hover {
+    border-color: var(--mud-palette-primary);
+    background: var(--mud-palette-action-default-hover);
+}
+
+.home-link:focus-visible {
+    outline: 0.15rem solid var(--mud-palette-primary);
+    outline-offset: 0.15rem;
+}
+
+.home-link span {
+    display: grid;
+    flex: 1;
+    gap: 0.25rem;
+}
+
+.home-link strong {
+    font-family: "Chakra Petch", sans-serif;
+    font-size: 1.1rem;
+}
+
+.home-link small {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.875rem;
+}
