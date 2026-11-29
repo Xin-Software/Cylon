@@ -159,6 +159,7 @@ public class HostLifecycleTests
         try
         {
             await Run(directory, "start", centralPort: apiPort, writerPort: writerPort);
+            await WaitForCollector(directory);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             using var handler = new HttpClientHandler();
             handler.ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
@@ -788,8 +789,8 @@ public class HostLifecycleTests
         try
         {
             await Run(directory, "start", centralPort: FreePort(), writerPort: FreePort());
+            await WaitForCollector(directory);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            while (!(await Run(directory, "status")).Contains("Collector is running")) await Task.Delay(100, timeout.Token);
             var configPath = Path.Combine(telemetry, "collector.yaml");
             var collectorPid = Directory.EnumerateDirectories("/proc")
                 .Select(Path.GetFileName).Where(name => int.TryParse(name, out _))
@@ -2635,10 +2636,39 @@ public class HostLifecycleTests
         return output;
     }
 
+    private static async Task WaitForCollector(string directory)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        string status;
+        do
+        {
+            status = await Run(directory, "status");
+            if (status.Contains("Collector is running")) return;
+            await Task.Delay(100);
+        } while (DateTime.UtcNow < deadline);
+
+        Assert.Fail($"Collector did not start. Last status:\n{status}");
+    }
+
     private static async Task<string> Run(string directory, string command, int expectedExitCode = 0,
         string? dataDirectory = null, string? launchGate = null, string? accountHome = null,
         string? apiHost = null, string? controlDirectory = null, string? apiStartGate = null, int? centralPort = null, string? gitDirectory = null, int? writerPort = null, bool? collectTelemetry = null, string? retentionDays = null, string? cleanupSeconds = null, string? certificateAccessGate = null)
     {
+        if (command == "start" || command.StartsWith("service restart", StringComparison.Ordinal))
+        {
+            var telemetryConfig = Path.Combine(dataDirectory ?? Path.Combine(directory, "data"), "telemetry", "config.json");
+            var enabled = collectTelemetry == true;
+            if (!enabled && File.Exists(telemetryConfig))
+            {
+                try
+                {
+                    using var config = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(telemetryConfig));
+                    enabled = config.RootElement.TryGetProperty("enabled", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.True;
+                }
+                catch (System.Text.Json.JsonException) { }
+            }
+            if (enabled) await PrepareCollector();
+        }
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(ProbePath);
         foreach (var argument in command.Split(' ')) start.ArgumentList.Add(argument);
@@ -2681,5 +2711,28 @@ public class HostLifecycleTests
                 await process.WaitForExitAsync();
             }
         }
+    }
+
+    private static readonly Lazy<Task> CollectorPreparation = new(PrepareCollectorOnce);
+
+    private static Task PrepareCollector() => CollectorPreparation.Value;
+
+    private static async Task PrepareCollectorOnce()
+    {
+        if ((!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) ||
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64) return;
+
+        var probeDirectory = Path.GetDirectoryName(ProbePath)!;
+        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
+        var preparation = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../CollectorPreparation/bin", configuration, "net10.0/CollectorPreparation.dll"));
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(preparation);
+        start.ArgumentList.Add(probeDirectory);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.True(process.ExitCode == 0, $"Collector test setup failed: {await error}{await output}");
     }
 }

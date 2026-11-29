@@ -31,6 +31,12 @@ Status retains the most recent Collector and writer failures separately.
 
 # Release preparation
 
+CLI tests prepare the Collector automatically on Linux and Windows x64.
+They download the pinned archive and verify its checksum before extraction.
+The shared cache is under the user's local application data directory in `Cylon/collector`.
+Set `CYLON_COLLECTOR_ARCHIVES` to use another archive directory, including an offline cache.
+Remove a corrupt cached archive before retrying.
+
 Run `scripts/prepare-collector.sh` before `dotnet pack`.
 The script downloads official Collector v0.166.0 Linux and Windows x64 archives.
 It verifies the upstream SHA-256 digests before it extracts the executables.

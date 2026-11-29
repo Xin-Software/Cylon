@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Cylon.Cli/Cylon.Cli.csproj" />
     <ProjectReference Include="../HostOwnershipProbe/HostOwnershipProbe.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../CollectorPreparation/CollectorPreparation.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Target Name="CopyApiCompanionForTests" AfterTargets="Build">
