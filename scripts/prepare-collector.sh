@@ -9,7 +9,7 @@ prepare() {
   if [[ ! -f "$path" ]]; then
     curl --fail --location --output "$path" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.166.0/$archive"
   fi
-  printf '%s  %s\n' "$digest" "$path" | sha256sum --check --status || { echo "Collector archive checksum failed: $archive" >&2; exit 1; }
+  printf '%s *%s\n' "$digest" "$path" | sha256sum --check --status || { echo "Collector archive checksum failed: $archive" >&2; exit 1; }
   mkdir -p "$repo_root/src/Cylon.Cli/collector/$platform"
   tar -xzf "$path" -C "$repo_root/src/Cylon.Cli/collector/$platform" "$executable"
 }

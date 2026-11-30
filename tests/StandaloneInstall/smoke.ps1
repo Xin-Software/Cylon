@@ -7,10 +7,17 @@ $repositoryRoot = Resolve-Path "$PSScriptRoot/../.."
 $rid = if ($IsWindows) { 'win-x64' } else { 'linux-x64' }
 $archiveName = "cylon-$rid.tar.gz"
 $artifact = Join-Path (Resolve-Path $ArtifactDirectory) $archiveName
-$originalPath = $env:PATH
-$originalLocalAppData = $env:LOCALAPPDATA
-$originalHome = $env:HOME
-$originalXdg = $env:XDG_DATA_HOME
+$originalEnvironment = @{
+    PATH = $env:PATH
+    LOCALAPPDATA = $env:LOCALAPPDATA
+    HOME = $env:HOME
+    XDG_DATA_HOME = $env:XDG_DATA_HOME
+    CYLON_FIXTURE = $env:CYLON_FIXTURE
+    CYLON_HOME = $env:CYLON_HOME
+    CYLON_API_PORT = $env:CYLON_API_PORT
+    CYLON_TELEMETRY_STORAGE_PORT = $env:CYLON_TELEMETRY_STORAGE_PORT
+    DOTNET_HOST_PATH = $env:DOTNET_HOST_PATH
+}
 $originalUserPath = if ($IsWindows) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
@@ -29,9 +36,6 @@ $prior = Join-Path $fixture 'v0.0.0'
 $unpacked = Join-Path $root 'unpacked'
 $shim = Join-Path $root 'commands'
 $isolatedPath = Join-Path $root 'empty-path'
-$env:CYLON_FIXTURE = $fixture
-$env:CYLON_HOME = Join-Path $root 'data'
-New-Item -ItemType Directory -Path $prior, $unpacked, $shim, $isolatedPath, "$env:CYLON_HOME/telemetry" | Out-Null
 
 function Get-FreePort {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -49,7 +53,7 @@ function Assert-NativeSuccess {
 
 function Write-FixtureChecksum([string]$File) {
     $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath "$File.sha256" -Value "$hash  $archiveName"
+    Set-Content -LiteralPath "$File.sha256" -Value "$hash *$archiveName"
 }
 
 function gh {
@@ -90,6 +94,9 @@ function Get-InstalledDirectory {
 $cylon = $null
 $started = $false
 try {
+    $env:CYLON_FIXTURE = $fixture
+    $env:CYLON_HOME = Join-Path $root 'data'
+    New-Item -ItemType Directory -Path $prior, $unpacked, $shim, $isolatedPath, "$env:CYLON_HOME/telemetry" | Out-Null
     tar -xzf $artifact -C $unpacked
     Assert-NativeSuccess
     $version = (Get-Content -LiteralPath "$unpacked/version.txt" -Raw).Trim()
@@ -144,7 +151,7 @@ fi
         throw 'The upgrade lost user data.'
     }
 
-    Set-Content -LiteralPath "$latest/$archiveName.sha256" -Value (('0' * 64) + "  $archiveName")
+    Set-Content -LiteralPath "$latest/$archiveName.sha256" -Value (('0' * 64) + " *$archiveName")
     try {
         Install-Cylon
         $rejected = $false
@@ -182,18 +189,20 @@ fi
     }
     & $cylon service restart telemetry-storage
     Assert-NativeSuccess
-    $status = (& $cylon status --host | Out-String)
-    Assert-NativeSuccess
-    if ($status -notmatch 'Telemetry storage is running' -or $status -notmatch 'Collector is running') {
-        throw $status
-    }
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $status = (& $cylon status --host | Out-String)
+        Assert-NativeSuccess
+        $ready = $status -match 'Telemetry storage is running' -and $status -match 'Collector is running'
+        if (!$ready) { Start-Sleep -Milliseconds 250 }
+    } until ($ready -or $wait.Elapsed.TotalSeconds -ge 15)
+    if (!$ready) { throw $status }
     Write-Output "Standalone install, upgrade, checksum rejection, API, frontend, and telemetry passed for $rid."
 } finally {
     if ($started) { & $cylon stop }
-    $env:PATH = $originalPath
-    $env:HOME = $originalHome
-    $env:XDG_DATA_HOME = $originalXdg
-    $env:LOCALAPPDATA = $originalLocalAppData
+    foreach ($entry in $originalEnvironment.GetEnumerator()) {
+        [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+    }
     if ($IsWindows) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
         try {

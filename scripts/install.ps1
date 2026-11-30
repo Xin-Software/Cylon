@@ -43,7 +43,7 @@ try {
     $archive = Join-Path $stage $archiveName
     $checksum = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
     $escapedName = [regex]::Escape($archiveName)
-    if ($checksum -cnotmatch "^([0-9a-f]{64})  $escapedName$") {
+    if ($checksum -cnotmatch "^([0-9a-f]{64}) [ *]$escapedName$") {
         throw "Invalid checksum file for $archiveName."
     }
     $expected = $Matches[1]

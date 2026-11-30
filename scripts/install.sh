@@ -34,28 +34,33 @@ mkdir -p "$install_root/releases"
 stage="$(mktemp -d "$install_root/.install-XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-if [[ -z "$local_archive" ]]; then
+archive="$stage/$archive_name"
+if [[ -n "$local_archive" ]]; then
+    cp -- "$local_archive" "$archive"
+    cp -- "$local_archive.sha256" "$archive.sha256"
+else
     if [[ -z "$version" ]]; then
         version="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
     fi
     [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $version" >&2; exit 1; }
     gh release download "$version" --repo "$repo" --pattern "$archive_name" --pattern "$archive_name.sha256" --dir "$stage"
-    local_archive="$stage/$archive_name"
 fi
 
-read -r expected filename < "$local_archive.sha256"
-if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$filename" != "$archive_name" ]]; then
+checksum="$(< "$archive.sha256")"
+checksum_pattern='^([0-9a-f]{64}) [ *](.+)$'
+if [[ ! "$checksum" =~ $checksum_pattern || "${BASH_REMATCH[2]}" != "$archive_name" ]]; then
     echo "Invalid checksum file for $archive_name." >&2
     exit 1
 fi
-actual="$(sha256sum < "$local_archive")"
+expected="${BASH_REMATCH[1]}"
+actual="$(sha256sum --binary < "$archive")"
 if [[ "${actual%% *}" != "$expected" ]]; then
     echo "Checksum verification failed for $archive_name." >&2
     exit 1
 fi
 
 mkdir "$stage/app"
-tar -xzf "$local_archive" -C "$stage/app"
+tar -xzf "$archive" -C "$stage/app"
 installed_version="$(< "$stage/app/version.txt")"
 if [[ ! "$installed_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     [[ -n "$version" && "$version" != "v$installed_version" ]]; then

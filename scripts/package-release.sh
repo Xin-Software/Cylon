@@ -41,5 +41,5 @@ printf '%s\n' "$version" > "$app/version.txt"
 cd "$stage"
 archive="cylon-$rid.tar.gz"
 tar -czf "$archive" -C "$app" .
-sha256sum "$archive" > "$archive.sha256"
+sha256sum --binary "$archive" > "$archive.sha256"
 mv "$archive" "$archive.sha256" "$output_dir/"

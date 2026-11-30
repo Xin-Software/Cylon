@@ -38,12 +38,13 @@ Download and run the installer in PowerShell 7.
 
 ```powershell
 gh release download --repo Xin-Software/Cylon --pattern install.ps1
-./install.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./install.ps1
 ```
 
+The execution policy applies to this PowerShell process.
 The installer stores releases in `%LOCALAPPDATA%\Cylon`.
 It adds the active release directory to the user `PATH`.
-Open a new terminal if you ran the installer in a separate process.
+Open a new terminal to use the updated user `PATH`.
 
 ### Select a version or upgrade
 
@@ -59,16 +60,21 @@ The installed API serves the frontend from `api/wwwroot`.
 
 ### Migrate from the .NET tool
 
-Run `cylon stop` with the existing installation before switching.
+Record whether the existing host is running with `cylon status`.
+Stop the existing host if it is running.
 Install the standalone release for the same operating-system user.
 Use `command -v cylon` on Linux or `Get-Command cylon` on Windows to check the executable path.
-If the old tool takes precedence, adjust the `PATH` or remove the old tool.
+If the .NET tool takes precedence, move the standalone directory earlier on the `PATH`.
+Run the standalone `cylon init` in each existing checkout that has hooks pointing to the old tool.
+Initialization refreshes the hooks and starts the host.
+Remove the .NET tool after refreshing the hooks.
 
 ```sh
 dotnet tool uninstall --global Cylon.Cli
 ```
 
-Restart Cylon if it was running before the migration.
+Run `cylon start` if the host ran before migration.
+Run `cylon stop` if the host was stopped before migration and initialization started it.
 Existing repository registrations, plans, work items, and knowledge remain in the host data directory.
 
 ## Build from source
@@ -77,7 +83,8 @@ Pushes to `main` build both standalone archives as artifacts in the **Package Cy
 Push a Git tag that matches the CLI version to publish a GitHub Release.
 The release job runs after the Linux and Windows installation checks pass.
 
-To build and install a Linux archive from a checkout, stop the running host and run this command from the repository root.
+Before a local Linux installation, stop the host if it is running.
+Run this command from the repository root.
 
 ```sh
 scripts/local-deploy.sh
