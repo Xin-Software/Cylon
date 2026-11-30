@@ -37,12 +37,12 @@ The shared cache is under the user's local application data directory in `Cylon/
 Set `CYLON_COLLECTOR_ARCHIVES` to use another archive directory, including an offline cache.
 Remove a corrupt cached archive before retrying.
 
-Run `scripts/prepare-collector.sh` before `dotnet pack`.
-The script downloads official Collector v0.166.0 Linux and Windows x64 archives.
+The standalone build runs `scripts/prepare-collector.sh` for the selected runtime.
+The script downloads the official Collector v0.166.0 archive for that runtime.
 It verifies the upstream SHA-256 digests before it extracts the executables.
-The build requires sufficient disk space for both executables and package copies.
+The build requires disk space for the executable and the release archive.
 Set `CYLON_COLLECTOR_ARCHIVES` to a directory containing the verified archives for an offline build.
-The package requires both executables.
+Each release archive includes its platform-specific Collector executable.
 The release artifacts and checksums are published in the [official release](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.166.0).
 
 The status command reports queue rejections, terminal export losses, and writer rejections separately.

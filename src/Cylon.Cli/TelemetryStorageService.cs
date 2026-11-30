@@ -589,14 +589,8 @@ service:
             if (!File.Exists(assembly))
                 throw new InvalidOperationException("The bundled Cylon telemetry storage program is missing.");
             var readyProof = Guid.NewGuid().ToString("N");
-            var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(assembly)!,
-                RedirectStandardInput = true
-            };
-            start.ArgumentList.Add(assembly);
+            var start = CompanionProcess.Create(assembly);
+            start.RedirectStandardInput = true;
             start.Environment["ASPNETCORE_URLS"] = endpoint.AbsoluteUri;
             start.Environment["urls"] = endpoint.AbsoluteUri;
             start.Environment["Telemetry__DatabasePath"] = Path.Combine(dataDirectory, "telemetry", "traces.sqlite");

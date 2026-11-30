@@ -464,18 +464,10 @@ internal static class ApiStarter
 
         var addressFile = Path.Combine(stateDirectory, $"api-startup-{Guid.NewGuid():N}.address");
         var controlToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var runtime = (port.HasValue ? TestHostApiRuntime : null)
-            ?? Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-        var startInfo = new ProcessStartInfo(runtime)
-        {
-            WorkingDirectory = Path.GetDirectoryName(apiAssembly)!,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        startInfo.ArgumentList.Add(apiAssembly);
+        var startInfo = CompanionProcess.Create(apiAssembly, port.HasValue ? TestHostApiRuntime : null);
+        startInfo.RedirectStandardInput = true;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
         startInfo.Environment["Cylon__Api__HostMode"] = port.HasValue ? "true" : "false";
         if (!port.HasValue)
             startInfo.Environment["Cylon__Api__WorkspaceRoot"] = Directory.GetParent(stateDirectory)!.FullName;

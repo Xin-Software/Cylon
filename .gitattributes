@@ -1,1 +1,2 @@
 /knowledge-events/* binary
+/scripts/*.sh text eol=lf

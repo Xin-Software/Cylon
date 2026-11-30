@@ -5,42 +5,37 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <PackAsTool>true</PackAsTool>
-    <ToolCommandName>cylon</ToolCommandName>
-    <PackageId>Cylon.Cli</PackageId>
+    <IsPackable>false</IsPackable>
     <Version>0.40.1</Version>
-    <Authors>Xin Software</Authors>
-    <Description>Cylon CLI for Git projects. One local host serves registered projects and keeps their plans and work items in separate databases. Requires the .NET 10 runtime with ASP.NET Core.</Description>
-    <PackageTags>cylon;cli;git;work-items</PackageTags>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CylonStandalone)' == 'true'">
+    <AssemblyName>cylon</AssemblyName>
+    <DefineConstants>$(DefineConstants);CYLON_STANDALONE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="collector/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    <Content Include="collector/**/*" Condition="'$(CylonStandalone)' != 'true'" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="LegacySkillHashes.json" LogicalName="Cylon.LegacySkillHashes" />
     <EmbeddedResource Include="Hooks/knowledge-hook.sh" LogicalName="Cylon.KnowledgeHook" />
     <ProjectReference Include="../Cylon.Infrastructure/Cylon.Infrastructure.csproj" />
-    <ProjectReference Include="../Cylon.Telemetry/Cylon.Telemetry.csproj" ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="../Cylon.Telemetry/Cylon.Telemetry.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="../Cylon.Api/Cylon.Api.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <Content Include="../../.agents/skills/cylon/**/*"
       Link="skills/cylon/%(RecursiveDir)%(Filename)%(Extension)"
-      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.agents/skills/knowledge/**/*"
       Link="skills/knowledge/%(RecursiveDir)%(Filename)%(Extension)"
-      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.agents/skills/engineering/**/*"
       Link="skills/engineering/%(RecursiveDir)%(Filename)%(Extension)"
-      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.agents/skills/productivity/**/*"
       Link="skills/productivity/%(RecursiveDir)%(Filename)%(Extension)"
-      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" />
+      CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Target Name="RequireCollectorForPackage" BeforeTargets="Pack">
-    <Error Condition="!Exists('collector/linux-amd64/otelcol') Or !Exists('collector/windows-amd64/otelcol.exe')"
-      Text="Prepare the official Collector binaries with scripts/prepare-collector.sh before packaging." />
-  </Target>
-
-  <Target Name="CopyApiCompanion" AfterTargets="Build">
+  <Target Name="CopyApiCompanion" AfterTargets="Build" Condition="'$(CylonStandalone)' != 'true'">
     <ItemGroup>
       <TelemetryCompanionFiles Include="../Cylon.Telemetry/bin/$(Configuration)/net10.0/**/*" />
       <ApiCompanionFiles Include="../Cylon.Api/bin/$(Configuration)/net10.0/**/*" />
@@ -55,8 +50,8 @@
       SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- Build output uses source-tree static web assets, so the tool package needs the published API. -->
-  <Target Name="PublishApiCompanion" AfterTargets="Publish">
+  <!-- The standalone build publishes the companions separately with their runtimes. -->
+  <Target Name="PublishApiCompanion" AfterTargets="Publish" Condition="'$(CylonStandalone)' != 'true'">
     <MSBuild
       Projects="../Cylon.Api/Cylon.Api.csproj"
       Targets="Publish"

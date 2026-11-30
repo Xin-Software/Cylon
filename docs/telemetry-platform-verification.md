@@ -25,7 +25,8 @@ They did not exercise an installed Release package.
 
 ## Reproduce
 
-Run these commands from the repository root on Linux x64 with .NET 10 installed:
+To reproduce the historical results, check out commit `39c6da6` on Linux x64 with .NET 10.
+Run these commands from that checkout.
 
 ```sh
 scripts/prepare-collector.sh
@@ -43,10 +44,12 @@ Compare each package hash with the corresponding extracted binary hash.
 Use a separate temporary directory and free loopback ports for the process tests.
 The tests select their own ports and clean up their test hosts.
 
-## Release gaps
+## Historical release gaps
 
-Windows lifecycle, Collector execution, certificate trust, and HTTPS ingestion remain unverified.
+These checks did not verify Windows lifecycle, Collector execution, certificate trust, or HTTPS ingestion.
 Run the focused CLI tests on Windows x64 with the verified Collector artifacts before release.
 Install the Release package on both platforms and repeat lifecycle and HTTPS checks.
 Verify the package's Collector execution permissions on Linux after installation.
 The checks do not establish compatibility with any particular agent harness.
+
+For current archive verification, see [Build from source](repository-local-use.md#build-from-source).

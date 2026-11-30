@@ -7,57 +7,88 @@ The host manages a central API that serves registered projects.
 Run `cylon init` in a Git worktree to register its checkout and branch workspace.
 Run `cylon work list` to list its project work items.
 Add `--status ready` to list ready items.
-The `Cylon.Cli` package contains the CLI and the API with its frontend.
+The release archives include the CLI, API, web interface, and telemetry services.
 
 ## Requirements and platforms
 
-The tool requires the .NET 10 runtime with the ASP.NET Core shared framework.
-The package is framework-dependent and does not contain a runtime.
-The package does not target one runtime identifier.
-Git must be available on the `PATH`.
+Cylon releases support glibc Linux x64 and Windows x64.
+The release archives include the .NET runtime.
+Git must be available on the `PATH` for repository commands.
+To download private release assets, authenticate the GitHub CLI with an account that has access to `Xin-Software/Cylon`.
 
-The tool supports Linux and Windows.
-The Linux workflow was tested on 2026-11-09.
-The Windows workflow is not tested yet.
+## Install from a release
 
-## Installation
+Run `gh auth login` if you have not authenticated the GitHub CLI.
 
-Each push to `main` builds the `Cylon.Cli` NuGet package in GitHub Actions.
-Open the **Package Cylon CLI** run and download the **Cylon.Cli** artifact.
-Extract the `.nupkg` file to `~/.nupkg` for local installation.
+### Linux
 
-To build locally on Linux, run these commands from the repository root.
+Download and run the Bash installer.
 
 ```sh
-scripts/prepare-collector.sh
-scripts/local-deploy.sh
+gh release download --repo Xin-Software/Cylon --pattern install.sh
+bash ./install.sh
 ```
 
-Register the package folder as a NuGet source one time if it is not registered:
+Add `~/.local/bin` to the `PATH` if your shell does not find `cylon`.
+The installer stores releases in `${XDG_DATA_HOME:-$HOME/.local/share}/cylon`.
 
-```sh
-dotnet nuget add source ~/.nupkg --name local-nupkg
+### Windows
+
+Download and run the installer in PowerShell 7.
+
+```powershell
+gh release download --repo Xin-Software/Cylon --pattern install.ps1
+./install.ps1
 ```
 
-Install the tool for the current user.
-Replace `VERSION` with the version in the package filename.
+The installer stores releases in `%LOCALAPPDATA%\Cylon`.
+It adds the active release directory to the user `PATH`.
+Open a new terminal if you ran the installer in a separate process.
 
-```sh
-dotnet tool install --global Cylon.Cli --version VERSION --add-source ~/.nupkg
-```
+### Select a version or upgrade
 
-The tool command is `cylon`.
-To install a rebuilt package with the same version, uninstall the tool first.
-Then remove the `cylon.cli` folder from the NuGet global packages folder, and install again.
-The global packages folder is `~/.nuget/packages` by default.
+The installer downloads the latest release by default.
+Pass `--version VERSION` on Linux or `-Version VERSION` on Windows to select a release tag.
+The installer checks the archive SHA-256 before it activates the release.
+The installer keeps previous release directories.
+
+To upgrade a running installation, run `cylon stop` before running the installer.
+Run `cylon start` after confirming the new executable is on the `PATH`.
+The installer leaves the host data directory intact.
+The installed API serves the frontend from `api/wwwroot`.
+
+### Migrate from the .NET tool
+
+Run `cylon stop` with the existing installation before switching.
+Install the standalone release for the same operating-system user.
+Use `command -v cylon` on Linux or `Get-Command cylon` on Windows to check the executable path.
+If the old tool takes precedence, adjust the `PATH` or remove the old tool.
 
 ```sh
 dotnet tool uninstall --global Cylon.Cli
 ```
 
-The tool runs outside the Cylon source checkout.
-The package contains the API in the `api/` folder beside the CLI.
-The API serves the frontend from its published `wwwroot` folder.
+Restart Cylon if it was running before the migration.
+Existing repository registrations, plans, work items, and knowledge remain in the host data directory.
+
+## Build from source
+
+Pushes to `main` build both standalone archives as artifacts in the **Package Cylon** workflow.
+Push a Git tag that matches the CLI version to publish a GitHub Release.
+The release job runs after the Linux and Windows installation checks pass.
+
+To build and install a Linux archive from a checkout, stop the running host and run this command from the repository root.
+
+```sh
+scripts/local-deploy.sh
+```
+
+To build the archives without installing them, use the .NET 10 SDK.
+
+```sh
+scripts/package-release.sh linux-x64 artifacts
+scripts/package-release.sh win-x64 artifacts
+```
 
 ## Host lifecycle
 
