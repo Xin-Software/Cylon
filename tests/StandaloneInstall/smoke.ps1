@@ -12,6 +12,7 @@ $originalEnvironment = @{
     LOCALAPPDATA = $env:LOCALAPPDATA
     HOME = $env:HOME
     XDG_DATA_HOME = $env:XDG_DATA_HOME
+    CYLON_INSTALL_SCRIPT = $env:CYLON_INSTALL_SCRIPT
     CYLON_FIXTURE = $env:CYLON_FIXTURE
     CYLON_HOME = $env:CYLON_HOME
     CYLON_API_PORT = $env:CYLON_API_PORT
@@ -178,26 +179,12 @@ function Write-FixtureChecksum([string]$File) {
     Set-Content -LiteralPath "$File.sha256" -Value "$hash *$archiveName"
 }
 
-function gh {
-    $global:LASTEXITCODE = 0
-    if ($args[0] -ne 'release') { throw 'Unexpected fixture command.' }
-    switch ($args[1]) {
-        'view' { Get-Content -LiteralPath "$fixture/latest" }
-        'download' {
-            $tag = $args[2]
-            $destination = $args[[array]::IndexOf($args, '--dir') + 1]
-            Copy-Item -LiteralPath "$fixture/$tag/$archiveName", "$fixture/$tag/$archiveName.sha256" -Destination $destination
-        }
-        default { throw 'Unexpected fixture command.' }
-    }
-}
-
 function Install-Cylon([string]$Version) {
     $script:operation = "install version '$Version'"
     Write-Step "Install Cylon version '$Version'."
     if ($IsWindows) {
         $pwsh = (Get-Command pwsh -ErrorAction Stop).Source
-        $arguments = @('-NoProfile', '-NonInteractive', '-File', "$repositoryRoot/scripts/install.ps1")
+        $arguments = @('-NoProfile', '-NonInteractive', '-File', "$shim/install-fixture.ps1")
         if ($Version) { $arguments += @('-Version', $Version) }
         $result = Invoke-BoundedProcess $pwsh $arguments 90
         if ($result.Output) { Write-Host $result.Output.TrimEnd() }
@@ -255,30 +242,20 @@ try {
         $env:LOCALAPPDATA = Join-Path $root 'local-app-data'
         $testReleaseRoot = Join-Path $env:LOCALAPPDATA 'Cylon/releases'
         @'
-@echo off
-if /i "%~1"=="release" if /i "%~2"=="view" goto view
-if /i "%~1"=="release" if /i "%~2"=="download" goto download
-exit /b 2
-:view
-type "%CYLON_FIXTURE%\latest"
-exit /b 0
-:download
-set "tag=%~3"
-shift
-shift
-shift
-:finddir
-if "%~1"=="" exit /b 2
-if /i "%~1"=="--dir" goto copy
-shift
-goto finddir
-:copy
-set "destination=%~2"
-copy /y "%CYLON_FIXTURE%\%tag%\cylon-win-x64.tar.gz" "%destination%\cylon-win-x64.tar.gz" >nul
-if errorlevel 1 exit /b 1
-copy /y "%CYLON_FIXTURE%\%tag%\cylon-win-x64.tar.gz.sha256" "%destination%\cylon-win-x64.tar.gz.sha256" >nul
-exit /b %errorlevel%
-'@ | Set-Content -LiteralPath "$shim/gh.cmd"
+param([string]$Version)
+function Invoke-RestMethod {
+    param($Uri, $Headers)
+    if ($Uri -ne 'https://api.github.com/repos/Xin-Software/Cylon/releases/latest') { throw "Unexpected URL: $Uri" }
+    return @{ tag_name = (Get-Content -LiteralPath "$env:CYLON_FIXTURE/latest" -Raw).Trim() }
+}
+function Invoke-WebRequest {
+    param($Uri, $OutFile)
+    if ($Uri -notmatch '^https://github.com/Xin-Software/Cylon/releases/download/(v[0-9]+\.[0-9]+\.[0-9]+)/([^/]+)$') { throw "Unexpected URL: $Uri" }
+    Copy-Item -LiteralPath "$env:CYLON_FIXTURE/$($Matches[1])/$($Matches[2])" -Destination $OutFile
+}
+& "$env:CYLON_INSTALL_SCRIPT" -Version $Version
+'@ | Set-Content -LiteralPath "$shim/install-fixture.ps1"
+        $env:CYLON_INSTALL_SCRIPT = "$repositoryRoot/scripts/install.ps1"
         $env:PATH = "$shim;$env:PATH"
     } else {
         $env:HOME = Join-Path $root 'home'
@@ -288,16 +265,16 @@ exit /b %errorlevel%
         @'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == release ]]
-if [[ "$2" == view ]]; then
-    cat "$CYLON_FIXTURE/latest"
-elif [[ "$2" == download ]]; then
-    cp -- "$CYLON_FIXTURE/$3/cylon-linux-x64.tar.gz" "$CYLON_FIXTURE/$3/cylon-linux-x64.tar.gz.sha256" "${@: -1}"
+url=${@: -1}
+if [[ "$url" == https://github.com/Xin-Software/Cylon/releases/latest ]]; then
+    printf 'https://github.com/Xin-Software/Cylon/releases/tag/%s' "$(cat "$CYLON_FIXTURE/latest")"
+elif [[ "$url" =~ ^https://github.com/Xin-Software/Cylon/releases/download/(v[0-9]+\.[0-9]+\.[0-9]+)/([^/]+)$ ]]; then
+    cp -- "$CYLON_FIXTURE/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" "$2"
 else
     exit 2
 fi
-'@ | Set-Content -LiteralPath "$shim/gh"
-        chmod +x "$shim/gh"
+'@ | Set-Content -LiteralPath "$shim/curl"
+        chmod +x "$shim/curl"
         Assert-NativeSuccess
         $env:PATH = "${shim}:${env:PATH}"
     }
@@ -316,6 +293,19 @@ fi
     if ((Get-Content -LiteralPath "$env:CYLON_HOME/upgrade-marker" -Raw).Trim() -ne 'retain this data') {
         throw 'The upgrade lost user data.'
     }
+
+    Set-Content -LiteralPath "$fixture/latest" -Value 'invalid-tag'
+    try { Install-Cylon; $rejected = $false } catch { $rejected = $true }
+    if (!$rejected -or (Get-InstalledDirectory) -ne $current) {
+        throw 'The installer accepted an invalid tag or changed the active release.'
+    }
+    Set-Content -LiteralPath "$fixture/latest" -Value $tag
+    Move-Item -LiteralPath "$latest/$archiveName.sha256" -Destination "$latest/missing-checksum"
+    try { Install-Cylon; $rejected = $false } catch { $rejected = $true }
+    if (!$rejected -or (Get-InstalledDirectory) -ne $current) {
+        throw 'The installer accepted a missing download or changed the active release.'
+    }
+    Move-Item -LiteralPath "$latest/missing-checksum" -Destination "$latest/$archiveName.sha256"
 
     Set-Content -LiteralPath "$latest/$archiveName.sha256" -Value (('0' * 64) + " *$archiveName")
     try {

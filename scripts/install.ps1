@@ -10,8 +10,9 @@ $repository = 'Xin-Software/Cylon'
 $archiveName = 'cylon-win-x64.tar.gz'
 
 if (!$Version) {
-    $tag = gh release view --repo $repository --json tagName --jq .tagName
-    if ($LASTEXITCODE -ne 0) { throw 'Could not find the latest Cylon release.' }
+    try {
+        $tag = (Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/latest" -Headers @{ 'User-Agent' = 'Cylon-installer' }).tag_name
+    } catch { throw "Could not find the latest Cylon release: $_" }
 } else {
     $tag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
 }
@@ -37,8 +38,11 @@ $release = Join-Path $releases "$tag-$nonce"
 New-Item -ItemType Directory -Path $releases, $app -Force | Out-Null
 
 try {
-    gh release download $tag --repo $repository --pattern $archiveName --pattern "$archiveName.sha256" --dir $stage
-    if ($LASTEXITCODE -ne 0) { throw "Could not download Cylon $tag." }
+    foreach ($asset in $archiveName, "$archiveName.sha256") {
+        try {
+            Invoke-WebRequest -Uri "https://github.com/$repository/releases/download/$tag/$asset" -OutFile (Join-Path $stage $asset)
+        } catch { throw "Could not download Cylon ${tag}: $asset. $_" }
+    }
 
     $archive = Join-Path $stage $archiveName
     $checksum = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
