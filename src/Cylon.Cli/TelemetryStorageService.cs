@@ -707,9 +707,14 @@ service:
         await gate.WaitAsync(cancellationToken);
         try
         {
+            HostDiagnosticLog.Write(dataDirectory, $"Telemetry control started. Restart={restart}.");
             administrativelyStopped = true;
+            HostDiagnosticLog.Write(dataDirectory, "Stopping Collector.");
             var collectorFailure = await StopCollector();
+            HostDiagnosticLog.Write(dataDirectory, $"Collector stop completed: {collectorFailure ?? "ok"}.");
+            HostDiagnosticLog.Write(dataDirectory, "Stopping telemetry storage.");
             var storageFailure = await StopStorage();
+            HostDiagnosticLog.Write(dataDirectory, $"Telemetry storage stop completed: {storageFailure ?? "ok"}.");
             var failures = string.Join(" ", new[] { collectorFailure, storageFailure }.Where(value => value is not null));
             if (failures.Length > 0) throw new ApiStartException(failures);
             if (!restart) return "Telemetry storage stopped.";
@@ -722,16 +727,22 @@ service:
             try { LoadConfiguration(); }
             catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException)
             {
+                HostDiagnosticLog.Write(dataDirectory, $"Telemetry configuration reload failed: {exception}");
                 configuredCollection = null;
                 configurationFailure = $"Invalid telemetry configuration: {exception.Message}";
                 throw new ApiStartException(configurationFailure);
             }
+            HostDiagnosticLog.Write(dataDirectory, $"Telemetry configuration loaded. CollectionEnabled={CollectionEnabled}.");
             if (!CollectionEnabled) return "Telemetry storage is ready to start on demand.";
+            HostDiagnosticLog.Write(dataDirectory, "Starting telemetry storage.");
             if (!await EnsureStorage(cancellationToken))
                 throw new ApiStartException(writerFailure ?? "Telemetry storage is unavailable.");
+            HostDiagnosticLog.Write(dataDirectory, "Telemetry storage started.");
+            HostDiagnosticLog.Write(dataDirectory, "Starting Collector.");
             await EnsureCollector(cancellationToken);
             if (collector is not { HasExited: false })
                 throw new ApiStartException(collectorFailure ?? "Collector is unavailable.");
+            HostDiagnosticLog.Write(dataDirectory, "Collector started. Telemetry restart completed.");
             return $"Telemetry storage is ready at '{Endpoint}'.";
         }
         finally { gate.Release(); }

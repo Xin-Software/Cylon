@@ -282,6 +282,9 @@ internal static class HostLifecycle
         var hostApiStateDirectory = Path.Combine(DirectoryPath, "api");
         var hostDataDirectory = Environment.GetEnvironmentVariable("CYLON_HOME");
         var dataDirectory = string.IsNullOrWhiteSpace(hostDataDirectory) ? DirectoryPath : Path.GetFullPath(hostDataDirectory);
+        HostDiagnosticLog.Write(dataDirectory, $"Host process {Environment.ProcessId} started.");
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            HostDiagnosticLog.Write(dataDirectory, $"Unhandled host exception: {args.ExceptionObject}");
         var hostDatabase = Path.Combine(dataDirectory, "api", "work-items.sqlite");
         using var telemetry = new TelemetryStorageService(dataDirectory);
         var services = new Dictionary<string, ApiStarter.TrackedApi?>(pathComparer)
@@ -415,6 +418,7 @@ internal static class HostLifecycle
                     var command = request[controlPrefix.Length..];
                     if (command is "status-telemetry " or "stop-telemetry " or "restart-telemetry " or "stop-collector " or "restart-collector " or "stop-writer " or "restart-writer ")
                     {
+                        HostDiagnosticLog.Write(dataDirectory, $"Received telemetry command '{command.Trim()}'.");
                         string result;
                         var outcome = "ok";
                         try
@@ -429,9 +433,16 @@ internal static class HostLifecycle
                         }
                         catch (ApiStartException exception)
                         {
+                            HostDiagnosticLog.Write(dataDirectory, $"Telemetry command failed: {exception}");
                             result = exception.Message;
                             outcome = "error";
                         }
+                        catch (Exception exception)
+                        {
+                            HostDiagnosticLog.Write(dataDirectory, $"Telemetry command threw: {exception}");
+                            throw;
+                        }
+                        HostDiagnosticLog.Write(dataDirectory, $"Telemetry command completed with outcome '{outcome}'.");
                         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(result));
                         await stream.WriteAsync(Encoding.UTF8.GetBytes($"{ownership.Identity:D} {outcome} {encoded}\n"), supervisionStop.Token);
                         return;
@@ -588,5 +599,22 @@ internal static class HostLifecycle
         catch (OperationCanceledException) { failures.Add("Could not stop telemetry storage within fourteen seconds."); }
         File.WriteAllText(resultPath, failures.Count == 0 ? "ok" : "error\n" + string.Join(" ", failures));
         return 0;
+    }
+}
+
+internal static class HostDiagnosticLog
+{
+    private const string Prefix = "[DEBUG-a8f2c9-host-telemetry]";
+
+    public static void Write(string dataDirectory, string message)
+    {
+        try
+        {
+            var directory = Path.Combine(dataDirectory, "telemetry");
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(Path.Combine(directory, "host-debug.log"),
+                $"{DateTimeOffset.UtcNow:O} {Prefix} {message}{Environment.NewLine}");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException) { }
     }
 }
