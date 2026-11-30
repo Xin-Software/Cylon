@@ -1,6 +1,6 @@
 # Use Cylon with coding agents
 
-Cylon installs project guidance and skills for coding agents. Run `cylon init` inside a registered Git checkout to install the default Cylon and knowledge skills.
+Cylon installs project guidance and skills for coding agents. Run `cylon init` from a named Git worktree. It registers the checkout and installs the default Cylon and knowledge skills.
 
 Use this command to include the optional engineering and productivity skills:
 
