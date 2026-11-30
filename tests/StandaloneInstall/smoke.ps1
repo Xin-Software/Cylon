@@ -54,22 +54,66 @@ function Invoke-BoundedProcess([string]$File, [string[]]$Arguments, [int]$Timeou
     foreach ($argument in $Arguments) { $startInfo.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
+    $stdoutBuilder = [Text.StringBuilder]::new()
+    $stderrBuilder = [Text.StringBuilder]::new()
+    $stdoutLock = [object]::new()
+    $stderrLock = [object]::new()
+    $stdoutClosed = [Threading.Tasks.TaskCompletionSource[bool]]::new(
+        [Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
+    $stderrClosed = [Threading.Tasks.TaskCompletionSource[bool]]::new(
+        [Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
+    $stdoutHandler = [Diagnostics.DataReceivedEventHandler]({
+        param($sender, $eventArgs)
+        if ($null -eq $eventArgs.Data) {
+            [void]$stdoutClosed.TrySetResult($true)
+            return
+        }
+        [Threading.Monitor]::Enter($stdoutLock)
+        try { [void]$stdoutBuilder.AppendLine($eventArgs.Data) }
+        finally { [Threading.Monitor]::Exit($stdoutLock) }
+    }.GetNewClosure())
+    $stderrHandler = [Diagnostics.DataReceivedEventHandler]({
+        param($sender, $eventArgs)
+        if ($null -eq $eventArgs.Data) {
+            [void]$stderrClosed.TrySetResult($true)
+            return
+        }
+        [Threading.Monitor]::Enter($stderrLock)
+        try { [void]$stderrBuilder.AppendLine($eventArgs.Data) }
+        finally { [Threading.Monitor]::Exit($stderrLock) }
+    }.GetNewClosure())
     if (!$process.Start()) { throw "Could not start '$File'." }
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
+    $process.add_OutputDataReceived($stdoutHandler)
+    $process.add_ErrorDataReceived($stderrHandler)
+    $process.BeginOutputReadLine()
+    $process.BeginErrorReadLine()
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
         try { $process.Kill($true) } catch { }
         [void]$process.WaitForExit(5000)
-        try { $output = $stdout.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() } catch { $output = '[stdout unavailable]' }
-        try { $errorOutput = $stderr.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() } catch { $errorOutput = '[stderr unavailable]' }
+        [void]$stdoutClosed.Task.Wait(2000)
+        [void]$stderrClosed.Task.Wait(2000)
+        [Threading.Monitor]::Enter($stdoutLock)
+        try { $output = $stdoutBuilder.ToString() }
+        finally { [Threading.Monitor]::Exit($stdoutLock) }
+        [Threading.Monitor]::Enter($stderrLock)
+        try { $errorOutput = $stderrBuilder.ToString() }
+        finally { [Threading.Monitor]::Exit($stderrLock) }
+        if (!$stdoutClosed.Task.IsCompleted) { try { $process.CancelOutputRead() } catch { } }
+        if (!$stderrClosed.Task.IsCompleted) { try { $process.CancelErrorRead() } catch { } }
         $state = "PID=$($process.Id); exited=$($process.HasExited); exitCode=$(if ($process.HasExited) { $process.ExitCode } else { 'unknown' }); stdout=$output; stderr=$errorOutput"
         $process.Dispose()
         throw "'$File $($Arguments -join ' ')' exceeded ${TimeoutSeconds}s. $state"
     }
-    try { $output = $stdout.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() }
-    catch { $output = '[stdout remained open after process exit]' }
-    try { $errorOutput = $stderr.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() }
-    catch { $errorOutput = '[stderr remained open after process exit]' }
+    [void]$stdoutClosed.Task.Wait(2000)
+    [void]$stderrClosed.Task.Wait(2000)
+    [Threading.Monitor]::Enter($stdoutLock)
+    try { $output = $stdoutBuilder.ToString() }
+    finally { [Threading.Monitor]::Exit($stdoutLock) }
+    [Threading.Monitor]::Enter($stderrLock)
+    try { $errorOutput = $stderrBuilder.ToString() }
+    finally { [Threading.Monitor]::Exit($stderrLock) }
+    if (!$stdoutClosed.Task.IsCompleted) { try { $process.CancelOutputRead() } catch { } }
+    if (!$stderrClosed.Task.IsCompleted) { try { $process.CancelErrorRead() } catch { } }
     $result = [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; Error = $errorOutput; Id = $process.Id }
     $process.Dispose()
     Write-Step "Process $($result.Id) exited with code $($result.ExitCode)."
