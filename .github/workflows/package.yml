@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   package:
+    timeout-minutes: 25
     strategy:
       matrix:
         include:
@@ -37,6 +38,7 @@ jobs:
 
       - name: Verify standalone installation
         shell: pwsh
+        timeout-minutes: 5
         run: tests/StandaloneInstall/smoke.ps1 -ArtifactDirectory artifacts
 
       - name: Upload standalone archive
