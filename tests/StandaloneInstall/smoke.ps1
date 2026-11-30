@@ -44,6 +44,22 @@ function Write-Step([string]$Message) {
     Write-Host "[smoke] $Message"
 }
 
+function Get-CapturedProcessOutput([Threading.Tasks.Task]$ReadTask, [Threading.CancellationTokenSource]$Cancellation, [IO.MemoryStream]$Capture, [Text.Encoding]$Encoding) {
+    $completed = $false
+    try { $completed = $ReadTask.Wait(2000) }
+    catch [AggregateException] { $completed = $true }
+    if (!$completed) {
+        $Cancellation.Cancel()
+        try { $completed = $ReadTask.Wait(2000) }
+        catch [AggregateException] { $completed = $true }
+    }
+    if (!$completed) { throw 'The process output reader did not stop after cancellation.' }
+    try { [void]$ReadTask.GetAwaiter().GetResult() }
+    catch [OperationCanceledException] { }
+    catch [IO.IOException] { }
+    return $Encoding.GetString($Capture.ToArray())
+}
+
 function Invoke-BoundedProcess([string]$File, [string[]]$Arguments, [int]$TimeoutSeconds = 30) {
     Write-Step "Run '$File $($Arguments -join ' ')' (timeout ${TimeoutSeconds}s)."
     $startInfo = [Diagnostics.ProcessStartInfo]::new($File)
@@ -54,73 +70,40 @@ function Invoke-BoundedProcess([string]$File, [string[]]$Arguments, [int]$Timeou
     foreach ($argument in $Arguments) { $startInfo.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
-    $stdoutBuilder = [Text.StringBuilder]::new()
-    $stderrBuilder = [Text.StringBuilder]::new()
-    $stdoutLock = [object]::new()
-    $stderrLock = [object]::new()
-    $stdoutClosed = [Threading.Tasks.TaskCompletionSource[bool]]::new(
-        [Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
-    $stderrClosed = [Threading.Tasks.TaskCompletionSource[bool]]::new(
-        [Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
-    $stdoutHandler = [Diagnostics.DataReceivedEventHandler]({
-        param($sender, $eventArgs)
-        if ($null -eq $eventArgs.Data) {
-            [void]$stdoutClosed.TrySetResult($true)
-            return
+    $stdoutCapture = [IO.MemoryStream]::new()
+    $stderrCapture = [IO.MemoryStream]::new()
+    $stdoutCancellation = [Threading.CancellationTokenSource]::new()
+    $stderrCancellation = [Threading.CancellationTokenSource]::new()
+    try {
+        if (!$process.Start()) { throw "Could not start '$File'." }
+        $stdoutEncoding = $process.StandardOutput.CurrentEncoding
+        $stderrEncoding = $process.StandardError.CurrentEncoding
+        $stdoutRead = $process.StandardOutput.BaseStream.CopyToAsync(
+            $stdoutCapture, 81920, $stdoutCancellation.Token)
+        $stderrRead = $process.StandardError.BaseStream.CopyToAsync(
+            $stderrCapture, 81920, $stderrCancellation.Token)
+        $timedOut = !$process.WaitForExit($TimeoutSeconds * 1000)
+        if ($timedOut) {
+            try { $process.Kill($true) } catch { }
+            [void]$process.WaitForExit(5000)
         }
-        [Threading.Monitor]::Enter($stdoutLock)
-        try { [void]$stdoutBuilder.AppendLine($eventArgs.Data) }
-        finally { [Threading.Monitor]::Exit($stdoutLock) }
-    }.GetNewClosure())
-    $stderrHandler = [Diagnostics.DataReceivedEventHandler]({
-        param($sender, $eventArgs)
-        if ($null -eq $eventArgs.Data) {
-            [void]$stderrClosed.TrySetResult($true)
-            return
-        }
-        [Threading.Monitor]::Enter($stderrLock)
-        try { [void]$stderrBuilder.AppendLine($eventArgs.Data) }
-        finally { [Threading.Monitor]::Exit($stderrLock) }
-    }.GetNewClosure())
-    if (!$process.Start()) { throw "Could not start '$File'." }
-    $process.add_OutputDataReceived($stdoutHandler)
-    $process.add_ErrorDataReceived($stderrHandler)
-    $process.BeginOutputReadLine()
-    $process.BeginErrorReadLine()
-    if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
-        try { $process.Kill($true) } catch { }
-        [void]$process.WaitForExit(5000)
-        [void]$stdoutClosed.Task.Wait(2000)
-        [void]$stderrClosed.Task.Wait(2000)
-        [Threading.Monitor]::Enter($stdoutLock)
-        try { $output = $stdoutBuilder.ToString() }
-        finally { [Threading.Monitor]::Exit($stdoutLock) }
-        [Threading.Monitor]::Enter($stderrLock)
-        try { $errorOutput = $stderrBuilder.ToString() }
-        finally { [Threading.Monitor]::Exit($stderrLock) }
-        if (!$stdoutClosed.Task.IsCompleted) { try { $process.CancelOutputRead() } catch { } }
-        if (!$stderrClosed.Task.IsCompleted) { try { $process.CancelErrorRead() } catch { } }
+        $output = Get-CapturedProcessOutput $stdoutRead $stdoutCancellation $stdoutCapture $stdoutEncoding
+        $errorOutput = Get-CapturedProcessOutput $stderrRead $stderrCancellation $stderrCapture $stderrEncoding
         $state = "PID=$($process.Id); exited=$($process.HasExited); exitCode=$(if ($process.HasExited) { $process.ExitCode } else { 'unknown' }); stdout=$output; stderr=$errorOutput"
+        $result = [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; Error = $errorOutput; Id = $process.Id }
+        if ($timedOut) { throw "'$File $($Arguments -join ' ')' exceeded ${TimeoutSeconds}s. $state" }
+        Write-Step "Process $($result.Id) exited with code $($result.ExitCode)."
+        if ($result.ExitCode -ne 0) {
+            throw "'$File $($Arguments -join ' ')' exited $($result.ExitCode). stdout: $output stderr: $errorOutput"
+        }
+        return $result
+    } finally {
         $process.Dispose()
-        throw "'$File $($Arguments -join ' ')' exceeded ${TimeoutSeconds}s. $state"
+        $stdoutCapture.Dispose()
+        $stderrCapture.Dispose()
+        $stdoutCancellation.Dispose()
+        $stderrCancellation.Dispose()
     }
-    [void]$stdoutClosed.Task.Wait(2000)
-    [void]$stderrClosed.Task.Wait(2000)
-    [Threading.Monitor]::Enter($stdoutLock)
-    try { $output = $stdoutBuilder.ToString() }
-    finally { [Threading.Monitor]::Exit($stdoutLock) }
-    [Threading.Monitor]::Enter($stderrLock)
-    try { $errorOutput = $stderrBuilder.ToString() }
-    finally { [Threading.Monitor]::Exit($stderrLock) }
-    if (!$stdoutClosed.Task.IsCompleted) { try { $process.CancelOutputRead() } catch { } }
-    if (!$stderrClosed.Task.IsCompleted) { try { $process.CancelErrorRead() } catch { } }
-    $result = [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; Error = $errorOutput; Id = $process.Id }
-    $process.Dispose()
-    Write-Step "Process $($result.Id) exited with code $($result.ExitCode)."
-    if ($result.ExitCode -ne 0) {
-        throw "'$File $($Arguments -join ' ')' exited $($result.ExitCode). stdout: $output stderr: $errorOutput"
-    }
-    return $result
 }
 
 function Get-TestProcesses {
