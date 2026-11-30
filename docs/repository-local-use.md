@@ -9,93 +9,11 @@ Run `cylon work list` to list its project work items.
 Add `--status ready` to list ready items.
 The release archives include the CLI, API, web interface, and telemetry services.
 
-## Requirements and platforms
+## Requirements
 
 Cylon releases support glibc Linux x64 and Windows x64.
-The release archives include the .NET runtime.
-Git must be available on the `PATH` for repository commands.
-To download private release assets, authenticate the GitHub CLI with an account that has access to `Xin-Software/Cylon`.
-
-## Install from a release
-
-Run `gh auth login` if you have not authenticated the GitHub CLI.
-
-### Linux
-
-Download and run the Bash installer.
-
-```sh
-gh release download --repo Xin-Software/Cylon --pattern install.sh
-bash ./install.sh
-```
-
-Add `~/.local/bin` to the `PATH` if your shell does not find `cylon`.
-The installer stores releases in `${XDG_DATA_HOME:-$HOME/.local/share}/cylon`.
-
-### Windows
-
-Download and run the installer in PowerShell 7.
-
-```powershell
-gh release download --repo Xin-Software/Cylon --pattern install.ps1
-pwsh -NoProfile -ExecutionPolicy Bypass -File ./install.ps1
-```
-
-The execution policy applies to this PowerShell process.
-The installer stores releases in `%LOCALAPPDATA%\Cylon`.
-It adds the active release directory to the user `PATH`.
-Open a new terminal to use the updated user `PATH`.
-
-### Select a version or upgrade
-
-The installer downloads the latest release by default.
-Pass `--version VERSION` on Linux or `-Version VERSION` on Windows to select a release tag.
-The installer checks the archive SHA-256 before it activates the release.
-The installer keeps previous release directories.
-
-To upgrade a running installation, run `cylon stop` before running the installer.
-Run `cylon start` after confirming the new executable is on the `PATH`.
-The installer leaves the host data directory intact.
-The installed API serves the frontend from `api/wwwroot`.
-
-### Migrate from the .NET tool
-
-Record whether the existing host is running with `cylon status`.
-Stop the existing host if it is running.
-Install the standalone release for the same operating-system user.
-Use `command -v cylon` on Linux or `Get-Command cylon` on Windows to check the executable path.
-If the .NET tool takes precedence, move the standalone directory earlier on the `PATH`.
-Run the standalone `cylon init` in each existing checkout that has hooks pointing to the old tool.
-Initialization refreshes the hooks and starts the host.
-Remove the .NET tool after refreshing the hooks.
-
-```sh
-dotnet tool uninstall --global Cylon.Cli
-```
-
-Run `cylon start` if the host ran before migration.
-Run `cylon stop` if the host was stopped before migration and initialization started it.
-Existing repository registrations, plans, work items, and knowledge remain in the host data directory.
-
-## Build from source
-
-Pushes to `main` build both standalone archives as artifacts in the **Package Cylon** workflow.
-Push a Git tag that matches the CLI version to publish a GitHub Release.
-The release job runs after the Linux and Windows installation checks pass.
-
-Before a local Linux installation, stop the host if it is running.
-Run this command from the repository root.
-
-```sh
-scripts/local-deploy.sh
-```
-
-To build the archives without installing them, use the .NET 10 SDK.
-
-```sh
-scripts/package-release.sh linux-x64 artifacts
-scripts/package-release.sh win-x64 artifacts
-```
+The release includes the .NET runtime.
+Git must be available on `PATH` for repository commands.
 
 ## Host lifecycle
 
@@ -119,7 +37,7 @@ See [Host ownership](host-ownership.md) for host discovery and recovery details.
 ## Projects and checkouts
 
 Run `cylon init` inside a named branch of a Git worktree.
-It registers the checkout, creates its branch workspace, installs hooks, and synchronizes knowledge.
+It starts the host, registers the checkout, creates its branch workspace, installs hooks, and synchronizes knowledge.
 It also installs the agent files described below.
 Repeated initialization uses the existing project and workspace.
 
@@ -145,7 +63,7 @@ The project registry, project databases, and branch workspace databases reside u
 Removing a checkout does not remove those central records.
 Keep backups of the host data directory when its records matter.
 
-The legacy `cylon knowledge backup`, `migrate`, `verify`, and `cutover` commands target repository-local databases.
+`cylon knowledge backup`, `migrate`, `verify`, and `cutover` operate on repository-local databases.
 They do not back up or migrate the central host data.
 
 ## Knowledge workspaces
