@@ -1,0 +1,30 @@
+ÉÄêx$7b310ae8-5cab-4fa4-ad24-777b78ca3421xconcept:results/error-typesgConcepty∂# Hierarchy
+
+All errors are records that derive from `record Error(string Message)`.[^error]
+
+| Type                         | Message                                   | Factory                         |
+|------------------------------|-------------------------------------------|---------------------------------|
+| `Error`                      | Caller-supplied.                          | `Error.WithMessage(message)`    |
+| `UnknownError`               | "An unknown error has occurred."          | `UnknownError.Instance`         |
+| `BusinessRuleViolationError` | Caller-supplied.                          | `Error.Business(message)`       |
+| `ConcurrencyError`           | Caller-supplied stale-version message.    | Construct with `new ConcurrencyError(message)` |
+| `NotFoundError`              | "{ResourceName} was not found." or "{ResourceName} with ID '{id}' was not found. was not found." | `Error.NotFound(name, id?)` |
+| `ValidationError`            | Caller-supplied, or messages joined with `"; "`. | `Error.Validation(message)` or `Error.Validation(messages)` |
+| `UnauthenticatedError`       | "Not authenticated."                      | `Error.Unauthenticated()`       |
+| `UnauthorizedError`          | "Unauthorized access."                    | `Error.Unauthorized()`          |
+| `SystemError`                | Caller-supplied.                          | `Error.System(message)`         |
+
+The factories are static members in a C# 14 `extension(Error)` block.[^error-ext]
+
+`NotFoundError.WithId` passes a complete sentence as `ResourceName`. The `NotFoundError` constructor appends `was not found.` again. This is a current defect in the ID-specific message.[^error][^error-ext]
+
+# Usage in the domain
+
+* Validation failures use `ValidationError`. See [aggregate state pattern](/knowledge?document=concept%3Adomain%2Faggregate-state-pattern).
+* A denied [Decision](/knowledge?document=concept%3Aresults%2Fdecision) converts to `BusinessRuleViolationError`.
+* Stale work-item and plan versions or snapshots use `ConcurrencyError`.
+* The [command bus](/knowledge?document=concept%3Aframework%2Fcommand-bus) replaces a `null` error with `UnknownError`.
+
+[^error]: Error.cs
+[^error-ext]: ErrorExtensions.cs
+kError types`eDraftx!2026-11-20T14:10:37.5982352+00:00x!2026-11-20T16:50:57.0690823+00:00x@1c995c67a640d1597b818c4c12c4cc5cd18025024d4037a26d741206f2a96d93gC# TypeÄÇÉxlibs/Xin.Libs.Results/Error.csˆˆÉx(libs/Xin.Libs.Results/ErrorExtensions.csˆˆÄÉçx$7673723b-29f1-476e-bb76-bf1ef0743549xconcept:results/error-typesx&concept:domain/aggregate-state-patternhlinks_toqAuthoredAssertionxconcept:results/error-typesˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5169449+00:00çx$86332a1c-75fc-4385-b8c6-ebe23c82c107xconcept:results/error-typesxconcept:results/decisionhlinks_toqAuthoredAssertionxconcept:results/error-typesˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5469796+00:00çx$eb570167-0219-452d-8350-0bf22677bb12xconcept:results/error-typesxconcept:framework/command-bushlinks_toqAuthoredAssertionxconcept:results/error-typesˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.5327303+00:00

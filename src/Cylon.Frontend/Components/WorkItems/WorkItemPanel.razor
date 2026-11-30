@@ -1,0 +1,336 @@
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.WorkItems
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<aside @ref="_panel"
+       id="work-item-detail-panel"
+       class="work-item-panel"
+       role="complementary"
+       aria-label="Work item details"
+       tabindex="-1">
+    <header class="work-item-panel-header">
+        <div>
+            <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading" id="work-item-heading">
+                @DisplayItem.Title
+            </MudText>
+            <MudText Typo="Typo.overline" Class="technical-value">@DisplayItem.Id.ToString("N")[..8]</MudText>
+            <MudText Typo="Typo.body2">@DisplayItem.Kind · @DisplayItem.Status · @PlanTitle</MudText>
+        </div>
+        <MudIconButton Icon="@Icons.Material.Outlined.Close"
+                       aria-label="Close work item details"
+                       OnClick="CloseAsync" />
+    </header>
+
+    @if (Ancestors.Count > 0)
+    {
+        <nav class="work-item-panel-ancestors" aria-label="Work item ancestors">
+            @foreach (var ancestor in Ancestors)
+            {
+                <button @key="ancestor.Id"
+                        type="button"
+                        class="work-item-panel-navigation"
+                        @onclick="@(() => NavigateAsync(ancestor.Id))">
+                    @ancestor.Title
+                </button>
+                <span aria-hidden="true">›</span>
+            }
+            <span aria-current="page">@Item.Title</span>
+        </nav>
+    }
+
+    <div class="work-item-panel-tabs" role="tablist" aria-label="Work item details">
+        @foreach (var tab in Tabs)
+        {
+            <button @key="tab.Id"
+                    id="@TabId(tab.Id)"
+                    type="button"
+                    role="tab"
+                    aria-selected="@(_activeTab == tab.Id ? "true" : "false")"
+                    aria-controls="@TabPanelId(tab.Id)"
+                    tabindex="@(_activeTab == tab.Id ? 0 : -1)"
+                    class="work-item-panel-tab"
+                    @onkeydown="HandleTabKeyAsync"
+                    @onclick="@(() => SelectTabAsync(tab.Id))">
+                @tab.Title
+            </button>
+        }
+    </div>
+
+    <section id="@TabPanelId("details")"
+             role="tabpanel"
+             aria-label="Details"
+             aria-labelledby="@TabId("details")"
+             tabindex="0"
+             hidden="@(_activeTab != "details")">
+        <WorkItemDetails Item="DisplayItem"
+                         ShowTitle="false"
+                         ShowChildren="false"
+                         RelatedItems="Items"
+                         RelatedItemsLoaded="ItemsLoaded"
+                         PlanTitle="@PlanTitle"
+                         OnNavigate="NavigateRelatedAsync" />
+    </section>
+
+    <section id="@TabPanelId("children")"
+             role="tabpanel"
+             aria-label="Children"
+             aria-labelledby="@TabId("children")"
+             tabindex="0"
+             hidden="@(_activeTab != "children")">
+        <MudStack Spacing="3">
+            @if (!ItemsLoaded)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
+            }
+            else
+            {
+                var progress = Progress;
+                <section aria-label="Child progress">
+                    <MudText Typo="Typo.h6" HtmlTag="h3">PROGRESS</MudText>
+                    <MudText Typo="Typo.body2">
+                        Direct children: @progress.DirectChildren.CompletedCount of @progress.DirectChildren.TotalCount done
+                    </MudText>
+                    <progress class="work-item-panel-progress"
+                              max="100"
+                              value="@progress.DirectChildren.CompletionPercentage"
+                              aria-label="Direct child progress"></progress>
+                    <MudText Typo="Typo.body2">
+                        All descendants: @progress.Descendants.CompletedCount of @progress.Descendants.TotalCount done
+                    </MudText>
+                    <progress class="work-item-panel-progress"
+                              max="100"
+                              value="@progress.Descendants.CompletionPercentage"
+                              aria-label="All descendant progress"></progress>
+                </section>
+                <section aria-label="Direct children">
+                    <MudText Typo="Typo.h6" HtmlTag="h3">DIRECT CHILDREN</MudText>
+                    @if (DirectChildren.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                    }
+                    else
+                    {
+                        <MudStack Spacing="1">
+                            @foreach (var child in DirectChildren)
+                            {
+                                <button @key="child.Id"
+                                        type="button"
+                                        class="work-item-panel-navigation"
+                                        @onclick="@(() => NavigateRelatedAsync(child))">
+                                    @child.Title · @child.Status
+                                </button>
+                            }
+                        </MudStack>
+                    }
+                </section>
+            }
+            <WorkItemChildCreation @ref="_childCreation"
+                                   @key="Item.Id"
+                                   Item="DisplayItem"
+                                   OnItemRefreshed="UpdateDisplayItem"
+                                   OnChanged="OnChildChanged" />
+        </MudStack>
+    </section>
+
+    <section id="@TabPanelId("activity")"
+             role="tabpanel"
+             aria-label="Activity"
+             aria-labelledby="@TabId("activity")"
+             tabindex="0"
+             hidden="@(_activeTab != "activity")">
+        <WorkItemLifecycle @ref="_lifecycle"
+                           @key="Item.Id"
+                           Item="Item"
+                           ShowItemTitle="false"
+                           ShowDetails="false"
+                           RelatedItems="Items"
+                           RelatedItemsLoaded="ItemsLoaded"
+                           PlanTitle="@PlanTitle"
+                           OnNavigate="NavigateRelatedAsync"
+                           OnItemRefreshed="UpdateDisplayItem"
+                           OnChanged="OnChanged" />
+    </section>
+</aside>
+
+@code {
+    private static readonly (string Id, string Title)[] Tabs =
+    [
+        ("details", "Details"),
+        ("children", "Children"),
+        ("activity", "Activity")
+    ];
+
+    private string _activeTab = "details";
+
+    [Parameter, EditorRequired]
+    public WorkItemReadModel Item { get; set; } = default!;
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
+
+    [Parameter]
+    public bool ItemsLoaded { get; set; }
+
+    [Parameter]
+    public string PlanTitle { get; set; } = "No plan";
+
+    [Parameter]
+    public long NotificationVersion { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
+
+    [Parameter]
+    public Guid? ReturnFocusItemId { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid[]?> OnChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid[]?> OnChildChanged { get; set; }
+
+    private ElementReference _panel;
+    private IJSObjectReference? _module;
+    private Guid? _lastItemId;
+    private long _lastNotificationVersion;
+    private bool _refreshFromNotification;
+    private WorkItemLifecycle? _lifecycle;
+    private WorkItemChildCreation? _childCreation;
+    private bool _focusPanel;
+    private string? _focusTabId;
+    private WorkItemReadModel? _refreshedItem;
+    private WorkItemReadModel DisplayItem => _refreshedItem is { } refreshed && refreshed.Id == Item.Id
+        && (refreshed.Version >= Item.Version || _lifecycle?.HasDraft == true || _childCreation?.HasDraft == true)
+            ? refreshed : Item;
+    private IReadOnlyList<WorkItemReadModel> DirectChildren =>
+        Items.Where(item => item.ParentId == Item.Id).ToArray();
+    private WorkItemProgressSummary Progress => WorkItemTree.Build(Items).SummarizeProgress(Item.Id);
+
+    private static string TabId(string id) => $"work-item-tab-{id}";
+    private static string TabPanelId(string id) => $"work-item-tabpanel-{id}";
+
+    private IReadOnlyList<WorkItemReadModel> Ancestors
+    {
+        get
+        {
+            var itemsById = Items.ToDictionary(item => item.Id);
+            var ancestors = new List<WorkItemReadModel>();
+            var visited = new HashSet<Guid> { Item.Id };
+            var parentId = Item.ParentId;
+            while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+            {
+                ancestors.Add(parent);
+                parentId = parent.ParentId;
+            }
+            ancestors.Reverse();
+            return ancestors;
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_lastItemId == Item.Id)
+        {
+            if (_lastNotificationVersion != NotificationVersion)
+            {
+                _lastNotificationVersion = NotificationVersion;
+                _refreshFromNotification = true;
+            }
+            return;
+        }
+
+        _lastItemId = Item.Id;
+        _lastNotificationVersion = NotificationVersion;
+        _refreshedItem = Item;
+        _focusPanel = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+        await _module.InvokeVoidAsync("configurePanel", _panel);
+        if (_focusPanel)
+        {
+            await _module.InvokeVoidAsync("focusPanel", _panel);
+            _focusPanel = false;
+        }
+        if (_focusTabId is { } tabId)
+        {
+            await _module.InvokeVoidAsync("focusTab", _panel, tabId);
+            _focusTabId = null;
+        }
+        if (_refreshFromNotification)
+        {
+            _refreshFromNotification = false;
+            if (_lifecycle is { } lifecycle && (lifecycle.IsBusy
+                || !lifecycle.HasDraft && _childCreation is { HasDraft: false }))
+                await _lifecycle.RefreshFromNotificationAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("releasePanel", _panel);
+            await _module.InvokeVoidAsync("restoreWorkItemFocus", (ReturnFocusItemId ?? Item.Id).ToString("D"));
+        }
+        await OnClose.InvokeAsync();
+    }
+
+    private Task NavigateAsync(Guid itemId)
+    {
+        var item = Items.FirstOrDefault(candidate => candidate.Id == itemId);
+        return item is null ? Task.CompletedTask : NavigateRelatedAsync(item);
+    }
+
+    private Task NavigateRelatedAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
+
+    private Task SelectTabAsync(string tab)
+    {
+        if (Tabs.Any(candidate => candidate.Id == tab))
+            _activeTab = tab;
+        return Task.CompletedTask;
+    }
+
+    private Task HandleTabKeyAsync(KeyboardEventArgs args)
+    {
+        var index = Array.FindIndex(Tabs, tab => tab.Id == _activeTab);
+        var next = args.Key switch
+        {
+            "ArrowLeft" => (index + Tabs.Length - 1) % Tabs.Length,
+            "ArrowRight" => (index + 1) % Tabs.Length,
+            "Home" => 0,
+            "End" => Tabs.Length - 1,
+            _ => -1
+        };
+        if (next >= 0)
+        {
+            _activeTab = Tabs[next].Id;
+            _focusTabId = TabId(_activeTab);
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task UpdateDisplayItem(WorkItemReadModel item)
+    {
+        if (item.Id == Item?.Id && item.Version >= Item.Version
+            && (_refreshedItem?.Id != item.Id || _refreshedItem.Version <= item.Version))
+            _refreshedItem = item;
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            await _module.InvokeVoidAsync("releasePanel", _panel);
+            await _module.DisposeAsync();
+        }
+    }
+}

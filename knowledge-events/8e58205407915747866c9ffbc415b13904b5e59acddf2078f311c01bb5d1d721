@@ -1,0 +1,41 @@
+ƒ€x$4fb3a166-8a18-4f2c-8b99-7901ebb628capconcept:overviewgConcepty
+# Purpose
+
+Cylon is a .NET 10 application with local APIs for plans, work items, and knowledge documents.
+Its domain models plans, work items, work actors, executions, reviews, and knowledge documents.
+The code supports recording work, review decisions, and local knowledge evidence.
+
+# Maturity
+
+* `Cylon.Domain` contains plan, work-item, actor, execution, review, and knowledge models.
+* `Cylon.Application` provides commands and queries for work, plans, executions, reviews, and knowledge.
+* `Cylon.Infrastructure` persists application records and the local knowledge corpus in SQLite.
+* `Cylon.Api` exposes local HTTP routes for plans, work items, and knowledge documents.
+* `Cylon.Cli` manages the repository-local API and lists work items.[^cli]
+* `Cylon.Application.Contracts` defines public messages, responses, supporting DTOs, context, and independent enums.
+* `docs/` contains human guides for the API, CLI, knowledge, and work-item auditing.
+* `tests/` contains domain, application, API, CLI, and frontend test projects.
+
+# Layout
+
+| Folder   | Contents                                                              |
+|----------|-----------------------------------------------------------------------|
+| `libs/`  | Reusable libraries with the `Xin.Libs.*` namespace.                   |
+| `src/`   | Cylon application projects, the frontend, and the CLI.                |
+| `tests/` | Automated test projects for the application and libraries.            |
+| `docs/`  | Human documentation and operating guides.                             |
+
+Read [solution layout](/knowledge?document=concept%3Aarchitecture%2Fsolution-layout) for the project graph.[^slnx]
+
+# Key concepts
+
+* [Result type](/knowledge?document=concept%3Aresults%2Fresult) - Operations return `Result<T>` for explicit success or failure.
+* [Command pipeline](/knowledge?document=concept%3Aframework%2Fcommand-pipeline) - Commands flow through ordered middleware.
+* [Aggregate state pattern](/knowledge?document=concept%3Adomain%2Faggregate-state-pattern) - Aggregates hold validated, immutable state records.
+* [Plan](/knowledge?document=concept%3Adomain%2Fplans) - Plans record scope, agreement, and acceptance criteria.
+* [Work item](/knowledge?document=concept%3Adomain%2Fwork-item) - Work items record tasks, dependencies, and verification criteria.
+* [Knowledge corpus](/knowledge?document=concept%3Aarchitecture%2Fknowledge-corpus) - The API stores and retrieves knowledge documents and evidence.
+
+[^slnx]: Solution file
+[^actors]: AgentProfile source
+[^cli]: Cylon CLI entry pointnCylon overview`eDraftx!2026-11-20T14:10:37.5143839+00:00x!2026-11-20T16:15:28.1352123+00:00x@4a69a3da4d523887cc9208140babfda6d62631cfa30f2548ac75ff3df3fd5061sRepository Overview€‘ƒjCylon.slnxööƒiAGENTS.mdööƒx+src/Cylon.Domain/WorkActors/AgentProfile.csööƒxsrc/Cylon.Cli/Program.csööƒxsrc/Cylon.Domain/Plans/Plan.csöqPlan domain modelƒx*src/Cylon.Domain/WorkReviews/WorkReview.csöxWork review domain modelƒx/src/Cylon.Domain/Knowledge/KnowledgeDocument.csöxKnowledge document domain modelƒx/src/Cylon.Api/Plans/PlanEndpointRegistration.csösPlan HTTP endpointsƒx8src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.csöxKnowledge HTTP endpointsƒx&src/Cylon.Domain/WorkItems/WorkItem.csöoWork item modelƒx0src/Cylon.Domain/WorkExecutions/WorkExecution.csötWork execution modelƒx+src/Cylon.Application/Plans/PlanHandlers.csöxPlan application handlersƒx5src/Cylon.Application/WorkItems/GetWorkItemHandler.csöxWork item application handlerƒxAsrc/Cylon.Application/WorkExecutions/StartWorkExecutionHandler.csöxExecution application handlerƒxFsrc/Cylon.Application/WorkReviews/RecordSuccessfulWorkReviewHandler.csöxReview application handlerƒx@src/Cylon.Application/Knowledge/ListKnowledgeDocumentsHandler.csöxKnowledge application handlerƒx7src/Cylon.Infrastructure/ServiceCollectionExtensions.csöxSQLite persistence registration€‡x$2a6fbdbf-c802-4ed4-ae57-6248a28a0e87pconcept:overviewx&concept:domain/aggregate-state-patternhlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.2829855+00:00x$5c6bcee0-e473-4142-b6c7-acf31c298a5dpconcept:overviewx$concept:domain/verification-criteriahlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.3151983+00:00x$760ca42c-4837-44a9-85d0-ff5e44b592b3pconcept:overviewvconcept:results/resulthlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.3880125+00:00x$af3889fd-4bae-48a3-a6c0-4aa7635fa42fpconcept:overviewx"concept:framework/command-pipelinehlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.3682833+00:00x$b711a375-6ccd-4a20-a35c-9ae4cd088a4fpconcept:overviewx$concept:architecture/solution-layouthlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.2674072+00:00x$db87a8c6-d5d6-4a85-8b0e-dc502ba02dc1pconcept:overviewxconcept:domain/work-actorshlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.3351831+00:00x$fda42530-c17c-4801-9d81-aaa82441431apconcept:overviewxconcept:domain/work-itemhlinks_toqAuthoredAssertionpconcept:overviewöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.3522929+00:00

@@ -1,0 +1,52 @@
+ƒ€x$f26ce2fc-ceeb-4e18-9fcb-e8f38a8d93a5x"concept:framework/command-pipelinegConcepty
+›# Order
+
+The [command bus](/knowledge?document=concept%3Aframework%2Fcommand-bus) sorts middleware by `Order`, ascending.
+The lowest `Order` is the outermost layer.[^bus]
+
+| Order | Middleware                     | Role                                                        |
+|-------|--------------------------------|-------------------------------------------------------------|
+| -1    | `AfterCommitActionsMiddleware` | Runs [after-commit actions](/knowledge?document=concept%3Aframework%2Fafter-commit-actions) when the command succeeds. |
+| 0     | `UnitOfWorkMiddleware`         | Wraps the inner pipeline in a [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work). |
+| 100   | `DispatchEventsMiddleware`     | Dispatches [events](/knowledge?document=concept%3Aframework%2Fevents) after the handler succeeds. |
+
+```
+AfterCommitActions (-1)
+  â””â”€ UnitOfWork (0)            â”€â”€ transaction starts
+       â””â”€ DispatchEvents (100)
+            â””â”€ Handler
+       â—„â”€ events dispatched     â”€â”€ still inside the transaction
+  â—„â”€ transaction committed
+â—„â”€ after-commit actions run
+```
+
+# Behavior
+
+* `AfterCommitActionsMiddleware` does nothing extra when `Depth > 0`.[^after-commit]
+* `UnitOfWorkMiddleware` calls `next` directly for an `IOutsideUnitOfWorkCommand`.[^uow]
+* `UnitOfWorkMiddleware` otherwise calls `IUnitOfWork.ExecuteAsync`.
+* `DispatchEventsMiddleware` returns a handler failure without dispatch.[^dispatch]
+* `DispatchEventsMiddleware` skips dispatch when `Depth > 1`.
+* An event-handler failure becomes the command result. The unit of work can then roll back.
+
+# Depth semantics
+
+The middlewares read `IUnitOfWorkExecutionContext.Depth`.
+`SqliteUnitOfWork` calls `Enter()` for root and nested executions.
+
+| Depth seen by middleware | Meaning                         | Effect                                                  |
+|--------------------------|---------------------------------|---------------------------------------------------------|
+| 0 at `AfterCommit`       | Top-level command.              | Owns and runs the after-commit queue.                   |
+| 1 at `DispatchEvents`    | Top-level command in its unit of work. | Dispatches events.                               |
+| Greater than 1           | Nested command sent by a handler. | The outer command dispatches the events later.        |
+
+# Registration
+
+`AddApplicationFrameworkMiddleware()` registers all three middlewares as open generics.
+See [handler registration](/knowledge?document=concept%3Aframework%2Fhandler-registration).
+
+[^after-commit]: AfterCommitActionsMiddleware.cs
+[^uow]: UnitOfWorkMiddleware.cs
+[^dispatch]: DispatchEventsMiddleware.cs
+[^bus]: ICommandBus.cs
+pCommand pipeline`eDraftx!2026-11-20T14:10:37.2351755+00:00x!2026-11-20T16:09:53.5912869+00:00x@4681fb860bfa61420ca7f63008017c98c9f6070e562209665e36d91ddea5eb5ctArchitecture Pattern€…ƒxBlibs/Xin.Libs.Framework/Middleware/AfterCommitActionsMiddleware.csööƒx:libs/Xin.Libs.Framework/Middleware/UnitOfWorkMiddleware.csööƒx>libs/Xin.Libs.Framework/Middleware/DispatchEventsMiddleware.csööƒx&libs/Xin.Libs.Framework/ICommandBus.csööƒx8src/Cylon.Infrastructure/Persistence/SqliteUnitOfWork.csöö€…x$159671ec-39a5-4da0-835b-61ee30f00029x"concept:framework/command-pipelinexconcept:framework/eventshlinks_toqAuthoredAssertionx"concept:framework/command-pipelineöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.9812838+00:00x$421dcd51-5f61-4936-93bc-ab9fa7ad426dx"concept:framework/command-pipelinex&concept:framework/handler-registrationhlinks_toqAuthoredAssertionx"concept:framework/command-pipelineöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.0040420+00:00x$6e1494b1-f154-48df-b192-965cf6e7b496x"concept:framework/command-pipelinexconcept:framework/command-bushlinks_toqAuthoredAssertionx"concept:framework/command-pipelineöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.8094817+00:00x$6fa43e95-6e9f-4c99-8149-3f0b1803d33bx"concept:framework/command-pipelinex&concept:framework/after-commit-actionshlinks_toqAuthoredAssertionx"concept:framework/command-pipelineöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.7921606+00:00x$a793af2b-66a9-4e71-a66b-feee031ad7ccx"concept:framework/command-pipelinexconcept:framework/unit-of-workhlinks_toqAuthoredAssertionx"concept:framework/command-pipelineöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:39.0196765+00:00

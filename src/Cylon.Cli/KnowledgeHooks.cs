@@ -1,0 +1,131 @@
+using System.Diagnostics;
+using Cylon.Infrastructure.Knowledge;
+using Microsoft.Data.Sqlite;
+using static Cylon.Cli.RepositoryInitializer;
+
+namespace Cylon.Cli;
+
+internal static class KnowledgeHooks
+{
+    private static readonly string[] Events = ["pre-commit", "post-commit", "post-merge"];
+
+    public static void Install(string workingDirectory)
+    {
+        try
+        {
+            var root = ResolveCurrentRoot(workingDirectory);
+            var common = RunGit(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).Output.TrimEnd('\r', '\n');
+            var privateDirectory = Path.Combine(common, "cylon-knowledge-hooks");
+            if (new DirectoryInfo(privateDirectory).LinkTarget != null)
+                throw new IOException("The hook installation directory cannot be a symbolic link.");
+            Directory.CreateDirectory(privateDirectory);
+            using var installLock = LockInstaller(privateDirectory);
+            using var resource = typeof(KnowledgeHooks).Assembly.GetManifestResourceStream("Cylon.KnowledgeHook")!;
+            using var reader = new StreamReader(resource);
+            var script = reader.ReadToEnd().ReplaceLineEndings("\n");
+            var previousScriptPath = Path.Combine(privateDirectory, "installed-template");
+            var previous = File.Exists(previousScriptPath) ? File.ReadAllText(previousScriptPath) : null;
+            Configure(root, "cylon.knowledgeHookCli", "cylon");
+            var customPath = RunGit(root, ["config", "--get", "core.hooksPath"], allowFailure: true).ExitCode == 0;
+            foreach (var name in Events)
+            {
+                var defaultPath = Path.Combine(common, "hooks", name);
+                if (!customPath && InstallScript(defaultPath, script, previous))
+                    continue;
+
+                // Configured Git hooks run alongside existing hooks and keep their files intact.
+                var path = Path.Combine(privateDirectory, name);
+                if (!InstallScript(path, script, previous))
+                    throw new IOException($"The Cylon hook installation path already contains a different file: {path}");
+                var available = RunGit(root, ["hook", "list", name], allowFailure: true);
+                if (available.ExitCode is not (0 or 1))
+                    throw new IOException("Installing alongside existing hooks requires Git with configured hook support.");
+                var key = $"hook.cylon-knowledge-{name}";
+                if (OperatingSystem.IsWindows()) path = path.Replace('\\', '/');
+                Configure(root, key + ".command", "sh '" + path.Replace("'", "'\\''") + "'");
+                Configure(root, key + ".event", name);
+            }
+            if (previous != script)
+                File.WriteAllText(previousScriptPath, script);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InitializationException($"Could not install knowledge hooks: {ex.Message}");
+        }
+    }
+
+    private static FileStream LockInstaller(string directory)
+    {
+        var timer = Stopwatch.StartNew();
+        while (true)
+        {
+            try { return File.Open(Path.Combine(directory, "install.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None); }
+            catch (IOException) when (timer.Elapsed < TimeSpan.FromSeconds(10)) { Thread.Sleep(25); }
+        }
+    }
+
+    private static bool InstallScript(string path, string script, string? previous)
+    {
+        var file = new FileInfo(path);
+        if (file.LinkTarget != null || file.Directory!.LinkTarget != null)
+            return false;
+        var current = file.Exists ? File.ReadAllText(path) : null;
+        if (current != null && current != script && current != previous)
+            return false;
+        if (current != script)
+        {
+            file.Directory.Create();
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, script);
+                SetExecutable(temporary);
+                File.Move(temporary, path, overwrite: current != null);
+            }
+            finally { File.Delete(temporary); }
+        }
+        else
+            SetExecutable(path);
+        return true;
+    }
+
+    private static void SetExecutable(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute);
+    }
+
+    private static void Configure(string root, string key, string value)
+    {
+        var current = RunGit(root, ["config", "--local", "--get", key], allowFailure: true);
+        if (current.ExitCode != 0 || current.Output.TrimEnd('\r', '\n') != value)
+            RunGit(root, ["config", "--local", key, value]);
+    }
+
+    public static int Run(string[] args, string directory, TextWriter output, TextWriter error)
+    {
+        try
+        {
+            var root = ResolveCurrentRoot(directory);
+            if (args[1] == "resolve")
+            {
+                KnowledgeSyncClient.Synchronize(root, error, out _, out _, args[2..]);
+                output.WriteLine("Knowledge resolution queued for commit.");
+            }
+            else
+            {
+                KnowledgeSyncClient.Synchronize(root, error, out var eventIds, out var verifyCheckout);
+                if (args[2] == "pre-commit")
+                    KnowledgeGitEvents.StageAndVerify(root, eventIds, verifyCheckout);
+            }
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or InvalidOperationException or InitializationException or ApiStartException or SqliteException or ArgumentException or OverflowException
+            or HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            error.WriteLine($"Knowledge {args[1]} failed: {ex.Message}");
+            return 1;
+        }
+    }
+}

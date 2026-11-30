@@ -1,0 +1,133 @@
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Application.Contracts.WorkExecutions
+@using Cylon.Application.Contracts.WorkReviews
+
+<MudStack Spacing="3" aria-busy="@_busy">
+    @if (ShowDetails)
+    {
+        <WorkItemDetails Item="@(_current?.Value ?? Item)"
+                         ShowTitle="@ShowItemTitle"
+                         RelatedItems="@RelatedItems"
+                         RelatedItemsLoaded="@RelatedItemsLoaded"
+                         PlanTitle="@PlanTitle"
+                         OnNavigate="@OnNavigate" />
+    }
+    @if (_busy)
+    {
+        <MudText role="status">Loading current lifecycle state.</MudText>
+        <MudProgressLinear Indeterminate="true" />
+    }
+    <section aria-label="Lifecycle actions">
+        <MudText Typo="Typo.h6" HtmlTag="h3">LIFECYCLE</MudText>
+        <MudText Typo="Typo.body2">@StatusExplanation</MudText>
+        <MudText Typo="Typo.caption">
+            Lifecycle actions send an unverified human caller claim and do not require actor setup.
+        </MudText>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" role="alert">@_error</MudAlert>
+        }
+        @if (_notice is not null)
+        {
+            <MudAlert Severity="Severity.Success" role="status">@_notice</MudAlert>
+        }
+        @if (_refreshRequired)
+        {
+            <MudAlert Severity="Severity.Warning">Reload current state before another action. Reconcile retained drafts before submitting.</MudAlert>
+        }
+        <MudButton Disabled="@_busy" OnClick="ReloadAsync">Reload current state</MudButton>
+        @if (_current is { Value: var item })
+        {
+            <MudStack Spacing="2">
+                @if (item.Status == WorkItemStatus.Backlog)
+                {
+                    <MudButton Disabled="@Disabled" Variant="Variant.Filled" Color="Color.Primary" OnClick="MarkReadyAsync">Mark ready</MudButton>
+                }
+                @if (item.Status is WorkItemStatus.Ready or WorkItemStatus.Rejected)
+                {
+                    <MudText Typo="Typo.body2">Every dependency must be Done before execution can start.</MudText>
+                    <MudButton Disabled="@Disabled" Variant="Variant.Filled" Color="Color.Primary" OnClick="StartAsync">Start execution</MudButton>
+                }
+                @if (item.Status == WorkItemStatus.InProgress)
+                {
+                    <label class="lifecycle-select">
+                        Execution outcome
+                        <select @bind="_outcome" disabled="@Disabled">
+                            @foreach (var outcome in Enum.GetValues<WorkExecutionOutcome>())
+                            {
+                                <option value="@outcome">@outcome</option>
+                            }
+                        </select>
+                    </label>
+                    <MudTextField T="string" Label="Completion summary" @bind-Value="_summary" Immediate="true" Lines="3" Disabled="@Disabled" />
+                    <MudButton Disabled="@(Disabled || string.IsNullOrWhiteSpace(_summary))" OnClick="CompleteAsync">Complete attempt</MudButton>
+                }
+                @if (item.Status == WorkItemStatus.AwaitingReview && CurrentExecution is { } execution)
+                {
+                    @if (execution.Outcome == WorkExecutionOutcome.Succeeded)
+                    {
+                        <MudText Typo="Typo.body2">Select a result for every criterion. All criteria and child branches must pass for approval.</MudText>
+                        @foreach (var criterion in item.VerificationCriteria)
+                        {
+                            <label class="lifecycle-select">
+                                @criterion.Description
+                                <select value="@(_criterionResults.GetValueOrDefault(criterion.Id)?.ToString() ?? "")"
+                                        @onchange="@((ChangeEventArgs args) => SetCriterionResult(criterion.Id, args))" disabled="@Disabled">
+                                    <option value="">Select a result</option>
+                                    <option value="True">Pass</option>
+                                    <option value="False">Fail</option>
+                                </select>
+                            </label>
+                        }
+                        <MudButton Disabled="@(Disabled || item.VerificationCriteria.Any(c => !_criterionResults.GetValueOrDefault(c.Id).HasValue))"
+                                   OnClick="ReviewSuccessAsync">Record criterion review</MudButton>
+                    }
+                    else if (execution.Outcome is WorkExecutionOutcome.Failed or WorkExecutionOutcome.Abandoned)
+                    {
+                        <MudText Typo="Typo.body2">Record an Unresolved review to block this item after the execution discovered a blocker.</MudText>
+                        <MudTextField T="string" Label="Failure cause" @bind-Value="_cause" Immediate="true" Disabled="@Disabled" />
+                        <MudTextField T="string" Label="Recovery recommendation" @bind-Value="_recommendation" Immediate="true" Disabled="@Disabled" />
+                        <label class="lifecycle-select">
+                            Recovery decision
+                            <select @bind="_recovery" disabled="@Disabled">
+                                <option value="@WorkRecoveryDecision.Retry">Retry after correction</option>
+                                <option value="@WorkRecoveryDecision.Unresolved">Unresolved: block after this execution</option>
+                                <option value="@WorkRecoveryDecision.Cancel">Cancel work</option>
+                                <option value="@WorkRecoveryDecision.Decompose">Create recovery children</option>
+                            </select>
+                        </label>
+                        <MudTextField T="string" Label="Recovery reason" @bind-Value="_reason" Immediate="true" Disabled="@Disabled" />
+                        @if (_recovery == WorkRecoveryDecision.Decompose)
+                        {
+                            <MudCheckBox T="bool" @bind-Value="_resolutionIsClear" Label="The recovery resolution is clear" Disabled="@Disabled" />
+                            <WorkItemRecoveryChildren ParentId="@item.Id" Children="@_children" Disabled="@Disabled" ChildrenChanged="SetChildren" />
+                            <MudText Typo="Typo.body2">The parent cannot restart until every recovery child is Done.</MudText>
+                        }
+                        <MudButton Disabled="@(Disabled || !CanReviewFailure)" OnClick="ReviewFailureAsync">Record failure review</MudButton>
+                    }
+                }
+                @if (item.Status == WorkItemStatus.Blocked)
+                {
+                    @if (item.CurrentExecutionId is null)
+                    {
+                        <MudButton Disabled="@Disabled" Color="Color.Primary" OnClick="UnblockAsync">Unblock to ready</MudButton>
+                    }
+                    else if (CurrentExecution is { } blockedAttempt)
+                    {
+                        <MudText>Requested model @blockedAttempt.RequestedModel</MudText>
+                        <MudText>Actual model @blockedAttempt.Model</MudText>
+                        <MudButton Disabled="@Disabled" OnClick="@(() => RecoverModelMismatchAsync(ModelMismatchRecoveryDecision.Retry))">Authorize retry</MudButton>
+                        <MudButton Disabled="@Disabled" OnClick="@(() => RecoverModelMismatchAsync(ModelMismatchRecoveryDecision.Review))">Review this attempt</MudButton>
+                    }
+                }
+                @if (item.Status is WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected
+                    || item.Status == WorkItemStatus.Blocked && item.CurrentExecutionId is null)
+                {
+                    <MudTextField T="string" Label="Cancellation reason" @bind-Value="_reason" Immediate="true" Disabled="@Disabled" />
+                    <MudButton Disabled="@(Disabled || string.IsNullOrWhiteSpace(_reason))" Color="Color.Error" OnClick="CancelAsync">Cancel work item</MudButton>
+                }
+            </MudStack>
+        }
+    </section>
+    <WorkItemHistory Executions="@_executions" Reviews="@_reviews" />
+</MudStack>

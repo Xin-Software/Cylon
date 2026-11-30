@@ -1,0 +1,131 @@
+@page "/settings/model-routing"
+@using Cylon.Application.Contracts.ModelRouting
+@using Cylon.Frontend.Api
+@inject CylonApiClient Api
+
+<PageTitle>Model routing settings</PageTitle>
+
+<section class="model-routing-settings">
+    <h1>Model routing settings</h1>
+    @if (_error is not null)
+    {
+        <p role="alert">@_error</p>
+    }
+    @if (_saved)
+    {
+        <p role="status">Settings saved.</p>
+    }
+
+    @if (_etag is not null)
+    {
+        <p>Leave a model blank to use the harness default.</p>
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <fieldset disabled="@_busy">
+                <legend>Model routes by difficulty</legend>
+                <label>Low <input type="text" @bind="_low" /></label>
+                <label>Medium <input type="text" @bind="_medium" /></label>
+                <label>High <input type="text" @bind="_high" /></label>
+                <label>Very high <input type="text" @bind="_veryHigh" /></label>
+                <label class="model-routing-strict">
+                    <input type="checkbox" @bind="_strict" aria-describedby="strict-model-warning" />
+                    Strict model enforcement
+                </label>
+                <p id="strict-model-warning">
+                    Strict model enforcement can block all work items with configured routes if your harness
+                    cannot confirm the selected model.
+                </p>
+                <div class="model-routing-actions">
+                    <button type="submit" disabled="@_stale">Save settings</button>
+                    @if (_stale)
+                    {
+                        <button type="button" @onclick="LoadAsync">Reload saved settings</button>
+                    }
+                </div>
+            </fieldset>
+        </form>
+    }
+    else if (_busy)
+    {
+        <p role="status">Loading settings…</p>
+    }
+    else
+    {
+        <button type="button" @onclick="LoadAsync">Retry</button>
+    }
+</section>
+
+@code {
+    private string? _etag;
+    private string? _low;
+    private string? _medium;
+    private string? _high;
+    private string? _veryHigh;
+    private string? _error;
+    private bool _strict;
+    private bool _busy;
+    private bool _saved;
+    private bool _stale;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        _saved = false;
+        try
+        {
+            Show(await Api.GetModelRoutingSettingsAsync());
+            _stale = false;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException
+            or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _error = "Cylon could not load the model routing settings.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_etag is null || _busy || _stale)
+            return;
+
+        _busy = true;
+        _error = null;
+        _saved = false;
+        try
+        {
+            Show(await Api.SaveModelRoutingSettingsAsync(
+                new(_low, _medium, _high, _veryHigh, _strict), _etag));
+            _saved = true;
+        }
+        catch (CylonApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            _stale = true;
+            _error = "The settings changed. Reload the saved settings before you try again.";
+        }
+        catch (Exception exception) when (exception is HttpRequestException or CylonApiException
+            or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _error = "Cylon could not confirm the settings update.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Show(Versioned<ModelRoutingSettings> response)
+    {
+        _etag = response.ETag;
+        _low = response.Value.Low;
+        _medium = response.Value.Medium;
+        _high = response.Value.High;
+        _veryHigh = response.Value.VeryHigh;
+        _strict = response.Value.StrictModelEnforcement;
+    }
+}

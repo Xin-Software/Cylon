@@ -1,0 +1,41 @@
+@using Cylon.Application.Contracts.WorkItems
+
+<MudStack Spacing="2">
+    @foreach (var child in Children)
+    {
+        <MudPaper @key="child.Id" Outlined="true" Class="pa-3">
+            <MudTextField T="string" Label="Recovery child title" Value="@child.Title" Immediate="true"
+                          ValueChanged="@((string value) => UpdateAsync(child with { Title = value }))" Disabled="@Disabled" />
+            <MudTextField T="string" Label="Recovery child description" Value="@child.Description" Immediate="true"
+                          ValueChanged="@((string value) => UpdateAsync(child with { Description = value }))" Disabled="@Disabled" />
+            <label class="lifecycle-select">
+                Recovery child kind
+                <select value="@child.Kind" @onchange="@(args => UpdateAsync(child with { Kind = Enum.Parse<WorkItemKind>(args.Value!.ToString()!) }))"
+                        disabled="@Disabled">
+                    @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                    {
+                        <option value="@kind">@kind</option>
+                    }
+                </select>
+            </label>
+            <MudButton Disabled="@Disabled" OnClick="@(() => RemoveAsync(child.Id))">Remove recovery child</MudButton>
+        </MudPaper>
+    }
+    <MudButton Disabled="@Disabled" OnClick="AddAsync">Add recovery child</MudButton>
+</MudStack>
+
+@code {
+    [Parameter] public Guid ParentId { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public WorkItemChildSpecification[] Children { get; set; } = [];
+    [Parameter] public EventCallback<WorkItemChildSpecification[]> ChildrenChanged { get; set; }
+
+    private Task AddAsync() => ChildrenChanged.InvokeAsync(
+        [.. Children, new(Guid.NewGuid(), ParentId, "", "", WorkItemKind.Implementation, [], [])]);
+
+    private Task UpdateAsync(WorkItemChildSpecification child) => ChildrenChanged.InvokeAsync(
+        Children.Select(existing => existing.Id == child.Id ? child : existing).ToArray());
+
+    private Task RemoveAsync(Guid id) =>
+        ChildrenChanged.InvokeAsync(Children.Where(child => child.Id != id).ToArray());
+}

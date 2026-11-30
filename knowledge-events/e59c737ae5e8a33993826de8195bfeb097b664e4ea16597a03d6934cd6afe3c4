@@ -1,0 +1,37 @@
+ƒx@5639cde65ffc7aff58f858952b1b610310f9a7e0387bf426486e726d6eca98dcx$f431703b-7e91-4290-9c16-1925afcf4bf9x&concept:conventions/coding-conventionsgConceptyÂ# Language and project settings
+
+* Target `net10.0`. Enable `ImplicitUsings` and `Nullable` in every project.
+* Use file-scoped namespaces.
+* Use C# 14 `extension(...)` blocks for new extension members.[^errext]
+* Use collection expressions, for example `Event[] events = [ new WorkItemCreated(workItem, context) ];`.
+
+# Error handling
+
+* Use `Xin.Libs.Results.Result<T>` or `Result<Unit>` for expected domain failures.
+* Return a typed error that describes the failure.
+* Use the error factories (`concept:results/error-types`), for example `Error.Validation(...)`.
+* Propagate failures with `result.Error.ToFailureResult<T>()`.
+* Unwrap values with `IsSuccessGetValue(out var value)`.
+* Exceptions are acceptable for programming errors, for example a `null` argument.
+
+# Domain design
+
+* Follow the aggregate state pattern (`concept:domain/aggregate-state-pattern`).[^workitem]
+* Apply exactly one marker, `IAggregateRoot` or `IEntity`, to each domain object with identity.
+* Give each marked type a typed validator. Route entity writes through their owning root.
+* Use `readonly record struct` IDs that wrap a `Guid`, for example `WorkItemId(Guid Value)`.
+* Create new IDs with `GuidFactory` (`concept:framework/guid-factory`).
+* Validate with FluentValidation inside the aggregate.
+* Return domain events from mutations as `Result<(TAggregate, Event[])>`.
+* Give enum values explicit numbers with gaps of 10, for example `Backlog = 10`.
+
+# Library code
+
+* Use `ConfigureAwait(false)` on awaits in library code.[^bus]
+* Mark concrete framework classes as `sealed`.
+* Use constructor injection with `IServiceProvider` only in buses and dispatchers.
+
+[^workitem]: WorkItem.cs
+[^bus]: ICommandBus.cs
+[^errext]: ErrorExtensions.cs
+rCoding conventions`eDraftx!2026-11-20T14:10:36.7577190+00:00x!2026-11-24T23:13:41.1132792+00:00x@91d38b73b2af9ae9f88864317409cb5e1a324bc1662754847df7566a37ed6e2aiGuideline€ˆƒx&src/Cylon.Domain/WorkItems/WorkItem.csööƒx&libs/Xin.Libs.Framework/ICommandBus.csööƒx(libs/Xin.Libs.Results/ErrorExtensions.csööƒx+libs/Xin.Libs.Results/DecisionExtensions.csööƒsCODING_STANDARDS.mdööƒxdocs/domain-write-boundaries.mdööƒx3tests/Cylon.Tests.Domain/DomainArchitectureTests.csööƒxLtests/Cylon.Tests.Application/Persistence/AggregateWriteArchitectureTests.csöö€„x$2d799383-8864-4250-8cf1-855ddb6f2ec7x&concept:conventions/coding-conventionsvconcept:results/resulthlinks_toqAuthoredAssertionx&concept:conventions/coding-conventionsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1774640+00:00x$7a007089-cbb4-4978-80e9-979138c4f2dex&concept:conventions/coding-conventionsxconcept:results/error-typeshlinks_toqAuthoredAssertionx&concept:conventions/coding-conventionsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1623281+00:00x$81877b86-8dec-4c8d-a009-968f1dc8ff34x&concept:conventions/coding-conventionsx&concept:domain/aggregate-state-patternhlinks_toqAuthoredAssertionx&concept:conventions/coding-conventionsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1297869+00:00x$8a4e1dce-b575-400b-9eb2-33ec90a97961x&concept:conventions/coding-conventionsxconcept:framework/guid-factoryhlinks_toqAuthoredAssertionx&concept:conventions/coding-conventionsöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1448915+00:00

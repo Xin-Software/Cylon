@@ -1,0 +1,70 @@
+ÉÅx@7bd5babeaf92f7ea9fc770e5704db73c732939df732fd06d35055b8d5f4d996aêx$d4d8feed-ce95-449c-bb27-b5e25527901cx&concept:domain/work-item-decompositiongConceptyM# Operations
+
+`parent.Decompose(children, hierarchy, context)` returns `Result<(WorkItem, WorkItem[], Event[])>`.
+`WorkItemChildSpecification` supplies ID, parent ID, title, description, kind, dependencies, verification criteria, and optional difficulty.
+The application assigns child IDs before domain validation.
+Each proposed child belongs below the target parent, directly or through another proposed child.
+Child dependencies can cross branches or trees only within the same plan.
+Existing children remain unchanged.
+New children start in Backlog with version 1, null execution references, and zero attempts.
+Each child inherits the parent's optional plan identity.
+Each agent-created child requires its own valid rating, including in failure recovery.
+Human callers can omit the rating.
+An invalid child rating rejects the whole operation.
+Decomposition preserves the parent's rating.
+Parent review still verifies the combined result against the parent criteria.
+The operation updates the parent timestamp and follows the existing loaded-instance version rule.
+It preserves the parent's content, status, and explicit prerequisites.
+It validates all new states and graphs before it changes the parent.
+
+`WorkItemDecomposed` records parent identity, content, status, and immutable child creation snapshots.
+The operation returns that event before the separate child creation events.
+All events use the same caller attribution or legacy actor and operation time.[^tests][^caller-tests]
+
+Caller-attributed decomposition records attribution on the parent and child events.[^caller-tests]
+
+# Hierarchy contract
+
+`WorkItemHierarchySnapshot.Create(items, authoritativeItemIds)` returns a validated snapshot.
+The item set must exactly match the unique authoritative inventory.
+Each parent and prerequisite target must exist in the supplied complete state.
+Every parent-child pair and prerequisite edge must use equal plan IDs.
+Two null plan IDs match.
+The snapshot rejects containment cycles, dependency cycles, and combined completion wait cycles separately.
+It copies state and rejects targets whose current state differs, including same-version changes.
+The application must load the complete inventory from authoritative storage, never from client child IDs.
+Protect the read and subsequent writes within one transaction.
+The domain cannot prove that an invented inventory represents the database.
+
+The hierarchy overload of `SetDependencies` validates combined graph integrity before committing proposed prerequisites.
+The independent dependency-graph overload remains a reachable prerequisite-only check.
+
+# Completion waits
+
+Successful review requires the snapshot.
+Open children prevent parent approval without consuming the pending review.
+Done child branches must also contain no open descendants.
+Cancelled children close their branches, including for ancestor approval.
+Dependencies still require Done targets.
+
+Parents may execute while children remain open.
+Parents may use children as prerequisites.
+Open children cannot use parents as prerequisites because completion would deadlock.
+The combined wait graph follows transitive dependency and containment edges across branches.
+It follows Done containment branches but omits their satisfied execution waits.
+Cancelled branches provide no closure wait, but the separate dependency-cycle check still includes their edges.
+
+# Guards
+
+Terminal parents reject decomposition.
+Active executions and pending reviews reject normal decomposition.
+`ReviewFailedExecutionAndDecompose` coordinates the pending failure review with direct child creation and explicit parent prerequisites.
+It validates the proposed final parent and children together through the same complete hierarchy validator.
+It preserves public content and normal decomposition guards.
+See [work review](/knowledge?document=concept%3Adomain%2Fwork-review) and [failure recovery](/knowledge?document=concept%3Adomain%2Fwork-review).
+
+See [decomposition concept](/knowledge?document=concept%3Adomain%2Fwork-item-decomposition) for usage and transaction requirements.
+
+[^caller-tests]: CallerWorkItemMutationTests.cs
+[^tests]: WorkItemDecompositionTests.cs
+wWork item decomposition`eDraftx!2026-11-20T14:10:37.0417749+00:00x!2026-11-23T23:47:30.0845919+00:00x@645a9921eb1b0b6a0e88776a5647a664a44e6896ec6e8ed6eedd4ebc52e2796epDomain OperationÄÜÉx=src/Cylon.Domain/WorkItems/WorkItemDecompositionOperations.csˆˆÉx7src/Cylon.Domain/WorkItems/WorkItemHierarchySnapshot.csˆˆÉx,src/Cylon.Domain/WorkItems/WorkItemEvents.csˆˆÉx@tests/Cylon.Tests.Domain/WorkItems/WorkItemDecompositionTests.csˆˆÉxAtests/Cylon.Tests.Domain/WorkItems/CallerWorkItemMutationTests.csˆˆÉxAtests/Cylon.Tests.Domain/WorkReviews/WorkReviewOperationsTests.csˆˆÄÅçx$f82b1e28-7ae5-4ef9-a8ed-5533d4d2aa87x&concept:domain/work-item-decompositionxconcept:domain/work-reviewhlinks_toqAuthoredAssertionx&concept:domain/work-item-decompositionˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.3535652+00:00

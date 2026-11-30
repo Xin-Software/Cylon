@@ -1,0 +1,24 @@
+ƒx@18adaf87d8a46ec27221f275685ed801f4718f83a49bdab73eff7caac457c172x$3eef1aae-2fbb-48db-9196-40839ebd3166x$concept:conventions/agent-guidelinesgConcepty^# Repository rules
+
+`AGENTS.md` defines communication, knowledge use, implementation, and independent review.
+Use Simplified Technical English in new agent guidance.
+Check each relevant concept against its current sources.
+Update affected concepts in the Cylon knowledge store when rules or source locations change.
+
+# Cylon workflows
+
+Start with `using-cylon` when work needs Cylon records or knowledge retrieval.
+Cylon holds authoritative implementation plans and work items.
+For knowledge, send the registered worktree ID on every API request.
+Commit verified concept changes to share their immutable events.
+Simple questions need no records.
+The `docs/agent-skills.md` guide lists engineering and productivity skills and explains discovery and testing.
+
+## Delegated execution
+
+Use `implement` for a piece of work and `implement-plan` for a plan with linked work items.
+Use `what-next` to select the next workflow.
+The Cylon work-management skill explains execution and review records.
+Follow repository instructions for implementation and independent review.
+Verify the stored result before reporting completion.
+pAgent guidelines`eDraftx!2026-11-20T14:10:36.7363284+00:00x!2026-11-23T18:09:07.0223871+00:00x@653fc5bbced36704b09ed57e02c2d300b6cbcb92aeb5b9a5180c71f95d200b47iGuideline€‡ƒiAGENTS.mdööƒtdocs/agent-skills.mdööƒx3.agents/skills/cylon/cylon-work-management/SKILL.mdööƒx-.agents/skills/cylon/cylon-knowledge/SKILL.mdööƒx-.agents/skills/engineering/implement/SKILL.mdööƒx2.agents/skills/engineering/implement-plan/SKILL.mdööƒx-.agents/skills/engineering/what-next/SKILL.mdöö€x$dddb413e-5b65-4c50-b04b-57bae6471935x$concept:conventions/agent-guidelinesxconcept:architecture/known-gapshlinks_toqAuthoredAssertionx$concept:conventions/agent-guidelinesöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1068225+00:00

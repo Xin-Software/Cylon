@@ -1,0 +1,44 @@
+ÉÄêx$1f77add3-4b82-400d-bd52-faf4ac99d6c9xconcept:framework/command-busgConcepty	J# Contracts
+
+| Type                                   | Role                                                     |
+|----------------------------------------|----------------------------------------------------------|
+| `ICommand<TResult>`                    | Marker interface for a command with result type `TResult`.[^command] |
+| `ICommandHandler<TCommand, TOut>`      | Handles one command type. Returns `Task<Result<TOut>>`.[^handler] |
+| `ICommandMiddleware<TCommand, TOut>`   | Wraps the handler. Has an `int Order`. See [command pipeline](/knowledge?document=concept%3Aframework%2Fcommand-pipeline). |
+| `ICommandBus`                          | Entry point: `SendAsync<TCommand, TOut>(command, ct)`.   |
+| `IOutsideUnitOfWorkCommand`            | Marker that skips the [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work). |
+
+# Behavior of CommandBus.SendAsync
+
+1. The bus resolves exactly one `ICommandHandler<TCommand, TOut>`. It throws when no handler is registered.[^bus]
+2. The bus resolves all `ICommandMiddleware<TCommand, TOut>` services and sorts them by `Order`, ascending.
+3. The bus wraps the handler so that the lowest `Order` is the outermost layer.
+4. The bus runs the pipeline.
+5. On failure, the bus replaces a `null` error with `UnknownError`.
+
+# Examples
+
+```csharp
+using Cylon.Application.Contracts;
+using Cylon.Application.Contracts.WorkItems;
+
+var attribution = new CallerAttribution(AttributionKind.Agent, "copilot", AttributionSource.Caller);
+var context = MutationContext.ForCaller(attribution, DateTimeOffset.UtcNow);
+var result = await commandBus.SendAsync<CancelWorkItemCommand, WorkItemIdResponse>(
+    new(itemId, "No longer needed", context), ct);
+```
+
+`itemId` is a GUID for a stored work item.
+The successful response exposes the item GUID through `result.Value.Id`.
+This example records an unverified agent caller claim. The caller must give both generic arguments because C# cannot infer `TOut` from the command.
+
+# Notes
+
+* Public messages and named responses reside in `src/Cylon.Application.Contracts/`.
+* Handlers reside in `src/Cylon.Application/`; discover handlers from that assembly, not from the Contracts assembly.
+* Register handlers with [handler registration](/knowledge?document=concept%3Aframework%2Fhandler-registration).
+
+[^bus]: ICommandBus.cs
+[^command]: ICommand.cs
+[^handler]: ICommandHandler.cs
+kCommand bus`eDraftx!2026-11-20T14:10:37.1872675+00:00x!2026-11-20T16:15:28.1542583+00:00x@95dbf008c38b3f183e8adb51c2deabc5462a19c2de4dbf1660a603de38035aeegC# TypeÄÉÉx&libs/Xin.Libs.Framework/ICommandBus.csˆˆÉx#libs/Xin.Libs.Framework/ICommand.csˆˆÉx*libs/Xin.Libs.Framework/ICommandHandler.csˆˆÄÉçx$478863dd-b939-42f3-930d-3f8589774816xconcept:framework/command-busxconcept:framework/unit-of-workhlinks_toqAuthoredAssertionxconcept:framework/command-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.7739909+00:00çx$770f0874-a77d-4366-9521-517e552333e2xconcept:framework/command-busx&concept:framework/handler-registrationhlinks_toqAuthoredAssertionxconcept:framework/command-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.7565942+00:00çx$81f358f2-2f69-423b-a382-4a135f3b1f57xconcept:framework/command-busx"concept:framework/command-pipelinehlinks_toqAuthoredAssertionxconcept:framework/command-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.7373298+00:00

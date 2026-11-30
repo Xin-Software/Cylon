@@ -1,0 +1,46 @@
+ÉÄêx$f50d8f14-61db-43b5-a7a4-60c95ad5a4eex(concept:playbooks/add-work-item-mutationgConcepty
+# Steps
+
+1. Add the field to `WorkItem.State` when it is new. Add a public read-only property that reads `CurrentState`.
+2. Add the field to `WorkItem.New` and pass it to the `State` constructor.
+3. Add rules to `StateValidator()` for any valid value.
+4. Add rules to `StateValidator(State current)` only when the rule depends on the current state.
+5. Add a mutation to `WorkItemMutations`. Copy the shape of `SetTitle`:[^mutations]
+
+   ```csharp
+   public static Result<(WorkItem, Event[])> SetPriority(
+       this WorkItem workItem, int priority, MutationContext context)
+   {
+       var contextError = ValidateContentContext(context, workItem);
+       if (contextError is not null)
+           return contextError.ToFailureResult<(WorkItem, Event[])>();
+
+       var current = workItem.CurrentState;
+       var next = current with { Priority = priority };
+       return CommitMutation(workItem, context, next, current.Priority != priority,
+           () => new WorkItemPriorityChanged(workItem, context, current.Priority, priority));
+   }
+   ```
+
+6. Copy input sequences with `.ToArray()`. Do not store the caller's collection.
+7. Add tests to `WorkItemMutationTests`. Use `AssertSuccessfulMutation` and `AssertFailedMutation`.
+8. Update `NewItem(...)` and `AssertState` in the tests for a new field.
+9. Run the tests. See [build and test](/knowledge?document=concept%3Aplaybooks%2Fbuild-and-test).
+10. Update [work item](/knowledge?document=concept%3Adomain%2Fwork-item) and [work item mutations](/knowledge?document=concept%3Adomain%2Fwork-item-mutations) in the Cylon knowledge store.
+
+The `Priority` field is an example only. It does not exist.
+
+# Rules to keep
+
+* Use `CommitState` when a setter changes `CurrentState`.[^workitem]
+* Do not change the version in a mutation. `CommitState` does it. See [work item versioning](/knowledge?document=concept%3Adomain%2Fwork-item-versioning).
+* Require `MutationContext` and use `context.Now` for changed timestamps and event occurrence times.
+* Reject `Done` and `Cancelled` edits before checking unchanged values or materializing inputs.
+* Return copies from public array properties, so callers cannot bypass validation.
+* Require a complete `WorkItemHierarchySnapshot` or a `WorkItemDependencyGraph` for dependency edits. Validate proposed dependencies before checking for a no-op.
+* Return no event and skip `CommitState` when the requested value is unchanged.
+* Return the same instance and the events. Do not add events to the sink in the domain.
+
+[^mutations]: WorkItemMutations.cs
+[^workitem]: WorkItem.cs
+xAdd a work item mutation`eDraft	x!2026-11-20T14:10:37.5356694+00:00x!2026-11-20T16:37:06.8655716+00:00x@ba7904c9d95c8987f5257f2878ce06ba56fa823207b085111aca9ccdc1065ccbhPlaybookÄÇÉx/src/Cylon.Domain/WorkItems/WorkItemMutations.csˆˆÉx&src/Cylon.Domain/WorkItems/WorkItem.csˆˆÄÑçx$42c32269-153f-4aa8-8edc-40b70b25192dx(concept:playbooks/add-work-item-mutationxconcept:domain/work-itemhlinks_toqAuthoredAssertionx(concept:playbooks/add-work-item-mutationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4079698+00:00çx$a89cc5a8-cd1d-4fae-8292-7f9027dd7c0ex(concept:playbooks/add-work-item-mutationx#concept:domain/work-item-versioninghlinks_toqAuthoredAssertionx(concept:playbooks/add-work-item-mutationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4373237+00:00çx$b594bb63-4490-4e5f-87f7-a97f03b0a3f6x(concept:playbooks/add-work-item-mutationx"concept:domain/work-item-mutationshlinks_toqAuthoredAssertionx(concept:playbooks/add-work-item-mutationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4232089+00:00çx$f4cf04f4-b59c-439a-9595-bf8b90df8e24x(concept:playbooks/add-work-item-mutationx concept:playbooks/build-and-testhlinks_toqAuthoredAssertionx(concept:playbooks/add-work-item-mutationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.4522235+00:00

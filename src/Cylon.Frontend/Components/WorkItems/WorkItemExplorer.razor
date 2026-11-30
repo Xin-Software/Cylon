@@ -1,0 +1,248 @@
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.WorkItems
+
+<section class="work-items-pane work-item-explorer" aria-labelledby="work-item-explorer-heading">
+    <header class="work-items-pane-header">
+        <select id="work-item-explorer-heading" class="work-items-pane-title work-item-explorer-select" aria-label="Explorer" value="@Explorer" @onchange="@(e => OnExplorerChanged.InvokeAsync(e.Value?.ToString() ?? "work-items"))">
+            <option value="work-items">Work Item Explorer</option>
+            <option value="plans">Plan Explorer</option>
+        </select>
+        @if (Explorer == "work-items")
+        {
+        <div class="work-item-hierarchy-controls" role="group" aria-label="Hierarchy expansion">
+            <MudIconButton Icon="@Icons.Material.Outlined.UnfoldMore"
+                           Size="Size.Small"
+                           aria-label="Expand all"
+                           title="Expand all"
+                           OnClick="OnExpandAll" />
+            <MudIconButton Icon="@Icons.Material.Outlined.UnfoldLess"
+                           Size="Size.Small"
+                           aria-label="Collapse all"
+                           title="Collapse all"
+                           OnClick="OnCollapseAll" />
+        </div>
+        }
+    </header>
+    @if (Explorer == "plans")
+    {
+        <div class="work-items-hierarchy work-items-pane-body plan-explorer-list" aria-label="Plans">
+            @foreach (var plan in Plans.OrderBy(plan => plan.Title, StringComparer.OrdinalIgnoreCase))
+            {
+                <button type="button"
+                        class="@($"plan-explorer-item{(SelectedPlanId == plan.Id ? " work-item-tree-row-selected" : "")}")"
+                        aria-current="@(SelectedPlanId == plan.Id ? "true" : null)"
+                        @onclick="@(() => OnSelectPlan.InvokeAsync(plan.Id))">
+                    <MudIcon Icon="@Icons.Material.Outlined.Description"
+                             Size="Size.Small"
+                             Class="work-item-explorer-icon"
+                             aria-hidden="true" />
+                    <span class="work-item-tree-title" title="@plan.Title">@plan.Title</span>
+                    <span class="work-item-kind-chip">@plan.Status</span>
+                </button>
+            }
+        </div>
+    }
+    else
+    {
+    <div class="work-items-hierarchy work-items-pane-body" aria-label="Work item hierarchy">
+        @foreach (var group in Groups)
+        {
+            var focusedItemId = FocusedRowId(group.Rows);
+            var rowsById = group.Rows.ToDictionary(row => row.Entry.Item.Id);
+            <section @key="group.PlanId" class="work-item-tree-plan">
+                <h3 class="work-item-tree-plan-heading">
+                    <span class="work-item-tree-plan-heading-row">
+                        <button type="button"
+                                class="work-item-tree-plan-toggle"
+                                aria-label="@($"{(group.IsExpanded ? "Collapse" : "Expand")} {group.Title} group")"
+                                aria-controls="@HierarchyContentId(group.PlanId)"
+                                aria-expanded="@group.IsExpanded.ToString().ToLowerInvariant()"
+                                @onclick="@(() => OnToggleGroup.InvokeAsync(group.PlanId))">
+                            <span class="work-item-tree-plan-chevron" aria-hidden="true">
+                                @(group.IsExpanded ? "⌄" : "›")
+                            </span>
+                        </button>
+                        <MudIcon Icon="@Icons.Material.Outlined.Folder"
+                                 Size="Size.Small"
+                                 Class="work-item-explorer-icon"
+                                 aria-hidden="true" />
+                        <span class="work-item-tree-plan-title">@group.Title</span>
+                        @if (group.PlanId is { } planId)
+                        {
+                            <button type="button"
+                                    class="work-item-tree-plan-open"
+                                    aria-label="@($"Open plan {group.Title}")"
+                                    @onclick="@(() => OnSelectPlan.InvokeAsync(planId))">
+                                <MudIcon Icon="@Icons.Material.Outlined.OpenInNew"
+                                         Size="Size.Small"
+                                         aria-hidden="true" />
+                            </button>
+                        }
+                        <span class="work-item-explorer-count work-item-tree-plan-count">@group.DirectMatchCount</span>
+                    </span>
+                </h3>
+                <div id="@HierarchyContentId(group.PlanId)" hidden="@(!group.IsExpanded)">
+                    @if (group.IsExpanded)
+                    {
+                        <table role="treegrid"
+                               aria-label="@($"{group.Title} work item hierarchy")"
+                               class="work-item-tree-table">
+                            <thead class="sr-only">
+                                <tr role="row">
+                                    <th role="columnheader" scope="col">Work item</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in group.Rows)
+                                {
+                                    var item = row.Entry.Item;
+                                    var isSelected = SelectedBranchId == item.Id;
+                                    <tr @key="item.Id"
+                                        id="@TreeRowId(item.Id)"
+                                        data-work-item-id="@item.Id.ToString("N")"
+                                        role="row"
+                                        aria-level="@(row.Entry.Depth + 1)"
+                                        aria-setsize="@row.SetSize"
+                                        aria-posinset="@row.Position"
+                                        aria-expanded="@(row.HasChildren ? row.IsExpanded.ToString().ToLowerInvariant() : null)"
+                                        aria-selected="@isSelected.ToString().ToLowerInvariant()"
+                                        tabindex="@(focusedItemId == item.Id ? "0" : "-1")"
+                                        class="@($"work-item-tree-row{(isSelected ? " work-item-tree-row-selected" : "")}")"
+                                        data-depth="@row.Entry.Depth"
+                                        data-context="@((!row.Entry.IsDirectMatch).ToString().ToLowerInvariant())"
+                                        @onfocus="@(() => OnFocusItem.InvokeAsync(item.Id))"
+                                        @onkeydown="@((args) => OnKeyDown.InvokeAsync((item.Id, args)))"
+                                        @onclick="@(() => OnSelect.InvokeAsync(item))">
+                                        <td role="gridcell"
+                                            class="work-item-tree-title-cell"
+                                            style="@($"--tree-depth:{row.Entry.Depth}")">
+                                            <span class="work-item-tree-indent" aria-hidden="true">@TreeConnectors(row, rowsById)</span>
+                                            @if (row.HasChildren)
+                                            {
+                                                <button type="button"
+                                                        class="work-item-tree-expander"
+                                                        aria-label="@($"{(row.IsExpanded ? "Collapse" : "Expand")} {item.Title}")"
+                                                        aria-expanded="@row.IsExpanded.ToString().ToLowerInvariant()"
+                                                        tabindex="-1"
+                                                        @onclick="@(() => OnToggleItem.InvokeAsync((item.Id, row.IsExpanded)))"
+                                                        @onclick:stopPropagation="true">
+                                                    <span aria-hidden="true">@(row.IsExpanded ? "⌄" : "›")</span>
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <span class="work-item-tree-expander-placeholder" aria-hidden="true"></span>
+                                            }
+                                            <MudIcon Icon="@(row.DescendantCount > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
+                                                     Size="Size.Small"
+                                                     Class="work-item-explorer-icon"
+                                                     data-node-kind="@(row.DescendantCount > 0 ? "branch" : "leaf")"
+                                                     aria-hidden="true" />
+                                            <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                                                  data-status="@item.Status.ToString().ToLowerInvariant()"
+                                                  aria-hidden="true"></span>
+                                            <span class="sr-only">@StatusLabel(item.Status):</span>
+                                            <span class="work-item-tree-title" title="@($"{item.Title} ({item.Id.ToString("N")[..8]})")">@item.Title</span>
+                                            @if (row.DescendantCount > 0)
+                                            {
+                                                <span class="work-item-explorer-count"
+                                                      data-descendant-count="@row.DescendantCount"
+                                                      title="@($"{row.DescendantCount} descendants")">
+                                                    <span aria-hidden="true">@row.DescendantCount</span>
+                                                    <span class="sr-only">@($", {row.DescendantCount} descendants")</span>
+                                                </span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </section>
+        }
+    </div>
+    }
+</section>
+
+@code {
+    [Parameter] public string Explorer { get; set; } = "work-items";
+    [Parameter] public EventCallback<string> OnExplorerChanged { get; set; }
+    [Parameter] public IReadOnlyList<PlanReadModel> Plans { get; set; } = [];
+    [Parameter] public Guid? SelectedPlanId { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkItemExplorerGroup> Groups { get; set; } = [];
+
+    [Parameter]
+    public Guid? SelectedBranchId { get; set; }
+
+    [Parameter]
+    public Guid? FocusedItemId { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnSelect { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid?> OnToggleGroup { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnSelectPlan { get; set; }
+
+    [Parameter]
+    public EventCallback<(Guid ItemId, bool IsExpanded)> OnToggleItem { get; set; }
+
+    [Parameter]
+    public EventCallback<(Guid ItemId, KeyboardEventArgs Args)> OnKeyDown { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnFocusItem { get; set; }
+
+    [Parameter]
+    public EventCallback OnExpandAll { get; set; }
+
+    [Parameter]
+    public EventCallback OnCollapseAll { get; set; }
+
+    public static string TreeRowId(Guid itemId) => $"work-item-tree-row-{itemId:N}";
+
+    public static string HierarchyContentId(Guid? planId) =>
+        $"work-item-tree-content-{planId?.ToString("N") ?? "unplanned"}";
+
+    private static string TreeConnectors(
+        WorkItemExplorerRow row,
+        IReadOnlyDictionary<Guid, WorkItemExplorerRow> rowsById)
+    {
+        if (row.Entry.Depth == 0)
+            return "";
+
+        var connectors = new List<char> { row.Position < row.SetSize ? '├' : '└' };
+        var parentId = row.Entry.Item.ParentId;
+        while (parentId is { } id && rowsById.TryGetValue(id, out var parent) && parent.Entry.Depth > 0)
+        {
+            connectors.Add(parent.Position < parent.SetSize ? '│' : ' ');
+            parentId = parent.Entry.Item.ParentId;
+        }
+
+        connectors.Reverse();
+        return new string(connectors.ToArray());
+    }
+
+    private Guid? FocusedRowId(IReadOnlyList<WorkItemExplorerRow> rows)
+    {
+        var visibleIds = rows.Select(row => row.Entry.Item.Id).ToHashSet();
+        if (FocusedItemId is { } focusedId && visibleIds.Contains(focusedId))
+            return focusedId;
+        if (SelectedBranchId is { } selectedId && visibleIds.Contains(selectedId))
+            return selectedId;
+        return rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
+    }
+
+    private static string StatusLabel(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "In progress",
+        WorkItemStatus.AwaitingReview => "Awaiting review",
+        _ => status.ToString()
+    };
+}

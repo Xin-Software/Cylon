@@ -1,0 +1,599 @@
+@using System.Net
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Knowledge
+@using Cylon.Frontend.Components
+@using Microsoft.JSInterop
+@inject CylonApiClient Api
+@inject IJSRuntime JS
+
+<div class="plan-editor">
+    <button type="button"
+            class="plan-editor-back"
+            disabled="@_saving"
+            @onclick="NavigateBackAsync">
+        <span aria-hidden="true">‹</span> @BackLabel
+    </button>
+
+    <header class="plan-editor-header">
+        <h1 class="page-heading">@_plan.Title</h1>
+    </header>
+
+    <section class="plan-editor-summary" aria-label="Plan summary">
+        <div>
+            <span class="plan-editor-summary-label">STATUS</span>
+            <strong class="plan-editor-status plan-editor-status-@_plan.Status.ToString().ToLowerInvariant()">@StatusLabel(_plan.Status)</strong>
+        </div>
+        <div>
+            <span class="plan-editor-summary-label">ACCEPTANCE</span>
+            <strong>@AgreementLabel</strong>
+        </div>
+        <div>
+            <span class="plan-editor-summary-label">CHECKLIST</span>
+            <strong>@CheckedCount / @_plan.Checklist.Length</strong>
+        </div>
+    </section>
+
+    @if (_plan.Checklist.Length > 0)
+    {
+        <MudProgressLinear Value="@Progress" Color="Color.Success" aria-label="Checklist progress" />
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_error
+            @if (_conflict || _refreshRequired)
+            {
+                <MudButton Color="Color.Inherit" Disabled="@_saving" OnClick="ReloadAsync">
+                    Reload latest plan
+                </MudButton>
+            }
+        </MudAlert>
+    }
+    @if (_success is not null)
+    {
+        <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" role="status">@_success</MudAlert>
+    }
+
+    <div class="plan-editor-tabs" role="tablist" aria-label="Plan sections">
+        <button type="button"
+                id="plan-@_plan.Id-content-tab"
+                class="plan-editor-tab"
+                role="tab"
+                aria-selected="@(_activeTab == "content" ? "true" : "false")"
+                aria-controls="plan-@_plan.Id-content-panel"
+                tabindex="@(_activeTab == "content" ? 0 : -1)"
+                @onkeydown="HandleContentTabKeyDown"
+                @onclick="SelectContentTab"
+                @ref="_contentTabReference">
+            Content
+        </button>
+        <button type="button"
+                id="plan-@_plan.Id-checklist-tab"
+                class="plan-editor-tab"
+                role="tab"
+                aria-selected="@(_activeTab == "checklist" ? "true" : "false")"
+                aria-controls="plan-@_plan.Id-checklist-panel"
+                tabindex="@(_activeTab == "checklist" ? 0 : -1)"
+                @onkeydown="HandleChecklistTabKeyDown"
+                @onclick="SelectChecklistTab"
+                @ref="_checklistTabReference">
+            Checklist
+        </button>
+    </div>
+
+    <section id="plan-@_plan.Id-content-panel"
+             class="plan-editor-tab-panel"
+             role="tabpanel"
+             aria-labelledby="plan-@_plan.Id-content-tab"
+             tabindex="0"
+             hidden="@(_activeTab != "content")">
+            <div class="plan-editor-content-toolbar">
+                <span>CONTENT · REVISION @_plan.Revision · VERSION @_plan.Version</span>
+                @if (!_contentEditing && CanEdit)
+                {
+                    <button type="button" class="plan-editor-edit-button" @onclick="BeginContentEdit">
+                        Edit
+                    </button>
+                }
+            </div>
+
+            @if (_contentEditing)
+            {
+                <PlanContentEditor TitleDraft="@_titleDraft"
+                                   TitleDraftChanged="SetTitleDraft"
+                                   BodyDraft="@_bodyDraft"
+                                   BodyDraftChanged="SetBodyDraft"
+                                   CanEdit="@CanEdit"
+                                   Busy="@_saving"
+                                   TitleDirty="@(_titleDraft != _plan.Title)"
+                                   BodyDirty="@(_bodyDraft != _plan.Body)"
+                                   SaveTitle="SaveTitleAsync"
+                                   SaveBody="SaveBodyAsync" />
+                <div class="plan-editor-actions">
+                    <button type="button"
+                            class="plan-editor-secondary-button"
+                            disabled="@_saving"
+                            @onclick="CancelContentEdit">
+                        Discard changes
+                    </button>
+                </div>
+            }
+            else
+            {
+                @if (IsTerminal)
+                {
+                    <p class="plan-editor-note">Closed and abandoned plans are read-only.</p>
+                }
+                <KnowledgeMarkdown Text="@_plan.Body" />
+            }
+
+            <section class="plan-editor-action-section" aria-labelledby="plan-acceptance-heading">
+                <h2 id="plan-acceptance-heading">PLAN ACCEPTANCE</h2>
+                @if (_plan.AgreedRevision is not null)
+                {
+                    <p>Accepted revision @_plan.AgreedRevision at @_plan.AgreedAt?.ToString("u").</p>
+                    @if (_plan.AgreementAttribution is not null)
+                    {
+                        <AttributionClaim Attribution="@_plan.AgreementAttribution" />
+                    }
+                    @if (_plan.AgreedBy is not null)
+                    {
+                        <p class="plan-editor-technical-note">Legacy agreement actor ID claim: @_plan.AgreedBy</p>
+                    }
+                    @if (AgreementOutdated)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                            The acceptance is outdated. It does not cover the current saved revision.
+                        </MudAlert>
+                    }
+                }
+                else
+                {
+                    <p>This plan has no recorded acceptance.</p>
+                }
+                @if (HasUnsavedDrafts)
+                {
+                    <p>Save or discard all drafts before accepting this plan.</p>
+                }
+                <p class="plan-editor-note">
+                    Acceptance records the caller's supplied claim. It does not verify identity or authorize the decision.
+                </p>
+                <MudButton Color="Color.Primary" Variant="Variant.Outlined" Disabled="@(!CanAccept)" OnClick="AcceptPlanAsync">
+                    Accept plan
+                </MudButton>
+            </section>
+
+            @if (!IsTerminal)
+            {
+                <section class="plan-editor-action-section" aria-labelledby="plan-lifecycle-heading">
+                    <h2 id="plan-lifecycle-heading">PLAN LIFECYCLE</h2>
+                    <div class="plan-editor-actions">
+                        <MudButton Color="Color.Success"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@(!CanChangeStatus)"
+                                   OnClick="CompletePlanAsync">
+                            Complete plan
+                        </MudButton>
+                        <MudButton Color="Color.Warning"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@(!CanChangeStatus)"
+                                   OnClick="AbandonPlanAsync">
+                            Abandon plan
+                        </MudButton>
+                    </div>
+                    @if (HasUnsavedDrafts)
+                    {
+                        <p>Save or discard all drafts before completing or abandoning this plan.</p>
+                    }
+                </section>
+            }
+    </section>
+
+    <section id="plan-@_plan.Id-checklist-panel"
+             class="plan-editor-tab-panel"
+             role="tabpanel"
+             aria-labelledby="plan-@_plan.Id-checklist-tab"
+             tabindex="0"
+             hidden="@(_activeTab != "checklist")">
+            <div class="plan-editor-content-toolbar">
+                <span>ACCEPTANCE · @CheckedCount OF @_plan.Checklist.Length</span>
+            </div>
+            <PlanChecklistEditor Plan="@_plan"
+                                 Drafts="@_checklistDrafts"
+                                 NewItemDraft="@_newChecklistDraft"
+                                 NewItemDraftChanged="SetNewChecklistDraft"
+                                 CanEdit="@CanEdit"
+                                 Busy="@_saving"
+                                 Add="AddChecklistItemAsync"
+                                 DraftChanged="SetChecklistDraft"
+                                 SaveText="SaveChecklistItemAsync"
+                                 Remove="RemoveChecklistItemAsync"
+                                 SetChecked="SetPlanChecklistItemCheckedAsync"
+                                 Move="MoveChecklistItemAsync" />
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Versioned<PlanReadModel> InitialPlan { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<PlanReadModel> OnPlanUpdated { get; set; }
+
+    [Parameter]
+    public EventCallback Back { get; set; }
+
+    [Parameter]
+    public string BackLabel { get; set; } = "Back to plans";
+
+    [Parameter]
+    public bool ProtectDraftNavigation { get; set; }
+
+    private PlanReadModel _plan = default!;
+    private string _etag = "";
+    private string _titleDraft = "";
+    private string _bodyDraft = "";
+    private string _newChecklistDraft = "";
+    private readonly Dictionary<Guid, string> _checklistDrafts = [];
+    private bool _saving;
+    private bool _contentEditing;
+    private string _activeTab = "content";
+    private ElementReference _contentTabReference;
+    private ElementReference _checklistTabReference;
+    private bool _conflict;
+    private bool _refreshRequired;
+    private string? _error;
+    private string? _success;
+
+    protected override void OnInitialized() => SetPlan(InitialPlan, true);
+
+    private bool IsTerminal => _plan.Status is PlanStatus.Closed or PlanStatus.Abandoned;
+    private bool CanEdit => PlanEditingPolicy.CanEdit(IsTerminal, _conflict, _refreshRequired);
+    private bool HasUnsavedDrafts => _titleDraft != _plan.Title || _bodyDraft != _plan.Body
+        || _newChecklistDraft.Length > 0
+        || _plan.Checklist.Any(item => _checklistDrafts.GetValueOrDefault(item.Id, item.Text) != item.Text);
+    private bool CanAccept => CanEdit && !_saving && !HasUnsavedDrafts;
+    private bool CanChangeStatus => CanEdit && !_saving && !HasUnsavedDrafts;
+    private bool AgreementOutdated => _plan.AgreedRevision is not null && _plan.AgreedRevision != _plan.Revision;
+    private int CheckedCount => _plan.Checklist.Count(item => item.IsChecked);
+    private double Progress => _plan.Checklist.Length == 0 ? 0 : CheckedCount * 100d / _plan.Checklist.Length;
+    private string AgreementLabel => _plan.AgreedRevision is null
+        ? "Not accepted"
+        : AgreementOutdated
+            ? $"Outdated · rev {_plan.AgreedRevision}"
+            : $"Accepted · rev {_plan.AgreedRevision}";
+
+    private void SelectContentTab() => _activeTab = "content";
+
+    private void SelectChecklistTab() => _activeTab = "checklist";
+
+    private Task HandleContentTabKeyDown(KeyboardEventArgs args) => HandleTabKeyDown("content", args);
+
+    private Task HandleChecklistTabKeyDown(KeyboardEventArgs args) => HandleTabKeyDown("checklist", args);
+
+    private async Task HandleTabKeyDown(string activeTab, KeyboardEventArgs args)
+    {
+        var targetTab = PlanEditorTabNavigation.TargetFor(activeTab, args.Key);
+        if (targetTab is null)
+            return;
+
+        _activeTab = targetTab;
+        var targetReference = targetTab == "content" ? _contentTabReference : _checklistTabReference;
+        await targetReference.FocusAsync(preventScroll: true);
+    }
+
+    private void BeginContentEdit()
+    {
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _contentEditing = true;
+    }
+
+    private void CancelContentEdit()
+    {
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _contentEditing = false;
+    }
+
+    private Task SetTitleDraft(string value)
+    {
+        _titleDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetBodyDraft(string value)
+    {
+        _bodyDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetNewChecklistDraft(string value)
+    {
+        _newChecklistDraft = value;
+        return Task.CompletedTask;
+    }
+
+    private Task SetChecklistDraft(ChecklistItemTextChange change)
+    {
+        _checklistDrafts[change.ItemId] = change.Text;
+        return Task.CompletedTask;
+    }
+
+    public async Task<bool> CanNavigateAwayAsync()
+    {
+        if (_saving)
+            return false;
+        if (!HasUnsavedDrafts)
+            return true;
+
+        try
+        {
+            return await JS.InvokeAsync<bool>(
+                "confirm", "You have unsaved plan changes. Leave this plan without saving?");
+        }
+        catch (Exception exception) when (exception is JSException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private async Task NavigateBackAsync()
+    {
+        if (ProtectDraftNavigation && !await CanNavigateAwayAsync())
+            return;
+
+        await Back.InvokeAsync();
+    }
+
+    private Task SaveTitleAsync()
+    {
+        var title = _titleDraft;
+        return RunMutationAsync(
+            () => Api.SetPlanTitleAsync(_plan.Id, title, _plan.Revision, _etag),
+            savedTitle: true);
+    }
+
+    private Task AcceptPlanAsync() => CanAccept
+        ? RunMutationAsync(() => Api.AcceptPlanAsync(_plan.Id, _plan.Revision, _etag))
+        : Task.CompletedTask;
+
+    private Task CompletePlanAsync() => CanChangeStatus
+        ? RunMutationAsync(
+            () => Api.ClosePlanAsync(_plan.Id, _plan.Revision, _etag),
+            successMessage: "Plan marked as completed. The latest plan version is loaded.")
+        : Task.CompletedTask;
+
+    private Task AbandonPlanAsync() => CanChangeStatus
+        ? RunMutationAsync(
+            () => Api.AbandonPlanAsync(_plan.Id, _plan.Revision, _etag),
+            successMessage: "Plan abandoned. The latest plan version is loaded.")
+        : Task.CompletedTask;
+
+    private Task SaveBodyAsync()
+    {
+        var body = _bodyDraft;
+        return RunMutationAsync(
+            () => Api.SetPlanBodyAsync(_plan.Id, body, _plan.Revision, _etag),
+            savedBody: true);
+    }
+
+    private Task AddChecklistItemAsync(string text)
+    {
+        var submittedText = text;
+        return RunMutationAsync(
+            () => Api.AddPlanChecklistItemAsync(_plan.Id, submittedText, _plan.Revision, _etag),
+            savedNewChecklistText: true);
+    }
+
+    private Task SaveChecklistItemAsync(ChecklistItemTextChange change) =>
+        RunMutationAsync(
+            () => Api.EditPlanChecklistItemAsync(
+                _plan.Id, change.ItemId, change.Text, _plan.Revision, _etag),
+            savedChecklistItemId: change.ItemId);
+
+    private Task RemoveChecklistItemAsync(Guid itemId) =>
+        RunMutationAsync(
+            () => Api.RemovePlanChecklistItemAsync(_plan.Id, itemId, _plan.Revision, _etag),
+            removedChecklistItemId: itemId);
+
+    private Task SetPlanChecklistItemCheckedAsync(ChecklistItemStateChange change) =>
+        RunMutationAsync(
+            () => Api.SetPlanChecklistItemCheckedAsync(
+                _plan.Id, change.ItemId, change.IsChecked, _plan.Revision, _etag));
+
+    private async Task MoveChecklistItemAsync(ChecklistItemMove move)
+    {
+        var items = _plan.Checklist.ToList();
+        var index = items.FindIndex(item => item.Id == move.ItemId);
+        var destination = index + move.Direction;
+        if (index < 0 || destination < 0 || destination >= items.Count)
+            return;
+
+        (items[index], items[destination]) = (items[destination], items[index]);
+        await RunMutationAsync(
+            () => Api.ReorderPlanChecklistAsync(
+                _plan.Id, items.Select(item => item.Id).ToArray(), _plan.Revision, _etag));
+    }
+
+    private async Task RunMutationAsync(
+        Func<Task> mutation,
+        bool savedTitle = false,
+        bool savedBody = false,
+        bool savedNewChecklistText = false,
+        Guid? savedChecklistItemId = null,
+        Guid? removedChecklistItemId = null,
+        string? successMessage = null)
+    {
+        if (!CanEdit || _saving)
+            return;
+
+        var previousPlan = _plan;
+        var titleBefore = _titleDraft;
+        var bodyBefore = _bodyDraft;
+        var newChecklistBefore = _newChecklistDraft;
+        var checklistBefore = new Dictionary<Guid, string>(_checklistDrafts);
+        _saving = true;
+        _error = null;
+        _conflict = false;
+        _success = null;
+        var mutationSucceeded = false;
+
+        try
+        {
+            await mutation();
+            mutationSucceeded = true;
+            _refreshRequired = true;
+
+            var latest = await Api.GetPlanAsync(previousPlan.Id);
+            _plan = latest.Value;
+            _etag = latest.ETag;
+            var titleWasDirty = titleBefore != previousPlan.Title;
+            var bodyWasDirty = bodyBefore != previousPlan.Body;
+            if (_titleDraft == titleBefore && (!titleWasDirty || savedTitle))
+                _titleDraft = _plan.Title;
+            if (_bodyDraft == bodyBefore && (!bodyWasDirty || savedBody))
+                _bodyDraft = _plan.Body;
+            ReconcileChecklistDrafts(previousPlan, checklistBefore, savedChecklistItemId);
+            if (savedNewChecklistText && _newChecklistDraft == newChecklistBefore)
+                _newChecklistDraft = "";
+            if (removedChecklistItemId is not null)
+                _checklistDrafts.Remove(removedChecklistItemId.Value);
+
+            _refreshRequired = false;
+            _success = successMessage ?? "Changes saved. The latest plan version is loaded.";
+            await OnPlanUpdated.InvokeAsync(_plan);
+        }
+        catch (CylonApiException exception)
+        {
+            if (mutationSucceeded)
+            {
+                _refreshRequired = true;
+                _error = $"The change succeeded, but the latest plan could not be loaded. Reload before editing again. {FormatError(exception)}";
+            }
+            else
+            {
+                ShowMutationError(exception);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            _refreshRequired = true;
+            _error = mutationSucceeded
+                ? "The change succeeded, but the latest plan could not be loaded. Reload before editing again."
+                : "The connection failed. The change outcome is unknown. Your unsaved input remains unchanged. Reload before editing again.";
+        }
+        catch (OperationCanceledException)
+        {
+            _refreshRequired = true;
+            _error = mutationSucceeded
+                ? "The change succeeded, but loading the latest plan timed out. Your input remains unchanged. Reload before editing again."
+                : "The save request timed out. The change outcome is unknown. Your unsaved input remains unchanged. Reload before editing again.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void ReconcileChecklistDrafts(
+        PlanReadModel previousPlan,
+        IReadOnlyDictionary<Guid, string> checklistBefore,
+        Guid? savedChecklistItemId)
+    {
+        var latestIds = _plan.Checklist.Select(item => item.Id).ToHashSet();
+        foreach (var removedId in _checklistDrafts.Keys.Where(id => !latestIds.Contains(id)).ToArray())
+            _checklistDrafts.Remove(removedId);
+
+        var previousItems = previousPlan.Checklist.ToDictionary(item => item.Id, item => item.Text);
+        foreach (var item in _plan.Checklist)
+        {
+            if (!_checklistDrafts.TryGetValue(item.Id, out var currentDraft))
+            {
+                _checklistDrafts[item.Id] = item.Text;
+                continue;
+            }
+
+            var original = previousItems.GetValueOrDefault(item.Id);
+            var draftBefore = checklistBefore.GetValueOrDefault(item.Id);
+            var wasDirty = draftBefore is not null && draftBefore != original;
+            var wasEditedHere = savedChecklistItemId == item.Id;
+            if (currentDraft == draftBefore && (!wasDirty || wasEditedHere))
+                _checklistDrafts[item.Id] = item.Text;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _saving = true;
+        _error = null;
+        try
+        {
+            SetPlan(await Api.GetPlanAsync(_plan.Id), true);
+            _refreshRequired = false;
+            _conflict = false;
+            _success = "The latest plan version is loaded. Unsaved fields were replaced.";
+            await OnPlanUpdated.InvokeAsync(_plan);
+        }
+        catch (CylonApiException exception)
+        {
+            _error = FormatError(exception);
+        }
+        catch (HttpRequestException)
+        {
+            _error = "The API could not be reached. Your current input remains unchanged.";
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Loading the latest plan timed out. Your current input remains unchanged. Retry the reload before editing again.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void SetPlan(Versioned<PlanReadModel> plan, bool resetDrafts)
+    {
+        _plan = plan.Value;
+        _etag = plan.ETag;
+        if (!resetDrafts)
+            return;
+
+        _titleDraft = _plan.Title;
+        _bodyDraft = _plan.Body;
+        _newChecklistDraft = "";
+        _checklistDrafts.Clear();
+        foreach (var item in _plan.Checklist)
+            _checklistDrafts[item.Id] = item.Text;
+    }
+
+    private void ShowMutationError(CylonApiException exception)
+    {
+        _conflict = exception.StatusCode == HttpStatusCode.PreconditionFailed
+            || exception.StatusCode == HttpStatusCode.Conflict
+            || exception.Code == "stale_version";
+        _refreshRequired = (int)exception.StatusCode >= 500;
+        _error = _refreshRequired
+            ? $"The change outcome is unknown. Reload before editing again. {FormatError(exception)}"
+            : _conflict
+            ? $"Conflict: the plan changed on the server. No local input was overwritten. {FormatError(exception)}"
+            : $"{FormatError(exception)} Your unsaved input remains unchanged.";
+    }
+
+    private static string FormatError(CylonApiException exception)
+    {
+        var detail = exception.Detail is null ? "" : $" {exception.Detail}";
+        var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
+        return $"{exception.Message} [{exception.Code}].{detail}{trace}";
+    }
+
+    private static string StatusLabel(PlanStatus status) => status switch
+    {
+        PlanStatus.Closed => "Completed",
+        _ => status.ToString()
+    };
+
+}

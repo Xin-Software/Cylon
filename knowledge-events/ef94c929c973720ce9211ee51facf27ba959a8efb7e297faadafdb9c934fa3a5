@@ -1,0 +1,71 @@
+ÉÄêx$ded2e1b8-a708-41d4-b56d-38a04c7d6f9dxconcept:framework/eventsgConcepty[# Event
+
+`Event` is an abstract record.[^event]
+It has one property, `OccurredAtUtc`. The default value is `DateTimeOffset.UtcNow` at construction.
+`WorkDomainEvent` derives from `Event` and accepts either a legacy actor ID or a `MutationContext`.[^work-event]
+Work event constructors pass that context without accessing its throwing legacy-only getter.
+Caller contexts supply immutable attribution and operation time without a legacy actor ID.
+Serialization omits absent actor IDs and absent attribution.
+Legacy events retain their original payload shape.
+Knowledge events support the same caller context alongside existing legacy knowledge contexts.[^knowledge-event]
+The audit handler writes payload version 2 for caller events and version 1 for legacy events.[^audit]
+Caller audit entries snapshot claims without actor lookup or GUID parsing.
+Historical entries retain raw payloads and IDs; missing claims project unknown legacy attribution.
+Concept mutations publish caller-attributed knowledge events.
+Legacy graph events retain their actor strings.
+Current edge mutations publish a caller-attributed `KnowledgeDocumentRelationshipChanged` event.
+See [work item events](/knowledge?document=concept%3Adomain%2Fwork-item-mutations).
+
+# Event sink
+
+`IEventSink` is a scoped buffer for events.[^sink]
+
+| Member         | Behavior                                         |
+|----------------|--------------------------------------------------|
+| `Add(event)`   | Appends one event.                               |
+| `AddRange(events)` | Appends many events.                         |
+| `Drain()`      | Returns all events as an `ImmutableArray` and empties the buffer. |
+| `Clear()`      | Empties the buffer.                              |
+
+Domain mutations return events. Application handlers add successful mutation events to the sink.
+Plan and work item handlers publish events inside the unit of work.
+
+# Event handlers
+
+* `IEventHandler` is the non-generic interface that the dispatcher calls.[^handler]
+* `IEventHandler<TEvent>` is the interface that you implement.
+* A default interface method casts the `Event` to `TEvent`.
+* A wrong event type returns a failed result. It does not throw.
+* `EventHandlerExtensions` is an empty static class.
+
+# Dispatch
+
+`DispatchEventsMiddleware` dispatches events after the command handler succeeds.[^dispatch]
+
+1. Drain the sink. Stop with success when the sink is empty.
+2. For each event, resolve handlers for the event type and for each base type up to `Event`.
+3. Call each handler once. The middleware removes duplicate handler types.
+4. Stop at the first handler failure and return it as the command failure.
+5. Repeat from step 1. Handlers can add new events to the sink.
+6. Throw `InvalidOperationException` after 25 iterations. This guards against infinite event loops.
+
+Handlers run in sequence, inside the [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work).
+The API registers a `WorkDomainEvent` handler that queues work-item notifications for after commit.[^work-item-notifications][^work-item-notification-registration]
+
+# Registration
+
+`AddEventHandlersFromAssembly` registers each handler as a keyed scoped `IEventHandler`.[^di]
+The key is the `TEvent` type.
+A handler for a base event type also receives derived events.
+
+[^event]: Event.cs
+[^work-event]: WorkDomainEvent.cs
+[^knowledge-event]: KnowledgeDocumentEvents.cs
+[^audit]: AuditEventHandler.cs
+[^sink]: IEventSink.cs
+[^handler]: IEventHandler.cs
+[^dispatch]: DispatchEventsMiddleware.cs
+[^work-item-notifications]: WorkItemChangesEventHandler.cs
+[^work-item-notification-registration]: Program.cs
+[^di]: ServiceCollectionExtensions.cs
+fEvents`eDraftx!2026-11-20T14:10:37.2502357+00:00x!2026-11-20T16:15:28.0597961+00:00x@c5a37f29f0999b261a51f5ec6448f0fc4ea078ecbb19de092ba125ee35286338tArchitecture PatternÄäÉx libs/Xin.Libs.Framework/Event.csˆˆÉx#src/Cylon.Domain/WorkDomainEvent.csˆˆÉx5src/Cylon.Domain/Knowledge/KnowledgeDocumentEvents.csˆˆÉx3src/Cylon.Application/Auditing/AuditEventHandler.csˆˆÉx%libs/Xin.Libs.Framework/IEventSink.csˆˆÉx(libs/Xin.Libs.Framework/IEventHandler.csˆˆÉx>libs/Xin.Libs.Framework/Middleware/DispatchEventsMiddleware.csˆˆÉx6src/Cylon.Api/WorkItems/WorkItemChangesEventHandler.csˆˆÉxsrc/Cylon.Api/Program.csˆˆÉx6libs/Xin.Libs.Framework/ServiceCollectionExtensions.csˆˆÄÇçx$0728a9f9-123f-4afd-941b-c647ee5a0cf9xconcept:framework/eventsx"concept:domain/work-item-mutationshlinks_toqAuthoredAssertionxconcept:framework/eventsˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.0362324+00:00çx$f28f05d9-d895-4000-b3f5-5d8e1abd7e68xconcept:framework/eventsxconcept:framework/unit-of-workhlinks_toqAuthoredAssertionxconcept:framework/eventsˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.0544903+00:00

@@ -1,0 +1,84 @@
+ÉÄêx$3460bf6c-11d9-48d2-b1b1-498a9318ffa5x)concept:domain/work-item-status-lifecyclegConcepty≤# Statuses
+
+| Status           | Number | Terminal |
+|------------------|--------|----------|
+| `Backlog`        | 10     | No       |
+| `Ready`          | 20     | No       |
+| `InProgress`     | 30     | No       |
+| `Blocked`        | 40     | No       |
+| `AwaitingReview` | 50     | No       |
+| `Rejected`       | 70     | No       |
+| `Done`           | 80     | Yes      |
+| `Cancelled`      | 99     | Yes      |
+
+# Public intent operations
+
+`WorkItemMutations` exposes `MarkReady`, `Block(reason)`, `Unblock`, and `Cancel(reason)`.
+It does not expose a public status setter.
+
+| Operation | Allowed transition | Event |
+|-----------|--------------------|-------|
+| `MarkReady(context)` | `Backlog` ‚Üí `Ready` | `WorkItemMarkedReady` |
+| `Block(reason, context)` | Rejects active executions; existing `Blocked` items return a no-op. | None under current hydration contracts. |
+| `Unblock(context)` | `Blocked` ‚Üí `Ready` | `WorkItemUnblocked` |
+| `Cancel(reason, context)` | Non-terminal status without an execution or pending review ‚Üí `Cancelled` | `WorkItemCancelled` |
+
+`Block` and `Cancel` reject null, empty, and whitespace reasons.
+Their events record the reason, old status, and new status.
+Repeating `MarkReady`, `Block`, or `Unblock` on its resulting status is a no-op.
+No-op calls emit no events and change neither version nor timestamp.
+`Done` and `Cancelled` reject every mutation, including no-ops.
+
+# Internal lifecycle transitions
+
+`WorkItemMutations.TransitionStatus` is internal to the domain assembly.
+Execution operations prepare complete next states to coordinate status and execution metadata.
+The aggregate validator allows these transitions:
+
+| From | Allowed next statuses |
+|------|-----------------------|
+| `Backlog` | `Ready`, `Cancelled` |
+| `Ready` | `InProgress`, `Cancelled` |
+| `InProgress` | `AwaitingReview`, `Blocked`, `Cancelled` |
+| `AwaitingReview` | `Ready`, `Blocked`, `Rejected`, `Done`, `Cancelled` through review operations only |
+| `Rejected` | `InProgress`, `Cancelled` |
+| `Blocked` | `Ready`, `Cancelled` |
+| `Done` | None |
+| `Cancelled` | None |
+
+The internal transition helper emits `WorkItemStatusChanged` for a valid status change. It emits no event for a no-op.
+It cannot supply or clear execution metadata.
+It does not grant application callers a way to bypass execution or review.
+Cross-aggregate operations must enforce their execution and review rules before applying prepared states.
+
+`Block`, `Cancel`, and `Unblock` reject items with active executions or pending reviews.
+Item-only changes would leave an execution active or discard the required review.
+The domain rejects those intents rather than introducing unrequested cross-aggregate cancellation or review behavior.
+Existing `Blocked` items without execution references can still return to `Ready`.
+Review operations record the required review before they move `AwaitingReview` to `Ready`, `Blocked`, `Rejected`, or `Done`.
+Successful criteria all pass before approval to `Done`.
+An authoritative hierarchy must also confirm that the parent's child branches are closed.
+Cancelled children close their branches; Done child branches cannot contain open descendants.
+All content edits and normal decomposition reject active executions and pending reviews.
+See [work item decomposition](/knowledge?document=concept%3Adomain%2Fwork-item-decomposition).
+Failed and abandoned executions cannot become `Done`.
+
+# Creation and rehydration
+
+`WorkItem.New` is the validating factory for new items and persisted states.
+`WorkItemMutations.Create` calls it to create a `Backlog` item at version 1, with no current execution and zero attempts.
+Decomposition also calls it to create `Backlog` children.
+The persistence store calls it to rehydrate stored statuses.
+`WorkItem.New` requires `currentExecutionId` and `attemptCount` after `updatedAt`.
+`InProgress` and `AwaitingReview` require a nonempty execution reference and a positive attempt count.
+Other statuses require a null execution reference and a nonnegative historical attempt count.
+`WorkItem.New` validates the supplied state, but it does not validate transitions.
+`StartExecution` creates the reference and increments the count.
+`CompleteExecution` retains the reference because it identifies the attempt awaiting review.
+See [work execution](/knowledge?document=concept%3Adomain%2Fwork-execution) for the operation contracts.
+
+[^workitem]: WorkItem.cs
+[^mutations]: WorkItemMutations.cs
+[^events]: WorkItemEvents.cs
+[^tests]: WorkItemLifecycleTests.cs
+xWork item status lifecycle`eDraftx!2026-11-20T14:10:37.0862198+00:00x!2026-11-20T16:50:57.0394942+00:00x@c5e37eecf870f2ba9667fa88b985f88112323186546d64fa2e5b1c8f86a0ec97mState MachineÄåÉx&src/Cylon.Domain/WorkItems/WorkItem.csˆˆÉx/src/Cylon.Domain/WorkItems/WorkItemMutations.csˆˆÉx,src/Cylon.Domain/WorkItems/WorkItemEvents.csˆˆÉx<tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.csˆˆÉx=src/Cylon.Domain/WorkItems/WorkItemDecompositionOperations.csˆˆÉx7src/Cylon.Domain/WorkItems/WorkItemHierarchySnapshot.csˆˆÉx:src/Cylon.Domain/WorkExecutions/WorkExecutionOperations.csˆˆÉx4src/Cylon.Domain/WorkReviews/WorkReviewOperations.csˆˆÉxAtests/Cylon.Tests.Domain/WorkItems/WorkItemExecutionStateTests.csˆˆÉx@tests/Cylon.Tests.Domain/WorkItems/WorkItemDecompositionTests.csˆˆÉxAtests/Cylon.Tests.Domain/WorkReviews/WorkReviewOperationsTests.csˆˆÉx;src/Cylon.Infrastructure/Persistence/SqliteWorkItemStore.csˆˆÄÇçx$5f3a2cf4-ec73-490b-955a-52c0e2086e17x)concept:domain/work-item-status-lifecyclexconcept:domain/work-executionhlinks_toqAuthoredAssertionx)concept:domain/work-item-status-lifecycleˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.4510497+00:00çx$7d638ae5-1d3d-4251-9934-e253951d6d66x)concept:domain/work-item-status-lifecyclex&concept:domain/work-item-decompositionhlinks_toqAuthoredAssertionx)concept:domain/work-item-status-lifecycleˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.4701923+00:00

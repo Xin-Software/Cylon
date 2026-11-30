@@ -1,0 +1,602 @@
+@page "/knowledge"
+@using System.Text.Json
+@using Cylon.Application.Contracts.Knowledge
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Knowledge
+@inject CylonApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Knowledge | Cylon</PageTitle>
+
+<div class="knowledge-catalog">
+    <header class="page-header">
+        <h1 class="page-heading">Knowledge</h1>
+        @if (_reference is not null)
+        {
+            <a class="text-button" href="@DocumentUrl(null)"><span aria-hidden="true">←</span> All documents</a>
+        }
+    </header>
+
+    @if (_documentStale)
+    {
+        <p role="alert">This document changed after it loaded. Reload it before editing or saving.</p>
+        @if (_editing)
+        {
+            <p>Copy your draft before you cancel editing and reload.</p>
+        }
+        else
+        {
+            <button @onclick="ReloadStaleAsync">Reload document</button>
+        }
+    }
+
+    @if (_reference is null)
+    {
+        <section class="catalog-index" aria-label="Documents">
+            <label class="catalog-filter">
+                <span>Filter by reference</span>
+                <input type="search" placeholder="e.g. architecture/frontend"
+                       @bind="_referenceFilter" @bind:event="oninput" @bind:after="LoadCatalogIndexAsync" />
+            </label>
+
+            @if (HasReferenceFilter && _catalogIndexLoading)
+            {
+                <p role="status">Loading document references.</p>
+            }
+            else if (HasReferenceFilter && _catalogIndexError is not null)
+            {
+                <MudAlert Severity="Severity.Error">
+                    @_catalogIndexError
+                    <MudButton OnClick="LoadCatalogIndexAsync">Retry filter</MudButton>
+                </MudAlert>
+            }
+            else if (!_loading && _error is null && _page is not null)
+            {
+                var rows = CatalogRows;
+                if (rows.Length > 0)
+                {
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Document</th>
+                                <th scope="col">Kind</th>
+                                <th scope="col">Lifecycle</th>
+                                <th scope="col">Revision</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in rows)
+                            {
+                                <tr>
+                                    <th scope="row">
+                                        <a class="catalog-title" href="@DocumentUrl(item.Reference)">@item.Title</a>
+                                        <span class="entry-reference">@item.Reference</span>
+                                    </th>
+                                    <td>@item.Kind</td>
+                                    <td>@item.Lifecycle</td>
+                                    <td>@item.Revision</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                else if (_page.Items.Length == 0 && (_catalogIndex?.Items.Length ?? 0) == 0)
+                {
+                    <p role="status">No knowledge documents are available.</p>
+                }
+                else if (HasReferenceFilter && _catalogIndex is not null)
+                {
+                    <p role="status">No document references match this filter.</p>
+                }
+
+                @if (!HasReferenceFilter)
+                {
+                    <nav class="pagination" aria-label="Document pages">
+                        <button class="text-button" disabled="@(_tokens.Count == 0)" @onclick="PreviousAsync">Previous</button>
+                        <span>Page @(_tokens.Count + 1)</span>
+                        <button class="text-button" disabled="@(_page.ContinuationToken is null)" @onclick="NextAsync">Next</button>
+                    </nav>
+                }
+            }
+        </section>
+    }
+    else if (_detail is { } document)
+    {
+        <article class="catalog-record">
+            <header class="document-heading">
+                <span class="entry-reference">@document.Reference</span>
+                <h2 @ref="_documentHeading" tabindex="-1">@document.Title</h2>
+                <p>@document.Description</p>
+            </header>
+
+            <dl class="document-metadata">
+                <div><dt>Kind</dt><dd>@document.Kind</dd></div>
+                <div><dt>Lifecycle</dt><dd>@document.Lifecycle</dd></div>
+                <div><dt>Revision</dt><dd>@document.Revision</dd></div>
+                <div><dt>Type</dt><dd>@(document.Type ?? "None")</dd></div>
+                <div><dt>Tags</dt><dd>@(document.Tags.Length == 0 ? "None" : string.Join(", ", document.Tags))</dd></div>
+            </dl>
+
+            @if (document.Kind == KnowledgeDocumentType.Concept && document.ContinuationToken is null)
+            {
+                @if (_editing)
+                {
+                    <label for="knowledge-content">Edit document content</label>
+                    <textarea id="knowledge-content" disabled="@_saving" @bind="DraftText" @bind:event="oninput"></textarea>
+                    <button disabled="@(_saving || _documentStale)" @onclick="SaveAsync">Save</button>
+                    <button disabled="@_saving" @onclick="CancelEdit">Cancel</button>
+                    @if (_editError is not null) { <p role="alert">@_editError</p> }
+                }
+                else
+                {
+                    <button disabled="@_documentStale" @onclick="BeginEdit">Edit content</button>
+                }
+            }
+
+            <details open>
+                <summary>Document content</summary>
+                <div class="document-content">
+                    <KnowledgeMarkdown Text="@_markdown" />
+                    @if (document.ContinuationToken is not null && _error is null)
+                    {
+                        <button class="text-button" disabled="@_loading" @onclick="MoreAsync">Load more content</button>
+                    }
+                </div>
+            </details>
+
+            <details open>
+                <summary>Sources (@document.Sources.Length)</summary>
+                <div class="evidence-content">
+                    @if (document.Sources.Length == 0)
+                    {
+                        <p>None</p>
+                    }
+                    else
+                    {
+                        <ul class="evidence-list">
+                            @foreach (var source in document.Sources)
+                            {
+                                <li>
+                                    <strong>@(source.Title ?? source.Resource)</strong>
+                                    @if (source.Title is not null)
+                                    {
+                                        <span class="entry-reference">@source.Resource</span>
+                                    }
+                                    @if (source.CitationId is not null)
+                                    {
+                                        <span class="entry-reference">Citation @source.CitationId</span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </details>
+
+            <details open>
+                <summary>Relationships</summary>
+                <div class="evidence-content">
+                    @if (_relationshipError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error">
+                            @_relationshipError
+                            <MudButton OnClick="RetryRelationshipsAsync">Retry relationships</MudButton>
+                        </MudAlert>
+                    }
+                    @if (_relationshipsLoading)
+                    {
+                        <p role="status" aria-busy="true">Loading relationships.</p>
+                    }
+                    else if (_relationshipError is null && _relationships.Length == 0)
+                    {
+                        <p role="status">No relationships are available.</p>
+                    }
+                    @if (_relationships.Length > 0)
+                    {
+                        <ul class="evidence-list">
+                            @foreach (var relationship in _relationships)
+                            {
+                                <li>
+                                    @RelationshipReference(relationship.FromReference, canOpen: true)
+                                    <strong>@relationship.Relation →</strong>
+                                    @RelationshipReference(relationship.ToReference, relationship.IsResolved)
+                                </li>
+                            }
+                        </ul>
+                    }
+                    @if (_relationshipToken is not null && _relationshipError is null)
+                    {
+                        <button class="text-button" disabled="@_relationshipsLoading" @onclick="MoreRelationshipsAsync">Load more relationships</button>
+                    }
+                </div>
+            </details>
+        </article>
+    }
+
+    @if (_loading)
+    {
+        <MudAlert Severity="Severity.Info" aria-busy="true">Loading knowledge.</MudAlert>
+    }
+    else if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error">
+            @_error
+            <MudButton OnClick="LoadAsync">Retry</MudButton>
+        </MudAlert>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "document")]
+    private string? SelectedDocument { get; set; }
+
+    private string _referenceFilter = "";
+    private KnowledgeDocumentPage? _catalogIndex;
+    private bool _catalogIndexLoading;
+    private string? _catalogIndexError;
+    private bool _initialized;
+    private ElementReference _documentHeading;
+    private string? _focusedDocument;
+
+    private readonly LatestRequest _loads = new();
+    private readonly LatestRequest _relationshipLoads = new();
+    private readonly Stack<string?> _tokens = new();
+    private CylonApiClient? _knowledgeApi;
+    private CylonApiClient KnowledgeApi => _knowledgeApi ??= Api.CaptureKnowledgeContext();
+
+    private int _selectionVersion;
+    private bool _documentStale;
+    private bool _editing;
+    private bool _saving;
+    private string _editMarkdown = "";
+    private string? _editError;
+
+    private string DraftText
+    {
+        get => _editMarkdown;
+        set
+        {
+            _editMarkdown = value;
+            if (_editing && _detail is { } document)
+                Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, value);
+        }
+    }
+
+    private void BeginEdit()
+    {
+        _editMarkdown = _markdown;
+        _editError = null;
+        _editing = true;
+        if (_detail is { } document)
+            Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, _editMarkdown);
+    }
+
+    private void CancelEdit()
+    {
+        if (_detail is { } document && Api.GetKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference) is { } draft)
+            Api.RemoveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, draft.Version);
+        _editing = false;
+        _editError = null;
+    }
+    private async Task SaveAsync()
+    {
+        if (_documentStale || _detail is not { } document) return;
+        var selectionVersion = _selectionVersion;
+        var draft = Api.SaveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, _editMarkdown);
+        _saving = true;
+        _editError = null;
+        try
+        {
+            await KnowledgeApi.UpdateKnowledgeAsync(document, _editMarkdown);
+            Api.RemoveKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, draft.Version);
+            Api.NotifyKnowledgeSaved(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, this);
+            if (selectionVersion == _selectionVersion)
+            {
+                _editing = false;
+                await SelectAsync(document.Reference);
+            }
+            else if (_reference == document.Reference)
+            {
+                _documentStale = true;
+            }
+        }
+        catch (Exception)
+        {
+            Api.NotifyKnowledgeSaveFailed(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, document.Reference, this);
+            if (_reference == document.Reference)
+                _editError = "Could not save this document. Reload it and try again.";
+        }
+        finally { _saving = false; }
+    }
+
+    private KnowledgeDocumentPage? _page;
+    private KnowledgeDocumentReadModel? _detail;
+    private KnowledgeRelationshipReadModel[] _relationships = [];
+    private string? _reference;
+    private string? _token;
+    private string? _detailToken;
+    private string? _relationshipToken;
+    private string _markdown = "";
+    private bool _loading = true;
+    private bool _relationshipsLoading;
+    private string? _error;
+    private string? _relationshipError;
+
+    private bool HasReferenceFilter => !string.IsNullOrWhiteSpace(_referenceFilter);
+
+    private KnowledgeDocumentSummary[] CatalogRows
+    {
+        get
+        {
+            if (!HasReferenceFilter)
+                return _page?.Items ?? [];
+
+            var filter = _referenceFilter.Trim();
+            return _catalogIndex?.Items
+                .Where(item => item.Reference.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                .ToArray() ?? [];
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        Api.KnowledgeSaved += KnowledgeSaved;
+        Api.KnowledgeSaveFailed += KnowledgeSaveFailed;
+    }
+
+    public void Dispose()
+    {
+        Api.KnowledgeSaved -= KnowledgeSaved;
+        Api.KnowledgeSaveFailed -= KnowledgeSaveFailed;
+    }
+
+    private void KnowledgeSaveFailed(Guid? projectId, Guid? workspaceId, string reference, object source)
+    {
+        if (ReferenceEquals(source, this)) return;
+        _ = InvokeAsync(() =>
+        {
+            if (KnowledgeApi.ProjectId != projectId || KnowledgeApi.WorkspaceId != workspaceId || _reference != reference)
+                return;
+            _editError = "A save failed. Your draft is available.";
+            StateHasChanged();
+        });
+    }
+
+    private void KnowledgeSaved(Guid? projectId, Guid? workspaceId, string reference, object source)
+    {
+        if (ReferenceEquals(source, this)) return;
+        _ = InvokeAsync(() =>
+        {
+            if (KnowledgeApi.ProjectId != projectId || KnowledgeApi.WorkspaceId != workspaceId || _reference != reference)
+                return;
+            _documentStale = true;
+            StateHasChanged();
+        });
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        var reference = string.IsNullOrWhiteSpace(SelectedDocument) ? null : SelectedDocument;
+        if (_initialized && reference == _reference)
+            return Task.CompletedTask;
+
+        _initialized = true;
+        return reference is null ? BackAsync() : SelectAsync(reference);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var reference = _detail?.Reference;
+        if (reference == _focusedDocument)
+            return;
+
+        _focusedDocument = reference;
+        if (reference is not null)
+            await _documentHeading.FocusAsync();
+    }
+
+    private string DocumentUrl(string? reference) =>
+        Navigation.GetUriWithQueryParameter("document", reference);
+
+    private RenderFragment RelationshipReference(string reference, bool canOpen) => @<text>
+        @if (canOpen && reference != _reference && reference != _detail?.Reference)
+        {
+            <a class="entry-reference relationship-link" href="@DocumentUrl(reference)">@reference</a>
+        }
+        else
+        {
+            <span class="entry-reference">@reference</span>
+        }
+    </text>;
+
+    private async Task LoadCatalogIndexAsync()
+    {
+        if (!HasReferenceFilter || _catalogIndexLoading || _catalogIndex is not null)
+            return;
+
+        _catalogIndexLoading = true;
+        _catalogIndexError = null;
+        try
+        {
+            var page = await KnowledgeApi.ListKnowledgeAsync();
+            var documents = new List<KnowledgeDocumentSummary>(page.Items);
+            while (page.ContinuationToken is { } token)
+            {
+                page = await KnowledgeApi.ListKnowledgeAsync(token);
+                documents.AddRange(page.Items);
+            }
+
+            if (_page?.Snapshot > page.Snapshot)
+            {
+                _catalogIndexError = "The document list changed. Retry the filter.";
+                return;
+            }
+
+            _catalogIndex = new KnowledgeDocumentPage(documents.ToArray(), page.Snapshot, ContinuationToken: null);
+        }
+        catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+            or OperationCanceledException or JsonException)
+        {
+            _catalogIndexError = "The document references could not be loaded.";
+        }
+        finally
+        {
+            _catalogIndexLoading = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var request = _loads.Begin();
+        _loading = true;
+        _error = null;
+        var refreshFilter = false;
+        try
+        {
+            if (_reference is null)
+            {
+                var page = await KnowledgeApi.ListKnowledgeAsync(_token);
+                refreshFilter = _loads.TryApply(request, () =>
+                {
+                    if (_page?.Snapshot != page.Snapshot && _catalogIndex?.Snapshot != page.Snapshot)
+                        _catalogIndex = null;
+                    _page = page;
+                });
+            }
+            else
+            {
+                var detail = await KnowledgeApi.GetKnowledgeAsync(_reference, _detailToken);
+                var applied = _loads.TryApply(request, () =>
+                {
+                    _markdown = _detailToken is null ? detail.Markdown : _markdown + "\n" + detail.Markdown;
+                    _detail = detail;
+                    if (_detailToken is null && Api.GetKnowledgeDraft(KnowledgeApi.ProjectId, KnowledgeApi.WorkspaceId, detail.Reference) is { } draft)
+                    {
+                        _editMarkdown = draft.Markdown;
+                        _editError = draft.SaveFailed ? "A save failed. Your draft is available." : null;
+                        _editing = true;
+                    }
+                });
+                if (applied && _detailToken is null)
+                    await LoadRelationshipsAsync(_reference);
+            }
+        }
+        catch (CylonApiException exception)
+        {
+            _loads.TryApply(request, () => _error = $"{exception.Message} [{exception.Code}]. {exception.Detail} Trace ID: {exception.TraceId}. Retry the request.");
+        }
+        catch (HttpRequestException)
+        {
+            _loads.TryApply(request, () => _error = "The API could not be reached. Please retry.");
+        }
+        catch (OperationCanceledException)
+        {
+            _loads.TryApply(request, () => _error = "The knowledge request timed out. Please retry.");
+        }
+        finally
+        {
+            _loads.TryApply(request, () => _loading = false);
+        }
+
+        if (refreshFilter && _catalogIndexError is null)
+            await LoadCatalogIndexAsync();
+    }
+
+    private Task ReloadStaleAsync() => _reference is { } reference ? SelectAsync(reference) : Task.CompletedTask;
+
+    private Task SelectAsync(string reference)
+    {
+        _selectionVersion++;
+        _documentStale = false;
+        _reference = reference;
+        _editing = false;
+        _detail = null;
+        _detailToken = null;
+        _markdown = "";
+        _relationshipLoads.Invalidate();
+        _relationships = [];
+        _relationshipToken = null;
+        _relationshipsLoading = false;
+        _relationshipError = null;
+        return LoadAsync();
+    }
+
+    private Task BackAsync()
+    {
+        _selectionVersion++;
+        _documentStale = false;
+        _editing = false;
+        _reference = null;
+        _detail = null;
+        _relationshipLoads.Invalidate();
+        _relationshipsLoading = false;
+        return LoadAsync();
+    }
+
+    private Task MoreAsync()
+    {
+        _detailToken = _detail?.ContinuationToken;
+        return LoadAsync();
+    }
+
+    private Task RetryRelationshipsAsync() =>
+        _reference is null
+            ? Task.CompletedTask
+            : LoadRelationshipsAsync(_reference, _relationshipToken, _relationships.Length > 0);
+
+    private Task MoreRelationshipsAsync() =>
+        _reference is null || _relationshipToken is null
+            ? Task.CompletedTask
+            : LoadRelationshipsAsync(_reference, _relationshipToken, append: true);
+
+    private async Task LoadRelationshipsAsync(string reference, string? continuationToken = null, bool append = false)
+    {
+        var request = _relationshipLoads.Begin();
+        _relationshipsLoading = true;
+        _relationshipError = null;
+        try
+        {
+            var page = await KnowledgeApi.GetKnowledgeRelationshipsAsync(reference, continuationToken);
+            _relationshipLoads.TryApply(request, () =>
+            {
+                _relationships = append ? [.. _relationships, .. page.Items] : page.Items;
+                _relationshipToken = page.ContinuationToken;
+            });
+        }
+        catch (CylonApiException exception)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError =
+                $"{exception.Message} [{exception.Code}]. {exception.Detail} Trace ID: {exception.TraceId}. Retry the relationship query.");
+        }
+        catch (HttpRequestException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The API could not be reached. Please retry the relationship query.");
+        }
+        catch (OperationCanceledException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The relationship query timed out. Please retry.");
+        }
+        catch (JsonException)
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipError = "The API returned an invalid relationship response. Please retry.");
+        }
+        finally
+        {
+            _relationshipLoads.TryApply(request, () => _relationshipsLoading = false);
+        }
+    }
+
+    private Task NextAsync()
+    {
+        _tokens.Push(_token);
+        _token = _page!.ContinuationToken;
+        return LoadAsync();
+    }
+
+    private Task PreviousAsync()
+    {
+        _token = _tokens.Pop();
+        return LoadAsync();
+    }
+}

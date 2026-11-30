@@ -1,0 +1,1295 @@
+@page "/work-items"
+@using System.Text.Json
+@using Cylon.Application.Contracts
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.WorkItems
+@using Cylon.Frontend.WorkItems
+@using Microsoft.JSInterop
+@inject CylonApiClient Api
+@inject WorkItemViewState ViewState
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Plans &amp; Work Items | Cylon</PageTitle>
+
+<div class="work-items-layout">
+    <main class="work-items-content">
+        <MudStack Spacing="2">
+    <header class="work-items-heading">
+        <div class="work-items-title">
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="page-heading" tabindex="-1">PLANS &amp; WORK ITEMS</MudText>
+        </div>
+        @if (!_loading && _error is null)
+        {
+            <ul class="work-items-counts" aria-label="Work item counts">
+                <li>@MatchingItemCount MATCHING</li>
+                <li>@_totalCount TOTAL</li>
+                <li data-status-count="idle">
+                    <span class="work-item-status-dot status-idle" aria-hidden="true"></span>@IdleCount IDLE
+                </li>
+                <li data-status-count="working">
+                    <span class="work-item-status-dot status-working" aria-hidden="true"></span>@WorkingCount WORKING
+                </li>
+                <li data-status-count="blocked">
+                    <span class="work-item-status-dot status-blocked" aria-hidden="true"></span>@BlockedCount BLOCKED
+                </li>
+            </ul>
+        }
+    </header>
+
+    @if (_notice is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" role="status">
+            @_notice
+            @if (_refreshFailed)
+            {
+                <MudButton Color="Color.Inherit" OnClick="RecoverUpdatesAsync">Reload work items</MudButton>
+            }
+        </MudAlert>
+    }
+
+    <div class="work-items-toolbar">
+        @if (ViewState.Context.View == "tree" && _explorer == "plans")
+        {
+        <div class="work-items-toolbar-search">
+            <MudTextField T="string"
+                          Label="Search plans"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Clearable="true"
+                          Immediate="true"
+                          Value="@_planSearch"
+                          ValueChanged="ChangePlanSearch" />
+        </div>
+        <div class="work-items-toolbar-filter">
+            <MudSelect T="PlanStatus"
+                       Label="Plan status filter"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Dense="true"
+                       MultiSelection="true"
+                       SelectedValues="@_planStatusFilters"
+                       SelectedValuesChanged="ChangePlanStatusFilters">
+                @foreach (var status in Enum.GetValues<PlanStatus>())
+                {
+                    <MudSelectItem T="PlanStatus" Value="@status">@status</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        }
+        else
+        {
+        <div class="work-items-toolbar-search">
+            <MudTextField T="string"
+                          Label="Search work items"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Clearable="true"
+                          Immediate="true"
+                          Value="@ViewState.Context.SearchText"
+                          ValueChanged="ChangeSearchAsync" />
+        </div>
+        <div class="work-items-toolbar-filter">
+            <MudSelect T="WorkItemStatus"
+                       Label="Status filter"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Dense="true"
+                       MultiSelection="true"
+                       SelectedValues="@ViewState.Context.StatusFilters"
+                       SelectedValuesChanged="ChangeStatusFiltersAsync">
+                @foreach (var status in Statuses)
+                {
+                    <MudSelectItem T="WorkItemStatus" Value="@status">@StatusLabel(status)</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        <div class="work-items-toolbar-filter">
+            <MudSelect T="WorkItemKind"
+                       Label="Kind filter"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Dense="true"
+                       MultiSelection="true"
+                       SelectedValues="@ViewState.Context.KindFilters"
+                       SelectedValuesChanged="ChangeKindFiltersAsync">
+                @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                {
+                    <MudSelectItem T="WorkItemKind" Value="@kind">@kind</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        }
+        <div class="work-items-toolbar-actions">
+            <MudToggleGroup T="string"
+                            SelectionMode="SelectionMode.SingleSelection"
+                            Value="@ViewState.Context.View"
+                            ValueChanged="ChangeView"
+                            Color="Color.Primary"
+                            Size="Size.Small"
+                            Outlined="true"
+                            Class="work-item-view-switch"
+                            aria-label="Work item view">
+                <MudToggleItem Value="@("tree")">
+                    <MudIcon Icon="@Icons.Material.Outlined.AccountTree" />
+                    Hierarchy
+                </MudToggleItem>
+                <MudToggleItem Value="@("list")">
+                    <MudIcon Icon="@Icons.Material.Outlined.ViewList" />
+                    Flat List
+                </MudToggleItem>
+            </MudToggleGroup>
+            <MudButton Color="Color.Primary"
+                       Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       Class="work-items-create"
+                       OnClick="OpenCreateDialog">New work item</MudButton>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" aria-busy="true">
+            Loading work items.
+            <MudProgressLinear Indeterminate="true" Color="Color.Info" />
+        </MudAlert>
+    }
+    else if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_error
+            <MudButton Color="Color.Inherit" OnClick="LoadAsync">Retry</MudButton>
+        </MudAlert>
+    }
+    else if (_totalCount == 0)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+            No work items yet.
+        </MudAlert>
+    }
+
+    @if (!_loading && _error is null)
+    {
+        @switch (ViewState.Context.View)
+        {
+            case "list":
+                var flatListTree = WorkItemTree.Build(_items);
+                <div class="work-item-flat-list-scroll">
+                <table class="work-items-flat-list" aria-label="Flat list of work items">
+                    <thead>
+                        <tr>
+                            <th scope="col" aria-sort="@FlatListSortOrder("title")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("title"))">
+                                    Title @FlatListSortIndicator("title")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("short-id")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("short-id"))">
+                                    ID @FlatListSortIndicator("short-id")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("parent-path")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("parent-path"))">
+                                    Parent path @FlatListSortIndicator("parent-path")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("kind")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("kind"))">
+                                    Kind @FlatListSortIndicator("kind")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("status")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("status"))">
+                                    Status @FlatListSortIndicator("status")
+                                </button>
+                            </th>
+                            <th scope="col" aria-sort="@FlatListSortOrder("plan")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("plan"))">
+                                    Plan @FlatListSortIndicator("plan")
+                                </button>
+                            </th>
+                            <th scope="col" class="work-item-list-updated" aria-sort="@FlatListSortOrder("updated")">
+                                <button type="button" class="work-item-list-sort" @onclick="@(() => ToggleListSort("updated"))">
+                                    Updated @FlatListSortIndicator("updated")
+                                </button>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var item in SortedMatchingItems(flatListTree))
+                    {
+                        var parentPath = ParentPath(item, flatListTree.ItemsById);
+                        <tr @key="item.Id"
+                            class="@(IsSelected(item) ? "work-item-list-row work-item-list-row-selected" : "work-item-list-row")"
+                            data-work-item-id="@item.Id.ToString("N")">
+                            <td>
+                                <button type="button"
+                                        class="work-item-list-title"
+                                        @onclick="@(() => ToggleDetails(item))"
+                                        aria-expanded="@IsSelected(item).ToString().ToLowerInvariant()"
+                                        aria-controls="@(IsSelected(item) ? "work-item-detail-panel" : null)"
+                                        aria-label="@($"Show details for {item.Title}")">
+                                    @item.Title
+                                </button>
+                            </td>
+                            <td class="technical-value">@ShortId(item.Id)</td>
+                            <td>
+                                @if (parentPath.Count == 0)
+                                {
+                                    <span class="work-item-parent-path-empty">—</span>
+                                }
+                                else
+                                {
+                                    <nav class="work-item-parent-path" aria-label="@($"Parent path for {item.Title}")">
+                                        <ol>
+                                            @foreach (var ancestor in parentPath)
+                                            {
+                                                <li @key="ancestor.Id">
+                                                    <button type="button"
+                                                            class="work-item-parent-path-link"
+                                                            data-parent-path-item-id="@ancestor.Id.ToString("N")"
+                                                            title="@ancestor.Title"
+                                                            @onclick="@(() => NavigateDetails(ancestor))">
+                                                        @ancestor.Title
+                                                    </button>
+                                                </li>
+                                            }
+                                        </ol>
+                                    </nav>
+                                }
+                            </td>
+                            <td>@item.Kind</td>
+                            <td>
+                                <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                                      aria-hidden="true"></span>
+                                @StatusLabel(item.Status)
+                            </td>
+                            <td>@PlanTitle(item)</td>
+                            <td class="work-item-list-updated">
+                                @if (item.UpdatedAt is { } updatedAt)
+                                {
+                                    <time datetime="@updatedAt.ToString("O")">@UpdatedLabel(updatedAt)</time>
+                                }
+                                else
+                                {
+                                    <span>—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                </div>
+                break;
+        }
+    }
+
+    @if (ViewState.Context.View == "tree")
+    {
+        <div class="work-items-workspace" data-stage="@StageKey(EffectiveHierarchyStage)">
+            @if (!_loading && _error is null)
+            {
+                var workspaceTree = WorkItemTree.Build(_items);
+                <WorkItemExplorer Explorer="@_explorer" OnExplorerChanged="ChangeExplorer" Plans="FilteredPlans" SelectedPlanId="@_selectedPlan?.Value.Id" Groups="HierarchyGroups(workspaceTree)"
+                                  SelectedBranchId="@ViewState.Context.BranchId"
+                                  FocusedItemId="@_focusedTreeItemId"
+                                  OnSelect="SelectExplorerItem"
+                                  OnSelectPlan="SelectPlanAsync"
+                                  OnToggleGroup="ToggleHierarchyGroup"
+                                  OnToggleItem="@(args => ToggleTreeItem(args.ItemId, args.IsExpanded))"
+                                  OnKeyDown="@(args => HandleTreeKeyAsync(args.ItemId, args.Args))"
+                                  OnFocusItem="SetFocusedTreeItem"
+                                  OnExpandAll="ExpandAllHierarchyAsync"
+                                  OnCollapseAll="CollapseAllHierarchy" />
+            }
+            @if (!_loading && _error is null)
+            {
+                <div class="work-items-divider" role="separator" tabindex="0"
+                     aria-label="Resize explorer and inspector" aria-orientation="vertical"
+                     aria-valuemin="240" aria-valuemax="320" aria-valuenow="320"></div>
+            }
+            <WorkItemInspectorPane @ref="_inspectorPane"
+                                   Item="_selectedWorkItem"
+                                   Items="_relatedItems"
+                                   ItemsLoaded="_relatedItemsLoaded"
+                                   NotificationVersion="_openItemRefreshVersion"
+                                   PlanTitle="@(_selectedWorkItem is { } inspected ? PlanTitle(inspected) : "No plan")"
+                                   SelectedPlan="_selectedPlan"
+                                   PlanBackLabel="@(_returnToWorkItemId is null ? "Back to explorer" : "Back to work item")"
+                                   OnOpenPlan="SelectPlanAsync"
+                                   OnPlanBack="BackFromPlanAsync"
+                                   OnPlanUpdated="UpdateSelectedPlan"
+                                   OnNavigate="NavigateDetails"
+                                   OnClose="CloseDetails"
+                                   BackLabel="Back to explorer"
+                                   OnBack="CloseDetails"
+                                   OnChanged="ReloadAfterLifecycleChangeAsync"
+                                   OnChildChanged="ReloadAfterChildChangeAsync" />
+        </div>
+    }
+</MudStack>
+    </main>
+
+@if (_createDialogOpen)
+{
+    <dialog @ref="_createDialog"
+            class="work-item-create-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create work item"
+            @onkeydown="HandleCreateDialogKeyDown"
+            @onclick="CloseCreateDialog">
+        <MudPaper Outlined="true"
+                  Elevation="8"
+                  Class="work-item-create-content"
+                  @onclick:stopPropagation="true">
+            <form @onsubmit="CreateWorkItemAsync" @onsubmit:preventDefault>
+                <MudStack Spacing="2">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="page-heading">New work item</MudText>
+                    @if (_createError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" role="alert">
+                            @_createError
+                        </MudAlert>
+                    }
+                    <MudTextField T="string"
+                                  Label="Title"
+                                  Variant="Variant.Outlined"
+                                  Required="true"
+                                  AutoFocus="true"
+                                  Immediate="true"
+                                  @bind-Value="_newTitle" />
+                    <MudTextField T="string"
+                                  Label="Description"
+                                  Variant="Variant.Outlined"
+                                  Lines="3"
+                                  Immediate="true"
+                                  @bind-Value="_newDescription" />
+                    <MudSelect T="WorkItemKind"
+                               Label="Kind"
+                               Variant="Variant.Outlined"
+                               Value="@_newKind"
+                               ValueChanged="kind => _newKind = kind">
+                        @foreach (var kind in Enum.GetValues<WorkItemKind>())
+                        {
+                            <MudSelectItem Value="@kind">@kind</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="1">
+                        <MudButton ButtonType="ButtonType.Button"
+                                   Variant="Variant.Outlined"
+                                   Disabled="@_creating"
+                                   OnClick="CloseCreateDialog">Cancel</MudButton>
+                        <MudButton ButtonType="ButtonType.Submit"
+                                   Color="Color.Primary"
+                                   Disabled="@_creating">Create work item</MudButton>
+                    </MudStack>
+                </MudStack>
+            </form>
+        </MudPaper>
+    </dialog>
+}
+
+@if (ShowListDialog && _selectedWorkItem is { } listItem)
+{
+    <dialog @ref="_listDialog" class="work-item-details-dialog" aria-label="Work item details" @onkeydown="HandleListDialogKeyDown">
+        <WorkItemPanel Item="listItem"
+                       Items="_relatedItems"
+                       ItemsLoaded="_relatedItemsLoaded"
+                       NotificationVersion="_openItemRefreshVersion"
+                       PlanTitle="@PlanTitle(listItem)"
+                       ReturnFocusItemId="_listReturnFocusItemId"
+                       OnNavigate="NavigateDetails"
+                       OnClose="CloseDetails"
+                       OnChanged="ReloadAfterLifecycleChangeAsync"
+                       OnChildChanged="ReloadAfterChildChangeAsync" />
+    </dialog>
+}
+
+</div>
+
+@code {
+    private const int ExpandAllConfirmationThreshold = 200;
+
+    private static readonly WorkItemStatus[] Statuses =
+    [
+        WorkItemStatus.Backlog,
+        WorkItemStatus.Ready,
+        WorkItemStatus.InProgress,
+        WorkItemStatus.Blocked,
+        WorkItemStatus.AwaitingReview,
+        WorkItemStatus.Rejected,
+        WorkItemStatus.Done,
+        WorkItemStatus.Cancelled
+    ];
+
+    private WorkItemSnapshot? _snapshot;
+    private WorkItemSnapshot Snapshot => _snapshot ??= new WorkItemSnapshot(Api);
+    private readonly LatestRequest _planLoads = new();
+    private string _explorer = "work-items";
+    private string _planSearch = "";
+    private IReadOnlySet<PlanStatus> _planStatusFilters = Enum.GetValues<PlanStatus>().ToHashSet();
+    private IReadOnlyList<PlanReadModel> _plans => Snapshot.Plans;
+    private IReadOnlyList<PlanReadModel> FilteredPlans => _plans
+        .Where(plan => _planStatusFilters.Contains(plan.Status) &&
+            plan.Title.Contains(_planSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        .ToArray();
+    private IReadOnlyList<WorkItemReadModel> _items => Snapshot.Items;
+    private IReadOnlyList<WorkItemReadModel> _relatedItems => Snapshot.RelatedItems;
+    private bool _relatedItemsLoaded => Snapshot.RelatedItemsLoaded;
+    private IReadOnlyDictionary<Guid, string> _planTitles => Snapshot.PlanTitles;
+    private WorkItemReadModel? _selectedWorkItem;
+    private Versioned<PlanReadModel>? _selectedPlan;
+    private WorkItemInspectorPane? _inspectorPane;
+    private IJSObjectReference? _changesModule;
+    private DotNetObjectReference<WorkItems>? _changesReference;
+    private int? _changesSubscriptionId;
+    private long _openItemRefreshVersion;
+    private Guid? _selectedItemId;
+    private Guid? _returnToWorkItemId;
+    private string _flatListSortColumn = "title";
+    private bool _flatListSortDescending;
+    private IJSObjectReference? _viewStateModule;
+    private IJSObjectReference? _createDialogModule;
+    private ElementReference _createDialog;
+    private ElementReference _listDialog;
+    private bool _listDialogShown;
+    private Guid? _listReturnFocusItemId;
+    private int _totalCount => Snapshot.Items.Count;
+    private bool _loading = true;
+    private bool _createDialogOpen;
+    private bool _createDialogShown;
+    private bool _creating;
+    private Guid? _focusedTreeItemId;
+    private HierarchyStage _hierarchyStage;
+    private string[]? _pendingStageFocus;
+    private string _newTitle = "";
+    private string _newDescription = "";
+    private WorkItemKind _newKind = WorkItemKind.Implementation;
+    private string? _error;
+    private string? _createError;
+    private string? _notice;
+    private bool _refreshFailed;
+
+    protected override Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += HandleLocationChanged;
+        ViewState.ExpandedStateChanged += PersistExpandedState;
+        ViewState.ReadUrl(Navigation.Uri);
+        ApplyViewContext();
+        UpdateUrl();
+        _hierarchyStage = ViewState.Context.SelectedItemId is not null
+            ? HierarchyStage.Inspector
+            : HierarchyStage.Explorer;
+        return LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _viewStateModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/workItemViewState.js");
+                if (_viewStateModule is null)
+                    throw new InvalidOperationException("The browser session module did not load.");
+                var serializedState = await _viewStateModule.InvokeAsync<string?>("loadExpandedState");
+                ViewState.RestoreExpandedState(serializedState);
+                StateHasChanged();
+            }
+            catch (JSException exception)
+            {
+                _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+                StateHasChanged();
+            }
+            catch (InvalidOperationException exception)
+            {
+                _notice = $"Expansion state could not be loaded from browser session storage. {exception.Message}";
+                StateHasChanged();
+            }
+
+            try
+            {
+                _changesModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/workItemChanges.js");
+                _changesReference = DotNetObjectReference.Create(this);
+                _changesSubscriptionId = await _changesModule.InvokeAsync<int>(
+                    "subscribe", _changesReference, 150, Api.ProjectId);
+            }
+            catch (JSException)
+            {
+                _notice = "Live work item updates are unavailable.";
+                StateHasChanged();
+            }
+            catch (InvalidOperationException)
+            {
+                _notice = "Live work item updates are unavailable.";
+                StateHasChanged();
+            }
+        }
+
+        if (_createDialogOpen && !_createDialogShown)
+        {
+            _createDialogModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/workItemPanel.js");
+            if (_createDialogModule is null)
+                throw new InvalidOperationException("The work item dialog module did not load.");
+            await _createDialogModule.InvokeVoidAsync("open", _createDialog);
+            _createDialogShown = true;
+        }
+
+        if (ShowListDialog && !_listDialogShown)
+        {
+            _createDialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+            await _createDialogModule.InvokeVoidAsync("open", _listDialog);
+            _listDialogShown = true;
+        }
+        else if (!ShowListDialog)
+        {
+            _listDialogShown = false;
+        }
+
+        if (_pendingStageFocus is { } selectors && _viewStateModule is not null)
+        {
+            _pendingStageFocus = null;
+            await _viewStateModule.InvokeVoidAsync("focusStage", (object)selectors);
+        }
+    }
+
+    private Task LoadAsync() => LoadAsyncCore(false);
+
+    [JSInvokable]
+    public Task OnPlanChangesAsync(Guid[] changedPlanIds) =>
+        InvokeAsync(async () =>
+        {
+            if (await Snapshot.RefreshPlansAsync(changedPlanIds) is not null)
+            {
+                _refreshFailed = true;
+                _notice = "Plan updates could not be loaded. Reload work items to recover.";
+            }
+            StateHasChanged();
+        });
+
+    [JSInvokable]
+    public Task OnWorkItemChangesAsync(Guid[] changedItemIds, bool refreshSelectedItem) =>
+        InvokeAsync(async () =>
+        {
+            var selectedItemChanged = _selectedItemId is { } selectedId &&
+                (refreshSelectedItem || changedItemIds.Contains(selectedId));
+            if (selectedItemChanged)
+                _openItemRefreshVersion++;
+
+            if (refreshSelectedItem)
+                await LoadAsync();
+            else
+            {
+                try { await RefreshItemsAsync(changedItemIds); }
+                catch (Exception exception) when (exception is CylonApiException or HttpRequestException
+                    or InvalidOperationException or JsonException or OperationCanceledException) { }
+            }
+
+            if (selectedItemChanged && !_refreshFailed && _error is null)
+                _notice = "This work item changed elsewhere. Review its current details before continuing.";
+            StateHasChanged();
+        });
+
+    private async Task LoadAsyncCore(bool requireRelatedRefresh)
+    {
+        var requestedSelectedId = _selectedItemId;
+        _loading = true;
+        _error = null;
+        var result = await Snapshot.LoadAsync(requestedSelectedId);
+        if (!result.Applied)
+        {
+            if (requireRelatedRefresh)
+                throw new HttpRequestException("The child list could not be refreshed.");
+            return;
+        }
+        _loading = false;
+        if (result.Error is { } error)
+        {
+            _error = error switch
+            {
+                CylonApiException apiError => FormatError(apiError),
+                JsonException => "The API returned invalid work item or plan data. Please retry.",
+                InvalidOperationException invalid => invalid.Message,
+                HttpRequestException => "The API could not be reached. Check the local server and retry.",
+                OperationCanceledException => "The API request timed out. Please retry.",
+                _ => throw error
+            };
+            if (requireRelatedRefresh)
+                throw new HttpRequestException("The child list could not be refreshed.", error);
+            return;
+        }
+        _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
+            ?? (_selectedItemId == requestedSelectedId ? result.SelectedItem : null);
+        if (result.SelectionMissing && _selectedItemId == requestedSelectedId && _selectedWorkItem is null)
+        {
+            _selectedItemId = null;
+            ViewState.SetSelectedItem(null);
+            UpdateUrl();
+        }
+        if (result.SelectedItem is not null)
+            await EnsureRelatedItemsAsync();
+        if (requireRelatedRefresh && result.SelectedItem is null)
+            throw new HttpRequestException("The child list could not be refreshed.");
+    }
+
+    private async Task RecoverUpdatesAsync()
+    {
+        await LoadAsync();
+        if (_error is null)
+        {
+            if (_selectedItemId is not null)
+                _openItemRefreshVersion++;
+            _refreshFailed = false;
+            _notice = null;
+        }
+    }
+
+    private async Task RefreshItemsAsync(IEnumerable<Guid> ids)
+    {
+        var result = await Snapshot.RefreshAsync(ids, item =>
+        {
+            if (_selectedItemId == item.Id)
+                _selectedWorkItem = item;
+        });
+        if (result.Error is { } failure)
+        {
+            _refreshFailed = true;
+            _notice = "Work item updates could not be loaded. Reload work items to recover.";
+            throw new HttpRequestException("Work item updates could not be loaded.", failure);
+        }
+    }
+
+    private async Task ReloadAfterLifecycleChangeAsync(Guid[]? changedIds)
+    {
+        try
+        {
+            if (changedIds is null)
+                await LoadAsyncCore(true);
+            else
+                await RefreshItemsAsync(changedIds);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            throw new HttpRequestException("Work item updates could not be loaded.", exception);
+        }
+    }
+
+    private Task ReloadAfterChildChangeAsync(Guid[]? childIds) =>
+        childIds is null ? LoadAsyncCore(true) :
+        RefreshItemsAsync(childIds);
+
+    private Task ChangeStatusFiltersAsync(IEnumerable<WorkItemStatus> statuses)
+    {
+        ViewState.SetStatusFilters(statuses);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private Task ChangeKindFiltersAsync(IEnumerable<WorkItemKind> kinds)
+    {
+        ViewState.SetKindFilters(kinds);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private Task ChangeSearchAsync(string searchText)
+    {
+        ViewState.SetSearchText(searchText);
+        Hierarchy.SearchChanged();
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private async Task ChangeView(string view)
+    {
+        if (_selectedPlan is not null && view != "tree")
+        {
+            if (!await CanNavigateAwayFromPlanAsync())
+                return;
+            _selectedPlan = null;
+            _returnToWorkItemId = null;
+        }
+
+        if (view != "tree")
+            _planLoads.Invalidate();
+
+        ViewState.SetView(view);
+        UpdateUrl();
+    }
+
+    private void OpenCreateDialog()
+    {
+        _newTitle = "";
+        _newDescription = "";
+        _newKind = WorkItemKind.Implementation;
+        _createError = null;
+        _createDialogOpen = true;
+    }
+
+    private async Task CloseCreateDialog()
+    {
+        if (_createDialogShown && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("close", _createDialog);
+        _createDialogOpen = false;
+        _createDialogShown = false;
+        _createError = null;
+    }
+
+    private async Task HandleCreateDialogKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && !_creating)
+            await CloseCreateDialog();
+    }
+
+    private async Task CreateWorkItemAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _createError = "Enter a title for the work item.";
+            return;
+        }
+
+        _creating = true;
+        _createError = null;
+        var created = false;
+        try
+        {
+            var createdId = await Api.CreateWorkItemAsync(_newTitle.Trim(), _newDescription.Trim(), _newKind);
+            created = true;
+            await CloseCreateDialog();
+            await RefreshItemsAsync([createdId]);
+            var createdItem = _items.FirstOrDefault(item => item.Id == createdId);
+            if (_error is null && (createdItem is null || !ViewState.Matches(createdItem)))
+            {
+                ViewState.ResetFilters();
+                ViewState.SetSearchText("");
+                Hierarchy.SearchChanged();
+                ApplyViewContext();
+                UpdateUrl();
+            }
+        }
+        catch (Exception exception) when (created && exception is (CylonApiException or HttpRequestException
+            or InvalidOperationException or JsonException or OperationCanceledException))
+        {
+            _refreshFailed = true;
+            _notice = "The work item was created, but its details could not be loaded. Reload work items to recover.";
+        }
+        catch (CylonApiException exception)
+        {
+            _createError = FormatError(exception);
+        }
+        catch (JsonException)
+        {
+            _createError = "The API returned an invalid create-work-item response. Please retry.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            _createError = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            _createError = "The API could not be reached. Check the local server and retry.";
+        }
+        catch (OperationCanceledException)
+        {
+            _createError = "The API request timed out. Please retry.";
+        }
+        finally
+        {
+            _creating = false;
+        }
+    }
+
+    private async Task ToggleDetails(WorkItemReadModel item)
+    {
+        if (_selectedItemId == item.Id)
+        {
+            await CloseDetails();
+            return;
+        }
+
+        if (ViewState.Context.View == "list")
+            _listReturnFocusItemId = item.Id;
+        SetSelectedDetails(item);
+        StateHasChanged();
+        await EnsureRelatedItemsAsync();
+    }
+
+    private async Task SelectExplorerItem(WorkItemReadModel item)
+    {
+        if (!await CanNavigateAwayFromPlanAsync())
+            return;
+
+        _planLoads.Invalidate();
+        _selectedPlan = null;
+        _returnToWorkItemId = null;
+        ViewState.SetBranch(item.Id);
+        SetSelectedDetails(item);
+        _hierarchyStage = HierarchyStage.Inspector;
+        _pendingStageFocus = ["#work-item-detail-panel"];
+        StateHasChanged();
+        await EnsureRelatedItemsAsync();
+    }
+
+    private Task NavigateDetails(WorkItemReadModel item)
+    {
+        SetSelectedDetails(item);
+        return Task.CompletedTask;
+    }
+
+    private void ChangeExplorer(string explorer) => _explorer = explorer;
+
+    private void ChangePlanSearch(string search) => _planSearch = search ?? "";
+
+    private void ChangePlanStatusFilters(IEnumerable<PlanStatus> statuses) =>
+        _planStatusFilters = statuses.ToHashSet();
+
+    private async Task SelectPlanAsync(Guid planId)
+    {
+        if (_selectedPlan?.Value.Id == planId || !await CanNavigateAwayFromPlanAsync())
+            return;
+
+        var returnToWorkItemId = _selectedWorkItem?.Id ?? _returnToWorkItemId;
+        var request = _planLoads.Begin();
+        try
+        {
+            var plan = await Api.GetPlanAsync(planId);
+            _planLoads.TryApply(request, () =>
+            {
+                _returnToWorkItemId = returnToWorkItemId;
+                _selectedPlan = plan;
+                _selectedWorkItem = null;
+                _selectedItemId = null;
+                ViewState.SetSelectedItem(null);
+                _hierarchyStage = HierarchyStage.Inspector;
+                _pendingStageFocus = ["#work-item-detail-panel"];
+                _notice = null;
+                UpdateUrl();
+            });
+        }
+        catch (CylonApiException exception)
+        {
+            _planLoads.TryApply(request, () => _notice = FormatError(exception));
+        }
+        catch (HttpRequestException)
+        {
+            _planLoads.TryApply(request, () =>
+                _notice = "The API could not be reached. The current inspector remains open.");
+        }
+        catch (OperationCanceledException)
+        {
+            _planLoads.TryApply(request, () =>
+                _notice = "Loading the plan timed out. The current inspector remains open.");
+        }
+    }
+
+    private void UpdateSelectedPlan(PlanReadModel updatedPlan)
+    {
+        if (_selectedPlan is { } selected && selected.Value.Id == updatedPlan.Id)
+        {
+            _selectedPlan = new Versioned<PlanReadModel>(updatedPlan, selected.ETag);
+            Snapshot.UpdateEditedPlan(updatedPlan);
+        }
+    }
+
+    private Task<bool> CanNavigateAwayFromPlanAsync() =>
+        _selectedPlan is null || _inspectorPane is null
+            ? Task.FromResult(true)
+            : _inspectorPane.ConfirmPlanNavigationAsync();
+
+    private Task BackFromPlanAsync()
+    {
+        _planLoads.Invalidate();
+        _selectedPlan = null;
+        var returnToWorkItemId = _returnToWorkItemId;
+        _returnToWorkItemId = null;
+
+        var returnItem = returnToWorkItemId is { } itemId
+            ? _items.FirstOrDefault(item => item.Id == itemId)
+                ?? _relatedItems.FirstOrDefault(item => item.Id == itemId)
+            : null;
+        if (returnItem is not null)
+        {
+            SetSelectedDetails(returnItem);
+            _hierarchyStage = HierarchyStage.Inspector;
+            _pendingStageFocus = ["#work-item-detail-panel"];
+            return EnsureRelatedItemsAsync();
+        }
+
+        _selectedWorkItem = null;
+        _selectedItemId = null;
+        ViewState.SetSelectedItem(null);
+        _hierarchyStage = HierarchyStage.Explorer;
+        _pendingStageFocus = ExplorerFocusSelectors(ViewState.Context.BranchId);
+        UpdateUrl();
+        return Task.CompletedTask;
+    }
+
+    private void SetSelectedDetails(WorkItemReadModel item)
+    {
+        _selectedWorkItem = item;
+        _selectedItemId = item.Id;
+        _focusedTreeItemId = item.Id;
+        ViewState.SetSelectedItem(item.Id);
+        ExpandSelectedPath(item);
+        UpdateUrl();
+    }
+
+    private void ExpandSelectedPath(WorkItemReadModel item)
+    {
+        Hierarchy.OpenSelectedPath(item, _relatedItemsLoaded ? _relatedItems : _items);
+    }
+
+    private async Task EnsureRelatedItemsAsync()
+    {
+        if (_relatedItemsLoaded || _selectedWorkItem is null)
+            return;
+
+        var error = await Snapshot.EnsureRelatedItemsAsync();
+        if (error is null)
+            ExpandSelectedPath(_selectedWorkItem);
+        else
+            _notice = "Related work items could not be loaded. Parent, child, and dependency navigation may be incomplete.";
+    }
+
+    private async Task HandleListDialogKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape")
+            return;
+        if (_listReturnFocusItemId is { } itemId && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("restoreWorkItemFocus", itemId.ToString("D"));
+        await CloseDetails();
+    }
+
+    private async Task CloseDetails()
+    {
+        if (!await CanNavigateAwayFromPlanAsync())
+            return;
+        if (_selectedPlan is not null)
+        {
+            await BackFromPlanAsync();
+            return;
+        }
+
+        _planLoads.Invalidate();
+        if (ViewState.Context.View == "tree")
+        {
+            var focusItemId = ViewState.Context.BranchId ?? _selectedItemId;
+            if (focusItemId is { } itemId)
+                _focusedTreeItemId = itemId;
+            _hierarchyStage = HierarchyStage.Explorer;
+            _pendingStageFocus = ExplorerFocusSelectors(focusItemId);
+        }
+        _selectedWorkItem = null;
+        _selectedItemId = null;
+        _listReturnFocusItemId = null;
+        ViewState.SetSelectedItem(null);
+        UpdateUrl();
+    }
+
+    private async Task SaveExpandedStateAsync()
+    {
+        if (_viewStateModule is not null)
+        {
+            try
+            {
+                await _viewStateModule.InvokeVoidAsync(
+                    "saveExpandedState", ViewState.SerializeExpandedState());
+                await InvokeAsync(() =>
+                {
+                    _notice = null;
+                    StateHasChanged();
+                });
+            }
+            catch (JSException exception)
+            {
+                await ShowStorageNoticeAsync("saved", exception.Message);
+            }
+            catch (InvalidOperationException exception)
+            {
+                await ShowStorageNoticeAsync("saved", exception.Message);
+            }
+        }
+        else
+        {
+            await ShowStorageNoticeAsync("saved", "The browser session module did not load.");
+        }
+    }
+
+    private void PersistExpandedState() => _ = SaveExpandedStateAsync();
+
+    private Task ShowStorageNoticeAsync(string operation, string detail) =>
+        InvokeAsync(() =>
+        {
+            _notice = $"Expansion state could not be {operation} to browser session storage. {detail}";
+            StateHasChanged();
+        });
+
+    private void UpdateUrl()
+    {
+        var url = ViewState.WriteUrl(Navigation.Uri);
+        if (!string.Equals(url, Navigation.Uri, StringComparison.Ordinal))
+            Navigation.NavigateTo(url, replace: true);
+    }
+
+    private void ApplyViewContext()
+    {
+        _selectedItemId = ViewState.Context.SelectedItemId;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        var previous = ViewState.Context;
+        ViewState.ReadUrl(args.Location);
+        if (previous.SearchText != ViewState.Context.SearchText)
+            Hierarchy.SearchChanged();
+        ApplyViewContext();
+        if (previous.SelectedItemId != _selectedItemId)
+            _selectedWorkItem = _items.FirstOrDefault(item => item.Id == _selectedItemId)
+                ?? _relatedItems.FirstOrDefault(item => item.Id == _selectedItemId);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private int MatchingItemCount => ViewState.FilterItems(_items).Count;
+
+    private int IdleCount => _items.Count(item => item.Status is
+        WorkItemStatus.Backlog or WorkItemStatus.Ready or WorkItemStatus.Rejected);
+    private int WorkingCount => _items.Count(item => item.Status is
+        WorkItemStatus.InProgress or WorkItemStatus.AwaitingReview);
+    private int BlockedCount => _items.Count(item => item.Status == WorkItemStatus.Blocked);
+
+    private string[] ExplorerFocusSelectors(Guid? itemId) =>
+        itemId is { } focusedItemId
+            ? [$"#{WorkItemExplorer.TreeRowId(focusedItemId)}", ".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"]
+            : [".work-item-tree-row[tabindex='0']", "#work-item-explorer-heading"];
+
+    private HierarchyStage EffectiveHierarchyStage =>
+        _hierarchyStage == HierarchyStage.Inspector &&
+        (_selectedWorkItem is not null || _selectedPlan is not null)
+            ? HierarchyStage.Inspector
+            : HierarchyStage.Explorer;
+
+    private static string StageKey(HierarchyStage stage) => stage.ToString().ToLowerInvariant();
+
+    private enum HierarchyStage
+    {
+        Explorer,
+        Inspector
+    }
+
+    private bool ShowListDialog => _selectedWorkItem is not null && ViewState.Context.View == "list";
+
+    private bool HasActiveFilters =>
+        !ViewState.Context.StatusFilters.SetEquals(WorkItemViewContext.Default.StatusFilters) ||
+        !ViewState.Context.KindFilters.SetEquals(WorkItemViewContext.Default.KindFilters) ||
+        !string.IsNullOrWhiteSpace(ViewState.Context.SearchText);
+
+    private IReadOnlyList<WorkItemReadModel> MatchingItems() => ViewState.FilterItems(_items);
+
+    private WorkItemHierarchy Hierarchy => _hierarchy ??= new WorkItemHierarchy(ViewState);
+    private WorkItemHierarchy? _hierarchy;
+    private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups() => HierarchyGroups(WorkItemTree.Build(_items));
+    private IReadOnlyList<WorkItemExplorerGroup> HierarchyGroups(WorkItemTree tree) => Hierarchy.Groups(tree, _planTitles);
+
+    private async Task HandleTreeKeyAsync(Guid itemId, KeyboardEventArgs args)
+    {
+        var navigation = Hierarchy.HandleKeyboard(HierarchyGroups(), itemId, args.Key);
+        if (navigation is not { } result)
+            return;
+
+        if (result.Target is { } targetId)
+        {
+            await FocusTreeItemAsync(targetId);
+            return;
+        }
+
+        if (result.ExpansionChanged)
+            _focusedTreeItemId = itemId;
+        if (args.Key == "Enter")
+            await SelectExplorerItem(result.Row.Entry.Item);
+    }
+
+    private async Task FocusTreeItemAsync(Guid itemId)
+    {
+        _focusedTreeItemId = itemId;
+        if (_viewStateModule is not null)
+            await _viewStateModule.InvokeVoidAsync("focusTreeRow", WorkItemExplorer.TreeRowId(itemId));
+    }
+
+    private void SetFocusedTreeItem(Guid itemId) => _focusedTreeItemId = itemId;
+
+    private void ToggleTreeItem(Guid itemId, bool isExpanded)
+    {
+        Hierarchy.ToggleItem(itemId, isExpanded);
+        _focusedTreeItemId = itemId;
+    }
+
+    private async Task ExpandAllHierarchyAsync()
+    {
+        var scope = Hierarchy.FilteredScope(WorkItemTree.Build(_items));
+        if (scope.Count > ExpandAllConfirmationThreshold)
+        {
+            var confirmed = await JS.InvokeAsync<bool>(
+                "confirm",
+                $"Expand all {scope.Count} work-item rows? This may take time.");
+            if (!confirmed)
+                return;
+        }
+
+        Hierarchy.ExpandScope(scope);
+        var rows = HierarchyGroups().SelectMany(group => group.Rows).ToArray();
+        _focusedTreeItemId = rows.Select(row => (Guid?)row.Entry.Item.Id).FirstOrDefault();
+    }
+
+    private void CollapseAllHierarchy()
+    {
+        _focusedTreeItemId = Hierarchy.CollapseScope(Hierarchy.FilteredScope(WorkItemTree.Build(_items)));
+    }
+
+    private Task ToggleHierarchyGroup(Guid? planId)
+    {
+        if (Hierarchy.ToggleGroup(HierarchyGroups(), planId) is { } focusId)
+            _focusedTreeItemId = focusId;
+        return Task.CompletedTask;
+    }
+
+    private bool IsSelected(WorkItemReadModel item) => _selectedItemId == item.Id;
+
+    private static string ShortId(Guid itemId) => itemId.ToString("N")[..8];
+
+    private void ToggleListSort(string column)
+    {
+        if (_flatListSortColumn == column)
+        {
+            _flatListSortDescending = !_flatListSortDescending;
+            return;
+        }
+
+        _flatListSortColumn = column;
+        _flatListSortDescending = false;
+    }
+
+    private string FlatListSortOrder(string column) =>
+        _flatListSortColumn != column
+            ? "none"
+            : _flatListSortDescending ? "descending" : "ascending";
+
+    private string FlatListSortIndicator(string column) =>
+        _flatListSortColumn != column
+            ? ""
+            : _flatListSortDescending ? "↓" : "↑";
+
+    private IReadOnlyList<WorkItemReadModel> SortedMatchingItems(WorkItemTree tree) =>
+        MatchingItems()
+            .OrderBy(item => item, Comparer<WorkItemReadModel>.Create((left, right) =>
+            {
+                var comparison = CompareFlatListItems(left, right, tree);
+                if (comparison == 0)
+                    return left.Id.CompareTo(right.Id);
+
+                if (_flatListSortColumn == "updated" && (left.UpdatedAt is null || right.UpdatedAt is null))
+                    return comparison;
+
+                return _flatListSortDescending ? -comparison : comparison;
+            }))
+            .ToArray();
+
+    private int CompareFlatListItems(WorkItemReadModel left, WorkItemReadModel right, WorkItemTree tree) =>
+        _flatListSortColumn switch
+        {
+            "short-id" => StringComparer.OrdinalIgnoreCase.Compare(ShortId(left.Id), ShortId(right.Id)),
+            "parent-path" => StringComparer.OrdinalIgnoreCase.Compare(
+                ParentPathLabel(left, tree.ItemsById),
+                ParentPathLabel(right, tree.ItemsById)),
+            "kind" => left.Kind.CompareTo(right.Kind),
+            "status" => left.Status.CompareTo(right.Status),
+            "plan" => StringComparer.OrdinalIgnoreCase.Compare(PlanTitle(left), PlanTitle(right)),
+            "updated" => CompareUpdatedAt(left.UpdatedAt, right.UpdatedAt),
+            _ => StringComparer.OrdinalIgnoreCase.Compare(left.Title, right.Title)
+        };
+
+    private static int CompareUpdatedAt(DateTimeOffset? left, DateTimeOffset? right)
+    {
+        if (left is null)
+            return right is null ? 0 : 1;
+        if (right is null)
+            return -1;
+        return left.Value.CompareTo(right.Value);
+    }
+
+    private static string ParentPathLabel(
+        WorkItemReadModel item,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById) =>
+        string.Join("/", ParentPath(item, itemsById).Select(ancestor => ancestor.Title));
+
+    private static IReadOnlyList<WorkItemReadModel> ParentPath(
+        WorkItemReadModel item,
+        IReadOnlyDictionary<Guid, WorkItemReadModel> itemsById)
+    {
+        var ancestors = new List<WorkItemReadModel>();
+        var visited = new HashSet<Guid> { item.Id };
+        var parentId = item.ParentId;
+        while (parentId is { } id && visited.Add(id) && itemsById.TryGetValue(id, out var parent))
+        {
+            ancestors.Add(parent);
+            parentId = parent.ParentId;
+        }
+
+        ancestors.Reverse();
+        return ancestors;
+    }
+
+    private static string UpdatedLabel(DateTimeOffset updatedAt) =>
+        updatedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'");
+
+    private string PlanTitle(WorkItemReadModel item) =>
+        item.PlanId is not { } planId
+            ? "No plan"
+            : _planTitles.TryGetValue(planId, out var title) ? title : planId.ToString("D");
+
+    private static string StatusLabel(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "In progress",
+        WorkItemStatus.AwaitingReview => "Awaiting review",
+        _ => status.ToString()
+    };
+
+    private static string FormatError(CylonApiException exception)
+    {
+        var details = exception.Detail is null ? "" : $" {exception.Detail}";
+        var trace = exception.TraceId is null ? "" : $" Trace ID: {exception.TraceId}.";
+        return $"{exception.Message} [{exception.Code}].{details}{trace}";
+    }
+
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= HandleLocationChanged;
+        ViewState.ExpandedStateChanged -= PersistExpandedState;
+        if (_changesModule is not null && _changesSubscriptionId is { } subscriptionId)
+            await _changesModule.InvokeVoidAsync("unsubscribe", subscriptionId);
+        _changesReference?.Dispose();
+        if (_changesModule is not null)
+            await _changesModule.DisposeAsync();
+        if (_createDialogShown && _createDialogModule is not null)
+            await _createDialogModule.InvokeVoidAsync("close", _createDialog);
+        if (_createDialogModule is not null)
+            await _createDialogModule.DisposeAsync();
+        if (_viewStateModule is not null)
+        {
+            await _viewStateModule.DisposeAsync();
+            _viewStateModule = null;
+        }
+    }
+}

@@ -1,0 +1,629 @@
+@using Cylon.Application.Contracts.WorkItems
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Api
+@using Cylon.Frontend.Components.Plans
+@using Cylon.Frontend.WorkItems
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="work-items-pane work-item-inspector-pane" aria-label="Work item inspector">
+    @if (SelectedPlan is { } selectedPlan)
+    {
+        <aside @ref="_panel"
+               id="work-item-detail-panel"
+               class="work-item-panel work-item-inspector"
+               role="complementary"
+               aria-label="Plan editor"
+               tabindex="-1"
+               @onkeydown="HandleKeyAsync">
+            @RenderPlanEditor(selectedPlan)
+        </aside>
+    }
+    else if (Item is null)
+    {
+        <div class="work-items-pane-body work-item-inspector-empty">
+            <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Class="work-item-inspector-empty-icon" aria-hidden="true" />
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Select a plan or work item to inspect it.</MudText>
+        </div>
+    }
+    else
+    {
+        var item = DisplayItem!;
+        var ancestors = Ancestors;
+        var children = Children;
+        <aside @ref="_panel"
+               id="work-item-detail-panel"
+               class="work-item-panel work-item-inspector"
+               role="complementary"
+               aria-label="Work item details"
+               tabindex="-1"
+               @onkeydown="HandleKeyAsync">
+            <div class="work-item-inspector-top">
+                @if (OnBack.HasDelegate)
+                {
+                    <button type="button"
+                            class="work-items-stage-back"
+                            aria-label="@BackLabel"
+                            @onclick="OnBack">
+                        <span aria-hidden="true">‹</span> Back
+                    </button>
+                }
+                <nav class="work-item-inspector-breadcrumb" aria-label="Work item ancestors">
+                    <MudIcon Icon="@Icons.Material.Outlined.Home" Class="work-item-explorer-icon" aria-hidden="true" />
+                    <span>All Work Items</span>
+                    @foreach (var ancestor in ancestors)
+                    {
+                        <span aria-hidden="true">›</span>
+                        <button @key="ancestor.Id"
+                                type="button"
+                                class="work-item-panel-navigation"
+                                @onclick="@(() => NavigateAsync(ancestor))">
+                            @ancestor.Title
+                        </button>
+                    }
+                    <span aria-hidden="true">›</span>
+                    <span aria-current="page">@item.Title</span>
+                </nav>
+                <MudIconButton Icon="@Icons.Material.Outlined.Close"
+                               Size="Size.Small"
+                               aria-label="Close work item details"
+                               OnClick="CloseAsync" />
+            </div>
+
+            <header class="work-item-inspector-header">
+                <MudIcon Icon="@(children.Count > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)"
+                         Class="work-item-explorer-icon"
+                         aria-hidden="true" />
+                <h2 id="work-item-heading" class="work-item-inspector-title page-heading">@item.Title</h2>
+                <button type="button" class="work-item-inspector-add-child"
+                        aria-expanded="@(_addChildOpen ? "true" : "false")"
+                        aria-controls="work-item-inspector-add-child" @onclick="ToggleAddChild">
+                    <MudIcon Icon="@Icons.Material.Outlined.Add" Class="work-item-explorer-icon" aria-hidden="true" />
+                    Add child
+                </button>
+            </header>
+
+            <div class="work-item-inspector-chips" data-inspector-chips>
+                <span class="work-item-inspector-chip" data-inspector-status>
+                    <span class="@($"work-item-status-dot status-{item.Status.ToString().ToLowerInvariant()}")"
+                          aria-hidden="true"></span>@StatusLabel(item.Status)
+                </span>
+                <span class="work-item-inspector-chip" data-inspector-kind>@item.Kind</span>
+                <span class="work-item-inspector-chip" data-inspector-difficulty>
+                    <span class="work-item-inspector-chip-label">Difficulty</span>
+                    <span>@DifficultyLabel(item.Difficulty)</span>
+                </span>
+                <span class="work-item-inspector-chip" data-inspector-id title="@item.Id.ToString("D")">
+                    <span class="work-item-inspector-chip-label">ID</span>
+                    <span class="technical-value">@ShortId(item.Id)</span>
+                </span>
+                <span class="work-item-inspector-chip" data-inspector-depth>
+                    <span class="work-item-inspector-chip-label">Depth</span>
+                    <span class="technical-value">@(IsDepthKnown(item, ancestors) ? ancestors.Count.ToString() : "—")</span>
+                </span>
+            </div>
+
+            <div class="work-item-inspector-associated-plan" data-inspector-plan>
+                <span class="work-item-inspector-field-label">Plan</span>
+                @if (item.PlanId is { } planId)
+                {
+                    <button type="button"
+                            class="work-item-panel-navigation"
+                            aria-label="@($"Open plan {PlanTitle}")"
+                            @onclick="@(() => OpenPlanAsync(planId))">
+                        @PlanTitle
+                    </button>
+                }
+                else
+                {
+                    <span class="work-item-inspector-muted">No plan</span>
+                }
+            </div>
+
+            <p class="work-item-inspector-description detail-description" data-inspector-description>
+                @(string.IsNullOrWhiteSpace(item.Description) ? "No description." : item.Description)
+            </p>
+
+            <section class="work-item-inspector-section" aria-labelledby="work-item-inspector-hierarchy">
+                <h3 id="work-item-inspector-hierarchy" class="work-item-inspector-section-heading">Hierarchy</h3>
+                <ul class="work-item-inspector-hierarchy-tree" aria-label="Work item hierarchy">
+                    @if (item.ParentId is null && item.PlanId is { } hierarchyPlanId)
+                    {
+                        <li data-inspector-plan-row>
+                            <button type="button" class="work-item-inspector-tree-row" @onclick="@(() => OpenPlanAsync(hierarchyPlanId))">
+                                <MudIcon Icon="@Icons.Material.Outlined.Assignment" Class="work-item-explorer-icon" aria-hidden="true" />
+                                <span class="work-item-inspector-row-title">@PlanTitle</span>
+                            </button>
+                        </li>
+                    }
+                    else if (item.ParentId is { } parentId)
+                    {
+                        <li data-inspector-parent>
+                            @if (Parent is { } parent)
+                            {
+                                <button type="button" class="work-item-inspector-tree-row" data-inspector-parent-id="@parent.Id.ToString("N")" @onclick="@(() => NavigateAsync(parent))">
+                                    <MudIcon Icon="@Icons.Material.Outlined.Folder" Class="work-item-explorer-icon" aria-hidden="true" />
+                                    <span class="work-item-inspector-row-title">@parent.Title</span>
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="work-item-inspector-tree-row"><span class="technical-value">@ShortId(parentId)</span> <span>Unavailable</span></span>
+                            }
+                        </li>
+                    }
+                    <li>
+                        <div class="work-item-inspector-tree-row work-item-inspector-tree-current" data-inspector-current aria-current="true">
+                            @if (item.ParentId is not null || item.PlanId is not null)
+                            {
+                                <span class="work-item-inspector-tree-connector" aria-hidden="true">└─</span>
+                            }
+                            <MudIcon Icon="@(children.Count > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)" Class="work-item-explorer-icon" aria-hidden="true" />
+                            <span class="work-item-inspector-row-title">@item.Title</span>
+                            <span class="work-item-inspector-id-chip technical-value" title="@item.Id.ToString("D")">@ShortId(item.Id)</span>
+                        </div>
+                        @if (!ItemsLoaded)
+                        {
+                            <p class="work-item-inspector-muted">Related work items are unavailable.</p>
+                        }
+                        else if (children.Count > 0)
+                        {
+                            <ul aria-label="Children">
+                                @for (var index = 0; index < children.Count; index++)
+                                {
+                                    var child = children[index];
+                                    var descendants = Tree.CountDescendants(child.Id);
+                                    <li @key="child.Id">
+                                        <button type="button" class="work-item-inspector-tree-row" data-inspector-child-id="@child.Id.ToString("N")" @onclick="@(() => NavigateAsync(child))">
+                                            <span class="work-item-inspector-tree-connector" aria-hidden="true">@((item.ParentId is not null || item.PlanId is not null) ? "  " : "")@(index == children.Count - 1 ? "└─" : "├─")</span>
+                                            <MudIcon Icon="@(descendants > 0 ? Icons.Material.Outlined.Folder : Icons.Material.Outlined.Description)" Class="work-item-explorer-icon" aria-hidden="true" />
+                                            <span class="work-item-inspector-row-title">@child.Title</span>
+                                            <span class="work-item-inspector-row-meta"><span class="@($"work-item-status-dot status-{child.Status.ToString().ToLowerInvariant()}")" aria-hidden="true"></span><span class="sr-only">@StatusLabel(child.Status), </span>@CountLabel(descendants, "item", "items")</span>
+                                        </button>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </li>
+                </ul>
+                <div id="work-item-inspector-add-child" hidden="@(!_addChildOpen)">
+                    <WorkItemChildCreation @ref="_childCreation" @key="item.Id" Item="item"
+                                           OnItemRefreshed="UpdateDisplayItem" OnChanged="OnChildChanged" />
+                </div>
+            </section>
+
+            <section class="work-item-inspector-section" aria-labelledby="work-item-inspector-dependencies">
+                <h3 id="work-item-inspector-dependencies" class="work-item-inspector-section-heading">Dependencies</h3>
+                <div class="work-item-inspector-dependency-list" data-dependency-list="depends-on">
+                    <h4>Depends on</h4>
+                    @if (!ItemsLoaded)
+                    {
+                        <p class="work-item-inspector-muted">Dependency items are unavailable.</p>
+                        @if (item.Dependencies.Length > 0)
+                        {
+                            <ul class="work-item-inspector-list" aria-label="Depends on">
+                                @foreach (var dependencyId in item.Dependencies)
+                                {
+                                    <li @key="dependencyId">
+                                        <span class="technical-value">@dependencyId.ToString("D")</span>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    }
+                    else if (item.Dependencies.Length == 0)
+                    {
+                        <p class="work-item-inspector-muted">No dependencies.</p>
+                    }
+                    else
+                    {
+                        <ul class="work-item-inspector-list" aria-label="Depends on">
+                            @foreach (var dependencyId in item.Dependencies)
+                            {
+                                <li @key="dependencyId">
+                                    @if (Tree.ItemsById.TryGetValue(dependencyId, out var dependency))
+                                    {
+                                        <button type="button"
+                                                class="work-item-inspector-row"
+                                                data-inspector-dependency-id="@dependency.Id.ToString("N")"
+                                                @onclick="@(() => NavigateAsync(dependency))">
+                                            <span class="@($"work-item-status-dot status-{dependency.Status.ToString().ToLowerInvariant()}")"
+                                                  aria-hidden="true"></span>
+                                            <span class="work-item-inspector-row-meta">@StatusLabel(dependency.Status)</span>
+                                            <span class="work-item-inspector-row-title">@dependency.Title</span>
+                                            <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="work-item-explorer-icon" aria-hidden="true" />
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <span class="work-item-inspector-row">
+                                            <span class="work-item-inspector-row-title technical-value">@dependencyId.ToString("D")</span>
+                                            <span class="work-item-inspector-muted">Unavailable</span>
+                                        </span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+                <div class="work-item-inspector-dependency-list" data-dependency-list="required-by">
+                    <h4>Required by</h4>
+                    @if (!ItemsLoaded)
+                    {
+                        <p class="work-item-inspector-muted">Items that depend on this item are unavailable.</p>
+                    }
+                    else if (RequiredBy.Count == 0)
+                    {
+                        <p class="work-item-inspector-muted">No work items depend on this item.</p>
+                    }
+                    else
+                    {
+                        <ul class="work-item-inspector-list" aria-label="Required by">
+                            @foreach (var dependent in RequiredBy)
+                            {
+                                <li @key="dependent.Id">
+                                    <button type="button"
+                                            class="work-item-inspector-row"
+                                            data-inspector-dependent-id="@dependent.Id.ToString("N")"
+                                            @onclick="@(() => NavigateAsync(dependent))">
+                                        <span class="@($"work-item-status-dot status-{dependent.Status.ToString().ToLowerInvariant()}")"
+                                              aria-hidden="true"></span>
+                                        <span class="work-item-inspector-row-meta">@StatusLabel(dependent.Status)</span>
+                                        <span class="work-item-inspector-row-title">@dependent.Title</span>
+                                        <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Class="work-item-explorer-icon" aria-hidden="true" />
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </section>
+
+            <section class="work-item-inspector-section" aria-labelledby="work-item-inspector-criteria">
+                <h3 id="work-item-inspector-criteria" class="work-item-inspector-section-heading">Verification criteria</h3>
+                @if (item.VerificationCriteria.Length == 0)
+                {
+                    <p class="work-item-inspector-muted">None</p>
+                }
+                else
+                {
+                    <ul class="work-item-inspector-criteria">
+                        @foreach (var criterion in item.VerificationCriteria)
+                        {
+                            <li @key="criterion.Id">
+                                <span class="detail-description">@criterion.Description</span>
+                                <span class="work-item-inspector-muted detail-description">
+                                    @criterion.VerificationMethod
+                                    @if (!string.IsNullOrWhiteSpace(criterion.VerificationHint))
+                                    {
+                                        <span> · @criterion.VerificationHint</span>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <section class="work-item-inspector-section work-item-inspector-lifecycle" aria-label="Activity">
+                <WorkItemLifecycle @ref="_lifecycle"
+                                   @key="item.Id"
+                                   Item="Item!"
+                                   ShowItemTitle="false"
+                                   ShowDetails="false"
+                                   RelatedItems="Items"
+                                   RelatedItemsLoaded="ItemsLoaded"
+                                   PlanTitle="@PlanTitle"
+                                   OnNavigate="NavigateAsync"
+                                   OnItemRefreshed="UpdateDisplayItem"
+                                   OnChanged="OnChanged" />
+            </section>
+        </aside>
+    }
+</section>
+
+@code {
+#if DEBUG
+    [Microsoft.AspNetCore.Components.Inject]
+    private Microsoft.AspNetCore.Components.NavigationManager Navigation { get; set; } = default!;
+
+    [Microsoft.AspNetCore.Components.Inject]
+    private Microsoft.AspNetCore.Components.WebAssembly.Hosting.IWebAssemblyHostEnvironment HostEnvironment { get; set; } = default!;
+#endif
+
+    [Parameter]
+    public WorkItemReadModel? Item { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> Items { get; set; } = [];
+
+    [Parameter]
+    public bool ItemsLoaded { get; set; }
+
+    [Parameter]
+    public long NotificationVersion { get; set; }
+
+    [Parameter]
+    public string PlanTitle { get; set; } = "No plan";
+
+    [Parameter]
+    public Versioned<PlanReadModel>? SelectedPlan { get; set; }
+
+    [Parameter]
+    public string PlanBackLabel { get; set; } = "Back to explorer";
+
+    [Parameter]
+    public EventCallback<Guid> OnOpenPlan { get; set; }
+
+    [Parameter]
+    public EventCallback OnPlanBack { get; set; }
+
+    [Parameter]
+    public EventCallback<PlanReadModel> OnPlanUpdated { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public string BackLabel { get; set; } = "Back to branch";
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid[]?> OnChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid[]?> OnChildChanged { get; set; }
+
+    private ElementReference _panel;
+    private IJSObjectReference? _module;
+    private Guid? _lastItemId;
+    private Guid? _lastPlanId;
+    private long _lastNotificationVersion;
+    private bool _refreshFromNotification;
+    private bool _focusPanel;
+    private bool _addChildOpen;
+    private WorkItemLifecycle? _lifecycle;
+    private WorkItemChildCreation? _childCreation;
+    private PlanEditor? _planEditor;
+#if DEBUG
+    private Cylon.Frontend.Components.Prototype.PlanPanelPrototype? _planPanelPrototype;
+    private string? _prototypeVariant;
+    private bool IsPrototypeDevelopment =>
+        string.Equals(HostEnvironment.Environment, "Development", StringComparison.Ordinal);
+#endif
+    private WorkItemReadModel? _refreshedItem;
+    private IReadOnlyList<WorkItemReadModel>? _treeItems;
+    private WorkItemTree _tree = WorkItemTree.Build([]);
+
+#if DEBUG
+    protected override void OnInitialized()
+    {
+        if (!IsPrototypeDevelopment)
+            return;
+
+        Navigation.LocationChanged += OnPrototypeLocationChanged;
+        ReadPrototypeVariant();
+    }
+
+    private void OnPrototypeLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        if (!IsPrototypeDevelopment)
+            return;
+
+        ReadPrototypeVariant();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void ReadPrototypeVariant()
+    {
+        var query = Navigation.ToAbsoluteUri(Navigation.Uri).Query.TrimStart('?');
+        var value = query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(parts => Uri.UnescapeDataString(parts[0]).Equals("variant", StringComparison.OrdinalIgnoreCase))
+            .Select(parts => parts.Length == 2 ? Uri.UnescapeDataString(parts[1]) : "")
+            .FirstOrDefault();
+        var variant = value?.ToUpperInvariant();
+        _prototypeVariant = variant is "A" or "B" or "C" ? variant : null;
+    }
+#endif
+
+    private WorkItemReadModel? DisplayItem => _refreshedItem is { } refreshed && refreshed.Id == Item?.Id
+        && (refreshed.Version >= Item.Version || _lifecycle?.HasDraft == true || _childCreation?.HasDraft == true)
+            ? refreshed : Item;
+
+    private WorkItemTree Tree
+    {
+        get
+        {
+            if (!ReferenceEquals(_treeItems, Items))
+            {
+                _treeItems = Items;
+                _tree = WorkItemTree.Build(Items);
+            }
+            return _tree;
+        }
+    }
+
+    private bool IsDepthKnown(WorkItemReadModel item, IReadOnlyList<WorkItemReadModel> ancestors) =>
+        item.ParentId is null || (ancestors.Count > 0 && ancestors[0].ParentId is null);
+
+    private WorkItemReadModel? Parent =>
+        DisplayItem?.ParentId is { } parentId && Tree.ItemsById.TryGetValue(parentId, out var parent) ? parent : null;
+
+    private IReadOnlyList<WorkItemReadModel> Children =>
+        DisplayItem is { } item && Tree.ChildrenByParentId.TryGetValue(item.Id, out var children) ? children : [];
+
+    private IReadOnlyList<WorkItemReadModel> RequiredBy =>
+        DisplayItem is { } item ? Items.Where(candidate => candidate.Dependencies.Contains(item.Id)).ToArray() : [];
+
+    private IReadOnlyList<WorkItemReadModel> Ancestors
+    {
+        get
+        {
+            if (DisplayItem is not { } item)
+                return [];
+            var ancestors = new List<WorkItemReadModel>();
+            var visited = new HashSet<Guid> { item.Id };
+            var parentId = item.ParentId;
+            while (parentId is { } id && visited.Add(id) && Tree.ItemsById.TryGetValue(id, out var parent))
+            {
+                ancestors.Add(parent);
+                parentId = parent.ParentId;
+            }
+            ancestors.Reverse();
+            return ancestors;
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (SelectedPlan is { } selectedPlan)
+        {
+            if (_lastPlanId != selectedPlan.Value.Id)
+            {
+                _lastPlanId = selectedPlan.Value.Id;
+                _lastItemId = null;
+                _refreshedItem = null;
+                _focusPanel = true;
+            }
+            return;
+        }
+
+        _lastPlanId = null;
+        if (Item is null)
+        {
+            _lastItemId = null;
+            _refreshedItem = null;
+            return;
+        }
+
+        if (_lastItemId == Item.Id)
+        {
+            if (_lastNotificationVersion != NotificationVersion)
+            {
+                _lastNotificationVersion = NotificationVersion;
+                _refreshFromNotification = true;
+            }
+            return;
+        }
+
+        _lastItemId = Item.Id;
+        _lastNotificationVersion = NotificationVersion;
+        _refreshedItem = Item;
+        _addChildOpen = false;
+        _focusPanel = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Item is null && SelectedPlan is null)
+            return;
+
+        if (_focusPanel)
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/workItemPanel.js");
+            await _module.InvokeVoidAsync("focusPanel", _panel);
+            _focusPanel = false;
+        }
+        if (_refreshFromNotification && Item is not null)
+        {
+            _refreshFromNotification = false;
+            if (_lifecycle is { } lifecycle && (lifecycle.IsBusy
+                || !lifecycle.HasDraft && _childCreation is { HasDraft: false }))
+                await _lifecycle.RefreshFromNotificationAsync();
+        }
+    }
+
+    private Task HandleKeyAsync(KeyboardEventArgs args) =>
+        args.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+
+    private Task NavigateAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
+
+    private Task OpenPlanAsync(Guid planId) => OnOpenPlan.InvokeAsync(planId);
+
+    public Task<bool> ConfirmPlanNavigationAsync()
+    {
+#if DEBUG
+        if (_prototypeVariant is not null && _planPanelPrototype is not null)
+            return _planPanelPrototype.CanNavigateAwayAsync();
+#endif
+        return _planEditor?.CanNavigateAwayAsync() ?? Task.FromResult(true);
+    }
+
+    private RenderFragment RenderPlanEditor(Versioned<PlanReadModel> selectedPlan) => builder =>
+    {
+#if DEBUG
+        if (IsPrototypeDevelopment && _prototypeVariant is { } variant)
+        {
+            _planEditor = null;
+            builder.OpenComponent<Cylon.Frontend.Components.Prototype.PlanPanelPrototype>(0);
+            builder.SetKey(selectedPlan.Value.Id);
+            builder.AddAttribute(1, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Plan), selectedPlan.Value);
+            builder.AddAttribute(2, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Variant), variant);
+            builder.AddAttribute(3, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.Back), OnPlanBack);
+            builder.AddAttribute(4, nameof(Cylon.Frontend.Components.Prototype.PlanPanelPrototype.BackLabel), PlanBackLabel);
+            builder.AddComponentReferenceCapture(5, instance => _planPanelPrototype = (Cylon.Frontend.Components.Prototype.PlanPanelPrototype)instance);
+            builder.CloseComponent();
+            return;
+        }
+#endif
+#if DEBUG
+        _planPanelPrototype = null;
+#endif
+        builder.OpenComponent<PlanEditor>(0);
+        builder.SetKey(selectedPlan.Value.Id);
+        builder.AddAttribute(1, nameof(PlanEditor.InitialPlan), selectedPlan);
+        builder.AddAttribute(2, nameof(PlanEditor.OnPlanUpdated), OnPlanUpdated);
+        builder.AddAttribute(3, nameof(PlanEditor.Back), OnPlanBack);
+        builder.AddAttribute(4, nameof(PlanEditor.BackLabel), PlanBackLabel);
+        builder.AddAttribute(5, nameof(PlanEditor.ProtectDraftNavigation), true);
+        builder.AddComponentReferenceCapture(6, instance => _planEditor = (PlanEditor)instance);
+        builder.CloseComponent();
+    };
+
+    private void ToggleAddChild() => _addChildOpen = !_addChildOpen;
+
+    private Task UpdateDisplayItem(WorkItemReadModel item)
+    {
+        if (item.Id == Item?.Id && item.Version >= Item.Version
+            && (_refreshedItem?.Id != item.Id || _refreshedItem.Version <= item.Version))
+            _refreshedItem = item;
+        return Task.CompletedTask;
+    }
+
+    private static string ShortId(Guid id) => id.ToString("N")[..8];
+
+    private static string CountLabel(int count, string singular, string plural) =>
+        $"{count} {(count == 1 ? singular : plural)}";
+
+    private static string StatusLabel(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.InProgress => "In progress",
+        WorkItemStatus.AwaitingReview => "Awaiting review",
+        _ => status.ToString()
+    };
+
+    private static string DifficultyLabel(WorkItemDifficulty? difficulty) => difficulty switch
+    {
+        null => "Unrated",
+        WorkItemDifficulty.VeryHigh => "Very high",
+        _ => difficulty.Value.ToString()
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+#if DEBUG
+        Navigation.LocationChanged -= OnPrototypeLocationChanged;
+#endif
+        if (_module is not null)
+            await _module.DisposeAsync();
+    }
+}

@@ -1,0 +1,100 @@
+ÉÄêx$14ed5ebd-55b2-4b96-8fc5-b6735225df43x%concept:architecture/knowledge-corpusgConcepty¥# Storage and browsing
+
+SQLite is the authoritative store for knowledge documents, revisions, relationships, source projections, embeddings, and indexing jobs.
+It uses WAL mode and a 30-second busy timeout.
+The API has no Knowledge bundle import or export routes.
+Concept writes do not scan repository paths or parse Markdown links, footnotes, or nested paths into relationships.
+The migration from schema version 12 to 13 drops and recreates the Knowledge tables.
+It deletes existing Knowledge data and does not backfill metadata or frontmatter.
+It preserves plans, work items, and other non-Knowledge data.
+The migration from schema version 13 to 14 adds the knowledge review table without rebuilding existing Knowledge tables.
+Back up the database before the first startup that applies a migration.
+Central package versions live in `src/Directory.Packages.props`.
+
+The API supports snapshot-bound browsing and search, revision-bound range reads, literal search, and FTS5 keyword search.
+Search reads use the shared EF Core context and keep scope filters and literal or keyword paging in SQLite.
+Literal search uses SQLite lowercase substring matching without wildcard interpretation.
+Keyword search passes escaped terms to the FTS5 table-valued function.
+Its explicit `bm25()` rank selection preserves the original scoring even when the index has another rank configuration.
+Keyword ties use SQLite binary reference order.
+Semantic and hybrid ranking retain their existing scoped vector scan and .NET ordinal tie order.
+Search diagnostics count current embeddings and report indexing and source warnings.
+Document, revision, alias, legacy source, relationship edge, edge-history, and change-sequence reads use the shared EF Core context.
+The SQLite initializer remains responsible for the schema.
+Document listing applies prefix, exact source-path and tag filtering, binary ordering, and paging in SQLite.
+Relationship lists preserve evidence locations, references, revisions, direction, binary ordering, and paging in SQLite.
+Path traversal uses server-side adjacency queries, .NET ordinal neighbor ordering, and `Guid.CompareTo` evidence ties.
+It respects the caller-provided maximum depth of eight.
+Source-impact queries read direct evidence from source-link tables and follow explicit graph edges for downstream candidates.
+They exclude retired `derived_from` edges and report incomplete results when depth or 500-item bounds truncate results.
+Both traversal APIs report incomplete results when their limits truncate a search.
+Shared-source queries use source-link tables and preserve server-side joins, distinct results, binary ordering, and paging without embeddings.
+Browse snapshots use the greatest generated change sequence, including indexing changes.
+Read APIs expose incomplete content explicitly.
+Concept create, update, move, and relationship commands use domain validation, expected revisions, and typed writes through the shared EF context.
+These writes update document revisions, aliases, relationship history, change records, indexing jobs, and FTS projections in the same unit of work.
+Explicit relationship mutations advance only the source concept revision and preserve the target revision.
+An added edge response returns the persisted graph edge, and its evidence revision sets the response ETag.
+Each relationship mutation records an edge-history snapshot and a document audit event.
+Each mutation queues indexing for the new source revision and refreshes its unchanged FTS fields.
+Concept creation accepts optional explicit relationships to existing concepts.
+It rejects malformed entries, unknown targets, self-links, and duplicate target-relation pairs.
+It stores the new edges with the concept at revision one in the same unit of work.
+Graph query, history, and path reads continue to use the relationship tables.
+Documents store body-only Markdown, title, description, lifecycle, and a relational concept type.
+Concept tags and source links use ordered relational tables; source links can include a citation ID and title.
+Revision snapshots preserve these typed fields and links.
+FTS indexes title, description, tags, and Markdown body without frontmatter or metadata fields.
+SQLite commits document state, immutable document snapshots, change-feed entries, indexing jobs, and audit events atomically.
+Concept writes do not require work records or a running embedding model.
+Moves preserve prior references as aliases.
+Moves archive existing incident edges and update current edge references.
+Historical document reads resolve through those aliases.
+Historical relationship snapshots are queryable by reference and direction.
+
+# Local semantic retrieval
+
+Semantic and hybrid queries use the configured local Ollama embedding provider.
+The provider accepts only HTTP loopback endpoints.
+It prefixes documents with `search_document:` and queries with `search_query:`.
+It does not send repository content to a remote service.
+
+The API starts a durable indexing worker by default.
+EF Core maps indexing jobs, embeddings, and corpus metadata through colocated configurations in the shared scoped context.
+Concept writes enqueue revision-bound jobs in the same SQLite transaction as document changes.
+The worker claims jobs in short SQLite writer transactions, then runs embedding inference outside every transaction.
+Claim attempt guards, revision checks, and atomic vector publication prevent stale work from changing current status.
+Vector BLOBs retain the existing `Buffer.BlockCopy` float encoding.
+Model metadata, embedding status, vectors, and indexing change-feed entries publish in one transaction.
+Model failures retry at most three times, and abandoned claims recover after five minutes in batches of at most 64.
+Selected job IDs drive set-based job updates, primary-key document updates, and bounded change-feed reads.
+Claim, publish, and fail calls clear tracked indexing entities on every exit, including rollback paths.
+Literal and keyword search remain available while embeddings are pending or failed.
+
+The SQLite metadata records the configured model tag and vector dimension.
+The model digest is not currently verified or stored by the application.
+The current index stores one vector for each indexed document.
+It does not split oversized documents into chunks.
+Ollama embedding requests disable truncation, so oversized inputs fail instead of publishing partial-content vectors.
+An embedding error remains visible and does not imply semantic coverage.
+Retrieval scores indicate similarity, not factual confidence.
+
+# Current implementation limits
+
+Mutation audit entries record caller-supplied kind and optional label claims.
+The claims do not authenticate callers or load configured actors.
+Knowledge bundle import and export are not implemented.
+Source-code references remain links to repository files rather than copied documents.
+The reviewed 20-case retrieval suite and its target thresholds are not present in the repository tests.
+
+
+# Concept review history
+
+SQLite stores immutable concept review records in `knowledge_reviews`.
+Each record stores the reviewed revision, UTC time, outcome, summary, findings, and caller attribution.
+The table has an index by document and change sequence.
+The schema migration from version 13 to 14 adds this table and immutable-history triggers.
+Review writes add a browse change sequence but do not change concept content or revision.
+The review queue orders never-reviewed concepts first, then outdated or unresolved reviews, then current reviews.
+It uses page-size and corpus-snapshot-bound continuation tokens.
+wSQLite Knowledge Corpus`eDraftx!2026-11-20T14:10:36.6306511+00:00x!2026-11-20T17:05:01.9075981+00:00x@3b12406b7c4703eec7d16add67c65b1315a109c4469a1243e017a56277a2c815tArchitecture PatternÄòÉx6src/Cylon.Infrastructure/Persistence/SqliteDatabase.csˆˆÉxBsrc/Cylon.Infrastructure/Persistence/SqliteKnowledgeCorpusStore.csˆˆÉx@src/Cylon.Infrastructure/Persistence/SqlitePersistenceContext.csˆˆÉxHsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeIndexingJobModel.csˆˆÉxFsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeEmbeddingModel.csˆˆÉxGsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeCorpusMetaModel.csˆˆÉxAsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeEdgeModel.csˆˆÉxHsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeEdgeHistoryModel.csˆˆÉxCsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeChangeModel.csˆˆÉxEsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeDocumentModel.csˆˆÉx@src/Cylon.Infrastructure/Persistence/Models/KnowledgeFtsModel.csˆˆÉxBsrc/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.csˆˆÉxMsrc/Cylon.Application/Knowledge/KnowledgeConceptRelationshipCommandHandler.csˆˆÉx9src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.csˆˆÉx?src/Cylon.Application.Contracts/Knowledge/KnowledgeContracts.csˆˆÉx3src/Cylon.Application/Auditing/AuditEventHandler.csˆˆÉxEsrc/Cylon.Infrastructure/Knowledge/OllamaKnowledgeEmbeddingService.csˆˆÉx=src/Cylon.Api/Knowledge/KnowledgeIndexingBackgroundService.csˆˆÉx8src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.csˆˆÉudocs/knowledge-api.mdˆˆÉxsrc/Cylon.Api/Program.csˆˆÉx=src/Cylon.Application/Knowledge/KnowledgeIndexingProcessor.csˆˆÉxsrc/Directory.Packages.propsˆˆÉx@src/Cylon.Infrastructure/Persistence/KnowledgeChangeSnapshots.csˆˆÉx:src/Cylon.Application/Knowledge/KnowledgeReviewHandlers.csˆˆÉxCsrc/Cylon.Infrastructure/Persistence/Models/KnowledgeReviewModel.csˆˆÄÄ

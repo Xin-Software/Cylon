@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cylon.Cli/Cylon.Cli.csproj" />
+  </ItemGroup>
+  <Target Name="CopyApiCompanionForProbe" AfterTargets="Build">
+    <ItemGroup>
+      <TelemetryCompanionFiles Include="../../src/Cylon.Cli/bin/$(Configuration)/net10.0/telemetry/**/*" />
+      <ApiCompanionFiles Include="../../src/Cylon.Cli/bin/$(Configuration)/net10.0/api/**/*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(ApiCompanionFiles)"
+      DestinationFiles="@(ApiCompanionFiles->'$(OutDir)api/%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
+    <Copy
+      SourceFiles="@(TelemetryCompanionFiles)"
+      DestinationFiles="@(TelemetryCompanionFiles->'$(OutDir)telemetry/%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
+  </Target>
+</Project>

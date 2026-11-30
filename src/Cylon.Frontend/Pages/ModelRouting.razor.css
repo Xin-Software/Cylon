@@ -1,0 +1,47 @@
+.model-routing-settings {
+    max-width: 38rem;
+    padding: 1.25rem 0;
+}
+
+fieldset {
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.4rem;
+    margin-top: 0.75rem;
+    padding: 1rem;
+}
+
+label {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+label input[type="text"] {
+    width: 100%;
+    padding: 0.5rem;
+    background: var(--mud-palette-surface);
+    color: var(--mud-palette-text-primary);
+    border: 1px solid var(--mud-palette-lines-inputs);
+    border-radius: 0.25rem;
+}
+
+.model-routing-strict {
+    display: flex;
+    margin-top: 1.25rem;
+}
+
+.model-routing-actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+button {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--mud-palette-lines-inputs);
+    border-radius: 0.25rem;
+    background: var(--mud-palette-surface);
+    color: var(--mud-palette-text-primary);
+}

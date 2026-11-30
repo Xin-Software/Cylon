@@ -1,0 +1,34 @@
+ÉÄêx$fe700cb4-c988-443d-94bc-9144dfe614a3x&concept:framework/handler-registrationgConceptyx# Methods
+
+All registrations use the scoped lifetime.[^di]
+
+| Method                                   | Registers                                                    |
+|------------------------------------------|--------------------------------------------------------------|
+| `AddApplicationFrameworkServices()`      | `ICommandBus`, `IQueryBus`, `IEventSink`, `IUnitOfWorkExecutionContext`. |
+| `AddApplicationFrameworkMiddleware()`    | The three [command middlewares](/knowledge?document=concept%3Aframework%2Fcommand-pipeline) as open generics. |
+| `AddCommandHandlersFromAssembly(asm)`    | Each concrete `ICommandHandler<,>` implementation.           |
+| `AddQueryHandlersFromAssembly(asm)`      | Each concrete `IQueryHandler<,>` implementation.             |
+| `AddEventHandlersFromAssembly(asm)`      | Each concrete `IEventHandler<TEvent>` as a keyed `IEventHandler`, key `typeof(TEvent)`. |
+
+# Examples
+
+```csharp
+services
+    .AddApplicationFrameworkServices()
+    .AddApplicationFrameworkMiddleware()
+    .AddCommandHandlersFromAssembly(typeof(SomeHandler).Assembly)
+    .AddQueryHandlersFromAssembly(typeof(SomeHandler).Assembly)
+    .AddEventHandlersFromAssembly(typeof(SomeHandler).Assembly);
+
+services.AddScoped<IAfterCommitActions, AfterCommitActions>();
+services.AddScoped<IUnitOfWork, MyUnitOfWork>();
+```
+
+# Required manual registrations
+
+* `IAfterCommitActions`. See [after-commit actions](/knowledge?document=concept%3Aframework%2Fafter-commit-actions).
+* `IUnitOfWork`. See [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work).
+* `ILogger<T>`, from the host logging setup.
+
+[^di]: ServiceCollectionExtensions.cs
+tHandler registration`eDraftx!2026-11-20T14:10:37.2790718+00:00x!2026-11-20T16:18:40.1945139+00:00x@1ce32b87ade3ba319329bf638d42687f7bbc9c8ed03c23d2f73a030cb5202ec6gC# TypeÄÅÉx6libs/Xin.Libs.Framework/ServiceCollectionExtensions.csˆˆÄÉçx$10c145f5-fe6d-4c5b-835a-7f20b51634adx&concept:framework/handler-registrationx&concept:framework/after-commit-actionshlinks_toqAuthoredAssertionx&concept:framework/handler-registrationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.0901079+00:00çx$8d927e82-e714-43ac-a048-e677878d9f13x&concept:framework/handler-registrationxconcept:framework/unit-of-workhlinks_toqAuthoredAssertionx&concept:framework/handler-registrationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1180090+00:00çx$ada884df-1492-4233-8c60-85bf77f56fc6x&concept:framework/handler-registrationx"concept:framework/command-pipelinehlinks_toqAuthoredAssertionx&concept:framework/handler-registrationˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1037974+00:00

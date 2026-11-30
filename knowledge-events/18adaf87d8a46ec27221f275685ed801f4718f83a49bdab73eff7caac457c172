@@ -1,0 +1,21 @@
+ƒx@cb77a0ed5b3d2b2c86e242fc5c3a76c6ff49241d9473df757d6446388fa59a7bx$3eef1aae-2fbb-48db-9196-40839ebd3166x$concept:conventions/agent-guidelinesgConcepty˜# Repository rules
+
+`AGENTS.md` defines communication, knowledge use, implementation, and independent review.
+Use Simplified Technical English in new agent guidance.
+Check each relevant concept against its current sources.
+Update affected concepts in the Cylon knowledge store when rules or source locations change.
+
+# Cylon workflows
+
+Start with `using-cylon` when work needs Cylon records or knowledge retrieval.
+Cylon holds authoritative implementation plans and work items.
+For knowledge, send the registered worktree ID on every API request.
+Commit verified concept changes to share their immutable events.
+Simple questions need no records.
+The `docs/agent-skills.md` guide lists engineering and productivity skills and explains discovery and testing.
+
+## Delegated execution
+
+Use the Cylon work-management skill for handoffs, execution ownership, and reviews.
+Verify the stored result before reporting completion.
+pAgent guidelines`eDraftx!2026-11-20T14:10:36.7363284+00:00x!2026-11-21T23:59:23.4395646+00:00x@9ea8ea8b77768cb233aaad421e0562598a2b449118f4e79eba48409bcb4aee15iGuideline€„ƒiAGENTS.mdööƒtdocs/agent-skills.mdööƒx3.agents/skills/cylon/cylon-work-management/SKILL.mdööƒx-.agents/skills/cylon/cylon-knowledge/SKILL.mdöö€x$dddb413e-5b65-4c50-b04b-57bae6471935x$concept:conventions/agent-guidelinesxconcept:architecture/known-gapshlinks_toqAuthoredAssertionx$concept:conventions/agent-guidelinesöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1068225+00:00

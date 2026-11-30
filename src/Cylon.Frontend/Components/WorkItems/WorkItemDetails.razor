@@ -1,0 +1,183 @@
+@using Cylon.Application.Contracts.WorkItems
+
+<MudStack Spacing="3">
+    @if (ShowTitle)
+    {
+        <MudText Typo="Typo.h5" HtmlTag="h2" Class="page-heading">@Item.Title</MudText>
+    }
+    @if (ShowTitle)
+    {
+        <MudText Typo="Typo.body2">@Item.Kind · @Item.Status</MudText>
+    }
+    <MudText Typo="Typo.caption" Class="technical-value">@Item.Id</MudText>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">DESCRIPTION</MudText>
+        <MudText Typo="Typo.body2" Class="detail-description">
+            @(string.IsNullOrWhiteSpace(Item.Description) ? "No description." : Item.Description)
+        </MudText>
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">RECORD</MudText>
+        <MudText Typo="Typo.body2">Version <span class="technical-value">@Item.Version</span></MudText>
+        <MudText Typo="Typo.body2">Attempts <span class="technical-value">@Item.AttemptCount</span></MudText>
+        <MudText Typo="Typo.body2">Plan <span>@PlanTitle</span></MudText>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+            <MudText Typo="Typo.body2">Parent</MudText>
+            @if (Parent is { } parent)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => NavigateAsync(parent))">
+                    @parent.Title
+                </MudButton>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="technical-value">@(Item.ParentId?.ToString("D") ?? "None")</MudText>
+            }
+        </MudStack>
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">DEPENDS ON</MudText>
+        @if (Item.Dependencies.Length == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+        }
+        else
+        {
+            <MudStack Spacing="1">
+                @foreach (var dependencyId in Item.Dependencies)
+                {
+                    var dependency = RelatedItems.FirstOrDefault(item => item.Id == dependencyId);
+                    if (dependency is not null)
+                    {
+                        <MudButton @key="dependencyId"
+                                   Variant="Variant.Text"
+                                   Size="Size.Small"
+                                   OnClick="@(() => NavigateAsync(dependency))">
+                            @dependency.Title
+                        </MudButton>
+                    }
+                    else
+                    {
+                        <MudText @key="dependencyId" Typo="Typo.body2" Class="technical-value">
+                            @dependencyId
+                        </MudText>
+                    }
+                }
+            </MudStack>
+        }
+    </section>
+    @if (ShowChildren)
+    {
+        <section>
+            <MudText Typo="Typo.h6" HtmlTag="h3">CHILDREN</MudText>
+            @if (!RelatedItemsLoaded)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
+            }
+            else if (Children.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+            }
+            else
+            {
+                <MudStack Spacing="1">
+                    @foreach (var child in Children)
+                    {
+                        <MudButton @key="child.Id"
+                                   Variant="Variant.Text"
+                                   Size="Size.Small"
+                                   OnClick="@(() => NavigateAsync(child))">
+                            @child.Title · @child.Status
+                        </MudButton>
+                    }
+                </MudStack>
+            }
+        </section>
+    }
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">REQUIRED BY</MudText>
+        @if (!RelatedItemsLoaded)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Related work items are unavailable.</MudText>
+        }
+        else if (RequiredBy.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+        }
+        else
+        {
+            <MudStack Spacing="1">
+                @foreach (var dependent in RequiredBy)
+                {
+                    <MudButton @key="dependent.Id"
+                               Variant="Variant.Text"
+                               Size="Size.Small"
+                               OnClick="@(() => NavigateAsync(dependent))">
+                        @dependent.Title
+                    </MudButton>
+                }
+            </MudStack>
+        }
+    </section>
+    <section>
+        <MudText Typo="Typo.h6" HtmlTag="h3">VERIFICATION CRITERIA</MudText>
+        @if (Item.VerificationCriteria.Length == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+        }
+        else
+        {
+            <MudList T="string" Dense="true">
+                @foreach (var criterion in Item.VerificationCriteria)
+                {
+                    <MudListItem T="string">
+                        <MudText Typo="Typo.body2" Class="detail-description">@criterion.Description</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="detail-description">
+                            @criterion.VerificationMethod
+                            @if (!string.IsNullOrWhiteSpace(criterion.VerificationHint))
+                            {
+                                <span> · @criterion.VerificationHint</span>
+                            }
+                        </MudText>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </section>
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkItemReadModel Item { get; set; } = default!;
+
+    [Parameter]
+    public IReadOnlyList<WorkItemReadModel> RelatedItems { get; set; } = [];
+
+    [Parameter]
+    public string PlanTitle { get; set; } = "No plan";
+
+    [Parameter]
+    public bool RelatedItemsLoaded { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkItemReadModel> OnNavigate { get; set; }
+
+    [Parameter]
+    public bool ShowTitle { get; set; } = true;
+
+    [Parameter]
+    public bool ShowChildren { get; set; } = true;
+
+    private WorkItemReadModel? Parent =>
+        Item.ParentId is { } parentId
+            ? RelatedItems.FirstOrDefault(item => item.Id == parentId)
+            : null;
+
+    private IReadOnlyList<WorkItemReadModel> Children =>
+        RelatedItems.Where(item => item.ParentId == Item.Id).ToArray();
+
+    private IReadOnlyList<WorkItemReadModel> RequiredBy =>
+        RelatedItems.Where(item => item.Dependencies.Contains(Item.Id)).ToArray();
+
+    private Task NavigateAsync(WorkItemReadModel item) => OnNavigate.InvokeAsync(item);
+}

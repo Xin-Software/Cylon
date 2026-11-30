@@ -1,0 +1,342 @@
+@using Cylon.Application.Contracts.Plans
+@using Cylon.Frontend.Components.Knowledge
+@using Microsoft.AspNetCore.Components.Rendering
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<section class="plan-prototype plan-prototype-@Variant.ToLowerInvariant()" aria-label="Plan panel prototype">
+    <header class="prototype-plan-header">
+        <button type="button" class="prototype-back" aria-label="@BackLabel" @onclick="NavigateBackAsync">
+            <span aria-hidden="true">‹</span> Back
+        </button>
+        <span class="prototype-stamp">PROTOTYPE · @Variant · @VariantName</span>
+        <h2 class="prototype-plan-title">@_previewTitle</h2>
+    </header>
+
+    @if (Variant == "A")
+    {
+        <div class="prototype-summary prototype-summary-document">
+            <span class="prototype-status">@StatusLabel(Plan.Status)</span>
+            <span>@AgreementLabel</span>
+            <span>@CheckedCount / @Plan.Checklist.Length checks</span>
+        </div>
+        <div class="prototype-tabs prototype-tabs-horizontal" role="tablist" aria-label="Plan sections">
+            @TabButton("content", "Content")
+            @TabButton("checklist", $"Checklist · {Plan.Checklist.Length}")
+        </div>
+        @RenderTabPanel()
+    }
+    else if (Variant == "B")
+    {
+        <div class="prototype-summary prototype-summary-navigator">
+            <span class="prototype-status">@StatusLabel(Plan.Status)</span>
+            <span class="prototype-agreement">@AgreementLabel</span>
+            <span class="prototype-progress-label">@CheckedCount of @Plan.Checklist.Length checks</span>
+            <div class="prototype-progress-track" aria-label="Checklist progress">
+                <span style="width: @ProgressPercent%"></span>
+            </div>
+        </div>
+        <div class="prototype-navigator-layout">
+            <nav class="prototype-tabs prototype-tabs-vertical" role="tablist" aria-label="Plan sections" aria-orientation="vertical">
+                @TabButton("content", "Content")
+                @TabButton("checklist", $"Checklist ({Plan.Checklist.Length})")
+                <span class="prototype-nav-note">Revision @Plan.Revision</span>
+            </nav>
+            @RenderTabPanel()
+        </div>
+    }
+    else
+    {
+        <div class="prototype-summary prototype-summary-workbench">
+            <div>
+                <span class="prototype-summary-label">STATUS</span>
+                <strong>@StatusLabel(Plan.Status)</strong>
+            </div>
+            <div>
+                <span class="prototype-summary-label">ACCEPTANCE</span>
+                <strong>@AgreementLabel</strong>
+            </div>
+            <div>
+                <span class="prototype-summary-label">CHECKLIST</span>
+                <strong>@CheckedCount / @Plan.Checklist.Length</strong>
+            </div>
+        </div>
+        <div class="prototype-tabs prototype-tabs-workbench" role="tablist" aria-label="Plan sections">
+            @TabButton("content", "01 · Content")
+            @TabButton("checklist", "02 · Checklist")
+        </div>
+        @RenderTabPanel()
+    }
+
+    <PrototypeVariantSwitcher Variant="@Variant" />
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public PlanReadModel Plan { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Variant { get; set; } = "A";
+
+    [Parameter]
+    public EventCallback Back { get; set; }
+
+    [Parameter]
+    public string BackLabel { get; set; } = "Back to explorer";
+
+    private string _activeTab = "content";
+    private string _previewTitle = "";
+    private string _previewBody = "";
+    private string _titleDraft = "";
+    private string _bodyDraft = "";
+    private bool _editing;
+    private Guid? _loadedPlanId;
+    private readonly HashSet<Guid> _previewCheckedItems = [];
+    private readonly Dictionary<string, ElementReference> _tabReferences = new(StringComparer.Ordinal);
+
+    private string VariantName => Variant switch
+    {
+        "A" => "Document",
+        "B" => "Navigator",
+        _ => "Workbench"
+    };
+
+    private int CheckedCount => Plan.Checklist.Count(item => _previewCheckedItems.Contains(item.Id));
+    private double ProgressPercent => Plan.Checklist.Length == 0
+        ? 0
+        : CheckedCount * 100d / Plan.Checklist.Length;
+    private bool HasUnsavedDraft => _editing &&
+        (_titleDraft != _previewTitle || _bodyDraft != _previewBody);
+    private string AgreementLabel => Plan.AgreedRevision is null
+        ? "Not accepted"
+        : Plan.AgreedRevision == Plan.Revision
+            ? $"Accepted · rev {Plan.AgreedRevision}"
+            : $"Acceptance outdated · rev {Plan.AgreedRevision}";
+
+    protected override void OnParametersSet()
+    {
+        if (_loadedPlanId == Plan.Id)
+            return;
+
+        _loadedPlanId = Plan.Id;
+        _previewTitle = Plan.Title;
+        _previewBody = Plan.Body;
+        _titleDraft = Plan.Title;
+        _bodyDraft = Plan.Body;
+        _previewCheckedItems.Clear();
+        foreach (var item in Plan.Checklist.Where(item => item.IsChecked))
+            _previewCheckedItems.Add(item.Id);
+    }
+
+    private RenderFragment TabButton(string tab, string label) => builder =>
+    {
+        builder.OpenElement(0, "button");
+        builder.AddAttribute(1, "type", "button");
+        builder.AddAttribute(2, "role", "tab");
+        builder.AddAttribute(3, "id", $"plan-prototype-{Plan.Id:N}-{tab}-tab");
+        builder.AddAttribute(4, "aria-selected", _activeTab == tab ? "true" : "false");
+        builder.AddAttribute(5, "aria-controls", $"plan-prototype-{Plan.Id:N}-{tab}-panel");
+        builder.AddAttribute(6, "tabindex", _activeTab == tab ? "0" : "-1");
+        builder.AddAttribute(7, "onclick", EventCallback.Factory.Create(this, () => _activeTab = tab));
+        builder.AddAttribute(8, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(
+            this, args => HandleTabKeyDown(tab, args)));
+        builder.AddElementReferenceCapture(9, element => _tabReferences[tab] = element);
+        builder.AddContent(10, label);
+        builder.CloseElement();
+    };
+
+    private RenderFragment RenderTabPanel() => builder =>
+    {
+        builder.OpenElement(0, "section");
+        builder.AddAttribute(1, "class", "prototype-tab-panel");
+        builder.AddAttribute(2, "role", "tabpanel");
+        builder.AddAttribute(3, "id", $"plan-prototype-{Plan.Id:N}-{_activeTab}-panel");
+        builder.AddAttribute(4, "aria-labelledby", $"plan-prototype-{Plan.Id:N}-{_activeTab}-tab");
+        builder.AddAttribute(5, "tabindex", "0");
+        if (_activeTab == "content")
+            RenderContent(builder);
+        else
+            RenderChecklist(builder);
+        builder.CloseElement();
+    };
+
+    private void RenderContent(RenderTreeBuilder builder)
+    {
+        if (_editing)
+        {
+            builder.OpenElement(10, "div");
+            builder.AddAttribute(11, "class", "prototype-content-edit");
+            builder.OpenComponent<MudTextField<string>>(12);
+            builder.AddAttribute(13, "Label", "Plan title");
+            builder.AddAttribute(14, "Variant", MudBlazor.Variant.Outlined);
+            builder.AddAttribute(15, "Immediate", true);
+            builder.AddAttribute(16, "Value", _titleDraft);
+            builder.AddAttribute(17, "ValueChanged", EventCallback.Factory.Create<string>(this, value => _titleDraft = value));
+            builder.CloseComponent();
+            builder.OpenComponent<MudTextField<string>>(18);
+            builder.AddAttribute(19, "Label", "Plan content");
+            builder.AddAttribute(20, "Variant", MudBlazor.Variant.Outlined);
+            builder.AddAttribute(21, "Lines", 12);
+            builder.AddAttribute(22, "Immediate", true);
+            builder.AddAttribute(23, "Value", _bodyDraft);
+            builder.AddAttribute(24, "ValueChanged", EventCallback.Factory.Create<string>(this, value => _bodyDraft = value));
+            builder.CloseComponent();
+            builder.OpenElement(25, "p");
+            builder.AddAttribute(26, "class", "prototype-local-note");
+            builder.AddContent(27, "Prototype only. These edits stay in this preview.");
+            builder.CloseElement();
+            builder.OpenElement(28, "div");
+            builder.AddAttribute(29, "class", "prototype-edit-actions");
+            builder.OpenElement(30, "button");
+            builder.AddAttribute(31, "type", "button");
+            builder.AddAttribute(32, "class", "prototype-primary-action");
+            builder.AddAttribute(33, "onclick", EventCallback.Factory.Create(this, ApplyPreview));
+            builder.AddContent(34, "Preview changes");
+            builder.CloseElement();
+            builder.OpenElement(35, "button");
+            builder.AddAttribute(36, "type", "button");
+            builder.AddAttribute(37, "class", "prototype-secondary-action");
+            builder.AddAttribute(38, "onclick", EventCallback.Factory.Create(this, CancelEdit));
+            builder.AddContent(39, "Discard");
+            builder.CloseElement();
+            builder.CloseElement();
+            builder.CloseElement();
+            return;
+        }
+
+        builder.OpenElement(10, "div");
+        builder.AddAttribute(11, "class", "prototype-content-view");
+        builder.OpenElement(12, "div");
+        builder.AddAttribute(13, "class", "prototype-content-toolbar");
+        builder.OpenElement(14, "span");
+        builder.AddContent(15, $"CONTENT · REVISION {Plan.Revision}");
+        builder.CloseElement();
+        builder.OpenElement(16, "button");
+        builder.AddAttribute(17, "type", "button");
+        builder.AddAttribute(18, "class", "prototype-edit-button");
+        builder.AddAttribute(19, "onclick", EventCallback.Factory.Create(this, BeginEdit));
+        builder.AddContent(20, "Edit");
+        builder.CloseElement();
+        builder.CloseElement();
+        builder.OpenComponent<KnowledgeMarkdown>(21);
+        builder.AddAttribute(22, nameof(KnowledgeMarkdown.Text), _previewBody);
+        builder.CloseComponent();
+        builder.CloseElement();
+    }
+
+    private void RenderChecklist(RenderTreeBuilder builder)
+    {
+        builder.OpenElement(10, "div");
+        builder.AddAttribute(11, "class", "prototype-checklist-content");
+        builder.OpenElement(12, "div");
+        builder.AddAttribute(13, "class", "prototype-content-toolbar");
+        builder.OpenElement(14, "span");
+        builder.AddContent(15, $"ACCEPTANCE · {CheckedCount} OF {Plan.Checklist.Length}");
+        builder.CloseElement();
+        builder.CloseElement();
+        if (Plan.Checklist.Length == 0)
+        {
+            builder.OpenElement(16, "p");
+            builder.AddAttribute(17, "class", "prototype-empty");
+            builder.AddContent(18, "This plan has no checklist items.");
+            builder.CloseElement();
+        }
+        else
+        {
+            builder.OpenElement(19, "ul");
+            builder.AddAttribute(20, "class", "prototype-checklist");
+            foreach (var item in Plan.Checklist)
+            {
+                builder.OpenElement(21, "li");
+                builder.OpenElement(22, "label");
+                builder.OpenElement(23, "input");
+                builder.AddAttribute(24, "type", "checkbox");
+                builder.AddAttribute(25, "checked", _previewCheckedItems.Contains(item.Id));
+                builder.AddAttribute(26, "onchange", EventCallback.Factory.Create<ChangeEventArgs>(this, _ => TogglePreviewCheck(item.Id)));
+                builder.CloseElement();
+                builder.OpenElement(27, "span");
+                builder.AddContent(28, item.Text);
+                builder.CloseElement();
+                builder.CloseElement();
+                builder.CloseElement();
+            }
+            builder.CloseElement();
+        }
+        builder.OpenElement(29, "p");
+        builder.AddAttribute(30, "class", "prototype-local-note");
+        builder.AddContent(31, "Checklist changes stay in this preview.");
+        builder.CloseElement();
+        builder.CloseElement();
+    }
+
+    private void BeginEdit()
+    {
+        _titleDraft = _previewTitle;
+        _bodyDraft = _previewBody;
+        _editing = true;
+    }
+
+    private void ApplyPreview()
+    {
+        _previewTitle = _titleDraft;
+        _previewBody = _bodyDraft;
+        _editing = false;
+    }
+
+    private void CancelEdit()
+    {
+        _titleDraft = _previewTitle;
+        _bodyDraft = _previewBody;
+        _editing = false;
+    }
+
+    private void TogglePreviewCheck(Guid itemId)
+    {
+        if (!_previewCheckedItems.Add(itemId))
+            _previewCheckedItems.Remove(itemId);
+    }
+
+    private async Task HandleTabKeyDown(string currentTab, KeyboardEventArgs args)
+    {
+        var previousKey = Variant == "B" ? "ArrowUp" : "ArrowLeft";
+        var nextKey = Variant == "B" ? "ArrowDown" : "ArrowRight";
+        if (args.Key != previousKey && args.Key != nextKey)
+            return;
+
+        _activeTab = currentTab == "content" ? "checklist" : "content";
+        await InvokeAsync(StateHasChanged);
+        if (_tabReferences.TryGetValue(_activeTab, out var nextTab))
+            await nextTab.FocusAsync();
+    }
+
+    private async Task NavigateBackAsync()
+    {
+        if (await CanNavigateAwayAsync())
+            await Back.InvokeAsync();
+    }
+
+    public async Task<bool> CanNavigateAwayAsync()
+    {
+        if (!HasUnsavedDraft)
+            return true;
+
+        try
+        {
+            return await JS.InvokeAsync<bool>("confirm", "Discard the unsaved prototype edit?");
+        }
+        catch (Exception exception) when (exception is JSException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static string StatusLabel(PlanStatus status) => status switch
+    {
+        PlanStatus.Closed => "Completed",
+        PlanStatus.Abandoned => "Abandoned",
+        PlanStatus.Agreed => "Agreed",
+        _ => "Draft"
+    };
+
+}

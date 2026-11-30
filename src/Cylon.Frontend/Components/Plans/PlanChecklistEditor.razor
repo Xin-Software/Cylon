@@ -1,0 +1,114 @@
+@using Cylon.Application.Contracts.Plans
+
+<MudStack Spacing="2">
+    @if (Plan.Checklist.Length == 0)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary">This plan has no checklist items.</MudText>
+    }
+
+    @for (var index = 0; index < Plan.Checklist.Length; index++)
+    {
+        var item = Plan.Checklist[index];
+        var itemIndex = index;
+        var draft = Drafts.GetValueOrDefault(item.Id, item.Text);
+        <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+            <MudStack Spacing="1">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                    <MudCheckBox T="bool"
+                                 Value="@item.IsChecked"
+                                 ValueChanged="@((bool value) => SetChecked.InvokeAsync(new ChecklistItemStateChange(item.Id, value)))"
+                                 Disabled="@(!CanEdit || Busy)"
+                                 aria-label="@($"Mark {draft} {(item.IsChecked ? "incomplete" : "complete")}")" />
+                    <MudTextField T="string"
+                                  Label="Checklist item"
+                                  Variant="Variant.Outlined"
+                                  Value="@draft"
+                                  Immediate="true"
+                                  ValueChanged="@((string value) => DraftChanged.InvokeAsync(new ChecklistItemTextChange(item.Id, value)))"
+                                  Disabled="@(!CanEdit)" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp"
+                                   Color="Color.Inherit"
+                                   Disabled="@(!CanEdit || Busy || itemIndex == 0)"
+                                   OnClick="@(() => Move.InvokeAsync(new ChecklistItemMove(item.Id, -1)))"
+                                   aria-label="@($"Move {draft} up")" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown"
+                                   Color="Color.Inherit"
+                                   Disabled="@(!CanEdit || Busy || itemIndex == Plan.Checklist.Length - 1)"
+                                   OnClick="@(() => Move.InvokeAsync(new ChecklistItemMove(item.Id, 1)))"
+                                   aria-label="@($"Move {draft} down")" />
+                </MudStack>
+                <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="1">
+                    <MudButton Color="Color.Primary"
+                               Variant="Variant.Text"
+                               Disabled="@(!CanEdit || Busy || draft == item.Text)"
+                               OnClick="@(() => SaveText.InvokeAsync(new ChecklistItemTextChange(item.Id, draft)))">
+                        Save item
+                    </MudButton>
+                    <MudButton Color="Color.Error"
+                               Variant="Variant.Text"
+                               Disabled="@(!CanEdit || Busy)"
+                               OnClick="@(() => Remove.InvokeAsync(item.Id))"
+                               aria-label="@($"Remove {draft}")">
+                        Remove
+                    </MudButton>
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudTextField T="string"
+                          Immediate="true"
+                          Label="New checklist item"
+                          Variant="Variant.Outlined"
+                          Value="@NewItemDraft"
+                          ValueChanged="NewItemDraftChanged"
+                          Disabled="@(!CanEdit)" />
+            <MudButton Color="Color.Primary"
+                       Variant="Variant.Outlined"
+                       Disabled="@(!CanEdit || Busy || string.IsNullOrWhiteSpace(NewItemDraft))"
+                       OnClick="@(() => Add.InvokeAsync(NewItemDraft))">
+                Add item
+            </MudButton>
+        </MudStack>
+    </MudPaper>
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public PlanReadModel Plan { get; set; } = default!;
+
+    [Parameter]
+    public IReadOnlyDictionary<Guid, string> Drafts { get; set; } = new Dictionary<Guid, string>();
+
+    [Parameter]
+    public string NewItemDraft { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<string> NewItemDraftChanged { get; set; }
+
+    [Parameter]
+    public bool CanEdit { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback<string> Add { get; set; }
+
+    [Parameter]
+    public EventCallback<ChecklistItemTextChange> DraftChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<ChecklistItemTextChange> SaveText { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> Remove { get; set; }
+
+    [Parameter]
+    public EventCallback<ChecklistItemStateChange> SetChecked { get; set; }
+
+    [Parameter]
+    public EventCallback<ChecklistItemMove> Move { get; set; }
+}

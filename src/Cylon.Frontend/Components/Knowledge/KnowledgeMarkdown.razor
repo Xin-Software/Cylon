@@ -1,0 +1,38 @@
+@using Markdig
+
+<div class="catalog-markdown">@_html</div>
+
+@code {
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .UsePipeTables()
+        .DisableHtml()
+        .Build();
+
+    private static readonly Uri RelativeLinkBase = new("https://example.invalid/");
+    private MarkupString _html;
+    private string? _renderedText;
+
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    protected override void OnParametersSet()
+    {
+        if (_renderedText == Text)
+            return;
+
+        using var writer = new StringWriter();
+        var renderer = new Markdig.Renderers.HtmlRenderer(writer) { LinkRewriter = AllowWebLink };
+        Pipeline.Setup(renderer);
+        renderer.Render(Markdown.Parse(Text, Pipeline));
+        _html = new MarkupString(writer.ToString());
+        _renderedText = Text;
+    }
+
+    private static string AllowWebLink(string url)
+    {
+        var target = url.Trim();
+        return Uri.TryCreate(RelativeLinkBase, target, out var resolved)
+            && resolved.Scheme is "http" or "https" or "mailto"
+            ? target
+            : "#";
+    }
+}

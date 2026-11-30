@@ -1,0 +1,35 @@
+ÉÄêx$9235194f-e0a5-4598-a523-57b363c850ffxconcept:framework/query-busgConcepty%# Contracts
+
+| Type                              | Role                                                    |
+|-----------------------------------|---------------------------------------------------------|
+| `IQuery<TResult>`                 | Marker interface for a query.[^query]                   |
+| `IQueryHandler<TQuery, TOut>`     | Handles one query type. Returns `Task<Result<TOut>>`.[^handler] |
+| `IQueryBus`                       | Entry point: `GetAsync<TQuery, TOut>(query, ct)`.       |
+
+# Behavior
+
+`QueryBus.GetAsync` resolves one `IQueryHandler<TQuery, TOut>` and calls it.[^bus]
+Queries do not pass through middleware.
+Queries do not run in a [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work).
+Queries do not dispatch [events](/knowledge?document=concept%3Aframework%2Fevents).
+
+Use [paged queries](/knowledge?document=concept%3Aframework%2Fpaged-queries) for list queries.
+
+# Work item queries
+
+`src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.cs` defines the public queries and read models.
+Import `Cylon.Application.Contracts.WorkItems` instead of `Cylon.Application.WorkItems` for these types.
+`GetWorkItemQuery(Guid WorkItemId)` returns `WorkItemReadModel`.
+`ListWorkItemsQuery` accepts contract status and kind enums, with an optional GUID parent ID.
+It returns `PagedResponse<WorkItemReadModel>`.
+
+Handlers remain in `src/Cylon.Application/WorkItems/`.
+`ContractMappings.ToContract(WorkItem)` supplies the shared read-model projection.
+`SqliteWorkItemReader` filters, counts, orders, and pages inside SQLite before applying that projection.
+Its persistence port remains `Cylon.Application.WorkItems.IWorkItemReadStore`.
+The port uses domain filter values internally and returns contract read models.
+
+[^bus]: IQueryBus.cs
+[^query]: IQuery.cs
+[^handler]: IQueryHandler.cs
+iQuery bus`eDraftx!2026-11-20T14:10:37.3032549+00:00x!2026-11-20T16:18:40.2364430+00:00x@ee05051a93115b1864523049d72387327cdc3d7a7e2396d3c02e4bd084764046gC# TypeÄàÉx$libs/Xin.Libs.Framework/IQueryBus.csˆˆÉx!libs/Xin.Libs.Framework/IQuery.csˆˆÉx(libs/Xin.Libs.Framework/IQueryHandler.csˆˆÉx>src/Cylon.Application.Contracts/WorkItems/WorkItemContracts.csˆˆÉx7src/Cylon.Application/WorkItems/ListWorkItemsHandler.csˆˆÉx5src/Cylon.Application/WorkItems/IWorkItemReadStore.csˆˆÉx)src/Cylon.Application/ContractMappings.csˆˆÉx<src/Cylon.Infrastructure/Persistence/SqliteWorkItemReader.csˆˆÄÉçx$8205a038-60b5-48aa-b767-6850c343c10cxconcept:framework/query-busxconcept:framework/unit-of-workhlinks_toqAuthoredAssertionxconcept:framework/query-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1665530+00:00çx$d8a01ef8-6998-4dff-8441-9068e44b29dfxconcept:framework/query-busxconcept:framework/eventshlinks_toqAuthoredAssertionxconcept:framework/query-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1361975+00:00çx$fcc60264-d713-4ecc-a68f-1a32b02d6b0axconcept:framework/query-busxconcept:framework/paged-querieshlinks_toqAuthoredAssertionxconcept:framework/query-busˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1511112+00:00

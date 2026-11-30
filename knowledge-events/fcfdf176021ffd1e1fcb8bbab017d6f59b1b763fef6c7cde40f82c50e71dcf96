@@ -1,0 +1,61 @@
+ÉÅx@5eb4dc25faefffe75af463852746efc320780d95e74e1016147930608d7b7695êx$032b0b9b-cbed-47cc-aa36-032aa42b8a6cx'concept:architecture/package-managementgConcepty	P# Central package management
+
+`src/Directory.Packages.props` enables central package management.[^src-props]
+It sets `ManagePackageVersionsCentrally` and `CentralPackageTransitivePinningEnabled` to `true`.
+Projects under `src/` and `tests/` must use `<PackageReference Include="..." />` without a `Version` attribute.
+
+`tests/Directory.Packages.props` imports the `src` file and adds test packages.[^tests-props]
+
+The `libs/` folder has no `Directory.Packages.props`.
+Library projects set explicit `Version` attributes on each package reference.[^framework-csproj]
+
+# Versions declared for src
+
+The last column shows direct references in source or test projects.
+
+| Package | Version | Direct reference |
+| --- | --- | --- |
+| `Microsoft.AspNetCore.Components.WebAssembly` | 10.0.14 | Yes |
+| `Microsoft.AspNetCore.Components.WebAssembly.Server` | 10.0.14 | Yes |
+| `MudBlazor` | 9.12.0 | Yes |
+| `System.Formats.Cbor` | 11.0.0 | Yes |
+| `Markdig` | 1.6.0 | Yes |
+| `Microsoft.AspNetCore.OpenApi` | 10.0.14 | Yes |
+| `Scalar.AspNetCore` | 2.18.7 | Yes |
+| `FluentValidation` | 12.2.0 | Yes |
+| `Microsoft.Data.Sqlite` | 10.0.14 | Yes |
+| `Microsoft.EntityFrameworkCore` | 10.0.14 | Yes |
+| `Microsoft.EntityFrameworkCore.Sqlite` | 10.0.14 | Yes |
+| `Microsoft.EntityFrameworkCore.Design` | 10.0.14 | No |
+
+# Versions declared for tests
+
+The last column shows direct references in source or test projects.
+
+| Package | Version | Direct reference |
+| --- | --- | --- |
+| `Aspire.Hosting.Testing` | 13.6.1 | No |
+| `coverlet.collector` | 10.1.0 | Yes |
+| `Microsoft.Playwright` | 1.64.1 | No |
+| `Microsoft.Extensions.DependencyInjection` | 10.0.14 | Yes |
+| `MessagePack` | 2.5.303 | No |
+| `MessagePack.Annotations` | 2.5.303 | No |
+| `Microsoft.NET.Test.Sdk` | 18.11.0 | Yes |
+| `Microsoft.AspNetCore.Mvc.Testing` | 10.0.14 | Yes |
+| `Testcontainers` | 4.14.0 | No |
+| `Testcontainers.MsSql` | 4.14.0 | No |
+| `xunit` | 2.9.3 | Yes |
+| `xunit.runner.visualstudio` | 4.0.1 | Yes |
+
+# Confirmed and inferred stack
+
+The API uses built-in ASP.NET Core OpenAPI generation and file-backed SQLite.
+The test project uses `WebApplicationFactory` with xUnit.
+
+The API serves the Scalar reference UI.
+
+[^src-props]: src/Directory.Packages.props
+[^tests-props]: tests/Directory.Packages.props
+[^framework-csproj]: Xin.Libs.Framework project file
+[^api-tests-csproj]: Cylon.Tests.Api project file
+rPackage management`eDraftx!2026-11-20T14:10:36.6898454+00:00x!2026-11-21T23:59:23.3391665+00:00x@f521633dddc000b5100fbcda147467051f11652cb2cdc164f2ba9957ef700f47tDependency InventoryÄèÉxsrc/Directory.Packages.propsˆˆÉxtests/Directory.Packages.propsˆˆÉx1libs/Xin.Libs.Framework/Xin.Libs.Framework.csprojˆˆÉx,tests/Cylon.Tests.Api/Cylon.Tests.Api.csprojˆˆÉxsrc/Cylon.Api/Cylon.Api.csprojˆˆÉx4src/Cylon.Infrastructure/Cylon.Infrastructure.csprojˆˆÉx<tests/Cylon.Tests.Application/Cylon.Tests.Application.csprojˆˆÉx.src/Cylon.Application/Cylon.Application.csprojˆˆÉxBsrc/Cylon.Application.Contracts/Cylon.Application.Contracts.csprojˆˆÉxsrc/Cylon.Cli/Cylon.Cli.csprojˆˆÉx$src/Cylon.Domain/Cylon.Domain.csprojˆˆÉx(src/Cylon.Frontend/Cylon.Frontend.csprojˆˆÉx2tests/Cylon.Tests.Domain/Cylon.Tests.Domain.csprojˆˆÉx6tests/Cylon.Tests.Frontend/Cylon.Tests.Frontend.csprojˆˆÉx-libs/Xin.Libs.Results/Xin.Libs.Results.csprojˆˆÄÄ

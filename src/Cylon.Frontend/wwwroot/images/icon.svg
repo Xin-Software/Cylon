@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 640 512" role="img" aria-label="Cylon icon">
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#F1F3F6"/>
+      <stop offset="0.48" stop-color="#BCC4CE"/>
+      <stop offset="1" stop-color="#8D98A6"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF4248"/>
+      <stop offset="1" stop-color="#D50D1B"/>
+    </linearGradient>
+  </defs>
+  <!-- Symmetric C silhouette. -->
+  <path d="M 120,256 250,70 H 480 L 550,155 H 275 L 210,256 275,357 H 550 L 480,442 H 250 Z" fill="url(#steel)"/>
+  <!-- Both left visor edges follow the slope of the upper inner C arm (dx/dy = -65/101). -->
+  <path d="M 286,167 H 547 L 536.167,180 H 277.634 Z" fill="#471016"/>
+  <path d="M 275.703,183 H 533.667 L 517,203 H 262.832 Z" fill="url(#visor)"/>
+</svg>
