@@ -606,13 +606,13 @@ internal static class HostDiagnosticLog
 {
     private const string Prefix = "[DEBUG-a8f2c9-host-telemetry]";
 
-    public static void Write(string dataDirectory, string message)
+    public static void Write(string dataDirectory, string message, string fileName = "host-debug.log")
     {
         try
         {
             var directory = Path.Combine(dataDirectory, "telemetry");
             Directory.CreateDirectory(directory);
-            File.AppendAllText(Path.Combine(directory, "host-debug.log"),
+            File.AppendAllText(Path.Combine(directory, fileName),
                 $"{DateTimeOffset.UtcNow:O} {Prefix} {message}{Environment.NewLine}");
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException) { }
