@@ -1,0 +1,24 @@
+ÉÄêx$84b4d588-ebf1-4a93-9e10-3bda9eddceffxconcept:domain/knowledge-modelgConcepty
+Î# Knowledge documents
+
+Knowledge references use `concept:`, `source:`, and `external:` namespaces. Concept paths cannot end in `index` or `log`; those names identify index and log documents. Concept references omit the `.md` suffix. Repository source references use relative paths. External references require absolute URIs. The domain preserves supplied reference text and does not normalize it.
+
+Concept, index, log, and source are distinct document kinds. Source documents are read-only projections. Concepts require a type. New documents default to the stable lifecycle. Lifecycle and review state remain separate.
+
+A document has a stable GUID identity and a mutable reference. Creation begins at revision 1. A changed update requires the expected current revision and advances the revision once. A no-op does not change revision, time, or events. Markdown remains an exact body string; the domain does not parse frontmatter. Tags and source links are typed fields on concepts.
+
+# Relationships and evidence
+
+Relationship endpoints use namespaced knowledge references. Relations remain open strings. Extracted Markdown links, provenance, and directory containment use fixed relation names: `links_to`, `derived_from`, and `contained_in`. Authored assertions use an explicit relation. Creating a concept from Markdown does not infer graph edges from links or source fields.
+
+Current API writes require existing concept endpoints and reject self-links and duplicate source, target, and relation triples. A relationship change advances the source concept revision. Evidence identifies a bundle or repository source document, its positive revision, and exact supporting context. It also needs an anchor or inclusive line range. External resources cannot directly provide revisioned evidence.
+
+# Aliases and reviews
+
+Scoped aliases retain an exact name, repository scope, namespace, target, origin, and supporting evidence. Similar wording alone does not establish an alias. Imported names and inferred proposals remain distinct from authored mappings. The current HTTP API does not persist scoped alias snapshots. Moving a concept creates a simple old-reference alias.
+
+Concept reviews are immutable records outside the concept revision. Each review records the covered revision, outcome, summary, findings, time, and caller attribution. Reviews do not change concept content or revision. A review can become outdated after a concept update. Caller attribution is an unverified claim, not authentication.
+
+# Boundaries
+
+The domain owns document identity and mutation rules. Application handlers resolve and validate relationship endpoints. Persistence owns graph history, move aliases, and indexing work. The API does not parse bundle files or derive semantic graph relationships from Markdown.vKnowledge domain modelxUIdentity, lifecycle, graph evidence, and mutation boundaries for knowledge documents.eDraftx!2026-11-30T01:21:03.1312578+00:00ˆx@ebb3b7df0aa5b508d49c1ce7bfae4f664b2ca02464d29438166d82b3b17b2918lDomain ModelÉiknowledgefdomainlarchitectureãÉx0src/Cylon.Domain/Knowledge/KnowledgeReference.csˆˆÉx/src/Cylon.Domain/Knowledge/KnowledgeDocument.csˆˆÉx9src/Cylon.Domain/Knowledge/KnowledgeDocumentOperations.csˆˆÉx3src/Cylon.Domain/Knowledge/KnowledgeRelationship.csˆˆÉx/src/Cylon.Domain/Knowledge/KnowledgeEvidence.csˆˆÉx,src/Cylon.Domain/Knowledge/KnowledgeAlias.csˆˆÉx=src/Cylon.Domain/Knowledge/KnowledgeRelationshipOperations.csˆˆÉxBsrc/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.csˆˆÉxMsrc/Cylon.Application/Knowledge/KnowledgeConceptRelationshipCommandHandler.csˆˆÉx8src/Cylon.Api/Knowledge/KnowledgeEndpointRegistration.csˆˆÉx:src/Cylon.Application/Knowledge/KnowledgeReviewHandlers.csˆˆÄÄ

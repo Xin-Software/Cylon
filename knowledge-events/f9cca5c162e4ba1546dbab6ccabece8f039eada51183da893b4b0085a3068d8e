@@ -1,0 +1,63 @@
+ÉÅx@6ace12aa3f19b50fd54e1b4fc38b352398a137aa3d37950903682145e46a27b8êx$a685bc2d-5e95-44f7-b3f6-c35a2fa0535ewconcept:framework/storegConcepty¿# Contract
+
+The interface is `IStore<T, TId>`. The file name is `IAggregateStore.cs`.[^store]
+The aggregate type must implement `IAggregateRoot`.
+Persist entity changes through the owning aggregate.
+The knowledge corpus uses a dedicated Add, Load, and Save contract for the source document.
+A separate reader serves knowledge queries. A projection writer maintains read models in the save transaction.
+Authored relationship saves require a typed change from the source concept.
+
+| Member                    | Returns                | Purpose                       |
+|---------------------------|------------------------|-------------------------------|
+| `Add(T item)`             | `Result<Unit>`         | Tracks a new aggregate.       |
+| `LoadAsync(TId id, ct)`   | `Task<Result<T>>`      | Loads an aggregate by ID.     |
+| `SaveAsync(T item, ct)`   | `Task<Result<Unit>>`   | Saves a changed aggregate.    |
+
+# Notes
+
+* `AddSqlitePersistence(path)` registers stores for plans, work items, executions, actors, agent profiles, and immutable reviews.
+* Loads return independent validated snapshots.
+* Writes require an active [unit of work](/knowledge?document=concept%3Aframework%2Funit-of-work).
+* Saves require the exact instance loaded from that scoped store.
+* Changed saves advance one version and compare the expected version and payload with the stored row.
+* Plan saves return `ConcurrencyError` for stale aggregate versions or snapshots.
+* Stale and reconstructed saves fail.
+* Unchanged repeated saves succeed without writing.
+* Completed executions and agent profiles are immutable.
+* Reviews are immutable and unique by execution ID.
+* Review insertion verifies its execution outcome, item link, executor link, and completion time.
+* Recovery review insertion also verifies child parent links and persisted prerequisite links.
+* Review JSON snapshots preserve immutable `RecoveryChildIds` after reopening.
+* Missing legacy child IDs hydrate empty only when the review does not specify decomposition.
+* Actor kind and profile links remain fixed.
+* Deactivated actors cannot reactivate.
+* Stores do not publish audit events automatically.
+* Application commands must publish factory or mutation events within their transaction.
+* `SqlitePlanReader` filters and pages plan snapshots in SQLite before contract projection.
+
+# Complete hierarchy
+
+`IWorkItemHierarchyStore` shares the scoped item store and transaction.[^hierarchy]
+`LoadAsync(ct)` requires an active transaction and returns a complete `WorkItemHierarchySnapshot`.
+The SQLite implementation scans all item rows, including dependency endpoints across trees.[^items]
+It checks row identity and version against each hydrated payload before deriving the authoritative inventory.
+The full scan is intentional at the current scale.
+Application approval never accepts caller-selected children or inventory IDs.
+
+`AddRange(WorkItem[])` validates the entire proposed hierarchy, including parent IDs, before insertion.
+It inserts all item rows before their dependency links.
+The normal item `Add` and `SaveAsync` methods also validate the full hierarchy.
+This protects combined completion waits even when domain callers use the older dependency-only graph overload.
+The decomposition handler assigns fresh child IDs and saves parent, children, links, and events within one transaction.
+The recovery handler uses `ReviewFailedExecutionAndDecompose` to validate the proposed parent and all children before writes.
+It inserts children first, then saves parent prerequisites against the final stored hierarchy.
+It inserts the immutable review after the child and parent writes.
+The dispatcher preserves the domain review, decomposition, creation, and dependency event order.
+Schema 3 requires no structural migration for the optional legacy JSON field.
+See work item auditing (`docs/work-item-auditing.md`) for command contracts.
+
+[^store]: IAggregateStore.cs
+[^hierarchy]: IWorkItemHierarchyStore.cs
+[^items]: SqliteWorkItemStore.cs
+[^reviews]: SqliteWorkReviewStore.cs
+eStore`eDraftx!2026-11-20T14:10:37.4705166+00:00x!2026-11-30T01:30:44.6590624+00:00x@3376065bcdc7ee313a302f7a6448f2d4a05256bc268c5455de148d4c35bea343gC# TypeÄåÉx*libs/Xin.Libs.Framework/IAggregateStore.csˆˆÉx:src/Cylon.Application/WorkItems/IWorkItemHierarchyStore.csˆˆÉx;src/Cylon.Infrastructure/Persistence/SqliteWorkItemStore.csˆˆÉx=src/Cylon.Infrastructure/Persistence/SqliteWorkReviewStore.csˆˆÉx7src/Cylon.Infrastructure/Persistence/SqlitePlanStore.csˆˆÉx8src/Cylon.Infrastructure/Persistence/SqlitePlanReader.csˆˆÉsCODING_STANDARDS.mdˆˆÉx)libs/Xin.Libs.Framework/IAggregateRoot.csˆˆÉx"libs/Xin.Libs.Framework/IEntity.csˆˆÉx2src/Cylon.Application/Knowledge/KnowledgeCorpus.csˆˆÉx3src/Cylon.Application/Knowledge/IKnowledgeReader.csˆˆÉxGsrc/Cylon.Infrastructure/Persistence/SqliteKnowledgeProjectionWriter.csˆˆÄÅçx$37398766-1bb4-4813-ae21-59c4e3be552cwconcept:framework/storexconcept:framework/unit-of-workhlinks_toqAuthoredAssertionwconcept:framework/storeˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:39.1823539+00:00

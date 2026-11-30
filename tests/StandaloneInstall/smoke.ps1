@@ -36,6 +36,101 @@ $prior = Join-Path $fixture 'v0.0.0'
 $unpacked = Join-Path $root 'unpacked'
 $shim = Join-Path $root 'commands'
 $isolatedPath = Join-Path $root 'empty-path'
+$operation = 'initialize'
+$current = $null
+$testReleaseRoot = $null
+
+function Write-Step([string]$Message) {
+    Write-Host "[smoke] $Message"
+}
+
+function Invoke-BoundedProcess([string]$File, [string[]]$Arguments, [int]$TimeoutSeconds = 30) {
+    Write-Step "Run '$File $($Arguments -join ' ')' (timeout ${TimeoutSeconds}s)."
+    $startInfo = [Diagnostics.ProcessStartInfo]::new($File)
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $startInfo.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    if (!$process.Start()) { throw "Could not start '$File'." }
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $process.Kill($true) } catch { }
+        [void]$process.WaitForExit(5000)
+        try { $output = $stdout.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() } catch { $output = '[stdout unavailable]' }
+        try { $errorOutput = $stderr.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() } catch { $errorOutput = '[stderr unavailable]' }
+        $state = "PID=$($process.Id); exited=$($process.HasExited); exitCode=$(if ($process.HasExited) { $process.ExitCode } else { 'unknown' }); stdout=$output; stderr=$errorOutput"
+        $process.Dispose()
+        throw "'$File $($Arguments -join ' ')' exceeded ${TimeoutSeconds}s. $state"
+    }
+    try { $output = $stdout.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() }
+    catch { $output = '[stdout remained open after process exit]' }
+    try { $errorOutput = $stderr.WaitAsync([TimeSpan]::FromSeconds(2)).GetAwaiter().GetResult() }
+    catch { $errorOutput = '[stderr remained open after process exit]' }
+    $result = [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; Error = $errorOutput; Id = $process.Id }
+    $process.Dispose()
+    Write-Step "Process $($result.Id) exited with code $($result.ExitCode)."
+    if ($result.ExitCode -ne 0) {
+        throw "'$File $($Arguments -join ' ')' exited $($result.ExitCode). stdout: $output stderr: $errorOutput"
+    }
+    return $result
+}
+
+function Get-TestProcesses {
+    if (!$script:testReleaseRoot) { return }
+    $releaseRoot = $script:testReleaseRoot
+    foreach ($process in [Diagnostics.Process]::GetProcesses()) {
+        try {
+            $path = $process.MainModule.FileName
+            if ($path -and $path.StartsWith($releaseRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                [pscustomobject]@{ Id = $process.Id; Name = $process.ProcessName; Path = $path; Exited = $process.HasExited; ExitCode = if ($process.HasExited) { $process.ExitCode } else { $null } }
+            }
+        } catch { }
+        finally { $process.Dispose() }
+    }
+}
+
+function Stop-TestProcesses {
+    foreach ($item in @(Get-TestProcesses)) {
+        Write-Step "Force stop test process $($item.Name), PID $($item.Id), path '$($item.Path)'."
+        $process = $null
+        try {
+            $process = [Diagnostics.Process]::GetProcessById($item.Id)
+            $process.Kill($true)
+            [void]$process.WaitForExit(5000)
+        } catch { Write-Warning "Could not stop test process $($item.Id): $_" }
+        finally { if ($process) { $process.Dispose() } }
+    }
+    $remaining = @(Get-TestProcesses)
+    if ($remaining.Count -gt 0) {
+        $details = $remaining | ForEach-Object { "$($_.Name) PID $($_.Id) ($($_.Path))" }
+        throw "Test processes remain after cleanup: $($details -join '; ')."
+    }
+}
+
+function Write-FailureDiagnostics {
+    Write-Host "[smoke] Failed during: $operation"
+    Write-Host "[smoke] Process state:"
+    Get-TestProcesses | Format-Table -AutoSize | Out-String | Write-Host
+    if ($cylon) {
+        try {
+            $status = Invoke-BoundedProcess $cylon @('status', '--host') 20
+            Write-Host "[smoke] Cylon status (exit $($status.ExitCode)):`n$($status.Output)"
+            if ($status.Error) { Write-Host "[smoke] Cylon status stderr:`n$($status.Error)" }
+        } catch { Write-Host "[smoke] Cylon status failed: $_" }
+    }
+    if (Test-Path -LiteralPath $env:CYLON_HOME) {
+        Get-ChildItem -LiteralPath $env:CYLON_HOME -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in '.log', '.txt', '.json', '.yaml' } |
+            ForEach-Object {
+                Write-Host "[smoke] Log '$($_.FullName)':"
+                Get-Content -LiteralPath $_.FullName -Tail 80 -ErrorAction SilentlyContinue | Write-Host
+            }
+    }
+}
 
 function Get-FreePort {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -71,14 +166,27 @@ function gh {
 }
 
 function Install-Cylon([string]$Version) {
+    $script:operation = "install version '$Version'"
+    Write-Step "Install Cylon version '$Version'."
     if ($IsWindows) {
-        if ($Version) { & "$repositoryRoot/scripts/install.ps1" -Version $Version }
-        else { & "$repositoryRoot/scripts/install.ps1" }
+        $pwsh = (Get-Command pwsh -ErrorAction Stop).Source
+        $arguments = @('-NoProfile', '-NonInteractive', '-File', "$repositoryRoot/scripts/install.ps1")
+        if ($Version) { $arguments += @('-Version', $Version) }
+        $result = Invoke-BoundedProcess $pwsh $arguments 90
+        if ($result.Output) { Write-Host $result.Output.TrimEnd() }
+        if ($result.Error) { Write-Host $result.Error.TrimEnd() }
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+        try { $userPath = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+        finally { $key.Dispose() }
+        $prefix = "$env:LOCALAPPDATA\Cylon\releases\"
+        $processEntries = $env:PATH -split ';' | Where-Object { $_ -and !$_.StartsWith($prefix, 'OrdinalIgnoreCase') }
+        $env:PATH = ((@($userPath -split ';' | Where-Object { $_ }) + $processEntries) -join ';')
     } else {
         $arguments = @()
         if ($Version) { $arguments = @('--version', $Version) }
-        & "$repositoryRoot/scripts/install.sh" @arguments
-        Assert-NativeSuccess
+        $result = Invoke-BoundedProcess '/bin/bash' (@("$repositoryRoot/scripts/install.sh") + $arguments) 90
+        if ($result.Output) { Write-Host $result.Output.TrimEnd() }
+        if ($result.Error) { Write-Host $result.Error.TrimEnd() }
     }
 }
 
@@ -92,13 +200,15 @@ function Get-InstalledDirectory {
 }
 
 $cylon = $null
-$started = $false
+$failure = $null
+$cleanupFailure = $null
 try {
     $env:CYLON_FIXTURE = $fixture
     $env:CYLON_HOME = Join-Path $root 'data'
     New-Item -ItemType Directory -Path $prior, $unpacked, $shim, $isolatedPath, "$env:CYLON_HOME/telemetry" | Out-Null
-    tar -xzf $artifact -C $unpacked
-    Assert-NativeSuccess
+    $operation = 'unpack package archive'
+    $tar = if ($IsWindows) { 'tar.exe' } else { 'tar' }
+    Invoke-BoundedProcess $tar @('-xzf', $artifact, '-C', $unpacked) 60 | Out-Null
     $version = (Get-Content -LiteralPath "$unpacked/version.txt" -Raw).Trim()
     if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $version -eq '0.0.0') {
         throw 'The package version cannot be used with the smoke fixture.'
@@ -110,15 +220,43 @@ try {
     Set-Content -LiteralPath "$fixture/latest" -Value $tag
 
     Set-Content -LiteralPath "$unpacked/version.txt" -Value '0.0.0'
-    tar -czf "$prior/$archiveName" -C $unpacked .
-    Assert-NativeSuccess
+    $operation = 'create prior-version fixture archive'
+    Invoke-BoundedProcess $tar @('-czf', "$prior/$archiveName", '-C', $unpacked, '.') 60 | Out-Null
     Write-FixtureChecksum "$prior/$archiveName"
     Remove-Item -LiteralPath $unpacked -Recurse -Force
     if ($IsWindows) {
         $env:LOCALAPPDATA = Join-Path $root 'local-app-data'
+        $testReleaseRoot = Join-Path $env:LOCALAPPDATA 'Cylon/releases'
+        @'
+@echo off
+if /i "%~1"=="release" if /i "%~2"=="view" goto view
+if /i "%~1"=="release" if /i "%~2"=="download" goto download
+exit /b 2
+:view
+type "%CYLON_FIXTURE%\latest"
+exit /b 0
+:download
+set "tag=%~3"
+shift
+shift
+shift
+:finddir
+if "%~1"=="" exit /b 2
+if /i "%~1"=="--dir" goto copy
+shift
+goto finddir
+:copy
+set "destination=%~2"
+copy /y "%CYLON_FIXTURE%\%tag%\cylon-win-x64.tar.gz" "%destination%\cylon-win-x64.tar.gz" >nul
+if errorlevel 1 exit /b 1
+copy /y "%CYLON_FIXTURE%\%tag%\cylon-win-x64.tar.gz.sha256" "%destination%\cylon-win-x64.tar.gz.sha256" >nul
+exit /b %errorlevel%
+'@ | Set-Content -LiteralPath "$shim/gh.cmd"
+        $env:PATH = "$shim;$env:PATH"
     } else {
         $env:HOME = Join-Path $root 'home'
         $env:XDG_DATA_HOME = "$env:HOME/.local/share"
+        $testReleaseRoot = Join-Path $env:XDG_DATA_HOME 'cylon/releases'
         $env:PATH = "${shim}:${env:PATH}"
         @'
 #!/usr/bin/env bash
@@ -134,6 +272,7 @@ fi
 '@ | Set-Content -LiteralPath "$shim/gh"
         chmod +x "$shim/gh"
         Assert-NativeSuccess
+        $env:PATH = "${shim}:${env:PATH}"
     }
 
     Install-Cylon '0.0.0'
@@ -171,50 +310,68 @@ fi
     $env:DOTNET_HOST_PATH = Join-Path $isolatedPath 'missing-dotnet'
     if (Get-Command dotnet -ErrorAction SilentlyContinue) { throw 'Remove dotnet from PATH for the smoke test.' }
 
-    $before = & $cylon status --host
-    Assert-NativeSuccess
+    $operation = 'check initial host status'
+    $before = (Invoke-BoundedProcess $cylon @('status', '--host')).Output
     if ($before -match "^Cylon host is running\.") { throw "Use an isolated account for the host smoke test." }
-    $started = $true
-    $start = (& $cylon start --host | Out-String)
-    Assert-NativeSuccess
+    $operation = 'start host and API'
+    $start = (Invoke-BoundedProcess $cylon @('start', '--host') 60).Output
     if ($start -notmatch "API is ready at '(http://127\.0\.0\.1:\d+)'") { throw $start }
     $api = $Matches[1]
+    $operation = 'check API frontend response'
     $page = (Invoke-WebRequest -Uri "$api/" -TimeoutSec 10).Content
     if ($page -notmatch 'src="(_framework/blazor\.webassembly[^"]+\.js)"' -or $page.Contains('#[.{fingerprint}]')) {
         throw 'The API did not serve the published frontend.'
     }
+    $operation = 'check Blazor bootstrap response'
     $blazorScript = Invoke-WebRequest -Uri "$api/$($Matches[1])" -TimeoutSec 10
     if ($blazorScript.Headers['Content-Type'] -notmatch 'javascript') {
         throw 'The API did not serve the Blazor bootstrap script.'
     }
-    & $cylon service restart telemetry-storage
-    Assert-NativeSuccess
+    $operation = 'restart telemetry storage'
+    Invoke-BoundedProcess $cylon @('service', 'restart', 'telemetry-storage') 75 | Out-Null
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $status = (& $cylon status --host | Out-String)
-        Assert-NativeSuccess
+        $operation = 'wait for telemetry health'
+        $status = (Invoke-BoundedProcess $cylon @('status', '--host') 20).Output
         $ready = $status -match 'Telemetry storage is running' -and $status -match 'Collector is running'
         if (!$ready) { Start-Sleep -Milliseconds 250 }
     } until ($ready -or $wait.Elapsed.TotalSeconds -ge 15)
     if (!$ready) { throw $status }
     Write-Output "Standalone install, upgrade, checksum rejection, API, frontend, and telemetry passed for $rid."
+} catch {
+    Write-FailureDiagnostics
+    $failure = $_
 } finally {
-    if ($started) { & $cylon stop }
-    foreach ($entry in $originalEnvironment.GetEnumerator()) {
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
-        } else {
-            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+    try {
+        if ($cylon) {
+            Write-Step 'Stop the test host.'
+            try { Invoke-BoundedProcess $cylon @('stop') 25 | Out-Null }
+            catch { Write-Warning "The host stop command failed: $_" }
         }
-    }
-    if ($IsWindows) {
-        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-        try {
-            if ($null -eq $originalUserPath) { $key.DeleteValue('Path', $false) }
-            else { $key.SetValue('Path', $originalUserPath, $originalUserPathKind) }
-        } finally {
-            $key.Dispose()
+        Stop-TestProcesses
+    } catch {
+        $cleanupFailure = $_
+        Write-Warning "Test cleanup failed: $_"
+    } finally {
+        foreach ($entry in $originalEnvironment.GetEnumerator()) {
+            if ($null -eq $entry.Value) {
+                Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            }
         }
+        if ($IsWindows) {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+            try {
+                if ($null -eq $originalUserPath) { $key.DeleteValue('Path', $false) }
+                else { $key.SetValue('Path', $originalUserPath, $originalUserPathKind) }
+            } finally {
+                $key.Dispose()
+            }
+        }
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+if ($failure -and $cleanupFailure) { throw "Smoke test failed: $failure Cleanup also failed: $cleanupFailure" }
+if ($failure) { throw $failure }
+if ($cleanupFailure) { throw "Smoke test cleanup failed: $cleanupFailure" }

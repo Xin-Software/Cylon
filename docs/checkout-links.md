@@ -1,27 +1,33 @@
-# Checkout links
+# Link project checkouts
 
-The client resolves the Git common directory in the current working tree.
-Run `cylon project checkout` to print this directory.
-Linked worktrees report the same directory.
-Separate clones report different directories.
+Cylon links Git checkouts to a project. Linked worktrees share project records, plans, and work items.
 
-Run `cylon project link <project-id>` to link the current checkout explicitly.
-Run `cylon project current` to find its project.
-Run `cylon project checkouts <project-id>` to list links and their availability.
-The client checks availability on its local filesystem.
-The host does not inspect repository files.
+Run `cylon project list` to see registered projects.
+Run `cylon project current` inside a checkout to see its project ID.
 
-After moving a checkout, run `cylon project relink <project-id> <old-common-directory>` from its new location.
-This command replaces the old link with the new Git common directory.
-The command rejects a path linked to another project.
+Run `cylon project checkouts <project-id>` to see the checkouts linked to a project.
 
-The host API stores links between common directories and projects.
-`POST /api/projects/{id}/checkouts` creates a link.
-`PUT /api/projects/{id}/checkouts` moves a link.
-`GET /api/projects/{id}/checkouts` lists stored links.
-`GET /api/projects/checkouts?commonDirectory=...` resolves a link.
-Write requests include caller attribution.
+## Link another clone
 
-The shared host stores each project's plans and work items in a separate database.
-Run `cylon init` on a named branch to register an unlinked checkout or reuse its existing project.
-The command initializes the branch's Knowledge workspace and synchronizes committed Knowledge events.
+Run this command inside the clone:
+
+```sh
+cylon project link <project-id>
+```
+
+Use the ID from `cylon project list`.
+
+## Move a checkout
+
+Run this command inside the moved checkout:
+
+```sh
+cylon project relink <project-id> <old-common-directory>
+```
+
+Replace `<old-common-directory>` with the path that Cylon previously used for the checkout.
+
+## Check a checkout path
+
+Run `cylon project checkout` inside a checkout to print its Git common directory.
+Linked Git worktrees use the same directory.

@@ -443,6 +443,13 @@ service:
         catch (JsonException) { }
     }
 
+    private void RecordStorageOutput(string? line)
+    {
+        if (line is null || !(line.Contains("fail", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("error", StringComparison.OrdinalIgnoreCase))) return;
+        RecordFailure($"Telemetry storage: {line}");
+    }
+
     private async Task ReadCollectorMetrics(CancellationToken cancellationToken)
     {
         if (collector is not { HasExited: false } || metricsPort == 0) return;
@@ -591,6 +598,8 @@ service:
             var readyProof = Guid.NewGuid().ToString("N");
             var start = CompanionProcess.Create(assembly);
             start.RedirectStandardInput = true;
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
             start.Environment["ASPNETCORE_URLS"] = endpoint.AbsoluteUri;
             start.Environment["urls"] = endpoint.AbsoluteUri;
             start.Environment["Telemetry__DatabasePath"] = Path.Combine(dataDirectory, "telemetry", "traces.sqlite");
@@ -600,6 +609,10 @@ service:
             start.Environment["Telemetry__InspectionOnly"] = CollectionEnabled ? "false" : "true";
             start.Environment["Telemetry__HostReadyProof"] = readyProof;
             process = Process.Start(start) ?? throw new InvalidOperationException("Could not start telemetry storage.");
+            process.OutputDataReceived += (_, args) => RecordStorageOutput(args.Data);
+            process.ErrorDataReceived += (_, args) => RecordStorageOutput(args.Data);
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             lastWriterRejected = 0;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
