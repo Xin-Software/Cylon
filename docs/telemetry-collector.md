@@ -14,7 +14,7 @@ Restart the telemetry services after you change the file:
 cylon service restart telemetry-storage
 ```
 
-Cylon creates a TLS certificate when collection starts. Configure each sender to trust `collector.crt` from the Cylon data directory.
+Cylon creates a TLS certificate when collection starts. Configure each sender to trust `<Cylon data directory>/telemetry/collector.crt`.
 
 Run `cylon status` to check telemetry errors. Collection failures do not stop the Cylon API.
 
