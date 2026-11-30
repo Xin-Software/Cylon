@@ -201,7 +201,11 @@ fi
 } finally {
     if ($started) { & $cylon stop }
     foreach ($entry in $originalEnvironment.GetEnumerator()) {
-        [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+        if ($null -eq $entry.Value) {
+            Remove-Item -LiteralPath "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+        }
     }
     if ($IsWindows) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
