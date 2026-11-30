@@ -1,0 +1,13 @@
+ƒ€x$60720da0-b4ad-4a4b-a6ab-61941d919822x-concept:architecture/agent-skill-installationgConcepty# Current installation behavior
+
+`cylon init` installs the `cylon` and `knowledge` skill groups by default. `cylon init --with-extra-skills` also installs the `engineering` and `productivity` groups. A later initialization preserves an earlier choice of extra groups.
+
+The CLI installs packaged skills beneath the current Git worktree root. It refreshes missing or unchanged managed files. It preserves local-only edits and reports conflicts when a local and packaged file both change. The manifest `.agents/cylon-install.json` stores selected groups and SHA-256 baselines.
+
+Setup merges its managed section into root `AGENTS.md` or `CLAUDE.md` files. It preserves text outside managed markers. It creates starter `CODING_STANDARDS.md` and `GLOSSARY.md` only when the corresponding files are absent. It serializes setup per worktree, checks destination paths, writes changed files atomically, and publishes the manifest last. A rerun can recover after interruption.
+
+# Packaging and maintenance
+
+The CLI package contains skill directories as release assets. The engineering and productivity catalogs list optional skills and their invocation rules. Skill installation copies those packaged files; it does not fetch skills from the network.
+
+When changing the packaged catalog, update the included skill trees, package contents, setup instructions, manifest behavior, and installation tests together. Keep the catalog source and generated installation behavior aligned. Treat proposals in design notes as proposals unless current CLI code and tests implement them.xAgent skill installationx`Current CLI behavior and design constraints for installing Cylon skills and repository guidance.eDraftx!2026-11-30T01:21:03.2010596+00:00öx@a691755ffe0ea774549ff75db894fbed9898b3535804b1d2c7d7ff57ce42bedftArchitecture Pattern„fagentsfskillscclilarchitecture‰ƒxsrc/Cylon.Cli/SkillInstaller.csööƒx"src/Cylon.Cli/SkillInstallFiles.csööƒx"src/Cylon.Cli/SkillInstructions.csööƒx&src/Cylon.Cli/RepositoryInitializer.csööƒxsrc/Cylon.Cli/Cylon.Cli.csprojööƒx$.agents/skills/engineering/README.mdööƒx%.agents/skills/productivity/README.mdööƒx,tests/Cylon.Tests.Cli/SkillInstallerTests.csööƒx.github/workflows/package.ymlöö€€

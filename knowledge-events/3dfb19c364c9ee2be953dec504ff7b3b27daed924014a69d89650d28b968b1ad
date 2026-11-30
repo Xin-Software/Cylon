@@ -1,0 +1,28 @@
+ÉÄêx$a8262e18-1c6c-4f6c-bfd3-d694ce61940bx2concept:architecture/telemetry-validation-evidencegConcepty]# Scope
+
+The records below describe historical Linux checks. They are evidence for the named commits and test choices. They do not establish current release readiness, Windows behavior, production capacity, or representative agent traffic.
+
+# Platform and recovery checks
+
+On 28 November 2026, commit `39c6da6` ran on Linux x64 with .NET SDK 10.0.113. The package included Linux and Windows x64 Collector executables. Package hashes matched the verified extracted binaries. Five CLI integration cases passed for repeated host commands, recovery, API restart, Collector lifecycle, HTTPS OTLP JSON and protobuf ingestion, certificate renewal, and trace inspection. These tests used build outputs. They did not run an installed release archive or execute Windows binaries.
+
+On 28 November 2026, commit `7b739ff` passed six CLI process checks and 25 API writer/query checks on Linux. The process checks exercised API, Collector, and writer restarts with isolated host data. They confirmed buffered spans became queryable after writer recovery. A bounded queue rejected a batch during writer failure. The same spans appeared in Collector and CLI rejection counters; do not add those counters together. The checks establish rejection and recovery behavior, not lossless delivery.
+
+The recovery checks used a mock sender. They did not test Windows processes, browser behavior, or an agent harness. Startup and periodic retention checks removed expired spans while preserving work items and retrospectives.
+
+# Synthetic workload probe
+
+On 27 November 2026, commit `eae29ec` ran a synthetic workload on Linux x86-64 with .NET SDK 10.0.113 and Collector 0.166.0. It sent 20 sequential OTLP JSON requests per mock agent over HTTPS. The workloads ran in sequence against one empty store. The probe sampled the Collector queue about every 50 ms and waited up to 45 seconds for stored counts.
+
+| Agents | Spans per trace | Attribute bytes | Pace | Sent | Accepted | Stored | Sender seconds | Stored-count seconds | Sampled peak queue bytes | Storage change bytes |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10 | 64 | Burst | 200 | 200 | 200 | 0.075 | 0.276 | 28,640 | 107,152 |
+| 4 | 20 | 512 | Burst | 1,600 | 1,600 | 1,600 | 0.150 | 0.551 | 236,640 | 2,168,112 |
+| 12 | 50 | 2,048 | Burst | 12,000 | 10,150 | 10,150 | 0.413 | 1.417 | 16,689,728 | 45,624,160 |
+| 4 | 20 | 512 | 100 ms | 1,600 | 1,600 | 1,600 | 2.004 | 2.204 | 94,656 | -1,231,048 |
+
+The third case returned HTTP 503 for 37 requests containing 1,850 spans. The Collector reported 1,850 enqueue failures and 1,850 receiver refusals. CLI status reported 1,850 queue rejections, zero terminal export losses, and zero writer rejections. The queue limit was 16,777,216 bytes. Sampling can miss a higher instantaneous peak.
+
+These values are test choices, not measured agent traffic. No project performance threshold or representative trace distribution was agreed. The results do not establish production capacity. SQLite allocation and WAL changes are not durable bytes-per-span estimates. The sender did not retry rejected requests. The probe did not cover long saturation, writer outage, or Windows.
+
+To set representative performance targets, collect authorized local traces across agreed tasks and concurrency levels. Measure active agents, export intervals, spans per request, serialized sizes, and burst distributions before choosing thresholds.xTelemetry validation evidencexZHistorical telemetry package, recovery, and synthetic workload evidence with scope limits.eDraftx!2026-11-30T01:21:35.9748300+00:00ˆx@1080b9ed8900bacde19ec2a699f0e326652f04ac18255d5802188a5917e27fcduVerification EvidenceÉitelemetrylverificationshistorical-evidenceÜÉxscripts/prepare-collector.shˆˆÉx docs/telemetry-workload-probe.pyˆˆÉx-tests/Cylon.Tests.Api/TelemetryWriterTests.csˆˆÉx/tests/Cylon.Tests.Api/TelemetryQueryApiTests.csˆˆÉx+tests/Cylon.Tests.Cli/HostLifecycleTests.csˆˆÉx#tests/HostOwnershipProbe/Program.csˆˆÄÄ
