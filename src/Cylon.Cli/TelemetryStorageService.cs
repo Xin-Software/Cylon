@@ -512,20 +512,42 @@ service:
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetConsoleProcessList([Out] uint[] processList, uint processCount);
+
+    private static string ConsoleProcesses()
+    {
+        var processes = new uint[256];
+        var count = GetConsoleProcessList(processes, (uint)processes.Length);
+        var error = count == 0 ? Marshal.GetLastWin32Error() : 0;
+        return $"consoleHandle={GetConsoleWindow()}, count={count}, error={error}, pids={string.Join(",", processes.Take((int)Math.Min(count, (uint)processes.Length)))}";
+    }
+
     internal static async Task<int> RunWindowsCollector(string executable, string config)
     {
         if (!OperatingSystem.IsWindows()) return 1;
+        var dataDirectory = Directory.GetParent(Path.GetDirectoryName(config)!)!.FullName;
+        void Log(string message) => HostDiagnosticLog.Write(dataDirectory, $"Collector wrapper {Environment.ProcessId}: {message}", "collector-debug.log");
+        Log($"Starting; {ConsoleProcesses()}.");
         ShowWindow(GetConsoleWindow(), 0);
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = false };
         start.ArgumentList.Add("--config");
         start.ArgumentList.Add(config);
         using var child = Process.Start(start);
         if (child is null) return 1;
+        Log($"Started Collector process {child.Id}; {ConsoleProcesses()}.");
         var exited = child.WaitForExitAsync();
         if (await Task.WhenAny(exited, Console.In.ReadLineAsync()) != exited)
         {
+            Log($"Received stop input; {ConsoleProcesses()}.");
             ConsoleControlHandler ignore = _ => true;
-            if (!SetConsoleCtrlHandler(ignore, true) || !GenerateConsoleCtrlEvent(1, 0))
+            var handlerInstalled = SetConsoleCtrlHandler(ignore, true);
+            var handlerError = handlerInstalled ? 0 : Marshal.GetLastWin32Error();
+            Log($"Control handler installed={handlerInstalled}, error={handlerError}; {ConsoleProcesses()}.");
+            var signalSent = handlerInstalled && GenerateConsoleCtrlEvent(1, 0);
+            var signalError = signalSent || !handlerInstalled ? 0 : Marshal.GetLastWin32Error();
+            Log($"Control break sent={signalSent}, error={signalError}.");
+            if (!handlerInstalled || !signalSent)
             {
                 if (!child.HasExited) child.Kill(entireProcessTree: true);
                 await exited;
@@ -534,6 +556,7 @@ service:
             await exited;
             GC.KeepAlive(ignore);
         }
+        Log($"Collector exited with code {child.ExitCode}.");
         return child.ExitCode;
     }
 
@@ -548,8 +571,10 @@ service:
                 if (OperatingSystem.IsLinux()) kill(collector.Id, 15);
                 else if (OperatingSystem.IsWindows())
                 {
+                    HostDiagnosticLog.Write(dataDirectory, $"Host {Environment.ProcessId} sending stop to Collector wrapper {collector.Id}; {ConsoleProcesses()}.");
                     try { await collector.StandardInput.WriteLineAsync("stop"); }
                     catch (IOException) { RecordCollectorFailure("Could not request a graceful Collector shutdown."); }
+                    HostDiagnosticLog.Write(dataDirectory, "Collector stop input sent.");
                 }
             }
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
