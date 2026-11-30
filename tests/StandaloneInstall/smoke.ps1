@@ -54,7 +54,7 @@ function Get-CapturedProcessOutput([Threading.Tasks.Task]$ReadTask, [Threading.C
         catch [AggregateException] { $completed = $true }
     }
     if (!$completed) { throw 'The process output reader did not stop after cancellation.' }
-    try { $ReadTask.GetAwaiter().GetResult() }
+    try { [void]$ReadTask.GetAwaiter().GetResult() }
     catch [OperationCanceledException] { }
     catch [IO.IOException] { }
     return $Encoding.GetString($Capture.ToArray())
