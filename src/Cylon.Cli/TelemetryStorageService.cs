@@ -515,6 +515,18 @@ service:
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint GetConsoleProcessList([Out] uint[] processList, uint processCount);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FreeConsole();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AllocConsole();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetStdHandle(int handle, IntPtr value);
+
     private static string ConsoleProcesses()
     {
         var processes = new uint[256];
@@ -529,6 +541,19 @@ service:
         var dataDirectory = Directory.GetParent(Path.GetDirectoryName(config)!)!.FullName;
         void Log(string message) => HostDiagnosticLog.Write(dataDirectory, $"Collector wrapper {Environment.ProcessId}: {message}", "collector-debug.log");
         Log($"Starting; {ConsoleProcesses()}.");
+        var handles = new[] { -10, -11, -12 }.Select(id => (Id: id, Value: GetStdHandle(id))).ToArray();
+        if (!FreeConsole() || !AllocConsole())
+        {
+            Log($"Could not isolate Collector console: error={Marshal.GetLastWin32Error()}.");
+            return 1;
+        }
+        foreach (var handle in handles)
+            if (!SetStdHandle(handle.Id, handle.Value))
+            {
+                Log($"Could not restore standard handle {handle.Id}: error={Marshal.GetLastWin32Error()}.");
+                return 1;
+            }
+        Log($"Isolated console; {ConsoleProcesses()}.");
         ShowWindow(GetConsoleWindow(), 0);
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = false };
         start.ArgumentList.Add("--config");
