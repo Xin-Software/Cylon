@@ -34,7 +34,7 @@ Use a projection writer for synchronous SQLite projections.
 Keep aggregate changes, synchronous projections, and required outbox entries in the same transaction.
 Keep workspace replay and local source synchronization outside the aggregate store.
 
-See [Domain write boundaries](docs/domain-write-boundaries.md) for the storage inventory.
+The Cylon knowledge corpus records these rules under `concept:domain/aggregate-state-pattern` and `concept:framework/store`.
 
 ## Verification
 
