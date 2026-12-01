@@ -36,6 +36,7 @@ dotnet publish "$cli_project" "${publish[@]}" -p:CylonStandalone=true -o "$app"
 dotnet publish src/Cylon.Api/Cylon.Api.csproj "${publish[@]}" -o "$app/api"
 dotnet publish src/Cylon.Telemetry/Cylon.Telemetry.csproj "${publish[@]}" -o "$app/telemetry"
 
+cp LICENSE "$app/LICENSE"
 install -D -m 0755 "src/Cylon.Cli/collector/$collector" "$app/collector/$collector"
 printf '%s\n' "$version" > "$app/version.txt"
 cd "$stage"

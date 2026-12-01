@@ -223,6 +223,9 @@ try {
     $operation = 'unpack package archive'
     $tar = if ($IsWindows) { 'tar.exe' } else { 'tar' }
     Invoke-BoundedProcess $tar @('-xzf', $artifact, '-C', $unpacked) 60 | Out-Null
+    if (!(Test-Path -LiteralPath "$unpacked/LICENSE" -PathType Leaf)) {
+        throw 'The package does not contain the license.'
+    }
     $version = (Get-Content -LiteralPath "$unpacked/version.txt" -Raw).Trim()
     if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $version -eq '0.0.0') {
         throw 'The package version cannot be used with the smoke fixture.'

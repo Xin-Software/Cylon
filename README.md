@@ -46,6 +46,10 @@ cylon work list
 
 See [Local host and CLI](docs/repository-local-use.md) for setup details, platform notes, and more commands.
 
+## License
+
+Cylon is licensed under the [Apache License 2.0](LICENSE).
+
 
 ## Acknowledgements
 
