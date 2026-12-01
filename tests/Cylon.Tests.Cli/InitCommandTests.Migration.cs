@@ -62,6 +62,8 @@ public sealed partial class InitCommandTests
             RunGit(root, "add", "--", KnowledgeGitEvents.DirectoryName);
             RunGit(root, "commit", "--quiet", "-m", "Baseline");
             RunGit(folder, "clone", "--quiet", root, clone);
+            RunGit(clone, "config", "user.email", "cli-tests@example.invalid");
+            RunGit(clone, "config", "user.name", "CLI Tests");
             RepositoryInitializer.Initialize(clone);
             var rebuilt = new KnowledgeWorkspaceRegistry(clone).Main!;
             await AssertSourceSearch(rebuilt, Path.Combine(clone, ".cylon", "work-items.sqlite"));

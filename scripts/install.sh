@@ -40,10 +40,13 @@ if [[ -n "$local_archive" ]]; then
     cp -- "$local_archive.sha256" "$archive.sha256"
 else
     if [[ -z "$version" ]]; then
-        version="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
+        latest_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")" || { echo "Could not find the latest Cylon release." >&2; exit 1; }
+        version="${latest_url##*/}"
     fi
     [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $version" >&2; exit 1; }
-    gh release download "$version" --repo "$repo" --pattern "$archive_name" --pattern "$archive_name.sha256" --dir "$stage"
+    for asset in "$archive_name" "$archive_name.sha256"; do
+        curl -o "$stage/$asset" -fsSL "https://github.com/$repo/releases/download/$version/$asset" || { echo "Could not download Cylon $version: $asset." >&2; exit 1; }
+    done
 fi
 
 checksum="$(< "$archive.sha256")"

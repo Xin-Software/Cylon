@@ -1,17 +1,62 @@
-name: Package Cylon
+name: Validate and release Cylon
 
 on:
   push:
+    branches: [dev, main]
+  pull_request:
     branches: [main]
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
 
 jobs:
+  tests:
+    name: Solution tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test release version validation
+        run: python3 -m unittest discover -s tests/ReleaseWorkflow -v
+      - name: Test solution
+        run: dotnet test Cylon.slnx
+
+  version:
+    name: Release version
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate release version
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          version="$(dotnet msbuild src/Cylon.Cli/Cylon.Cli.csproj -nologo -getProperty:Version | tr -d '\r')"
+          retry=()
+          if [[ "$EVENT_NAME" == push ]]; then retry=(--retry); fi
+          tag="$(python3 scripts/validate-release-version.py "$version" "${retry[@]}")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   package:
+    name: Package (${{ matrix.rid }})
     timeout-minutes: 25
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-latest
@@ -24,23 +69,23 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-
       - name: Build standalone archive
         shell: bash
         env:
           CYLON_RUNTIME: ${{ matrix.rid }}
         run: scripts/package-release.sh "$CYLON_RUNTIME" artifacts
-
       - name: Verify standalone installation
         shell: pwsh
         timeout-minutes: 5
         run: tests/StandaloneInstall/smoke.ps1 -ArtifactDirectory artifacts
-
+      - name: Verify Linux installer failures and local archives
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: bash tests/StandaloneInstall/install-linux.sh
       - name: Upload standalone archive
         uses: actions/upload-artifact@v7
         with:
@@ -52,33 +97,33 @@ jobs:
           compression-level: 0
 
   release:
-    if: github.ref_type == 'tag'
-    needs: package
+    name: Publish release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [tests, version, package]
     runs-on: ubuntu-latest
+    concurrency:
+      group: cylon-release
+      queue: max
     permissions:
       contents: write
     steps:
-      - name: Check out source
+      - name: Check out the verified commit
         uses: actions/checkout@v7
         with:
-          persist-credentials: false
-
+          fetch-depth: 0
+          persist-credentials: true
       - name: Download verified archives
         uses: actions/download-artifact@v8
         with:
           pattern: cylon-*
           path: artifacts
           merge-multiple: true
-
       - name: Verify release checksums
         working-directory: artifacts
         run: sha256sum --check cylon-linux-x64.tar.gz.sha256 cylon-win-x64.tar.gz.sha256
-
-      - name: Publish GitHub Release
+      - name: Create annotated tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            artifacts/cylon-linux-x64.tar.gz artifacts/cylon-linux-x64.tar.gz.sha256 \
-            artifacts/cylon-win-x64.tar.gz artifacts/cylon-win-x64.tar.gz.sha256 \
-            scripts/install.sh scripts/install.ps1
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        shell: bash
+        run: bash scripts/publish-release.sh "$RELEASE_TAG"
