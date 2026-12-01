@@ -46,3 +46,9 @@ Do not move an existing tag to another commit.
 
 Keep `dev` current with `main` after a release.
 This prevents the next pull request from reverting release changes.
+
+Release jobs wait in a shared queue.
+GitHub permits up to 100 pending jobs in this queue.
+Check the Actions page for canceled jobs if the queue fills.
+Release jobs can finish in a different order from their merges.
+An older version does not replace a newer version as the latest release.

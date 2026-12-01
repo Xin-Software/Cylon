@@ -103,7 +103,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: cylon-release
-      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:
@@ -126,21 +126,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
         shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags origin
-          python3 scripts/validate-release-version.py "${RELEASE_TAG#v}" --retry
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release $RELEASE_TAG already exists. Inspect it before recovery." >&2
-            exit 1
-          fi
-          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
-            git push origin "refs/tags/$RELEASE_TAG"
-          fi
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
-            artifacts/cylon-linux-x64.tar.gz artifacts/cylon-linux-x64.tar.gz.sha256 \
-            artifacts/cylon-win-x64.tar.gz artifacts/cylon-win-x64.tar.gz.sha256 \
-            scripts/install.sh scripts/install.ps1
+        run: bash scripts/publish-release.sh "$RELEASE_TAG"

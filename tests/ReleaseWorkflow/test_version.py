@@ -39,6 +39,11 @@ class ReleaseVersionTests(unittest.TestCase):
         self.git('commit', '--allow-empty', '-qm', 'different')
         self.assertNotEqual(0, self.check_version('0.50.1', '--retry').returncode)
 
+    def test_main_release_can_finish_after_a_newer_tag(self):
+        self.git('tag', '-a', 'v0.51.0', '-m', 'newer')
+        self.assertNotEqual(0, self.check_version('0.50.1').returncode)
+        self.assertEqual(0, self.check_version('0.50.1', '--retry').returncode)
+
     def test_retry_rejects_lightweight_tag(self):
         self.git('tag', 'v0.50.1')
         self.assertNotEqual(0, self.check_version('0.50.1', '--retry').returncode)

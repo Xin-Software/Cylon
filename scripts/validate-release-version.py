@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('version')
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--latest-flag', action='store_true')
     args = parser.parse_args()
     match = VERSION.fullmatch(args.version)
     if not match:
@@ -26,11 +27,14 @@ def main():
     if tag in tags:
         if not args.retry or git('cat-file', '-t', f'refs/tags/{tag}') != 'tag' or git('rev-parse', f'{tag}^{{commit}}') != git('rev-parse', 'HEAD'):
             raise ValueError(f'Tag {tag} already exists.')
+    newer = False
     for existing in tags:
         existing_match = VERSION.fullmatch(existing[1:]) if existing.startswith('v') else None
         if existing_match and existing != tag and tuple(map(int, existing_match.groups())) >= proposed:
-            raise ValueError(f'Version must be newer than {existing}.')
-    print(tag)
+            newer = True
+            if not args.retry:
+                raise ValueError(f'Version must be newer than {existing}.')
+    print('--latest=false' if newer and args.latest_flag else ('' if args.latest_flag else tag))
 
 
 if __name__ == '__main__':
