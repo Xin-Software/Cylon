@@ -284,10 +284,14 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         if (Environment.TickCount64 < collectorRetryAfter) return;
         try
         {
-            var platform = OperatingSystem.IsWindows() ? "windows-amd64" : OperatingSystem.IsLinux() ? "linux-amd64" : "unsupported";
-            if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
-                throw new InvalidOperationException("The bundled Collector supports x64 only.");
-            var executable = Path.Combine(AppContext.BaseDirectory, "collector", platform, OperatingSystem.IsWindows() ? "otelcol.exe" : "otelcol");
+            var (platform, fileName) = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 when OperatingSystem.IsWindows() => ("windows-amd64", "otelcol.exe"),
+                Architecture.X64 when OperatingSystem.IsLinux() => ("linux-amd64", "otelcol"),
+                Architecture.Arm64 when OperatingSystem.IsLinux() => ("linux-arm64", "otelcol"),
+                _ => throw new InvalidOperationException("The bundled Collector supports Linux x64, Linux ARM64, and Windows x64.")
+            };
+            var executable = Path.Combine(AppContext.BaseDirectory, "collector", platform, fileName);
             if (!File.Exists(executable)) throw new InvalidOperationException("The bundled Collector is missing.");
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(executable, File.GetUnixFileMode(executable) | UnixFileMode.UserExecute);

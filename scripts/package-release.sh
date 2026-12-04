@@ -2,13 +2,14 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: package-release.sh {linux-x64|win-x64} OUTPUT_DIRECTORY" >&2
+    echo "Usage: package-release.sh {linux-x64|linux-arm64|win-x64} OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 
 rid="$1"
 case "$rid" in
     linux-x64) collector="linux-amd64/otelcol" ;;
+    linux-arm64) collector="linux-arm64/otelcol" ;;
     win-x64) collector="windows-amd64/otelcol.exe" ;;
     *) echo "Unsupported runtime identifier: $rid" >&2; exit 2 ;;
 esac

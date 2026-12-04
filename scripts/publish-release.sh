@@ -19,5 +19,6 @@ latest_args=()
 if [[ -n "$latest_flag" ]]; then latest_args=("$latest_flag"); fi
 gh release create "$release_tag" --verify-tag --generate-notes "${latest_args[@]}" \
     artifacts/cylon-linux-x64.tar.gz artifacts/cylon-linux-x64.tar.gz.sha256 \
+    artifacts/cylon-linux-arm64.tar.gz artifacts/cylon-linux-arm64.tar.gz.sha256 \
     artifacts/cylon-win-x64.tar.gz artifacts/cylon-win-x64.tar.gz.sha256 \
     scripts/install.sh scripts/install.ps1

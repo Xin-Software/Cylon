@@ -2,7 +2,9 @@
 
 Push development changes to `dev`.
 GitHub Actions runs the solution tests.
-It builds and smoke-tests Linux and Windows release archives.
+It builds and smoke-tests Linux x64, Linux ARM64, and Windows x64 release archives on matching runners.
+The smoke tests check installation, upgrade, API responses, native SQLite, and Collector startup.
+The ARM64 runner provides CI coverage. Record Raspberry Pi hardware validation in the issue after it runs.
 The workflow uploads these archives as artifacts.
 
 To release, update `Version` in `src/Cylon.Cli/Cylon.Cli.csproj` on `dev`.
@@ -17,6 +19,7 @@ Require these checks before a merge:
 - `Solution tests`
 - `Release version`
 - `Package (linux-x64)`
+- `Package (linux-arm64)`
 - `Package (win-x64)`
 
 Require the branch to be current before merging.
@@ -25,7 +28,7 @@ Repository administrators must configure these rules in GitHub.
 
 After a merge, the workflow repeats the checks on the `main` commit.
 When all checks pass, it creates an annotated version tag.
-It checks both archive checksums and publishes a GitHub Release.
+It checks all three archive checksums and publishes a GitHub Release.
 The release contains the archives, checksums, and installers.
 A failed check prevents the release job from running.
 The release job has repository contents write permission.

@@ -24,7 +24,13 @@ Agent tracing is experimental and may produce incomplete data or change as we de
 
 ## Get started
 
-Cylon releases support glibc Linux x64 and Windows x64. Git must be available on your `PATH`. Installers download public GitHub Release assets. Linux requires `curl` and Windows requires PowerShell 7. Install the latest release:
+Cylon releases support glibc Linux x64, glibc Linux ARM64, and Windows x64.
+The Linux installer selects the archive for `x86_64` or `aarch64`.
+Git must be available on your `PATH`.
+Installers download public GitHub Release assets.
+Linux requires `curl`.
+Windows requires PowerShell 7.
+Use these commands to install the latest release.
 
 ```sh
 curl -fsSL https://github.com/Xin-Software/Cylon/releases/latest/download/install.sh | bash
