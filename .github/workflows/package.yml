@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-      - name: Test release version validation
+      - name: Test release scripts
         run: python3 -m unittest discover -s tests/ReleaseWorkflow -v
       - name: Test solution
         run: dotnet test Cylon.slnx
@@ -61,6 +61,8 @@ jobs:
         include:
           - runner: ubuntu-latest
             rid: linux-x64
+          - runner: ubuntu-24.04-arm
+            rid: linux-arm64
           - runner: windows-latest
             rid: win-x64
     runs-on: ${{ matrix.runner }}
@@ -81,11 +83,13 @@ jobs:
       - name: Verify standalone installation
         shell: pwsh
         timeout-minutes: 5
-        run: tests/StandaloneInstall/smoke.ps1 -ArtifactDirectory artifacts
+        env:
+          CYLON_RUNTIME: ${{ matrix.rid }}
+        run: tests/StandaloneInstall/smoke.ps1 -ArtifactDirectory artifacts -RuntimeIdentifier $env:CYLON_RUNTIME
       - name: Verify Linux installer failures and local archives
-        if: matrix.rid == 'linux-x64'
+        if: runner.os == 'Linux'
         shell: bash
-        run: bash tests/StandaloneInstall/install-linux.sh
+        run: bash tests/StandaloneInstall/install-linux.sh "$(uname -m)"
       - name: Upload standalone archive
         uses: actions/upload-artifact@v7
         with:
@@ -120,7 +124,7 @@ jobs:
           merge-multiple: true
       - name: Verify release checksums
         working-directory: artifacts
-        run: sha256sum --check cylon-linux-x64.tar.gz.sha256 cylon-win-x64.tar.gz.sha256
+        run: sha256sum --check cylon-linux-x64.tar.gz.sha256 cylon-linux-arm64.tar.gz.sha256 cylon-win-x64.tar.gz.sha256
       - name: Create annotated tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}

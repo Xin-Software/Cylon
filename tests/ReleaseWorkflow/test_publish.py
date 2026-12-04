@@ -44,6 +44,9 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(0, self.publish().returncode)
         self.assertEqual('tag', self.git('cat-file', '-t', 'v0.50.1'))
         self.assertIn('release create v0.50.1 --verify-tag', self.log.read_text())
+        for rid in ('linux-x64', 'linux-arm64', 'win-x64'):
+            archive = f'artifacts/cylon-{rid}.tar.gz'
+            self.assertIn(f'{archive} {archive}.sha256', self.log.read_text())
 
     def test_existing_release_or_invalid_version_never_creates_tag(self):
         self.assertNotEqual(0, self.publish(VIEW_EXIT='0').returncode)

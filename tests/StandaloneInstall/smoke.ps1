@@ -1,10 +1,20 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$ArtifactDirectory)
+param(
+    [Parameter(Mandatory)][string]$ArtifactDirectory,
+    [ValidateSet('linux-x64', 'linux-arm64', 'win-x64')][string]$RuntimeIdentifier
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $repositoryRoot = Resolve-Path "$PSScriptRoot/../.."
-$rid = if ($IsWindows) { 'win-x64' } else { 'linux-x64' }
+$architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$rid = if ($IsWindows -and $architecture -eq 'X64') { 'win-x64' }
+elseif ($IsLinux -and $architecture -eq 'X64') { 'linux-x64' }
+elseif ($IsLinux -and $architecture -eq 'Arm64') { 'linux-arm64' }
+else { throw "Unsupported smoke test host architecture '$architecture'." }
+if ($RuntimeIdentifier -and $RuntimeIdentifier -ne $rid) {
+    throw "Package target '$RuntimeIdentifier' requires a matching native runner. This runner is '$rid'."
+}
 $archiveName = "cylon-$rid.tar.gz"
 $artifact = Join-Path (Resolve-Path $ArtifactDirectory) $archiveName
 $originalEnvironment = @{
@@ -226,6 +236,12 @@ try {
     if (!(Test-Path -LiteralPath "$unpacked/LICENSE" -PathType Leaf)) {
         throw 'The package does not contain the license.'
     }
+    $sqlite = if ($IsWindows) { 'e_sqlite3.dll' } else { 'libe_sqlite3.so' }
+    foreach ($directory in @($unpacked, "$unpacked/api", "$unpacked/telemetry")) {
+        if (!(Test-Path -LiteralPath "$directory/$sqlite" -PathType Leaf)) {
+            throw "The package does not contain the native SQLite library in '$directory'."
+        }
+    }
     $version = (Get-Content -LiteralPath "$unpacked/version.txt" -Raw).Trim()
     if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $version -eq '0.0.0') {
         throw 'The package version cannot be used with the smoke fixture.'
@@ -357,7 +373,19 @@ fi
         if (!$ready) { Start-Sleep -Milliseconds 250 }
     } until ($ready -or $wait.Elapsed.TotalSeconds -ge 15)
     if (!$ready) { throw $status }
-    Write-Output "Standalone install, upgrade, checksum rejection, API, frontend, and telemetry passed for $rid."
+    $operation = 'write a project to SQLite through the API'
+    $projectName = 'Standalone smoke project'
+    $request = @{ name = $projectName; attribution = @{ kind = 'human' } } | ConvertTo-Json -Compress
+    $created = Invoke-RestMethod -Uri "$api/api/projects" -Method Post -ContentType 'application/json' `
+        -Headers @{ Origin = $api } -Body $request -TimeoutSec 15
+    $operation = 'read back the stored project through the API'
+    $projects = Invoke-RestMethod -Uri "$api/api/projects" -TimeoutSec 15
+    if (!$created.id -or !($projects.items | Where-Object { $_.id -eq $created.id -and $_.name -eq $projectName })) {
+        throw 'The project write did not round-trip through SQLite.'
+    }
+    $operation = 'query telemetry storage through the API'
+    Invoke-WebRequest -Uri "$api/api/telemetry/traces" -TimeoutSec 15 | Out-Null
+    Write-Output "Standalone install, upgrade, checksum rejection, API, frontend, SQLite, and telemetry passed for $rid."
 } catch {
     Write-FailureDiagnostics
     $failure = $_

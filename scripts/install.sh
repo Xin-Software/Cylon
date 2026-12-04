@@ -2,7 +2,6 @@
 set -euo pipefail
 
 repo=Xin-Software/Cylon
-archive_name=cylon-linux-x64.tar.gz
 version=
 local_archive=
 if [[ $# == 2 && "$1" == --version ]]; then
@@ -17,10 +16,21 @@ elif [[ $# != 0 ]]; then
     exit 2
 fi
 
-if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]] || ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
-    echo "This installer requires glibc Linux x64." >&2
+if [[ "$(uname -s)" != Linux ]] || ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    echo "This installer requires glibc Linux." >&2
     exit 1
 fi
+architecture="$(uname -m)"
+case "$architecture" in
+    x86_64) rid=linux-x64; collector=linux-amd64 ;;
+    aarch64) rid=linux-arm64; collector=linux-arm64 ;;
+    *) echo "Unsupported Linux architecture: $architecture. Use x86_64 or aarch64." >&2; exit 1 ;;
+esac
+if [[ "$(getconf LONG_BIT)" != 64 ]]; then
+    echo "This installer requires a 64-bit userspace." >&2
+    exit 1
+fi
+archive_name="cylon-$rid.tar.gz"
 
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 if [[ "$data_home" != /* ]]; then
@@ -70,7 +80,7 @@ if [[ ! "$installed_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     echo "The archive version does not match the selected release." >&2
     exit 1
 fi
-for executable in cylon api/Cylon.Api telemetry/Cylon.Telemetry collector/linux-amd64/otelcol; do
+for executable in cylon api/Cylon.Api telemetry/Cylon.Telemetry "collector/$collector/otelcol"; do
     [[ -x "$stage/app/$executable" ]] || { echo "Missing executable: $executable" >&2; exit 1; }
 done
 
