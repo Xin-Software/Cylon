@@ -60,7 +60,7 @@ public static class ServiceCollectionExtensions
         }
 
         services.AddSingleton(provider => new ModelRoutingSettingsStore(
-            modelRoutingSettingsPath ?? fullDatabasePath + ".model-routing.json",
+            modelRoutingSettingsPath ?? fullDatabasePath + ".model-routing.json", fullDatabasePath,
             provider.GetRequiredService<TimeProvider>()));
         services.AddScoped(provider =>
         {

@@ -1,0 +1,18 @@
+ƒx@3444aa11f7f44da7fcd7504694b6c98796ec703339309981a1ca42180e2d9c1fx$ae317d05-5460-425f-aa37-9ddcd07a6478xconcept:domain/model-routinggConceptyÎAll projects share one model route per difficulty on each Cylon host. Handoffs read model-routing.json from the host directory. An unset route uses the active harness default.
+Confirm eligibility and the saved difficulty immediately before delegation. Use the childâ€™s own difficulty during child handoff.
+Use the active harnessâ€™s structured capability to request a model. Preserve the request on the work execution.
+
+Strict model enforcement defaults off. Strict routes require evidence of the selected model before work starts.
+A model-specific rejection, a confirmed pre-work substitution, or missing strict confirmation blocks a configured route without an attempt.
+A non-strict route can proceed when the harness accepts the request but supplies no confirmation.
+Reconcile an uncertain dispatch before a retry or status change.
+
+The harness determines alias compatibility. Use child-correlated harness evidence for the actual model.
+Complete the attempt if a mismatch becomes known during work. Move the work item to Blocked before review.
+The user can authorize a fresh attempt or send the same completed attempt to review.
+Completion freezes both model values. Keep unknown when proof does not reach the orchestrator before completion.
+
+The tested Codex and Copilot CLI surfaces did not establish confirmation before work starts.
+Copilot's lifecycle model fields can echo the request. Correlated inference events can expose a substitution.
+The Plan defers Claude Code probes.
+mModel routingxFSelect a model when an orchestrator delegates a rated Cylon work item.fStablex!2026-11-24T01:50:02.4801367+00:00x!2026-12-07T16:08:18.9807471+00:00x@571eb7a4bd107ba8f3d080d11e2c0b3cd404926bf519aee000823cce4176a44fhguidance€ˆƒx3src/Cylon.Api/ModelRouting/ModelRoutingEndpoints.csööƒx5src/Cylon.Api/WorkItems/GetWorkItemHandoffEndpoint.csööƒx7src/Cylon.Api/WorkItems/BlockWorkItemRoutingEndpoint.csööƒx:src/Cylon.Domain/WorkExecutions/WorkExecutionOperations.csööƒx3.agents/skills/cylon/cylon-work-management/SKILL.mdööƒx7src/Cylon.Infrastructure/ServiceCollectionExtensions.csööƒx5src/Cylon.Infrastructure/ModelRoutingSettingsStore.csööƒx*src/Cylon.Api/Projects/ProjectSelection.csöö€x$11f1a60c-4ff3-4d68-812d-43acd3b55cc1xconcept:domain/model-routingxconcept:domain/work-executionhsupportsqAuthoredAssertionxconcept:domain/model-routingöx7Explicit relationship supplied during concept creation.ööõx!2026-11-24T01:50:02.4801367+00:00

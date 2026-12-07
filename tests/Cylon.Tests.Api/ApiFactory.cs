@@ -124,6 +124,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             System.Environment.SetEnvironmentVariable("Cylon__Api__ModelRoutingSettingsPath", _previousModelRoutingPath);
             if (Directory.Exists(WorkspaceRoot))
                 Directory.Delete(WorkspaceRoot, recursive: true);
+            if (_deleteDatabaseOnDispose)
+            {
+                File.Delete(DatabasePath + ".model-routing.json");
+                File.Delete(DatabasePath + ".model-routing.json.revisions.sqlite");
+            }
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))
                 File.Delete(DatabasePath);
             if (_deleteDatabaseOnDispose && Directory.Exists(DatabasePath + ".projects"))

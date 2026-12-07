@@ -113,6 +113,60 @@ public sealed class ModelRoutingSettingsApiTests
         }
     }
 
+    [Theory]
+    [InlineData("same", false)]
+    [InlineData("different", false)]
+    [InlineData("different", true)]
+    public async Task Upgrade_UsesExistingFileOrRequiresConsistentRoutes(string secondModel, bool existing)
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-routing-upgrade-");
+        try
+        {
+            var database = Path.Combine(directory.FullName, "work-items.sqlite");
+            var projects = Directory.CreateDirectory(database + ".projects");
+            foreach (var model in new[] { "same", secondModel })
+            {
+                var legacy = Path.Combine(projects.FullName, $"{Guid.NewGuid():D}.sqlite.model-routing.sqlite");
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={legacy};Pooling=False");
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE model_routing_settings_revisions(version INTEGER, settings TEXT);
+                    INSERT INTO model_routing_settings_revisions VALUES (1, $settings);
+                    """;
+                command.Parameters.AddWithValue("$settings", JsonSerializer.Serialize(new { Low = model }));
+                command.ExecuteNonQuery();
+            }
+            var file = database + ".model-routing.json";
+            const string chosen = """{"low":"operator"}""";
+            if (existing)
+                File.WriteAllText(file, chosen);
+
+            using var factory = new ApiFactory(database);
+            using var client = factory.CreateClient();
+            using var response = await client.GetAsync(SettingsPath);
+            if (secondModel != "same" && !existing)
+            {
+                Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+                Assert.Contains("Choose settings", await response.Content.ReadAsStringAsync());
+                Assert.False(File.Exists(file));
+                File.WriteAllText(file, chosen);
+                Assert.Equal("operator", (await client.GetFromJsonAsync<JsonElement>(SettingsPath)).GetProperty("low").GetString());
+            }
+            else
+            {
+                response.EnsureSuccessStatusCode();
+                var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal(existing ? "operator" : "same", result.GetProperty("low").GetString());
+                if (existing) Assert.Equal(chosen, File.ReadAllText(file));
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task VerifyPersistedSettingsAsync(string databasePath)
     {
         using (var factory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))

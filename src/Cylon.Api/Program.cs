@@ -149,6 +149,17 @@ try
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
+    app.Use(async (context, next) =>
+    {
+        try
+        {
+            await next(context);
+        }
+        catch (ModelRoutingConfigurationException error) when (!context.Response.HasStarted)
+        {
+            await ApiProblems.Create(context, 500, "invalid_model_routing_settings", error.Message).ExecuteAsync(context);
+        }
+    });
     if (hostMode)
         app.UseMiddleware<ProjectSelectionMiddleware>();
     app.UseBlazorFrameworkFiles();

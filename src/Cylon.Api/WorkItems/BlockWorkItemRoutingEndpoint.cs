@@ -45,7 +45,7 @@ internal static class BlockWorkItemRoutingEndpoint
         if (request is null)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A JSON request body is required.");
 
-        if (string.IsNullOrWhiteSpace(request.RoutingVersion))
+        if (request.RoutingVersion is not > 0)
             return ApiProblems.Create(context, StatusCodes.Status400BadRequest, "invalid_request", "A routing version is required.");
 
         var command = new BlockWorkItemRoutingCommand(
@@ -55,7 +55,7 @@ internal static class BlockWorkItemRoutingEndpoint
             request.Reason ?? string.Empty,
             WorkItemEndpointSupport.CreateMutationContext(context, auditedRequest.Attribution!),
             expectedVersion);
-        var response = await settings.WithVersionAsync<IResult>(request.RoutingVersion, async () =>
+        var response = await settings.WithVersionAsync<IResult>(request.RoutingVersion.Value, async () =>
         {
             var result = await commandBus.SendAsync<BlockWorkItemRoutingCommand, WorkItemIdResponse>(
                 command, context.RequestAborted);
@@ -72,5 +72,5 @@ internal static class BlockWorkItemRoutingEndpoint
         [property: Required] string? RequestedModel,
         [property: Required] string? Harness,
         [property: Required] string? Reason,
-        [property: Required] string? RoutingVersion);
+        [property: Required] int? RoutingVersion);
 }
