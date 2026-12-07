@@ -29,23 +29,28 @@ public static class ServiceCollectionExtensions
     private sealed record PersistenceTarget(string ConnectionString, bool IsWorkspace);
 
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath) =>
-        RegisterPersistence(services, databasePath, null, null);
+        RegisterPersistence(services, databasePath, null, null, null);
 
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
         Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace) =>
-        RegisterPersistence(services, databasePath, selectWorkspace, null);
+        RegisterPersistence(services, databasePath, selectWorkspace, null, null);
 
     public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
         Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace, Func<IServiceProvider, Guid> selectProject) =>
-        RegisterPersistence(services, databasePath, selectWorkspace, selectProject);
+        RegisterPersistence(services, databasePath, selectWorkspace, selectProject, null);
+
+    public static IServiceCollection AddSqlitePersistence(this IServiceCollection services, string databasePath,
+        Func<IServiceProvider, KnowledgeWorkspace?> selectWorkspace, Func<IServiceProvider, Guid> selectProject,
+        string modelRoutingSettingsPath) =>
+        RegisterPersistence(services, databasePath, selectWorkspace, selectProject, modelRoutingSettingsPath);
 
     private static IServiceCollection RegisterPersistence(IServiceCollection services, string databasePath,
-        Func<IServiceProvider, KnowledgeWorkspace?>? selectWorkspace, Func<IServiceProvider, Guid>? selectProject)
+        Func<IServiceProvider, KnowledgeWorkspace?>? selectWorkspace, Func<IServiceProvider, Guid>? selectProject,
+        string? modelRoutingSettingsPath)
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton(_ => new SqliteDatabase(databasePath, workspaceKnowledge: selectWorkspace != null));
         var projects = new ConcurrentDictionary<Guid, Lazy<SqliteDatabase>>();
-        var routingSettings = new ConcurrentDictionary<Guid, Lazy<ModelRoutingSettingsStore>>();
         var fullDatabasePath = Path.GetFullPath(databasePath);
         string GetProjectDatabasePath(Guid id)
         {
@@ -54,17 +59,9 @@ public static class ServiceCollectionExtensions
             return Path.Combine(directory, $"{id:D}.sqlite");
         }
 
-        services.AddScoped(provider =>
-        {
-            var projectId = selectProject?.Invoke(provider) ?? Guid.Empty;
-            var timeProvider = provider.GetRequiredService<TimeProvider>();
-            return routingSettings.GetOrAdd(projectId, id => new Lazy<ModelRoutingSettingsStore>(() =>
-            {
-                var path = id == Guid.Empty ? fullDatabasePath : GetProjectDatabasePath(id);
-                // A routing write can hold a settings lock during a project work item transaction.
-                return new ModelRoutingSettingsStore(path + ".model-routing.sqlite", timeProvider);
-            })).Value;
-        });
+        services.AddSingleton(provider => new ModelRoutingSettingsStore(
+            modelRoutingSettingsPath ?? fullDatabasePath + ".model-routing.json", fullDatabasePath,
+            provider.GetRequiredService<TimeProvider>()));
         services.AddScoped(provider =>
         {
             var workspace = selectWorkspace?.Invoke(provider);

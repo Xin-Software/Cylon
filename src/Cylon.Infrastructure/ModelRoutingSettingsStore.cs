@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.ModelRouting;
@@ -5,111 +7,163 @@ using Microsoft.Data.Sqlite;
 
 namespace Cylon.Infrastructure;
 
-public sealed class ModelRoutingSettingsStore
+public sealed class ModelRoutingConfigurationException(string message) : Exception(message);
+
+public sealed class ModelRoutingSettingsStore(string path, string databasePath, TimeProvider clock)
 {
-    private readonly string _connectionString;
-    private readonly TimeProvider _timeProvider;
-
-    public ModelRoutingSettingsStore(string path, TimeProvider timeProvider)
-    {
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Pooling = false,
-            DefaultTimeout = 30
-        }.ToString();
-        _timeProvider = timeProvider;
-
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS model_routing_settings_revisions (
-                version INTEGER PRIMARY KEY,
-                settings TEXT NOT NULL,
-                caller_kind TEXT NOT NULL,
-                caller_label TEXT,
-                changed_at TEXT NOT NULL
-            )
-            """;
-        command.ExecuteNonQuery();
-    }
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly ModelRoutingSettings Defaults = new(null, null, null, null, false);
 
     public Snapshot Read()
     {
-        using var connection = Open();
-        return ReadSnapshot(connection, null);
+        using var connection = OpenJournal();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var snapshot = ReadCurrent(transaction);
+        transaction.Commit();
+        return snapshot;
     }
 
     public async Task<T?> WithVersionAsync<T>(int expectedVersion, Func<Task<T>> action) where T : class
     {
-        using var connection = Open();
-        using var transaction = connection.BeginTransaction(deferred: true);
-        var current = ReadSnapshot(connection, transaction);
-        if (current.Version != expectedVersion)
-            return null;
-
-        // Keep the settings snapshot stable until the work item write finishes.
-        return await action();
+        using var connection = OpenJournal();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var snapshot = ReadCurrent(transaction);
+        var result = snapshot.Version == expectedVersion ? await action() : null;
+        transaction.Commit();
+        return result;
     }
 
     public Snapshot? Update(ModelRoutingSettings settings, int expectedVersion, CallerAttribution caller)
     {
-        using var connection = Open();
-        // Acquire the writer lock before reading the version so different hosts cannot accept the same change.
+        using var connection = OpenJournal();
         using var transaction = connection.BeginTransaction(deferred: false);
-        var current = ReadSnapshot(connection, transaction);
-        if (current.Version != expectedVersion)
-            return null;
-        if (current.Settings == settings)
-            return current;
-
-        var updated = new Snapshot(settings, checked(current.Version + 1));
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO model_routing_settings_revisions
-                (version, settings, caller_kind, caller_label, changed_at)
-            VALUES ($version, $settings, $kind, $label, $time)
-            """;
-        command.Parameters.AddWithValue("$version", updated.Version);
-        command.Parameters.AddWithValue("$settings", JsonSerializer.Serialize(settings));
-        command.Parameters.AddWithValue("$kind", caller.Kind.ToString());
-        command.Parameters.AddWithValue("$label", (object?)caller.Label ?? DBNull.Value);
-        command.Parameters.AddWithValue("$time", _timeProvider.GetUtcNow().ToString("O"));
-        command.ExecuteNonQuery();
+        var current = ReadCurrent(transaction);
+        Snapshot? result = null;
+        if (current.Version == expectedVersion)
+        {
+            result = current;
+            if (current.Settings != settings)
+            {
+                var json = JsonSerializer.Serialize(settings, JsonOptions) + Environment.NewLine;
+                WriteFile(json, overwrite: true);
+                result = new(settings, RecordVersion(transaction, json, caller));
+            }
+        }
         transaction.Commit();
-        return updated;
+        return result;
     }
 
-    private static Snapshot ReadSnapshot(SqliteConnection connection, SqliteTransaction? transaction)
+    private SqliteConnection OpenJournal()
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            SELECT version, settings FROM model_routing_settings_revisions
-            ORDER BY version DESC LIMIT 1
-            """;
-        using var data = command.ExecuteReader();
-        if (!data.Read())
-            return new Snapshot(new ModelRoutingSettings(null, null, null, null, false), 1);
-
-        var settings = JsonSerializer.Deserialize<ModelRoutingSettings>(data.GetString(1))
-            ?? throw new InvalidDataException("The model routing settings are empty.");
-        return new Snapshot(settings, data.GetInt32(0));
-    }
-
-    private SqliteConnection Open()
-    {
-        var connection = new SqliteConnection(_connectionString);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path + ".revisions.sqlite", Pooling = false, DefaultTimeout = 5
+        }.ToString());
         try
         {
             connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE IF NOT EXISTS routing_revisions (
+                    version INTEGER PRIMARY KEY, digest TEXT NOT NULL,
+                    caller_kind TEXT, caller_label TEXT, changed_at TEXT NOT NULL)
+                """;
+            command.ExecuteNonQuery();
             return connection;
         }
         catch
         {
             connection.Dispose();
             throw;
+        }
+    }
+
+    private Snapshot ReadCurrent(SqliteTransaction transaction)
+    {
+        if (!File.Exists(path))
+        {
+            var initial = ImportLegacySettings();
+            WriteFile(JsonSerializer.Serialize(initial, JsonOptions), overwrite: false);
+        }
+        var json = File.ReadAllText(path);
+        return new(Parse(json, path), RecordVersion(transaction, json, null));
+    }
+
+    private int RecordVersion(SqliteTransaction transaction, string json, CallerAttribution? caller)
+    {
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+        using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT version, digest FROM routing_revisions ORDER BY version DESC LIMIT 1";
+        var version = 1;
+        using (var reader = command.ExecuteReader())
+        {
+            if (reader.Read())
+            {
+                version = reader.GetInt32(0);
+                if (reader.GetString(1) == digest)
+                    return version;
+                version = checked(version + 1);
+            }
+        }
+        command.CommandText = "INSERT INTO routing_revisions VALUES ($version, $digest, $kind, $label, $time)";
+        command.Parameters.AddWithValue("$version", version);
+        command.Parameters.AddWithValue("$digest", digest);
+        command.Parameters.AddWithValue("$kind", (object?)caller?.Kind.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("$label", (object?)caller?.Label ?? DBNull.Value);
+        command.Parameters.AddWithValue("$time", clock.GetUtcNow().ToString("O"));
+        command.ExecuteNonQuery();
+        return version;
+    }
+
+    private ModelRoutingSettings ImportLegacySettings()
+    {
+        const string suffix = ".model-routing.sqlite";
+        var projects = databasePath + ".projects";
+        var files = Directory.Exists(projects)
+            ? Directory.GetFiles(projects, "*.sqlite" + suffix) : [];
+        var sources = new Dictionary<string, ModelRoutingSettings>();
+        foreach (var file in files.Append(databasePath + suffix).Where(File.Exists))
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+            }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT settings FROM model_routing_settings_revisions ORDER BY version DESC LIMIT 1";
+            sources[file] = command.ExecuteScalar() is string json ? Parse(json, file) : Defaults;
+        }
+        if (sources.Values.Distinct().Skip(1).Any())
+            throw new ModelRoutingConfigurationException(
+                $"Project routes differ. Choose settings from {string.Join(", ", sources.Keys)} and save them in '{path}'.");
+        return sources.Values.FirstOrDefault() ?? Defaults;
+    }
+
+    private static ModelRoutingSettings Parse(string json, string source)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ModelRoutingSettings>(json, JsonOptions) ?? throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            throw new ModelRoutingConfigurationException($"Invalid model routing JSON in '{source}'.");
+        }
+    }
+
+    private void WriteFile(string json, bool overwrite)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, path, overwrite);
+        }
+        finally
+        {
+            File.Delete(temporary);
         }
     }
 

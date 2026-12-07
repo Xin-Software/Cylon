@@ -79,10 +79,10 @@ The environment that runs agents and supports delegation to subagents.
 The AI model that an agent uses during a work execution.
 
 **Model route**:
-The workspace's configured model for one work item difficulty.
+The Cylon host's configured model for one work item difficulty.
 
 **Strict model enforcement**:
-A workspace setting that requires confirmation of the selected model before a subagent starts work with a model route.
+A host setting that requires confirmation of the selected model before a subagent starts work with a model route.
 
 ### Knowledge and attribution
 

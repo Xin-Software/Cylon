@@ -119,7 +119,6 @@ public sealed class ProjectSelectionTests
     [InlineData("/api/work-actors")]
     [InlineData("/api/knowledge/documents")]
     [InlineData("/api/workspaces/main")]
-    [InlineData("/api/settings/model-routing")]
     public async Task ScopedRoutes_RejectMissingAndMalformedIds(string path)
     {
         using var factory = new ApiFactory(hostMode: true);
@@ -131,34 +130,20 @@ public sealed class ProjectSelectionTests
     }
 
     [Fact]
-    public async Task ModelRouting_RejectsUnknownProjectsAndKeepsSettingsSeparate()
+    public async Task GlobalSettings_CanBeSavedWithoutSelectingAProject()
     {
         using var factory = new ApiFactory(hostMode: true);
-        using var client = factory.CreateClient();
-        var project = await Create(client, "First");
-        var otherProject = await Create(client, "Second");
-        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Put })
-        {
-            using var unknown = new HttpRequestMessage(method, "/api/settings/model-routing");
-            if (method == HttpMethod.Put) unknown.Content = JsonContent.Create(new { });
-            unknown.Headers.Add("X-Cylon-Project", Guid.NewGuid().ToString());
-            Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(unknown)).StatusCode);
-        }
-
-        var first = new Cylon.Frontend.Api.CylonApiClient(client) { ProjectId = project };
-        var second = new Cylon.Frontend.Api.CylonApiClient(client) { ProjectId = otherProject };
-        var firstSettings = await first.GetModelRoutingSettingsAsync();
-        var secondSettings = await second.GetModelRoutingSettingsAsync();
-
-        await first.SaveModelRoutingSettingsAsync(firstSettings.Value with { Low = "first-model" }, firstSettings.ETag);
-        await second.SaveModelRoutingSettingsAsync(secondSettings.Value with { Low = "second-model" }, secondSettings.ETag);
-
-        Assert.Equal("first-model", (await first.GetModelRoutingSettingsAsync()).Value.Low);
-        Assert.Equal("second-model", (await second.GetModelRoutingSettingsAsync()).Value.Low);
+        using var transport = factory.CreateClient();
+        var client = new Cylon.Frontend.Api.CylonApiClient(transport);
+        var initial = await client.GetModelRoutingSettingsAsync();
+        await client.SaveModelRoutingSettingsAsync(initial.Value with { Low = "global" }, initial.ETag);
+        Assert.Equal("global", (await client.GetModelRoutingSettingsAsync()).Value.Low);
+        using var file = JsonDocument.Parse(File.ReadAllText(factory.DatabasePath + ".model-routing.json"));
+        Assert.Equal("global", file.RootElement.GetProperty("low").GetString());
     }
 
     [Fact]
-    public async Task RoutingHandoffAndBlock_UseTheSelectedProjectSettingsAndWorkItem()
+    public async Task FileEdit_ChangesHandoffsAcrossProjectsAndInvalidatesEarlierRoutingVersions()
     {
         using var factory = new ApiFactory(hostMode: true);
         using var firstTransport = factory.CreateClient();
@@ -171,22 +156,28 @@ public sealed class ProjectSelectionTests
         firstTransport.DefaultRequestHeaders.Add("X-Cylon-Project", firstId.ToString());
         secondTransport.DefaultRequestHeaders.Add("X-Cylon-Project", secondId.ToString());
 
-        using var created = await firstTransport.PostAsJsonAsync("/api/work-items", new
+        async Task<string> ReadyItem(HttpClient transport)
         {
-            title = "First item", description = "Test", kind = "general", difficulty = "low",
-            attribution = new { kind = "agent" }
-        });
-        created.EnsureSuccessStatusCode();
-        var itemId = (await created.Content.ReadFromJsonAsync<Project>())!.Id;
-        var itemPath = $"/api/work-items/{itemId}";
-        using var ready = new HttpRequestMessage(HttpMethod.Post, $"{itemPath}/ready")
-        {
-            Content = JsonContent.Create(new { attribution = new { kind = "agent" } })
-        };
-        ready.Headers.Add("If-Match", "\"1\"");
-        using var markedReady = await firstTransport.SendAsync(ready);
-        markedReady.EnsureSuccessStatusCode();
+            using var created = await transport.PostAsJsonAsync("/api/work-items", new
+            {
+                title = "First item", description = "Test", kind = "general", difficulty = "low",
+                attribution = new { kind = "agent" }
+            });
+            created.EnsureSuccessStatusCode();
+            var itemId = (await created.Content.ReadFromJsonAsync<Project>())!.Id;
+            var itemPath = $"/api/work-items/{itemId}";
+            using var ready = new HttpRequestMessage(HttpMethod.Post, $"{itemPath}/ready")
+            {
+                Content = JsonContent.Create(new { attribution = new { kind = "agent" } })
+            };
+            ready.Headers.Add("If-Match", "\"1\"");
+            using var markedReady = await transport.SendAsync(ready);
+            markedReady.EnsureSuccessStatusCode();
+            return itemPath;
+        }
 
+        var itemPath = await ReadyItem(firstTransport);
+        var secondPath = await ReadyItem(secondTransport);
         using var handoff = await firstTransport.GetAsync($"{itemPath}/handoff/");
         var route = await handoff.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(HttpStatusCode.OK, handoff.StatusCode);
@@ -210,8 +201,15 @@ public sealed class ProjectSelectionTests
             return response.StatusCode;
         }
 
-        Assert.Equal(HttpStatusCode.NotFound, await Block(secondTransport, 1));
-        Assert.Equal(HttpStatusCode.OK, await Block(firstTransport, 2));
+        Assert.Equal(HttpStatusCode.NotFound, await Block(secondTransport, 2));
+        await File.WriteAllTextAsync(factory.DatabasePath + ".model-routing.json", """{"low":"edited"}""");
+        foreach (var (transport, path) in new[] { (firstTransport, itemPath), (secondTransport, secondPath) })
+        {
+            var updated = await transport.GetFromJsonAsync<JsonElement>($"{path}/handoff");
+            Assert.Equal("edited", updated.GetProperty("model").GetString());
+        }
+        Assert.Equal(HttpStatusCode.PreconditionFailed, await Block(firstTransport, 2));
+        Assert.Equal(HttpStatusCode.OK, await Block(firstTransport, 3));
         var item = await firstTransport.GetFromJsonAsync<JsonElement>(itemPath);
         Assert.Equal("blocked", item.GetProperty("status").GetString());
     }
@@ -236,12 +234,14 @@ public sealed class ProjectSelectionTests
         using var factory = new ApiFactory(hostMode: true);
         using var client = factory.CreateClient();
         var document = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/openapi/v1.json");
-        foreach (var path in new[] { "/api/plans", "/api/settings/model-routing" })
-        {
-            var parameters = document.GetProperty("paths").GetProperty(path).GetProperty("get").GetProperty("parameters");
-            Assert.Contains(parameters.EnumerateArray(), parameter =>
-                parameter.GetProperty("name").GetString() == "X-Cylon-Project" && parameter.GetProperty("required").GetBoolean());
-        }
+        var paths = document.GetProperty("paths");
+        var parameters = paths.GetProperty("/api/plans").GetProperty("get").GetProperty("parameters");
+        Assert.Contains(parameters.EnumerateArray(), parameter =>
+            parameter.GetProperty("name").GetString() == "X-Cylon-Project" && parameter.GetProperty("required").GetBoolean());
+        var settings = paths.GetProperty("/api/settings/model-routing").GetProperty("get");
+        if (settings.TryGetProperty("parameters", out var globalParameters))
+            Assert.DoesNotContain(globalParameters.EnumerateArray(), parameter =>
+                parameter.GetProperty("name").GetString() == "X-Cylon-Project");
     }
 
     private static async Task<Guid> Create(HttpClient client, string name)

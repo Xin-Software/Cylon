@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>0.50.2</Version>
+    <Version>0.51.0</Version>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(CylonStandalone)' == 'true'">

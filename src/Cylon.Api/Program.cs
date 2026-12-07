@@ -81,8 +81,16 @@ try
     builder.Services.AddScoped<KnowledgeWorkspaceSelection>();
     builder.Services.AddScoped<ProjectSelection>();
     builder.Services.AddSingleton(new KnowledgeWorkspaceAccess(databasePath));
+    var modelRoutingSettingsPath = builder.Configuration["Cylon:Api:ModelRoutingSettingsPath"];
+    if (string.IsNullOrWhiteSpace(modelRoutingSettingsPath))
+    {
+        var dataDirectory = Environment.GetEnvironmentVariable("CYLON_HOME");
+        if (string.IsNullOrWhiteSpace(dataDirectory))
+            dataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cylon");
+        modelRoutingSettingsPath = Path.Combine(dataDirectory, "model-routing.json");
+    }
     builder.Services.AddSqlitePersistence(databasePath, sp => sp.GetRequiredService<KnowledgeWorkspaceSelection>().Workspace,
-        sp => hostMode ? sp.GetRequiredService<ProjectSelection>().ProjectId : Guid.Empty);
+        sp => hostMode ? sp.GetRequiredService<ProjectSelection>().ProjectId : Guid.Empty, modelRoutingSettingsPath);
     builder.Services
         .AddApplicationFrameworkServices()
         .AddApplicationFrameworkMiddleware()
@@ -141,6 +149,17 @@ try
 
     await using var app = builder.Build();
     app.UseMiddleware<LocalApiBoundaryMiddleware>();
+    app.Use(async (context, next) =>
+    {
+        try
+        {
+            await next(context);
+        }
+        catch (ModelRoutingConfigurationException error) when (!context.Response.HasStarted)
+        {
+            await ApiProblems.Create(context, 500, "invalid_model_routing_settings", error.Message).ExecuteAsync(context);
+        }
+    });
     if (hostMode)
         app.UseMiddleware<ProjectSelectionMiddleware>();
     app.UseBlazorFrameworkFiles();

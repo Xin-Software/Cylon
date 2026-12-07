@@ -180,7 +180,7 @@ After you confirm the saved difficulty, read `GET /api/work-items/{id}/handoff`.
 Use the ID of the work item you will delegate, including when it is a child.
 If Cylon rejects the handoff, read the item again before you decide how to proceed.
 When `model` is null, use the harness default without a model override or a model-selection prompt.
-A configured model carries the workspace's `strictModelEnforcement` setting.
+A configured model carries the host's `strictModelEnforcement` setting.
 Keep the response ETag and `routingVersion` for that handoff.
 
 ## Dispatch the implementer
