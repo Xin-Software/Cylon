@@ -1,117 +1,108 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Cylon.Application.Contracts;
 using Cylon.Application.Contracts.ModelRouting;
-using Microsoft.Data.Sqlite;
 
 namespace Cylon.Infrastructure;
 
 public sealed class ModelRoutingSettingsStore
 {
-    private readonly string _connectionString;
-    private readonly TimeProvider _timeProvider;
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly SemaphoreSlim WriteLock = new(1, 1);
+    private readonly string _path;
 
     public ModelRoutingSettingsStore(string path, TimeProvider timeProvider)
     {
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Pooling = false,
-            DefaultTimeout = 30
-        }.ToString();
-        _timeProvider = timeProvider;
-
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS model_routing_settings_revisions (
-                version INTEGER PRIMARY KEY,
-                settings TEXT NOT NULL,
-                caller_kind TEXT NOT NULL,
-                caller_label TEXT,
-                changed_at TEXT NOT NULL
-            )
-            """;
-        command.ExecuteNonQuery();
+        _path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
     }
 
     public Snapshot Read()
     {
-        using var connection = Open();
-        return ReadSnapshot(connection, null);
-    }
+        if (!File.Exists(_path))
+            return CreateSnapshot(new ModelRoutingSettings(null, null, null, null, false));
 
-    public async Task<T?> WithVersionAsync<T>(int expectedVersion, Func<Task<T>> action) where T : class
-    {
-        using var connection = Open();
-        using var transaction = connection.BeginTransaction(deferred: true);
-        var current = ReadSnapshot(connection, transaction);
-        if (current.Version != expectedVersion)
-            return null;
-
-        // Keep the settings snapshot stable until the work item write finishes.
-        return await action();
-    }
-
-    public Snapshot? Update(ModelRoutingSettings settings, int expectedVersion, CallerAttribution caller)
-    {
-        using var connection = Open();
-        // Acquire the writer lock before reading the version so different hosts cannot accept the same change.
-        using var transaction = connection.BeginTransaction(deferred: false);
-        var current = ReadSnapshot(connection, transaction);
-        if (current.Version != expectedVersion)
-            return null;
-        if (current.Settings == settings)
-            return current;
-
-        var updated = new Snapshot(settings, checked(current.Version + 1));
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO model_routing_settings_revisions
-                (version, settings, caller_kind, caller_label, changed_at)
-            VALUES ($version, $settings, $kind, $label, $time)
-            """;
-        command.Parameters.AddWithValue("$version", updated.Version);
-        command.Parameters.AddWithValue("$settings", JsonSerializer.Serialize(settings));
-        command.Parameters.AddWithValue("$kind", caller.Kind.ToString());
-        command.Parameters.AddWithValue("$label", (object?)caller.Label ?? DBNull.Value);
-        command.Parameters.AddWithValue("$time", _timeProvider.GetUtcNow().ToString("O"));
-        command.ExecuteNonQuery();
-        transaction.Commit();
-        return updated;
-    }
-
-    private static Snapshot ReadSnapshot(SqliteConnection connection, SqliteTransaction? transaction)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            SELECT version, settings FROM model_routing_settings_revisions
-            ORDER BY version DESC LIMIT 1
-            """;
-        using var data = command.ExecuteReader();
-        if (!data.Read())
-            return new Snapshot(new ModelRoutingSettings(null, null, null, null, false), 1);
-
-        var settings = JsonSerializer.Deserialize<ModelRoutingSettings>(data.GetString(1))
-            ?? throw new InvalidDataException("The model routing settings are empty.");
-        return new Snapshot(settings, data.GetInt32(0));
-    }
-
-    private SqliteConnection Open()
-    {
-        var connection = new SqliteConnection(_connectionString);
+        var json = File.ReadAllText(_path);
         try
         {
-            connection.Open();
-            return connection;
+            var settings = JsonSerializer.Deserialize<ModelRoutingSettings>(json, JsonOptions)
+                ?? throw new JsonException("The model routing settings are empty.");
+            return new Snapshot(settings, GetVersion(json));
         }
-        catch
+        catch (JsonException exception)
         {
-            connection.Dispose();
-            throw;
+            throw new InvalidDataException($"The model routing settings file '{_path}' is invalid JSON.", exception);
         }
     }
 
-    public sealed record Snapshot(ModelRoutingSettings Settings, int Version);
+    public async Task<T?> WithVersionAsync<T>(string expectedVersion, Func<Task<T>> action) where T : class
+    {
+        await WriteLock.WaitAsync();
+        using var processLock = AcquireProcessLock();
+        try
+        {
+            if (Read().Version != expectedVersion)
+                return null;
+            return await action();
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public Snapshot? Update(ModelRoutingSettings settings, string expectedVersion, CallerAttribution caller)
+    {
+        WriteLock.Wait();
+        using var processLock = AcquireProcessLock();
+        try
+        {
+            var current = Read();
+            if (current.Version != expectedVersion)
+                return null;
+            if (current.Settings == settings)
+                return current;
+
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            var temporaryPath = _path + ".tmp";
+            File.WriteAllText(temporaryPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporaryPath, _path, overwrite: true);
+            return new Snapshot(settings, GetVersion(json));
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    private static Snapshot CreateSnapshot(ModelRoutingSettings settings)
+    {
+        var json = JsonSerializer.Serialize(settings, JsonOptions);
+        return new Snapshot(settings, GetVersion(json));
+    }
+
+    private static string GetVersion(string json)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(json));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private FileStream AcquireProcessLock()
+    {
+        var lockPath = _path + ".lock";
+        while (true)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(10);
+            }
+        }
+    }
+
+    public sealed record Snapshot(ModelRoutingSettings Settings, string Version);
 }

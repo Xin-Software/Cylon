@@ -64,5 +64,5 @@ internal static class GetWorkItemHandoffEndpoint
         return TypedResults.Ok(new HandoffResponse(model, model is not null && settings.StrictModelEnforcement, snapshot.Version));
     }
 
-    private sealed record HandoffResponse(string? Model, bool StrictModelEnforcement, int RoutingVersion);
+    private sealed record HandoffResponse(string? Model, bool StrictModelEnforcement, string RoutingVersion);
 }

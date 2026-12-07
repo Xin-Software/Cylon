@@ -21,6 +21,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly string? _previousBrowserActorId;
     private readonly string? _previousAgentActorId;
     private readonly string? _previousRepositoryConfigPath;
+    private readonly string? _previousModelRoutingPath;
 
     public ApiFactory(
         string? databasePath = null,
@@ -51,6 +52,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         _previousAgentActorId = System.Environment.GetEnvironmentVariable("Cylon__Api__AgentActorId");
         _previousRepositoryConfigPath =
             System.Environment.GetEnvironmentVariable("Cylon__Api__RepositoryConfigPath");
+        _previousModelRoutingPath = System.Environment.GetEnvironmentVariable("Cylon__Api__ModelRoutingSettingsPath");
         System.Environment.SetEnvironmentVariable("Cylon__Api__DatabasePath", DatabasePath);
         System.Environment.SetEnvironmentVariable(
             "Cylon__Knowledge__CorpusPath",
@@ -60,6 +62,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         System.Environment.SetEnvironmentVariable("Cylon__Api__BrowserActorId", browserActorId);
         System.Environment.SetEnvironmentVariable("Cylon__Api__AgentActorId", agentActorId);
         System.Environment.SetEnvironmentVariable("Cylon__Api__RepositoryConfigPath", repositoryConfigPath);
+        System.Environment.SetEnvironmentVariable("Cylon__Api__ModelRoutingSettingsPath", DatabasePath + ".model-routing.json");
     }
 
     internal IServiceScope CreateKnowledgeScope()
@@ -118,6 +121,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             System.Environment.SetEnvironmentVariable(
                 "Cylon__Api__RepositoryConfigPath",
                 _previousRepositoryConfigPath);
+            System.Environment.SetEnvironmentVariable("Cylon__Api__ModelRoutingSettingsPath", _previousModelRoutingPath);
             if (Directory.Exists(WorkspaceRoot))
                 Directory.Delete(WorkspaceRoot, recursive: true);
             if (_deleteDatabaseOnDispose && File.Exists(DatabasePath))

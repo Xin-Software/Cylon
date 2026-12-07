@@ -31,12 +31,21 @@ internal static class ModelRoutingEndpoints
             .DescribeCallerIfMatch("model routing settings");
     }
 
-    private static IResult Read(HttpContext context, ModelRoutingSettingsStore store) =>
-        Respond(context, store.Read());
+    private static IResult Read(HttpContext context, ModelRoutingSettingsStore store)
+    {
+        try
+        {
+            return Respond(context, store.Read());
+        }
+        catch (InvalidDataException exception)
+        {
+            return ApiProblems.Create(context, 500, "invalid_model_routing_settings", exception.Message);
+        }
+    }
 
     private static async Task<IResult> Update(HttpContext context, ModelRoutingSettingsStore store)
     {
-        if (WorkItemEndpointSupport.ValidateIfMatch(context, out var expectedVersion) is { } problem)
+        if (ValidateSettingsIfMatch(context, out var expectedVersion) is { } problem)
             return problem;
 
         var request = await WorkItemEndpointSupport.ReadAuditedRequestAsync<SettingsRequest>(context);
@@ -56,8 +65,23 @@ internal static class ModelRoutingEndpoints
     private static IResult Respond(HttpContext context, ModelRoutingSettingsStore.Snapshot snapshot)
     {
         context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.ETag = $"\"{snapshot.Version.ToString(CultureInfo.InvariantCulture)}\"";
+        context.Response.Headers.ETag = $"\"{snapshot.Version}\"";
         return TypedResults.Ok(snapshot.Settings);
+    }
+
+    private static IResult? ValidateSettingsIfMatch(HttpContext context, out string expectedVersion)
+    {
+        expectedVersion = string.Empty;
+        if (!context.Request.Headers.TryGetValue("If-Match", out var values) || values.Count != 1)
+            return ApiProblems.Create(context, 428, "precondition_required", "A current routing ETag is required.");
+
+        var value = values[0];
+        if (value is null || value.Length != 66 || value[0] != '"' || value[^1] != '"'
+            || !value.AsSpan(1, 64).ToString().All(Uri.IsHexDigit))
+            return ApiProblems.Create(context, 400, "invalid_precondition", "The routing ETag is invalid.");
+
+        expectedVersion = value[1..^1].ToLowerInvariant();
+        return null;
     }
 
     private static string? Normalize(string? model) => string.IsNullOrWhiteSpace(model) ? null : model.Trim();

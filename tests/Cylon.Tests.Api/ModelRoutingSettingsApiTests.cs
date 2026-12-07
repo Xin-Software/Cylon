@@ -64,6 +64,55 @@ public sealed class ModelRoutingSettingsApiTests
         }
     }
 
+    [Fact]
+    public async Task InvalidJson_ReturnsAnErrorThatNamesTheSettingsFile()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-model-routing-invalid-");
+        try
+        {
+            var databasePath = Path.Combine(directory.FullName, "work-items.sqlite");
+            var settingsPath = databasePath + ".model-routing.json";
+            await File.WriteAllTextAsync(settingsPath, "{");
+            using var factory = new ApiFactory(databasePath);
+            using var client = factory.CreateClient();
+
+            using var response = await client.GetAsync(SettingsPath);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            Assert.Contains(settingsPath, await response.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalFileEdit_MakesPreviouslyReadEtagStale()
+    {
+        var directory = Directory.CreateTempSubdirectory("cylon-model-routing-external-edit-");
+        try
+        {
+            var databasePath = Path.Combine(directory.FullName, "work-items.sqlite");
+            var settingsPath = databasePath + ".model-routing.json";
+            using var factory = new ApiFactory(databasePath);
+            using var client = factory.CreateClient();
+            using var initial = await client.GetAsync(SettingsPath);
+            initial.EnsureSuccessStatusCode();
+
+            await File.WriteAllTextAsync(settingsPath,
+                "{\"low\":\"manually-edited\",\"medium\":null,\"high\":null,\"veryHigh\":null,\"strictModelEnforcement\":false}");
+
+            using var stale = await UpdateAsync(client, initial.Headers.ETag!.Tag, "attempt", strict: false);
+            Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+            Assert.Equal("manually-edited", (await client.GetFromJsonAsync<JsonElement>(SettingsPath)).GetProperty("low").GetString());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task VerifyPersistedSettingsAsync(string databasePath)
     {
         using (var factory = new ApiFactory(databasePath, deleteDatabaseOnDispose: false))
