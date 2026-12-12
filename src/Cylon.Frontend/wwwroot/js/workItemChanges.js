@@ -53,6 +53,7 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId
             const headers = { Accept: "text/event-stream" };
             if (projectId) headers["X-Cylon-Project"] = projectId;
             const response = await fetch("/api/work-items/changes", { headers, signal: controller.signal });
+            if (controller.signal.aborted) return;
             if (!response.ok || !response.body) throw new Error("Stream unavailable");
             if (hasOpened) scheduleRefresh(true);
             hasOpened = true;
@@ -60,6 +61,7 @@ export function subscribe(dotNetReference, debounceMilliseconds = 150, projectId
             let buffer = "";
             while (!controller.signal.aborted) {
                 const { value, done } = await reader.read();
+                if (controller.signal.aborted) return;
                 if (done) break;
                 buffer += value;
                 let match;
