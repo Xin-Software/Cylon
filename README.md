@@ -50,7 +50,7 @@ cylon init
 cylon work list
 ```
 
-See [Local host and CLI](docs/repository-local-use.md) for setup details, platform notes, and more commands.
+See [Use Cylon locally](docs/repository-local-use.md) for setup details, platform notes, and more commands.
 
 ## License
 
