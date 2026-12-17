@@ -1,0 +1,6 @@
+ÉÅx@3dfb19c364c9ee2be953dec504ff7b3b27daed924014a69d89650d28b968b1adêx$a8262e18-1c6c-4f6c-bfd3-d694ce61940bx2concept:architecture/telemetry-validation-evidencegConceptymThe CLI derives its queue rejection count from changes in the Collector enqueue failure metric.
+Adding both values for the same interval counts the same rejections twice.
+
+The workload probe generates synthetic traffic. Its results depend on the chosen concurrency, batch sizes and sampling interval.
+They cannot establish capacity for a particular agent workload.
+xTelemetry validation evidencexDLimits of synthetic load measurements and queue rejection reporting.eDraftx!2026-11-30T01:21:35.9748300+00:00x!2026-12-17T23:49:07.4302138+00:00x@de645744cf212a016c9ab2d52ff4c02264938eb408ec5b0af7cc69ea3d5149f8uVerification EvidenceÉitelemetrylverificationshistorical-evidenceÇÉx(src/Cylon.Cli/TelemetryStorageService.csˆˆÉx docs/telemetry-workload-probe.pyˆˆÄÄ

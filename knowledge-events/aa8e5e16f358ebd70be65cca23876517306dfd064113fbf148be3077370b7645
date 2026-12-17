@@ -1,0 +1,6 @@
+ƒx@f47bce451675089d10ef12b0ae1b5cd9ce9947f8a221e9bda9587e72e498ca40x$84b4d588-ebf1-4a93-9e10-3bda9eddceffxconcept:domain/knowledge-modelgConceptyKA source link identifies evidence. A relationship asserts a connection between concepts.
+A Markdown link alone cannot establish that assertion.
+
+Lifecycle and review status answer different questions. A stable concept can have an outdated review.
+Review evidence covers a specific revision, even when the reference stays the same.
+vKnowledge domain modelx8How evidence, relationships and revision reviews differ.eDraftx!2026-11-30T01:21:03.1312578+00:00x!2026-12-17T23:48:37.5513883+00:00x@1a210a89c62fa9be05f0b8e7cf219f43c8ca1e35dca1cdc2f2a9450d53f7349alDomain Modelƒiknowledgefdomainlarchitecture„ƒx/src/Cylon.Domain/Knowledge/KnowledgeDocument.csööƒxBsrc/Cylon.Application/Knowledge/KnowledgeConceptCommandHandlers.csööƒxBsrc/Cylon.Infrastructure/Persistence/SqliteKnowledgeReviewStore.csööƒx-.agents/skills/cylon/cylon-knowledge/SKILL.mdöö€€

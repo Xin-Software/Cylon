@@ -1,0 +1,3 @@
+ƒx@7e9146f53c54429fb5f92b6f7faa94d9382ce1e3fa6c39dceddc8d58b5f3bbcdx$0087bad6-de06-48f4-bf33-8a7d32b0d0a6x$concept:architecture/solution-layoutgConceptyThe frontend shares application contracts without depending on domain aggregates. Similar names on either side can refer to different types.
+Some enum mappings use numeric casts. A numeric change on one side can change the meaning of an otherwise valid message.
+oSolution layout`eDraftx!2026-11-20T14:10:36.7208120+00:00x!2026-12-17T23:48:33.5982426+00:00x@d85127738f050a48b7e7c750af9d9fa361ea8b238526780a2648c448e3418f2erSolution Structure€„ƒjCylon.slnxööƒx(src/Cylon.Frontend/Cylon.Frontend.csprojööƒxBsrc/Cylon.Application.Contracts/Cylon.Application.Contracts.csprojööƒx)src/Cylon.Application/ContractMappings.csöö€€

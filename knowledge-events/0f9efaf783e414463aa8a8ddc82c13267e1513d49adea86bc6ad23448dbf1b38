@@ -1,0 +1,5 @@
+ƒx@79d72f0014f27d2b8c91b1c2255fd0f2671614dc5ac8c4ea4b70f22cbb0a8585x$60720da0-b4ad-4a4b-a6ab-61941d919822x-concept:architecture/agent-skill-installationgConceptyoThe installation manifest records the last packaged baseline. A difference from the new package alone cannot identify a local edit.
+The installer needs the previous baseline to distinguish local edits from release changes.
+
+The managed instruction markers separate shared guidance from repository instructions. Changes outside those markers belong to the repository.
+xAgent skill installationxHHow installation baselines distinguish local edits from package changes.eDraftx!2026-11-30T01:21:03.2010596+00:00x!2026-12-17T23:48:39.1788849+00:00x@8bf75f2f2a4555148b686f4e6a9c07004391920edc658cac23ecf91a90fab169tArchitecture Pattern„fagentsfskillscclilarchitecture„ƒxsrc/Cylon.Cli/SkillInstaller.csööƒx"src/Cylon.Cli/SkillInstructions.csööƒxsrc/Cylon.Cli/Cylon.Cli.csprojööƒx,tests/Cylon.Tests.Cli/SkillInstallerTests.csöö€€

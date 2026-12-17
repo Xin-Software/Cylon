@@ -1,0 +1,9 @@
+ƒx@cea4f5ebeb7b114a43d72da4048bd8704938bcf28ec03b7f15470521a1f209dfx$14ed5ebd-55b2-4b96-8fc5-b6735225df43x%concept:architecture/knowledge-corpusgConceptyGit events carry concept history between checkouts. Each workspace rebuilds source projections from its own checkout.
+A working link in one branch can therefore lack evidence in another.
+
+Conflicting events can leave the last common revision visible. It can differ from both branches until a resolution joins their histories.
+
+Reviews belong to a local revision. A committed correction shares the revised concept while the review stays local.
+Search coverage can differ from the review queue because the index also includes source documents.
+wSQLite Knowledge Corpus`eDraft
+x!2026-11-20T14:10:36.6306511+00:00x!2026-12-17T23:48:33.3600408+00:00x@a01b76f4c1d6c6480279cf59165533ea3510f509c8f6ced067fef940aed9fbeftArchitecture Pattern€„ƒxAsrc/Cylon.Infrastructure/Knowledge/KnowledgeWorkspaceBootstrap.csööƒxBsrc/Cylon.Infrastructure/Persistence/SqliteKnowledgeReviewStore.csööƒx=src/Cylon.Infrastructure/Persistence/SqliteKnowledgeReader.csööƒx-.agents/skills/cylon/cylon-knowledge/SKILL.mdöö€€

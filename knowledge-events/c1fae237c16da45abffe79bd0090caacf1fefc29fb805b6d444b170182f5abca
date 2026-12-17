@@ -1,0 +1,4 @@
+ƒx@86b279d177cbf067a475d1ec46fadbaaa2d2f5e225fdc5c4e3a7a5b6032af242x$936175b1-6d00-46f2-b551-93c7afcbd956x#concept:domain/work-item-versioninggConceptySeveral edits to one loaded instance can share a version. Reloading establishes a new baseline.
+The expected version checks whether the client acted on stale information.
+The store checks for changes since load, including payload changes. These checks cover different intervals.
+tWork item versioning`eDraftx!2026-11-20T14:10:37.1177065+00:00x!2026-12-17T23:48:38.0143898+00:00x@0c65e62dc37f924cdf76c947afbba20a969cd898afcd084bc68c9c5fa92e3227mBusiness Rule€„ƒx&src/Cylon.Domain/WorkItems/WorkItem.csööƒx;tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.csööƒx6src/Cylon.Application/WorkItems/WorkItemConcurrency.csööƒx;src/Cylon.Infrastructure/Persistence/SqliteWorkItemStore.csöö€€
