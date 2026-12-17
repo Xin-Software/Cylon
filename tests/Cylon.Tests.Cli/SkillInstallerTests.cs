@@ -149,18 +149,16 @@ public sealed class SkillInstallerTests : IDisposable
         Assert.Contains("before planning, diagnosis, code changes, and review", installed);
         Assert.Contains("Simple file lookups do not require a search", installed);
         Assert.Contains("current code as authoritative", installed);
-        Assert.Contains("Verify committed knowledge-events/ changes", installed);
+        Assert.Contains("Include generated knowledge-events/ changes", installed);
+        Assert.Contains("Verify the committed events", installed);
         Assert.StartsWith("Local guidance\n", installed);
 
-        var previous = installed.Replace(
-            "Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) before planning, diagnosis, code changes, and review.\n" +
-            "Simple file lookups do not require a search.\n" +
-            "Treat current code as authoritative and check stored claims against their sources.\n" +
-            "Never change code solely to match stored knowledge.\n" +
-            "Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) to correct affected concepts and record verified durable context.\n" +
-            "Verify committed knowledge-events/ changes against the corresponding source changes after commit.",
+        const string first = "Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md)";
+        const string last = "Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md)";
+        var previous = installed[..installed.IndexOf(first, StringComparison.Ordinal)] +
             "Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.\n" +
-            "Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.");
+            "Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.\n" +
+            installed[installed.IndexOf(last, StringComparison.Ordinal)..];
         Assert.NotEqual(installed, previous);
         File.WriteAllText(path, previous);
         File.Delete(Path.Combine(Root, Manifest));

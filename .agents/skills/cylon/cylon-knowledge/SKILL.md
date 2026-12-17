@@ -12,7 +12,8 @@ Read the current OpenAPI document before using an API route or request body.
 
 For a workspace-aware API, set `CYLON_WORKSPACE` from `cylon workspace` in the target worktree.
 Send this ID on every knowledge request, including conditional writes and query-only POST requests.
-Run `cylon project current` and set `CYLON_PROJECT` to its project ID.
+Run `cylon project current`.
+Set `CYLON_PROJECT` to the returned project ID.
 Send it as `X-Cylon-Project` on every request.
 The request examples below use that contract.
 Check the running OpenAPI document when working with a legacy installation.

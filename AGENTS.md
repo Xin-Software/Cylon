@@ -63,10 +63,13 @@ Read plans and record agreement with [cylon-planning](.agents/skills/cylon/cylon
 Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) to read and update work items, executions, and reviews.
 Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) before planning, diagnosis, code changes, and review.
 Simple file lookups do not require a search.
-Treat current code as authoritative and check stored claims against their sources.
+Treat current code as authoritative for implemented behaviour.
+Check stored claims against their sources.
 Never change code solely to match stored knowledge.
-Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) to correct affected concepts and record verified durable context.
-Verify committed knowledge-events/ changes against the corresponding source changes after commit.
+Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) to correct stale concepts and source references.
+Record only verified, durable context that code does not readily explain.
+Include generated knowledge-events/ changes with the corresponding source changes.
+Verify the committed events against those changes after commit.
 Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md) for a requested review of stored concepts.
 
 Select engineering and productivity skills by their declared purpose and invocation policy.
