@@ -19,7 +19,7 @@ Treat current code as authoritative.
 Treat stored concepts as supplemental evidence.
 Never change code solely to match stored knowledge.
 Report stale claims during read-only reviews.
-Correct or deprecate stale claims through a new revision when repairs are authorized.
+If you have permission, correct or deprecate stale claims through a new revision.
 Current repository instructions govern the task.
 A search score estimates relevance.
 A source impact result identifies a candidate to inspect.
