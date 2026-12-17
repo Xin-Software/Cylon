@@ -1024,7 +1024,7 @@ internal sealed class SqliteKnowledgeReader(SqliteTransaction transaction) : IKn
         var processing = jobs.Count(job => job.State == "processing");
         if (processing > 0)
             warnings.Add($"processing_embeddings:{processing}");
-        var failed = jobs.Count(job => job.State == "failed");
+        var failed = transaction.Context.KnowledgeDocuments.Count(document => document.EmbeddingState == "failed");
         if (failed > 0)
             warnings.Add($"failed_embeddings:{failed}");
         var unavailableSources = transaction.Context.KnowledgeSourceDocuments.Count(source => source.State != "current");
