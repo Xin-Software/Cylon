@@ -1,6 +1,7 @@
 {
   ".agents/skills/cylon/cylon-knowledge/SKILL.md": [
     "08099723b8b46fd0c4bdb7bb351ebe419dcd7ba45224dcd3981013c18fe9f679",
+    "1893ea410639d944058163b76fb2d68a8d6ad71c018eeff6168650ebdbb78ced",
     "3efcba30481a3567ce7a0aea986f0a959732ca24f1024f9ec858255dbc7d761a",
     "7ca62123ca9c9917a125cf785a7de86df801f3a9d47853bdc16700665e886f7f",
     "b829de18fe660cbb0c0be6ea18f80a7b2585d0712f9a04bb09be1e448a1714b3"
@@ -194,5 +195,11 @@
   ],
   ".agents/skills/productivity/writing-for-agents/agents/openai.yaml": [
     "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b"
+  ],
+  ".agents/skills/knowledge/retrieve-knowledge/SKILL.md": [
+    "10d472b28223bef0f769194838a6518a44802af93e6d562ad9de878d653b0705"
+  ],
+  ".agents/skills/knowledge/write-knowledge/SKILL.md": [
+    "bf4abcbc3a26832f91fa926a7d5a57642c0dfca1a38cdb34793d14bd185bc883"
   ]
 }

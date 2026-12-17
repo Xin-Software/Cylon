@@ -9,9 +9,6 @@ Write one topic per paragraph.
 
 # Repository knowledge
 
-Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
-Check cited sources against current code before using stored claims.
-Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when changes alter a concept or its source locations.
 Keep human documentation in `docs/`.
 
 # Skills and Cylon records
@@ -64,8 +61,12 @@ If the implementer cannot dispatch a reviewer, the coordinator arranges one.
 Use [using-cylon](.agents/skills/cylon/using-cylon/SKILL.md) to discover this repository's API.
 Read plans and record agreement with [cylon-planning](.agents/skills/cylon/cylon-planning/SKILL.md).
 Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) to read and update work items, executions, and reviews.
-Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
-Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.
+Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) before planning, diagnosis, code changes, and review.
+Simple file lookups do not require a search.
+Treat current code as authoritative and check stored claims against their sources.
+Never change code solely to match stored knowledge.
+Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) to correct affected concepts and record verified durable context.
+Verify committed knowledge-events/ changes against the corresponding source changes after commit.
 Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md) for a requested review of stored concepts.
 
 Select engineering and productivity skills by their declared purpose and invocation policy.

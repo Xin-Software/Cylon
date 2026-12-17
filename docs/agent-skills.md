@@ -25,8 +25,10 @@ Use `/implement-plan` to coordinate a full plan.
 
 Use `/code-review` to review changes against the project standards and plan.
 
-Use `/retrieve-knowledge` to find project rules and decisions.
-Use `/write-knowledge` to record verified project knowledge.
+Use `/retrieve-knowledge` before planning, diagnosis, code changes, and review.
+Simple file lookups do not require a search.
+Check stored claims against current code, which remains authoritative.
+Use `/write-knowledge` to correct affected concepts and record verified durable context.
 
 ## Resolve a setup conflict
 
