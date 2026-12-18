@@ -20,7 +20,7 @@ Follow the Cylon skills for API discovery, record operations, and failure handli
 
 Choose an engineering skill for design, implementation, diagnosis, verification, or review.
 Choose a productivity skill for communication, decisions, handoffs, learning, or agent guidance.
-See the [skill guide](docs/agent-skills.md) for skill selection, installation, and testing.
+See the [skill guide](docs/agent-skills.md) for skill installation, common workflows, and setup conflict resolution.
 
 # Plan and implement
 
