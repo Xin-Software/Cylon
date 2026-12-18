@@ -1,0 +1,83 @@
+.workspace-picker {
+    margin-block: 1rem 1.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--mud-palette-divider);
+    overflow-wrap: anywhere;
+}
+
+.workspace-toolbar,
+h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.workspace-toolbar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
+h2 {
+    font-size: 1.25rem;
+}
+
+select {
+    width: min(100%, 20rem);
+    padding: 0.65rem;
+    border: 1px solid var(--mud-palette-divider);
+    color: inherit;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    cursor: pointer;
+}
+
+ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 23rem), 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+    padding: 0;
+    list-style: none;
+}
+
+.workspace-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+    height: 100%;
+    padding: 1.25rem;
+    text-align: left;
+    color: var(--mud-palette-text-primary);
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-surface);
+    overflow-wrap: anywhere;
+}
+
+.workspace-card:hover {
+    border-color: var(--mud-palette-primary);
+    background: var(--mud-palette-action-default-hover);
+}
+
+strong {
+    font: 700 1.2rem/1.4 "Chakra Petch", sans-serif;
+}
+
+small,
+.workspace-picker > p {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.85rem;
+}
+
+.workspace-toolbar button {
+    color: #ff7d82;
+    padding: 0.5rem;
+}
+
+:is(button, select):focus-visible {
+    outline: 2px solid #ff7d82;
+    outline-offset: 2px;
+}
