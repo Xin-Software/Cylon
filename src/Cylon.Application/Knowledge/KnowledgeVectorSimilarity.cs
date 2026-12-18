@@ -20,14 +20,17 @@ public static class KnowledgeVectorSimilarity
             var rightValue = right[index];
             if (!float.IsFinite(leftValue) || !float.IsFinite(rightValue))
                 throw new ArgumentException("Knowledge vectors must contain finite values.");
-            dot += leftValue * rightValue;
-            leftMagnitude += leftValue * leftValue;
-            rightMagnitude += rightValue * rightValue;
+
+            var leftComponent = (double)leftValue;
+            var rightComponent = (double)rightValue;
+            dot += leftComponent * rightComponent;
+            leftMagnitude += leftComponent * leftComponent;
+            rightMagnitude += rightComponent * rightComponent;
         }
 
         if (leftMagnitude == 0 || rightMagnitude == 0)
             throw new ArgumentException("Knowledge vectors must not have zero magnitude.");
 
-        return dot / Math.Sqrt(leftMagnitude * rightMagnitude);
+        return dot / (Math.Sqrt(leftMagnitude) * Math.Sqrt(rightMagnitude));
     }
 }
