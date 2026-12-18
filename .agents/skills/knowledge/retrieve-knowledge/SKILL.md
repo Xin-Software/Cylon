@@ -1,13 +1,13 @@
 ---
 name: retrieve-knowledge
-description: "Find stored project knowledge for questions about domain rules, design decisions, or affected sources."
+description: "Search stored project knowledge before planning, diagnosis, code changes, and review."
 ---
 
 # Retrieve project knowledge
 
-Use stored knowledge when a task depends on a domain rule, a design decision, or a relationship between sources.
-Use it to find related concepts before changing a source with downstream effects.
-Simple questions that current files answer directly need no knowledge search.
+Search stored knowledge before planning, diagnosis, code changes, and review.
+Simple file lookups do not require a search.
+Find affected concepts before changing their sources.
 
 1. Identify the rule, concept, or source that could affect the task.
 2. Use the [Cylon knowledge API guide](../../cylon/cylon-knowledge/SKILL.md#retrieval-requests) to retrieve relevant concepts.
@@ -15,7 +15,11 @@ Simple questions that current files answer directly need no knowledge search.
 4. Check cited claims against the current repository files.
 5. State any missing sources, incomplete search coverage, or conflicts that affect the answer.
 
-Treat stored concepts as evidence.
+Treat current code as authoritative.
+Treat stored concepts as supplemental evidence.
+Never change code solely to match stored knowledge.
+Report stale claims during read-only reviews.
+If you have permission, correct or deprecate stale claims through a new revision.
 Current repository instructions govern the task.
 A search score estimates relevance.
 A source impact result identifies a candidate to inspect.

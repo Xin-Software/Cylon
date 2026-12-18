@@ -1,0 +1,5 @@
+ƒx@f13d37afc15869ef4c10a8ea416eccbbdb3d9b2c78e6f4ec6121034e2a42ac44x$94c4a0ad-c43c-4c5e-a7e7-b3afc6543d70xconcept:architecture/frontendgConceptyšA reference alone cannot identify an editor draft. Different projects and workspaces can use the same reference.
+The editor scopes drafts and save notifications to that context. The main workspace provides a fallback when no workspace has been selected.
+
+Inspector prototypes can make a development session look different from a release. Check the build and host environment before diagnosing that difference.
+nCylon frontend`eDraftx!2026-11-20T14:10:36.3530301+00:00x!2026-12-17T23:48:33.1598935+00:00x@fb6e293cdd69f4dee3712b82d2c84abdd25cb0bc887eeb4b1df1bb7bd74771b8tArchitecture Pattern€„ƒx(src/Cylon.Frontend/Pages/Knowledge.razorööƒx(src/Cylon.Frontend/Api/CylonApiClient.csööƒxCsrc/Cylon.Frontend/Components/WorkItems/WorkItemInspectorPane.razorööƒx(src/Cylon.Frontend/Cylon.Frontend.csprojöö€€

@@ -26,7 +26,7 @@ else if (_project is null)
 }
 else
 {
-    <div @key="_project.Id">
+    <div @key="_project.Id" class="@(ProjectPage == "knowledge" ? "project-knowledge" : null)">
         <h1>@_project.Name</h1>
         <ProjectRename Project="_project" Renamed="ProjectRenamed" />
         @if (ProjectPage == "knowledge")

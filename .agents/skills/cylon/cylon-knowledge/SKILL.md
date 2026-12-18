@@ -12,6 +12,9 @@ Read the current OpenAPI document before using an API route or request body.
 
 For a workspace-aware API, set `CYLON_WORKSPACE` from `cylon workspace` in the target worktree.
 Send this ID on every knowledge request, including conditional writes and query-only POST requests.
+Run `cylon project current`.
+Set `CYLON_PROJECT` to the returned project ID.
+Send it as `X-Cylon-Project` on every request.
 The request examples below use that contract.
 Check the running OpenAPI document when working with a legacy installation.
 
@@ -21,8 +24,8 @@ Workspace search uses local projections of referenced Git blobs.
 ## Retrieval requests
 
 ```sh
-curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/documents?pageSize=50"
-curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/search" \
+curl -i --silent --show-error -H "X-Cylon-Project: $CYLON_PROJECT" -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/documents?pageSize=50"
+curl -i --silent --show-error -H "X-Cylon-Project: $CYLON_PROJECT" -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/search" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"text":"validation","mode":"keyword","pageSize":10}'
 ```
@@ -39,7 +42,7 @@ Set `REFERENCE` to a returned reference.
 Use URL encoding for references and tokens:
 
 ```sh
-curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" --get "$CYLON_URL/api/knowledge/documents/by-reference" \
+curl -i --silent --show-error -H "X-Cylon-Project: $CYLON_PROJECT" -H "X-Cylon-Workspace: $CYLON_WORKSPACE" --get "$CYLON_URL/api/knowledge/documents/by-reference" \
   --data-urlencode "reference=$REFERENCE"
 ```
 
@@ -56,7 +59,7 @@ Source-path filters read source links and do not traverse graph relationships.
 Query source impact when a source changes:
 
 ```sh
-curl -i --silent --show-error -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/relationships/source-impact" \
+curl -i --silent --show-error -H "X-Cylon-Project: $CYLON_PROJECT" -H "X-Cylon-Workspace: $CYLON_WORKSPACE" "$CYLON_URL/api/knowledge/relationships/source-impact" \
   -H "Origin: $CYLON_URL" -H 'Content-Type: application/json' \
   -d '{"sourceReference":"source:src/Validator.cs","maxDepth":1}'
 ```
@@ -78,8 +81,8 @@ Moves archive existing incident edges and update current edge references.
 
 | Operation | JSON body |
 |---|---|
-| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"Reject invalid input.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"relationships":[{"targetId":"<existing-concept-id>","relation":"supports"}],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
-| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"Reject invalid input before storage.","title":"Validation","description":"","type":"guidance","tags":[],"sources":[],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `POST /api/knowledge/concepts` | `{"reference":"concept:guidelines/validation","markdown":"The validation boundary preserves compatibility with legacy clients.","title":"Validation boundary","description":"","type":"guidance","tags":[],"sources":[{"resource":"src/Validator.cs"}],"relationships":[{"targetId":"<existing-concept-id>","relation":"supports"}],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
+| `PUT /api/knowledge/concepts/{id}` | `{"markdown":"The validation boundary preserves compatibility with legacy clients and import jobs.","title":"Validation boundary","description":"","type":"guidance","tags":[],"sources":[{"resource":"src/Validator.cs"}],"lifecycle":"draft","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/move` | `{"newReference":"concept:guidelines/input-validation","attribution":{"kind":"agent"}}` |
 | `POST /api/knowledge/concepts/{id}/relationships` | `{"targetId":"<concept-id>","relation":"supports","attribution":{"kind":"agent"}}` |
 | `DELETE /api/knowledge/concepts/{id}/relationships?targetId=<concept-id>&relation=supports` | `{"attribution":{"kind":"agent"}}` |
@@ -132,6 +135,8 @@ A later concept edit makes its prior review outdated.
 Commit the change in its registered worktree.
 The pre-commit hook exports pending events to `knowledge-events/`.
 The post-commit hook acknowledges only committed events.
+After commit, check committed events against the corresponding source changes.
+Never edit historical events.
 After a merge, check the hook output for unresolved leaves.
 Inspect each version before selecting a resolution.
 Run `cylon knowledge resolve <chosen-leaf> <other-leaf>...` with all reported leaves.

@@ -1,0 +1,86 @@
+.project-knowledge {
+    max-width: 100rem;
+    margin-inline: auto;
+    overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+    .project-knowledge {
+        padding-block: 1.5rem;
+    }
+}
+
+.project-knowledge > h1 {
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 1rem;
+    font: 700 clamp(1.75rem, 4vw, 2.5rem)/1.1 "Chakra Petch", sans-serif;
+}
+
+.project-knowledge ::deep > button,
+.project-knowledge ::deep > form button {
+    padding: 0.55rem 0.75rem;
+    color: var(--mud-palette-text-secondary);
+    font-weight: 600;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.project-knowledge ::deep > button:hover,
+.project-knowledge ::deep > form button:hover {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.project-knowledge ::deep > form input {
+    max-width: 100%;
+    padding: 0.5rem;
+    background: var(--mud-palette-surface);
+    color: inherit;
+    border: 1px solid var(--mud-palette-divider);
+}
+
+.project-knowledge ::deep .catalog-index {
+    padding: clamp(0.5rem, 2vw, 1.25rem);
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-surface);
+}
+
+.project-knowledge ::deep .catalog-filter input,
+.project-knowledge ::deep .catalog-index thead {
+    min-width: 0;
+    background: var(--mud-palette-background);
+}
+
+.project-knowledge ::deep .catalog-record textarea {
+    display: block;
+    width: 100%;
+    min-height: 16rem;
+    resize: vertical;
+    margin-block: 0.5rem;
+    padding: 1rem;
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-surface);
+    color: inherit;
+    font: 0.9rem/1.6 "JetBrains Mono", monospace;
+}
+
+.project-knowledge ::deep .catalog-record > button,
+.project-knowledge ::deep .knowledge-catalog > button {
+    margin: 0 0.5rem 1rem 0;
+    padding: 0.55rem 0.85rem;
+    border: 1px solid var(--mud-palette-divider);
+    color: #ff7d82;
+    font-weight: 600;
+}
+
+.project-knowledge ::deep button:disabled {
+    opacity: 0.5;
+}
+
+.project-knowledge ::deep :is(button, input, textarea):focus-visible {
+    outline: 2px solid #ff7d82;
+}
+
+.project-knowledge ::deep .catalog-index :is(th, td):not(:first-child) {
+    white-space: nowrap;
+}

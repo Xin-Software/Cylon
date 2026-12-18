@@ -1,0 +1,120 @@
+.projects-page {
+    max-width: 100rem;
+    margin-inline: auto;
+    overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+    .projects-page {
+        padding-block: 1.5rem;
+    }
+}
+
+header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 1rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--mud-palette-divider);
+}
+
+h1 {
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+    line-height: 1.1;
+}
+
+header span,
+small {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.875rem;
+}
+
+.project-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+    gap: 1rem;
+    list-style: none;
+    padding: 0;
+}
+
+li,
+.project-status {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-surface);
+}
+
+.project-status {
+    align-items: flex-start;
+    padding: 1.25rem;
+}
+
+a {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1rem;
+    flex: 1;
+    padding: 1.25rem;
+    color: var(--mud-palette-text-primary);
+    text-decoration: none;
+}
+
+strong {
+    display: block;
+    font: 700 1.25rem/1.4 "Chakra Petch", sans-serif;
+}
+
+.project-actions {
+    padding: 0.25rem 0.5rem;
+    border-top: 1px solid var(--mud-palette-divider);
+}
+
+.projects-page ::deep button {
+    max-width: 100%;
+    padding: 0.55rem 0.75rem;
+    color: var(--mud-palette-text-secondary);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+a:hover,
+.projects-page ::deep button:enabled:hover {
+    background: var(--mud-palette-action-default-hover);
+    color: var(--mud-palette-text-primary);
+}
+
+a:hover ::deep svg:last-child,
+.projects-page ::deep button[type="submit"] {
+    color: #ff7d82;
+}
+
+.projects-page ::deep :is(a, button, input):focus-visible {
+    outline: 2px solid #ff7d82;
+    outline-offset: -2px;
+}
+
+.project-actions ::deep label {
+    display: block;
+    padding: 0.5rem 0.75rem 0;
+}
+
+.project-actions ::deep input {
+    display: block;
+    width: 100%;
+    margin-top: 0.25rem;
+    padding: 0.5rem;
+    border: 1px solid var(--mud-palette-divider);
+    background: var(--mud-palette-background);
+    color: inherit;
+    font: inherit;
+}
+
+.project-actions ::deep [role="alert"] {
+    padding: 0 0.75rem 0.5rem;
+    color: #ff7d82;
+}

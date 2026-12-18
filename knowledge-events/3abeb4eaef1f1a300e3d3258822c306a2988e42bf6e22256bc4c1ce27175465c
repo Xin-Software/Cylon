@@ -1,0 +1,5 @@
+ƒx@074f1d81f9c258556814f2bad76aeab4b9bb7817d7909d62eab1bc85ead17016x$fe9fee3d-6e28-4c6f-a6a0-82bdd2d6129ex#concept:architecture/local-http-apigConceptyRWork item notifications signal that cached data may be stale. They cannot reconstruct a complete change history.
+A reset signals that the subscriber lost updates. A fresh read restores the current state.
+
+Local request checks and caller attribution answer different questions. An accepted origin does not authenticate a claimed reviewer.
+nLocal HTTP API`eDraftx!2026-11-20T14:10:36.6715156+00:00x!2026-12-17T23:48:33.4701400+00:00x@a7c7bf2175239417d3b0c3b2882582cc69768294c7a647ca674d389286d7ecb3tArchitecture Pattern€ƒƒx2src/Cylon.Api/WorkItems/WorkItemChangesEndpoint.csööƒx+src/Cylon.Api/LocalApiBoundaryMiddleware.csööƒx).agents/skills/cylon/using-cylon/SKILL.mdöö€€

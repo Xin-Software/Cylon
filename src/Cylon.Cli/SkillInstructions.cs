@@ -17,8 +17,15 @@ internal sealed class SkillInstructions
         Use [cylon-work-management](.agents/skills/cylon/cylon-work-management/SKILL.md) to read and update work items, executions, and reviews.
         """;
     private const string Knowledge = """
-        Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
-        Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.
+        Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) before planning, diagnosis, code changes, and review.
+        Simple file lookups do not require a search.
+        Treat current code as authoritative for implemented behaviour.
+        Check stored claims against their sources.
+        Never change code solely to match stored knowledge.
+        Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) to correct stale concepts and source references.
+        Record only verified, durable context that code does not readily explain.
+        Include generated knowledge-events/ changes with the corresponding source changes.
+        Verify the committed events against those changes after commit.
         Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md) for a requested review of stored concepts.
         """;
     private const string Extra = """
@@ -27,6 +34,11 @@ internal sealed class SkillInstructions
         Use [what-next](.agents/skills/engineering/what-next/SKILL.md) to choose a workflow.
         Use [to-plan](.agents/skills/engineering/to-plan/SKILL.md) and [to-work-items](.agents/skills/engineering/to-work-items/SKILL.md) to prepare work.
         Use [implement](.agents/skills/engineering/implement/SKILL.md) for scoped work and [implement-plan](.agents/skills/engineering/implement-plan/SKILL.md) for a whole plan.
+        """;
+    private const string PreviousKnowledge = """
+        Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.
+        Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.
+        Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md) for a requested review of stored concepts.
         """;
     private const string LegacyKnowledge = "Use [cylon-knowledge](.agents/skills/cylon/cylon-knowledge/SKILL.md) for source-backed agent guidance.";
 
@@ -39,6 +51,7 @@ internal sealed class SkillInstructions
     {
         var normalized = section.ReplaceLineEndings("\n");
         return normalized == Template(false) || normalized == Template(true)
+            || normalized == Template(false, PreviousKnowledge) || normalized == Template(true, PreviousKnowledge)
             || normalized == Template(false, LegacyKnowledge) || normalized == Template(true, LegacyKnowledge);
     }
 

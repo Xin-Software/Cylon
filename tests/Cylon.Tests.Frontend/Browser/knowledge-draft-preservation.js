@@ -27,7 +27,8 @@ async (page) => {
         return route.fulfill({ json: { items: [{ id: documentId, reference: "concept:test", kind: "concept", title: "Test concept", description: "Description", type: "Architecture", lifecycle: "stable", revision: 1, contentHash: "hash", indexingState: "indexed" }], snapshot: 1, continuationToken: null } });
     });
     await page.goto(new URL("/projects/example/knowledge", page.url()).href);
-    await page.getByText("main: Last successful synchronization: Unknown").waitFor();
+    const main = page.getByRole("button", { name: "main Last successful synchronization: Unknown" });
+    await main.waitFor();
     if (requests.length) throw new Error("Knowledge loaded before workspace selection.");
     await page.getByLabel("Knowledge workspace").selectOption(first);
     await page.getByRole("link", { name: "Test concept" }).click();

@@ -1,0 +1,5 @@
+ƒx@2ab0eab465b010423fbc17b33e417d490ebd6f142aefa809f3b6a178b8ab9e71x$d4d8feed-ce95-449c-bb27-b5e25527901cx&concept:domain/work-item-decompositiongConcepty3A parent waits for its children. A dependency can create a wait in the opposite direction.
+Each graph can appear acyclic in isolation while their combined waits prevent completion.
+A snapshot that omits another branch can hide the return path.
+The inventory check matters before decomposition and approval.
+wWork item decomposition`eDraftx!2026-11-20T14:10:37.0417749+00:00x!2026-12-17T23:48:37.8870279+00:00x@4fe920835e6c089f1bda52bce50d0cc87b6ba9d4e97f16317646794a1e353fa3pDomain Operation€ƒƒx7src/Cylon.Domain/WorkItems/WorkItemHierarchySnapshot.csööƒx=src/Cylon.Domain/WorkItems/WorkItemDecompositionOperations.csööƒx4src/Cylon.Domain/WorkReviews/WorkReviewOperations.csöö€x$f82b1e28-7ae5-4ef9-a8ed-5533d4d2aa87x&concept:domain/work-item-decompositionxconcept:domain/work-reviewhlinks_toqAuthoredAssertionx&concept:domain/work-item-decompositionöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.3535652+00:00

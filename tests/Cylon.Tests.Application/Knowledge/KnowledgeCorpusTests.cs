@@ -1504,6 +1504,39 @@ public sealed partial class KnowledgeCorpusTests
     }
 
     [Fact]
+    public async Task SearchWarnings_OnlyReportFailedEmbeddingsForCurrentRevisions()
+    {
+        using var database = new SqliteTestDatabase();
+        using var provider = CreateProvider(database.Path);
+        using var scope = provider.CreateScope();
+        var commands = scope.ServiceProvider.GetRequiredService<ICommandBus>();
+        var queries = scope.ServiceProvider.GetRequiredService<IQueryBus>();
+        var jobs = scope.ServiceProvider.GetRequiredService<IKnowledgeIndexingJobStore>();
+        var context = new MutationContext(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var created = await commands.SendAsync<CreateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new("concept:test/search-warning", "Original", "Example", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var job = (await jobs.ClaimNextAsync()).Value!;
+            Assert.True((await jobs.FailAsync(job, "Local model unavailable.")).IsSuccess);
+        }
+
+        var query = new SearchKnowledgeQuery("Example", KnowledgeSearchMode.Keyword);
+        var before = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(query);
+        Assert.Contains("failed_embeddings:1", before.Value!.Diagnostics.Warnings);
+
+        var updated = await commands.SendAsync<UpdateKnowledgeConceptCommand, KnowledgeDocumentWriteResponse>(
+            new(created.Value!.Id, 1, "Updated", "Example", "", "guidance", [], [], KnowledgeLifecycle.Stable, context));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        var after = await queries.GetAsync<SearchKnowledgeQuery, KnowledgeSearchResponse>(query);
+        Assert.Contains("pending_embeddings:1", after.Value!.Diagnostics.Warnings);
+        Assert.DoesNotContain(after.Value.Diagnostics.Warnings, warning => warning.StartsWith("failed_embeddings:"));
+        Assert.Equal(1, CountIndexingJobs(database.Path, "failed", 3));
+    }
+
+    [Fact]
     public async Task AbandonedIndexingJob_ExhaustsItsRetryLimitAfterHostInterruption()
     {
         using var database = new SqliteTestDatabase();

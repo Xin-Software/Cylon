@@ -1,0 +1,7 @@
+ƒx@91115c3a9cc1351422f89ed3ec18791220351f6e1b586234b15cca9e3a8d9014x$db87b980-a55f-4e49-8e1b-35c3baab7e16x)concept:architecture/repository-local-cligConceptyA checkout selects a project. The user account owns the shared host.
+Changing CYLON_HOME selects a data directory at startup. It does not isolate host control commands from other checkouts.
+Stopping the host can interrupt other projects.
+
+Linked checkouts can share work records while each branch keeps its own knowledge workspace.
+Git hooks share committed knowledge events across that boundary.
+tRepository-local CLI`eDraftx!2026-11-20T14:10:36.7042824+00:00x!2026-12-17T23:48:33.5552005+00:00x@8dbdfcb8d4cf83c91a6ded89f0a418b730ec48a820d198cf4f9c2586c9b21267tArchitecture Pattern€…ƒxsrc/Cylon.Cli/HostLifecycle.csööƒxsrc/Cylon.Cli/KnowledgeHooks.csööƒvdocs/host-ownership.mdööƒxdocs/repository-local-use.mdööƒxAsrc/Cylon.Infrastructure/Knowledge/KnowledgeWorkspaceBootstrap.csöö€€

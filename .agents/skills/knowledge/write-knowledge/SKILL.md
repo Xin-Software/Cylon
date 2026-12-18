@@ -5,8 +5,12 @@ description: "Record durable project knowledge or update concepts when verified 
 
 # Write project knowledge
 
-Record a concept when it captures a durable project rule, decision, or relationship that future work needs.
-Update a concept when a change alters its rule or moves its supporting source.
+Record verified, durable supplemental context that future work needs and code cannot readily explain.
+Examples include rationale, terminology, nonobvious relationships, constraints, and operational lessons.
+Do not restate implementation or record proposals or temporary notes.
+Check affected concepts when their sources change.
+Correct or deprecate stale claims through new revisions.
+Treat current code as authoritative.
 Keep plans, work items, and temporary notes in their established locations.
 Keep human documentation under `docs/` when the repository uses that convention.
 
@@ -19,3 +23,5 @@ Keep human documentation under `docs/` when the repository uses that convention.
 
 Use explicit relationships when the evidence supports a link between concepts.
 Share verified changes through the repository's knowledge event workflow.
+After commit, check committed hook-generated events against the corresponding source changes.
+Never edit historical events.

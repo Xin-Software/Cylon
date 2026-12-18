@@ -137,6 +137,35 @@ public sealed class SkillInstallerTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Root, ".agents")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InstallsAndUpgradesKnowledgeGuidance(bool extras)
+    {
+        Put(Root, "AGENTS.md", "Local guidance\n");
+        Init(extras);
+        var path = Path.Combine(Root, "AGENTS.md");
+        var installed = File.ReadAllText(path);
+        Assert.Contains("before planning, diagnosis, code changes, and review", installed);
+        Assert.Contains("Simple file lookups do not require a search", installed);
+        Assert.Contains("current code as authoritative", installed);
+        Assert.Contains("Include generated knowledge-events/ changes", installed);
+        Assert.Contains("Verify the committed events", installed);
+        Assert.StartsWith("Local guidance\n", installed);
+
+        const string first = "Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md)";
+        const string last = "Use [knowledge-review](.agents/skills/knowledge/knowledge-review/SKILL.md)";
+        var previous = installed[..installed.IndexOf(first, StringComparison.Ordinal)] +
+            "Use [retrieve-knowledge](.agents/skills/knowledge/retrieve-knowledge/SKILL.md) when work depends on stored project knowledge.\n" +
+            "Use [write-knowledge](.agents/skills/knowledge/write-knowledge/SKILL.md) when a verified rule or source location changes.\n" +
+            installed[installed.IndexOf(last, StringComparison.Ordinal)..];
+        Assert.NotEqual(installed, previous);
+        File.WriteAllText(path, previous);
+        File.Delete(Path.Combine(Root, Manifest));
+        Init(extras);
+        Assert.Equal(installed, File.ReadAllText(path));
+    }
+
     [Fact]
     public void UpgradesKeepInstructionBytesOutsideMarkers()
     {

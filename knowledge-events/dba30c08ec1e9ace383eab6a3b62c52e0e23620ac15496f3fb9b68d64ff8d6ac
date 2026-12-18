@@ -1,0 +1,6 @@
+ƒx@9d272e3e71dbfb9cb6a27780c4c9f5adbff00d8b06479d2103f0c6aa45d12440x$54cbf0c0-fce9-4b82-a0c9-6c8f0670c379xconcept:domain/work-actorsgConceptyPHistorical work can reference registered actors. New caller claims can describe a person or agent without a registered identity.
+Matching labels alone cannot link two actions to the same person.
+
+For legacy agents, a valid profile ID and an existing profile are separate checks.
+Only the application can look up the referenced profile.
+kWork actors`eDraftx!2026-11-20T14:10:36.9950200+00:00x!2026-12-17T23:48:37.7345626+00:00x@963dbb7e64dc84eaa40e8d36501d90c1f53657c966b16d5219008587a7dc3ec0pDomain Aggregate€„ƒx(src/Cylon.Domain/WorkActors/WorkActor.csööƒx:src/Cylon.Application/WorkActors/CreateWorkActorHandler.csööƒx#src/Cylon.Domain/MutationContext.csööƒx).agents/skills/cylon/using-cylon/SKILL.mdöö€€

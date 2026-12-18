@@ -1,0 +1,30 @@
+ƒx@047aaf222b3143ab1c0cdd68de82022449fe7c0613818e39e30991614d6d4f93x$3eef1aae-2fbb-48db-9196-40839ebd3166x$concept:conventions/agent-guidelinesgConceptyi# Agent guidance and its sources
+
+The repository uses Simplified Technical English for agent instructions.
+The managed section in `AGENTS.md` also reaches other repositories through the CLI template.
+Keep shared guidance in that template so upgrades preserve local instructions outside the markers.
+
+# Decisions and evidence
+
+Cylon plans and work items record intended changes.
+Current code establishes implemented behaviour.
+A difference can identify unfinished work or an obsolete claim.
+Changing code solely to match a concept can hide that distinction.
+
+The retrieval and writing skills separate two decisions.
+A search can reveal an affected dependency even when the task adds no durable knowledge.
+A useful concept explains context that code alone leaves unclear, such as the reason for a constraint.
+Cited sources let later agents check that context when the implementation changes.
+
+# Sharing corrections
+
+A concept revision and its Git event serve different purposes.
+The revision corrects the current claim without rewriting history.
+The commit shares that correction with other checkouts alongside the related change.
+The Cylon knowledge skill covers workspace selection and event verification.
+
+# Delegated work
+
+The repository requires independent review.
+The implementation skills coordinate the work, while the work management skill covers execution and review records.
+pAgent guidelines`eDraft	x!2026-11-20T14:10:36.7363284+00:00x!2026-12-17T23:30:37.8315795+00:00x@76137861764813b7c1d23b6c1f9da5f9a2a2b025251af8ddcc5e3a6fa0e18a24iGuideline€ƒiAGENTS.mdööƒtdocs/agent-skills.mdööƒx3.agents/skills/cylon/cylon-work-management/SKILL.mdööƒx-.agents/skills/cylon/cylon-knowledge/SKILL.mdööƒx-.agents/skills/engineering/implement/SKILL.mdööƒx2.agents/skills/engineering/implement-plan/SKILL.mdööƒx-.agents/skills/engineering/what-next/SKILL.mdööƒx4.agents/skills/knowledge/retrieve-knowledge/SKILL.mdööƒx1.agents/skills/knowledge/write-knowledge/SKILL.mdööƒx2.agents/skills/knowledge/knowledge-review/SKILL.mdööƒx"src/Cylon.Cli/SkillInstructions.csööƒxsrc/Cylon.Cli/SkillInstaller.csööƒxsrc/Cylon.Cli/KnowledgeHooks.csööƒx8src/Cylon.Infrastructure/Knowledge/KnowledgeGitEvents.csöö€x$dddb413e-5b65-4c50-b04b-57bae6471935x$concept:conventions/agent-guidelinesxconcept:architecture/known-gapshlinks_toqAuthoredAssertionx$concept:conventions/agent-guidelinesöx9Explicit relationship added through the relationship API.ööõx!2026-11-20T14:10:38.1068225+00:00

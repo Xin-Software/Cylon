@@ -1,0 +1,5 @@
+ÉÅx@0f6c7bc4c11d9c8605d2f22b206a919d76153c33ddc927f2cc39ace9162882ebêx$35787bf2-2a03-4179-a934-6d63e4743febx'concept:conventions/testing-conventionsgConceptyBA transition matrix checks allowed state pairs. Public operations also depend on context and intent.
+A passing matrix alone cannot establish that a caller can perform a transition.
+
+A rejected mutation can still expose a side effect. The mutation tests compare the item with its prior state as well as checking the error.
+sTesting conventions`eDraftx!2026-11-20T14:10:36.9271224+00:00x!2026-12-17T23:48:37.4695128+00:00x@16f5b81ded632917676055b7e7c63bc36742c84ec2b37ae7cd17b123c04b5193iGuidelineÄÉÉx;tests/Cylon.Tests.Domain/WorkItems/WorkItemMutationTests.csˆˆÉx<tests/Cylon.Tests.Domain/WorkItems/WorkItemLifecycleTests.csˆˆÉx/src/Cylon.Domain/WorkItems/WorkItemMutations.csˆˆÄÅçx$1bdf3d8f-8854-43c6-91b2-cbd70e8baafex'concept:conventions/testing-conventionsx concept:playbooks/build-and-testhlinks_toqAuthoredAssertionx'concept:conventions/testing-conventionsˆx9Explicit relationship added through the relationship API.ˆˆıx!2026-11-20T14:10:38.1961464+00:00

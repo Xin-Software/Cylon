@@ -1,0 +1,6 @@
+ƒx@52645febfd9de99434797b33556e7aa67ba4d18e8fe3c96608dc3572ec483c79x$9a54b9d2-e12f-44ad-948e-83d81460c0fax&concept:architecture/central-telemetrygConcepty|A successful export to the Collector does not prove that storage retained every span.
+The loopback Collector accepts both JSON and protobuf over HTTPS. Sender trust depends on the local Collector certificate.
+
+A purge affects every project and sender on the host. Buffered traces can appear after a successful purge.
+The core API can remain available during a collection failure.
+wCentral trace telemetryxLLocal trace collection, storage, and inspection managed by the central host.fStablex!2026-11-28T08:43:09.8292144+00:00x!2026-12-17T23:49:07.3616248+00:00x@1765d9df7256de188e7b8a8a9d764f8e629d507bb34c4b5d90a739e20cb56c8ctArchitecture Pattern€…ƒxdocs/telemetry-collector.mdööƒx+tests/Cylon.Tests.Cli/HostLifecycleTests.csööƒx(src/Cylon.Cli/TelemetryStorageService.csööƒx(src/Cylon.Frontend/Pages/Telemetry.razorööƒxsrc/Cylon.Telemetry/Program.csöö€€
