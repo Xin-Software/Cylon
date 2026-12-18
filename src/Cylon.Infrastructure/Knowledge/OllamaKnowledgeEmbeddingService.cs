@@ -14,6 +14,7 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
 
     public OllamaKnowledgeEmbeddingService(HttpClient httpClient, Uri endpoint, string model)
     {
+        ArgumentNullException.ThrowIfNull(httpClient);
         ValidateEndpoint(endpoint, model);
         _httpClient = httpClient;
         _endpoint = endpoint;
@@ -53,6 +54,11 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
                     .ToFailureResult<float[]>();
             return vector.ToResult();
         }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Error.System("The local embedding model timed out.")
+                .ToFailureResult<float[]>();
+        }
         catch (HttpRequestException)
         {
             return Error.System("The local embedding model is unavailable.")
@@ -68,6 +74,7 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
     private static void ValidateEndpoint(Uri endpoint, string model)
     {
         if (endpoint is null
+            || !endpoint.IsAbsoluteUri
             || endpoint.Scheme != Uri.UriSchemeHttp
             || !endpoint.IsLoopback
             || !string.IsNullOrWhiteSpace(endpoint.UserInfo)
