@@ -85,9 +85,9 @@ public class TelemetryProgram
             catch (OperationCanceledException) { context.Abort(); }
             finally { responseGate.Release(); }
         }
-        app.MapDelete("/traces", () =>
+        app.MapDelete("/traces", async (HttpContext context) =>
         {
-            try { store.Purge(); return Results.NoContent(); }
+            try { await store.Purge(context.RequestAborted); return Results.NoContent(); }
             catch (WriterBusyException) { return Results.StatusCode(503); }
             catch (SqliteException) { return Results.StatusCode(503); }
         });
@@ -115,7 +115,9 @@ internal sealed class SpanStore
     private int degraded;
     public long StorageBytes => FileSize(databasePath) + FileSize(databasePath + "-wal") + FileSize(databasePath + "-shm");
     public bool Degraded => Volatile.Read(ref degraded) != 0;
-    private readonly SemaphoreSlim gate = new(1, 1);
+    // Only one sender can wait for retention cleanup. Other senders and purges fail fast.
+    private readonly SemaphoreSlim requestGate = new(1, 1);
+    private readonly SemaphoreSlim storageGate = new(1, 1);
     private readonly SemaphoreSlim queryGate = new(1, 1);
 
     public SpanStore(string path, long softLimit, long hardLimit)
@@ -144,9 +146,30 @@ internal sealed class SpanStore
             SetDegraded(db, true);
     }
 
-    public void Purge()
+    private async Task EnterWriter(TimeSpan cleanupWait, CancellationToken cancellationToken)
     {
-        if (!gate.Wait(0)) throw new WriterBusyException();
+        if (!requestGate.Wait(0)) throw new WriterBusyException();
+        try
+        {
+            if (!await storageGate.WaitAsync(cleanupWait, cancellationToken))
+                throw new WriterBusyException();
+        }
+        catch
+        {
+            requestGate.Release();
+            throw;
+        }
+    }
+
+    private void ExitWriter()
+    {
+        storageGate.Release();
+        requestGate.Release();
+    }
+
+    public async Task Purge(CancellationToken cancellationToken)
+    {
+        await EnterWriter(TimeSpan.Zero, cancellationToken);
         try
         {
             using var db = Open();
@@ -156,12 +179,12 @@ internal sealed class SpanStore
             Reclaim(db);
             ResumeIfBelowSoft(db);
         }
-        finally { gate.Release(); }
+        finally { ExitWriter(); }
     }
 
     public async Task<long> Write(Stream body, CancellationToken cancellationToken)
     {
-        if (!gate.Wait(0)) throw new WriterBusyException();
+        await EnterWriter(TimeSpan.FromSeconds(1), cancellationToken);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -241,12 +264,12 @@ internal sealed class SpanStore
             Interlocked.Add(ref rejectedSpans, rejected);
             return rejected;
         }
-        finally { gate.Release(); }
+        finally { ExitWriter(); }
     }
 
     public async Task Cleanup(long cutoff, CancellationToken cancellationToken)
     {
-        if (!gate.Wait(0)) throw new WriterBusyException();
+        if (!storageGate.Wait(0)) throw new WriterBusyException();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -274,7 +297,7 @@ internal sealed class SpanStore
             }
             ResumeIfBelowSoft(db);
         }
-        finally { gate.Release(); }
+        finally { storageGate.Release(); }
         await Task.CompletedTask;
     }
 

@@ -10,7 +10,7 @@ namespace Cylon.Tests.Api;
 public class TelemetryWriterTests
 {
     [Fact]
-    public async Task QueryRemainsAvailableWhileCleanupWaitsForWriteLock()
+    public async Task CleanupAllowsQueriesAndDefersOneIngestionUntilItFinishes()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
         try
@@ -22,6 +22,7 @@ public class TelemetryWriterTests
             db.Open();
             using var transaction = db.BeginTransaction();
             var cleanup = Task.Run(() => client.PostAsync("/retention/cleanup", null));
+            Task ingestion;
             try
             {
                 await Task.Delay(150);
@@ -32,10 +33,20 @@ public class TelemetryWriterTests
                 response.EnsureSuccessStatusCode();
                 Assert.Contains("available", await response.Content.ReadAsStringAsync());
                 Assert.False(cleanup.IsCompleted, "The query must finish before cleanup resumes.");
+
+                var first = Send(client, (2, "deferred", 2));
+                var second = Send(client, (3, "deferred", 3));
+                var busy = await Task.WhenAny(first, second).WaitAsync(TimeSpan.FromSeconds(2));
+                var error = await Assert.ThrowsAsync<HttpRequestException>(() => busy);
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, error.StatusCode);
+                ingestion = busy == first ? second : first;
+                Assert.False(ingestion.IsCompleted, "One ingestion should wait for cleanup.");
             }
             finally { transaction.Rollback(); }
             using var result = await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
             result.EnsureSuccessStatusCode();
+            await ingestion.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains("deferred", await client.GetStringAsync("/traces/01000000000000000000000000000000/spans"));
         }
         finally
         {
