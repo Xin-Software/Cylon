@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Cylon.Application.Knowledge;
 using Cylon.Infrastructure.Knowledge;
+using Xin.Libs.Results;
 
 namespace Cylon.Tests.Application.Knowledge;
 
@@ -57,6 +58,60 @@ public sealed class OllamaKnowledgeEmbeddingServiceTests
 
         Assert.Throws<ArgumentException>(() =>
             new OllamaKnowledgeEmbeddingService(client, new Uri("https://example.test"), "nomic-embed-text:latest"));
+    }
+
+    [Fact]
+    public void Constructor_WithNullHttpClient_Throws()
+    {
+        var exception = Assert.Throws<ArgumentNullException>(() =>
+            new OllamaKnowledgeEmbeddingService(null!, new Uri("http://127.0.0.1:11434"), "nomic-embed-text:latest"));
+
+        Assert.Equal("httpClient", exception.ParamName);
+    }
+
+    [Fact]
+    public void Constructor_WithRelativeEndpoint_Throws()
+    {
+        using var client = new HttpClient();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            new OllamaKnowledgeEmbeddingService(client, new Uri("/api/embed", UriKind.Relative), "nomic-embed-text:latest"));
+
+        Assert.Equal(typeof(ArgumentException), exception.GetType());
+        Assert.Equal("endpoint", exception.ParamName);
+    }
+
+    [Fact]
+    public async Task EmbedAsync_WhenRequestTimesOut_ReturnsSystemFailure()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException())));
+        var service = new OllamaKnowledgeEmbeddingService(
+            client,
+            new Uri("http://127.0.0.1:11434"),
+            "nomic-embed-text:latest");
+
+        var result = await service.EmbedAsync("revision history", KnowledgeEmbeddingPurpose.Query);
+
+        Assert.True(result.IsFailure);
+        var error = Assert.IsType<SystemError>(result.Error);
+        Assert.Equal("The local embedding model timed out.", error.Message);
+    }
+
+    [Fact]
+    public async Task EmbedAsync_WhenCallerCancels_ThrowsOperationCanceledException()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException())));
+        var service = new OllamaKnowledgeEmbeddingService(
+            client,
+            new Uri("http://127.0.0.1:11434"),
+            "nomic-embed-text:latest");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.EmbedAsync("revision history", KnowledgeEmbeddingPurpose.Query, cancellation.Token));
     }
 
     private sealed class StubHttpMessageHandler(
