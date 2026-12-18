@@ -4,29 +4,52 @@
 @inject CylonApiClient Api
 
 <PageTitle>Projects | Cylon</PageTitle>
-<h1>Projects</h1>
-@if (_error is not null)
-{
-    <p role="alert">@_error</p>
-    <button @onclick="LoadAsync">Retry</button>
-}
-else if (_projects is null)
-{
-    <p>Loading projects.</p>
-}
-else if (_projects.Count == 0)
-{
-    <p>No projects are registered.</p>
-}
-else
-{
-    <ul>
-        @foreach (var project in _projects)
+<div class="projects-page">
+    <header>
+        <h1 class="page-heading">Projects</h1>
+        @if (_projects is not null)
         {
-            <li><a href="@($"/projects/{project.Slug}")">@project.Name</a> (@project.Slug) <ProjectRename Project="project" Renamed="UpdateProject" /></li>
+            <span>@_projects.Count @(_projects.Count == 1 ? "project" : "projects")</span>
         }
-    </ul>
-}
+    </header>
+
+    @if (_error is not null)
+    {
+        <div class="project-status">
+            <p role="alert">@_error</p>
+            <button type="button" @onclick="LoadAsync">Retry</button>
+        </div>
+    }
+    else if (_projects is null)
+    {
+        <p class="project-status" role="status">Loading projects.</p>
+    }
+    else if (_projects.Count == 0)
+    {
+        <p class="project-status">No projects are registered.</p>
+    }
+    else
+    {
+        <ul class="project-grid">
+            @foreach (var project in _projects)
+            {
+                <li @key="project.Id">
+                    <a href="@($"/projects/{project.Slug}")" aria-label="@project.Name">
+                        <MudIcon Icon="@Icons.Material.Outlined.Folder" aria-hidden="true" />
+                        <span>
+                            <strong>@project.Name</strong>
+                            <small class="technical-value">/projects/@project.Slug</small>
+                        </span>
+                        <MudIcon Icon="@Icons.Material.Outlined.ArrowForward" aria-hidden="true" />
+                    </a>
+                    <div class="project-actions">
+                        <ProjectRename Project="project" Renamed="UpdateProject" />
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</div>
 
 @code {
     private IReadOnlyList<CylonApiClient.ProjectSummary>? _projects;
