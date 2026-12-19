@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Globalization;
 using Google.Protobuf;
 using Microsoft.Data.Sqlite;
+using Microsoft.Net.Http.Headers;
 using OpenTelemetry.Proto.Collector.Trace.V1;
 using OpenTelemetry.Proto.Trace.V1;
 
@@ -38,7 +39,9 @@ public class TelemetryProgram
         app.MapPost("/v1/traces", async (HttpRequest request) =>
         {
             if (inspectionOnly || app.Lifetime.ApplicationStopping.IsCancellationRequested) return Results.StatusCode(503);
-            if (request.ContentType != "application/x-protobuf") return Results.StatusCode(415);
+            if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType)
+                || !contentType.MediaType.Equals("application/x-protobuf", StringComparison.OrdinalIgnoreCase))
+                return Results.StatusCode(415);
             try
             {
                 var rejected = await store.Write(request.Body, request.HttpContext.RequestAborted);
