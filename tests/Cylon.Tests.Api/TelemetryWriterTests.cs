@@ -781,6 +781,56 @@ public class TelemetryWriterTests
     }
 
     [Fact]
+    public async Task TraceIngestionAcceptsProtobufContentTypeRegardlessOfCaseOrParameters()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            foreach (var contentType in new[] { "APPLICATION/X-PROTOBUF", "application/x-protobuf; charset=utf-8" })
+            {
+                var response = await factory.Server.SendAsync(context =>
+                {
+                    context.Request.Method = "POST";
+                    context.Request.Path = "/v1/traces";
+                    context.Request.ContentType = contentType;
+                    context.Request.Body = new MemoryStream(Array.Empty<byte>());
+                });
+                Assert.Equal(200, response.Response.StatusCode);
+            }
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task TraceIngestionRejectsNonProtobufMissingOrMalformedContentType()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
+        try
+        {
+            using var factory = CreateFactory(path);
+            foreach (var contentType in new string?[] { "application/json", null, "not a media type" })
+            {
+                var response = await factory.Server.SendAsync(context =>
+                {
+                    context.Request.Method = "POST";
+                    context.Request.Path = "/v1/traces";
+                    if (contentType is not null) context.Request.ContentType = contentType;
+                    context.Request.Body = new MemoryStream(Array.Empty<byte>());
+                });
+                Assert.Equal(415, response.Response.StatusCode);
+            }
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task WriterReturnsPromptlyWhenSqliteWriteLockIsHeld()
     {
         var path = Path.Combine(Path.GetTempPath(), $"cylon-telemetry-{Guid.NewGuid():N}.sqlite");
