@@ -52,6 +52,17 @@ cylon work list
 
 See [Use Cylon locally](docs/repository-local-use.md) for setup details, platform notes, and more commands.
 
+## Documentation
+
+- [Use Cylon locally](docs/repository-local-use.md) — install, start the host, and register checkouts.
+- [Use Cylon with coding agents](docs/agent-skills.md) — install skills and run common workflows.
+- [Use the Cylon web interface](docs/frontend.md) — browse plans, work items, and project knowledge.
+- [Link project checkouts](docs/checkout-links.md) — share records across clones and moved checkouts.
+- [Model routing](docs/model-routing.md) — configure models by work item difficulty.
+- [Agent tracing (experimental)](docs/telemetry-collector.md) — enable local OpenTelemetry trace collection.
+- [Host troubleshooting](docs/host-ownership.md) — restart the API, change `CYLON_HOME`, and diagnose port conflicts.
+- [Develop and release Cylon](docs/releasing.md) — CI checks, versioning, and release recovery.
+
 ## License
 
 Cylon is licensed under the [Apache License 2.0](LICENSE).
