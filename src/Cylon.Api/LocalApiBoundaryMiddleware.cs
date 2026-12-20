@@ -233,7 +233,8 @@ internal sealed class LocalApiBoundaryMiddleware(RequestDelegate next)
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
-            return root.TryGetProperty("code", out var code)
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("code", out var code)
                 && code.ValueKind == JsonValueKind.String
                 && root.TryGetProperty("traceId", out var traceId)
                 && traceId.ValueKind == JsonValueKind.String;
