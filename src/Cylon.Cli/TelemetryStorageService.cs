@@ -214,7 +214,7 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         }
     }
 
-    private void LoadConfiguration()
+    internal void LoadConfiguration()
     {
         var value = Environment.GetEnvironmentVariable("CYLON_TELEMETRY_ENABLED");
         var newReceiverPort = 4318;
@@ -222,8 +222,10 @@ internal sealed class TelemetryStorageService(string dataDirectory) : IDisposabl
         if (File.Exists(path))
         {
             using var config = JsonDocument.Parse(File.ReadAllText(path));
+            if (config.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Telemetry configuration must be a JSON object.");
             if (config.RootElement.TryGetProperty("receiverPort", out var port) &&
-                (!port.TryGetInt32(out newReceiverPort) || newReceiverPort is < 1 or > 65535))
+                (port.ValueKind != JsonValueKind.Number || !port.TryGetInt32(out newReceiverPort) || newReceiverPort is < 1 or > 65535))
                 throw new InvalidOperationException("Telemetry receiverPort must be a port from 1 through 65535.");
             if (config.RootElement.TryGetProperty("enabled", out var enabled))
                 value = enabled.ValueKind switch
@@ -423,7 +425,7 @@ service:
         }
     }
 
-    private void RecordCollectorOutput(string? line)
+    internal void RecordCollectorOutput(string? line)
     {
         if (line is null || !(line.Contains("Exporting failed. Dropping data.", StringComparison.Ordinal)
             || line.Contains("Failed to split request.", StringComparison.Ordinal))) return;
@@ -432,10 +434,11 @@ service:
         try
         {
             using var payload = JsonDocument.Parse(line[start..]);
-            if (!payload.RootElement.TryGetProperty("otelcol.signal", out var signal) || signal.GetString() != "traces") return;
-            if (payload.RootElement.TryGetProperty("dropped_items", out var dropped) && dropped.TryGetInt64(out var count) && count > 0)
+            if (payload.RootElement.ValueKind != JsonValueKind.Object) return;
+            if (!payload.RootElement.TryGetProperty("otelcol.signal", out var signal) || signal.ValueKind != JsonValueKind.String || signal.GetString() != "traces") return;
+            if (payload.RootElement.TryGetProperty("dropped_items", out var dropped) && dropped.ValueKind == JsonValueKind.Number && dropped.TryGetInt64(out var count) && count > 0)
                 Interlocked.Add(ref exportLoss, count);
-            else if (payload.RootElement.TryGetProperty("error", out var error))
+            else if (payload.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
             {
                 var text = error.GetString();
                 var marker = "dropping items: ";
@@ -488,15 +491,21 @@ service:
             using var response = await client.GetAsync(new Uri(Endpoint, "/health"), timeout.Token);
             response.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
-            if (json.RootElement.TryGetProperty("storageBytes", out var size) && size.TryGetInt64(out var bytes)) storageBytes = bytes;
-            if (json.RootElement.TryGetProperty("degraded", out var degraded)) storageDegraded = degraded.ValueKind == JsonValueKind.True;
-            if (json.RootElement.TryGetProperty("rejectedSpans", out var value) && value.TryGetInt64(out var total) && total >= lastWriterRejected)
-            {
-                writerRejected += total - lastWriterRejected;
-                lastWriterRejected = total;
-            }
+            ApplyWriterHealth(json.RootElement);
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException) { }
+    }
+
+    internal void ApplyWriterHealth(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return;
+        if (root.TryGetProperty("storageBytes", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes)) storageBytes = bytes;
+        if (root.TryGetProperty("degraded", out var degraded)) storageDegraded = degraded.ValueKind == JsonValueKind.True;
+        if (root.TryGetProperty("rejectedSpans", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var total) && total >= lastWriterRejected)
+        {
+            writerRejected += total - lastWriterRejected;
+            lastWriterRejected = total;
+        }
     }
 
     [DllImport("libc", SetLastError = true)]
