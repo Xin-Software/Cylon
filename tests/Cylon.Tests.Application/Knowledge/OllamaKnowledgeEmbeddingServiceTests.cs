@@ -82,6 +82,52 @@ public sealed class OllamaKnowledgeEmbeddingServiceTests
     }
 
     [Fact]
+    public async Task EmbedAsync_WhenModelReturnsZeroMagnitudeVector_ReturnsSystemFailure()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"embeddings":[[0,0]]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            })));
+        var service = new OllamaKnowledgeEmbeddingService(
+            client,
+            new Uri("http://127.0.0.1:11434"),
+            "nomic-embed-text:latest");
+
+        var result = await service.EmbedAsync("revision history", KnowledgeEmbeddingPurpose.Query);
+
+        Assert.True(result.IsFailure);
+        var error = Assert.IsType<SystemError>(result.Error);
+        Assert.Equal("The local embedding model returned an invalid vector.", error.Message);
+    }
+
+    [Fact]
+    public async Task EmbedAsync_WhenModelReturnsEmptyVector_ReturnsSystemFailure()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"embeddings":[[]]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            })));
+        var service = new OllamaKnowledgeEmbeddingService(
+            client,
+            new Uri("http://127.0.0.1:11434"),
+            "nomic-embed-text:latest");
+
+        var result = await service.EmbedAsync("revision history", KnowledgeEmbeddingPurpose.Query);
+
+        Assert.True(result.IsFailure);
+        var error = Assert.IsType<SystemError>(result.Error);
+        Assert.Equal("The local embedding model returned an invalid vector.", error.Message);
+    }
+
+    [Fact]
     public async Task EmbedAsync_WhenRequestTimesOut_ReturnsSystemFailure()
     {
         using var client = new HttpClient(new StubHttpMessageHandler(_ =>
