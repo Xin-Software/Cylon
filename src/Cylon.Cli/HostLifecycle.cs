@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -17,6 +18,9 @@ internal static class HostLifecycle
     private static string EndpointPath => Path.Combine(DirectoryPath, HostOwnership.EndpointFileName);
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
     private const int LaunchCancelledExitCode = 3;
+
+    internal static bool TryParsePort(string? text, out int port) =>
+        int.TryParse(text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
 
     public static string Start()
     {
@@ -62,7 +66,8 @@ internal static class HostLifecycle
             ?? throw new ApiStartException("The Cylon host is unavailable.");
         try
         {
-            var port = int.Parse(File.ReadAllText(EndpointPath));
+            if (!TryParsePort(File.ReadAllText(EndpointPath), out var port))
+                throw new ApiStartException("The Cylon host endpoint is invalid.");
             using var client = new TcpClient();
             client.ConnectAsync(IPAddress.Loopback, port, deadline.Token).AsTask().GetAwaiter().GetResult();
             using var stream = client.GetStream();
@@ -213,7 +218,7 @@ internal static class HostLifecycle
     {
         try
         {
-            if (int.TryParse(File.ReadAllText(Path.Combine(DirectoryPath, "host-pid")), out var pid)
+            if (int.TryParse(File.ReadAllText(Path.Combine(DirectoryPath, "host-pid")), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid)
                 && pid > 0 && Request("status", deadline) == identity)
                 return $"Cylon host is ready (process {pid}).";
         }
@@ -230,7 +235,7 @@ internal static class HostLifecycle
             if (identity is null) return null;
             try
             {
-                if (!int.TryParse(File.ReadAllText(EndpointPath), out var port) || port is < 1 or > 65535)
+                if (!TryParsePort(File.ReadAllText(EndpointPath), out var port))
                     continue;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(deadline);
                 timeout.CancelAfter(TimeSpan.FromMilliseconds(500));
@@ -323,7 +328,7 @@ internal static class HostLifecycle
 
             var configuredPort = Environment.GetEnvironmentVariable("CYLON_API_PORT");
             var port = TestHostApiPort ?? 5280;
-            if (configuredPort is not null && (!int.TryParse(configuredPort, out port) || port is < 1 or > 65535))
+            if (configuredPort is not null && !TryParsePort(configuredPort, out port))
                 throw new ApiStartException("CYLON_API_PORT must be a port from 1 through 65535.");
             return ApiStarter.StartHostApi(databasePath, hostApiStateDirectory, port, supervisionStop.Token, Capture, Expected, DirectoryPath);
         }

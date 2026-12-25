@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Cylon.Cli;
 using Cylon.Application.Contracts.WorkExecutions;
 using Cylon.Application.Contracts.WorkItems;
 using Cylon.Application.Contracts.WorkItemRetrospectives;
@@ -12,6 +13,30 @@ namespace Cylon.Tests.Cli;
 
 public class HostLifecycleTests
 {
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("5280", 5280)]
+    [InlineData(" 65535\n", 65535)]
+    public void TryParsePort_accepts_valid_ports(string text, int expected)
+    {
+        Assert.True(HostLifecycle.TryParsePort(text, out var port));
+        Assert.Equal(expected, port);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("+5280")]
+    [InlineData("65536")]
+    [InlineData("9999999999999")]
+    [InlineData("abc")]
+    public void TryParsePort_rejects_invalid_ports(string? text)
+    {
+        Assert.False(HostLifecycle.TryParsePort(text, out _));
+    }
+
     [Fact]
     public async Task Startup_cleanup_expires_spans_without_waiting_for_periodic_cleanup()
     {
