@@ -49,7 +49,10 @@ public sealed class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddingService
             var result = await response.Content.ReadFromJsonAsync<EmbedResponse>(
                 cancellationToken: cancellationToken);
             var vector = result?.Embeddings is { Length: 1 } embeddings ? embeddings[0] : null;
-            if (vector is null || vector.Length == 0 || vector.Any(value => !float.IsFinite(value)))
+            if (vector is null
+                || vector.Length == 0
+                || vector.Any(value => !float.IsFinite(value))
+                || vector.All(value => value == 0f))
                 return Error.System("The local embedding model returned an invalid vector.")
                     .ToFailureResult<float[]>();
             return vector.ToResult();
