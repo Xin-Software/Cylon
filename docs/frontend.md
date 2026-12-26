@@ -48,7 +48,7 @@ Search by reference to find a document.
 Use the page controls to browse documents.
 
 Select a document to view its text, sources, tags, and related documents.
-The knowledge browser is read-only.
+Select **Edit content** on a loaded concept document to edit and save its content.
 
 ## Use a small screen
 
