@@ -31,3 +31,14 @@ Replace `<old-common-directory>` with the path that Cylon previously used for th
 
 Run `cylon project checkout` inside a checkout to print its Git common directory.
 Linked Git worktrees use the same directory.
+
+## Unregister a project
+
+Run this command inside a linked checkout:
+
+```sh
+cylon project unregister
+```
+
+This command removes the project registration and its checkout links.
+It keeps the stored project data.
