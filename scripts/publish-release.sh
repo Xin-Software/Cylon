@@ -3,7 +3,6 @@ set -euo pipefail
 
 release_tag="$1"
 git fetch --tags origin
-python3 scripts/validate-release-version.py "${release_tag#v}" --retry >/dev/null
 latest_flag="$(python3 scripts/validate-release-version.py "${release_tag#v}" --retry --latest-flag)"
 if gh release view "$release_tag" >/dev/null 2>&1; then
     echo "Release $release_tag already exists. Inspect it before recovery." >&2

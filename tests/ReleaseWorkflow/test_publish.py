@@ -51,6 +51,13 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertNotIn('v0.50.1', self.git('tag', '--list'))
         self.assertNotIn('release create', self.log.read_text())
 
+    def test_tag_on_another_commit_stops_publication_before_github(self):
+        self.git('tag', '-a', 'v0.50.1', 'HEAD~1', '-m', 'other commit')
+        result = self.publish()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('Tag v0.50.1 already exists.', result.stderr)
+        self.assertFalse(self.log.exists())
+
     def test_retries_tag_after_failed_release(self):
         self.assertNotEqual(0, self.publish(CREATE_EXIT='1').returncode)
         self.assertEqual(0, self.publish().returncode)
