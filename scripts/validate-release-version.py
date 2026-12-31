@@ -12,29 +12,52 @@ def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
 
 
+def parse_version(value):
+    match = VERSION.fullmatch(value)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def is_annotated_tag_on_head(tag):
+    return (
+        git('cat-file', '-t', f'refs/tags/{tag}') == 'tag'
+        and git('rev-parse', f'{tag}^{{commit}}') == git('rev-parse', 'HEAD')
+    )
+
+
+def validate_release(version, retry):
+    proposed = parse_version(version)
+    if proposed is None:
+        raise ValueError('The version must use MAJOR.MINOR.PATCH without leading zeros.')
+
+    tag = f'v{version}'
+    tags = git('tag', '--list').splitlines()
+    if tag in tags and not (retry and is_annotated_tag_on_head(tag)):
+        raise ValueError(f'Tag {tag} already exists.')
+
+    has_newer_tag = False
+    for existing in tags:
+        if not existing.startswith('v') or existing == tag:
+            continue
+        current = parse_version(existing[1:])
+        if current is not None and current >= proposed:
+            if not retry:
+                raise ValueError(f'Version must be newer than {existing}.')
+            has_newer_tag = True
+    return tag, has_newer_tag
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('version')
     parser.add_argument('--retry', action='store_true')
     parser.add_argument('--latest-flag', action='store_true')
     args = parser.parse_args()
-    match = VERSION.fullmatch(args.version)
-    if not match:
-        raise ValueError('The version must use MAJOR.MINOR.PATCH without leading zeros.')
-    proposed = tuple(map(int, match.groups()))
-    tag = f'v{args.version}'
-    tags = git('tag', '--list').splitlines()
-    if tag in tags:
-        if not args.retry or git('cat-file', '-t', f'refs/tags/{tag}') != 'tag' or git('rev-parse', f'{tag}^{{commit}}') != git('rev-parse', 'HEAD'):
-            raise ValueError(f'Tag {tag} already exists.')
-    newer = False
-    for existing in tags:
-        existing_match = VERSION.fullmatch(existing[1:]) if existing.startswith('v') else None
-        if existing_match and existing != tag and tuple(map(int, existing_match.groups())) >= proposed:
-            newer = True
-            if not args.retry:
-                raise ValueError(f'Version must be newer than {existing}.')
-    print('--latest=false' if newer and args.latest_flag else ('' if args.latest_flag else tag))
+
+    tag, has_newer_tag = validate_release(args.version, args.retry)
+    if args.latest_flag:
+        print('--latest=false' if has_newer_tag else '')
+    else:
+        print(tag)
 
 
 if __name__ == '__main__':

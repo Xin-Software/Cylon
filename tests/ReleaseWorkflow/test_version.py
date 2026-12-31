@@ -25,7 +25,23 @@ class ReleaseVersionTests(unittest.TestCase):
         return subprocess.run(['python3', str(SCRIPT), version, *args], cwd=self.repo, capture_output=True, text=True)
 
     def test_new_version_passes(self):
-        self.assertEqual(0, self.check_version('0.50.1').returncode)
+        result = self.check_version('0.50.1')
+        self.assertEqual(0, result.returncode)
+        self.assertEqual('v0.50.1\n', result.stdout)
+
+    def test_latest_flag_ignores_unrelated_tags_and_compares_numbers(self):
+        for tag in ['v0.9.0', 'v1.0.0-rc1', 'v01.0.0', '2.0.0']:
+            self.git('tag', tag)
+        result = self.check_version('0.50.1', '--retry', '--latest-flag')
+        self.assertEqual(0, result.returncode)
+        self.assertEqual('\n', result.stdout)
+
+    def test_annotated_retry_keeps_newer_release_latest(self):
+        self.git('tag', '-a', 'v0.50.1', '-m', 'retry')
+        self.git('tag', 'v0.100.0')
+        result = self.check_version('0.50.1', '--retry', '--latest-flag')
+        self.assertEqual(0, result.returncode)
+        self.assertEqual('--latest=false\n', result.stdout)
 
     def test_invalid_stale_and_duplicate_versions_fail(self):
         for version in ['0.50.0', '0.49.99', '0.050.1', '1.0.0-rc1', 'bad']:
