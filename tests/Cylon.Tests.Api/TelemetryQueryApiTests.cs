@@ -40,6 +40,31 @@ public class TelemetryQueryApiTests
         Assert.Contains("telemetry_storage_unavailable", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task ApiReportsInvalidStorageQueryAsProblem()
+    {
+        using var factory = new ApiFactory(hostMode: true);
+        using var app = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Cylon:Telemetry:StorageEndpoint", "http://127.0.0.1:12345");
+            builder.ConfigureServices(services => services.AddHttpClient("TelemetryStorage")
+                .ConfigurePrimaryHttpMessageHandler(() => new BadRequestHandler()));
+        });
+        using var client = app.CreateClient();
+        using var response = await client.GetAsync("/api/telemetry/traces?pageSize=0");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("invalid_request", body);
+        Assert.Contains("The telemetry query is invalid.", body);
+    }
+
+    private sealed class BadRequestHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
+    }
+
     private sealed class PurgeHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
