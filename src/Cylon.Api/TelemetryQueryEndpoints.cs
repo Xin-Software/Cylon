@@ -63,7 +63,8 @@ internal static class TelemetryQueryEndpoints
             var uri = new Uri(baseUri, path + context.Request.QueryString);
             using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
             using var response = await clients.CreateClient("TelemetryStorage").SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.StatusCode == HttpStatusCode.BadRequest) return Results.BadRequest();
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+                return ApiProblems.Create(context, 400, "invalid_request", "The telemetry query is invalid.");
             if (!response.IsSuccessStatusCode) return Unavailable(context);
             if (method == HttpMethod.Delete) return Results.NoContent();
             const int maxBytes = 32 * 1024 * 1024 + 65536;
