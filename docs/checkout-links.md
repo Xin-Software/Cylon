@@ -25,7 +25,7 @@ Run this command inside the moved checkout:
 cylon project relink <project-id> <old-common-directory>
 ```
 
-Replace `<old-common-directory>` with the path that Cylon previously used for the checkout.
+Replace `<old-common-directory>` with the checkout's Git common directory from before the move, as printed by `cylon project checkout` (see [Check a checkout path](#check-a-checkout-path)). For a standard clone, this is the old location's `.git` directory.
 
 ## Check a checkout path
 
